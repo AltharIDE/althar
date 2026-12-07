@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { BroughtIn, Elsewhere } from '../elsewhere/elsewhere'
 import { FeedPosition } from '../homes/identities'
+import { DRAFT_LINK_PROJECT } from '../projects/draftLinks'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import {
   AccountStrategy,
@@ -468,6 +469,14 @@ export type ProjectNote = typeof ProjectNote.Type
  */
 export const ProjectsApi = RpcGroup.make(
   ruled(Rpc.make('ListProjects', { success: ProjectList, error: ApiError }), { socket: true, lane: 'background' }),
+  /**
+   * The projects a link names (`draftLinkIn`): the one whose id it is, else each with a repository whose remote is the one it
+   * names, by its path on its code host (acme/api, any case), and on that host where it says one (github.com/acme/api, or
+   * its address there). Newest first; none where it names nothing here.
+   */
+  call('FindProjects', { named: Schema.String.check(Schema.isMaxLength(DRAFT_LINK_PROJECT)) }, Schema.Array(Schema.String), {
+    socket: true,
+  }),
   /** Reads a folder the person chose, by its grant, for what opening it would make. */
   call('ReadFolder', { grant: Schema.String }, FolderReading, { socket: true }),
   /** Where on the home a new project's code can come from and go: what it finds where people keep code, and where a new one goes. */

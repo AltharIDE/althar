@@ -217,6 +217,72 @@ describe('an agent’s question', () => {
   })
 })
 
+describe('an answer given elsewhere than this window', () => {
+  const phone = { kind: 'paired_device' as const, deviceId: 'dev_phone', device: 'iPhone' }
+  const here = { kind: 'window' as const, deviceId: 'dev_mac', device: 'Studio' }
+  const answered = { state: 'answered' as const, answers: { database: { values: ['postgres'] } } }
+  const deploy = { title: 'make deploy', toolKind: 'execute', command: 'make deploy', status: 'completed' }
+  const refused = { ...deploy, declined: true, declinedBy: 'person' as const }
+
+  it('says where a question was answered, quietly, only where it wasn’t here', () => {
+    show([items.question({ ...answered, answeredFrom: phone })])
+    expect(screen.getByText('Postgres')).toBeTruthy()
+    expect(screen.getByText('Answered from iPhone')).toBeTruthy()
+    cleanup()
+    show([items.question({ ...answered, answeredFrom: here })])
+    expect(screen.queryByText(/Answered from/)).toBeNull()
+  })
+
+  it('says where a call was allowed or denied, only where it wasn’t here', async () => {
+    show([items.you('Ship it'), items.tool({ ...deploy, answeredFrom: phone }), items.tool({ ...refused, answeredFrom: phone })])
+    await userEvent.click(screen.getByRole('button', { name: /orked/ }))
+    expect(screen.getByText('Allowed from iPhone')).toBeTruthy()
+    expect(screen.getByText('from iPhone')).toBeTruthy()
+    cleanup()
+    show([items.you('Ship it'), items.tool({ ...deploy, answeredFrom: here }), items.tool({ ...refused, answeredFrom: here })])
+    await userEvent.click(screen.getByRole('button', { name: /orked/ }))
+    expect(screen.queryByText(/from Studio/)).toBeNull()
+  })
+
+  it('says the command line, not the computer’s name, for an answer given there', async () => {
+    const terminal = { kind: 'command_line' as const, deviceId: 'dev_mac', device: 'Studio' }
+    show([
+      items.you('Ship it'),
+      items.question({ ...answered, answeredFrom: terminal }),
+      items.tool({ ...deploy, answeredFrom: terminal }),
+      items.tool({ ...refused, answeredFrom: terminal }),
+    ])
+    expect(screen.getByText('Answered from the command line')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /orked/ }))
+    expect(screen.getByText('Allowed from the command line')).toBeTruthy()
+    expect(screen.getByText('from the command line')).toBeTruthy()
+    expect(screen.queryByText(/Studio/)).toBeNull()
+  })
+
+  it('in a window on another computer’s home, takes its own answers as here, and the home’s window’s as elsewhere', () => {
+    const identity = { homeId: 'home_studio', actorId: 'act_you', deviceId: 'dev_laptop', role: 'socket' as const }
+    const { client } = fakeClient({
+      connection: {
+        identity,
+        hostDeviceId: 'dev_mac',
+        apiVersion: 1,
+        appVersion: 'test',
+        position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+      },
+    })
+    const thread = [
+      items.question({ ...answered, attentionId: 'q1', answeredFrom: { kind: 'socket', deviceId: 'dev_laptop', device: 'laptop' } }),
+      items.question({ ...answered, attentionId: 'q2', answeredFrom: here }),
+    ]
+    withServices(
+      <ThreadBlocks blocks={blocksOf({ items: thread, turnRunning: false, worktree: null }, new Map(), () => 'now')} threadId="th1" />,
+      client,
+    )
+    expect(screen.queryByText('Answered from laptop')).toBeNull()
+    expect(screen.getByText('Answered from Studio')).toBeTruthy()
+  })
+})
+
 describe('a turn’s work', () => {
   it('counts work in the headline and leaves a fifty-hour wait in the expanded timing details', async () => {
     const thread = [

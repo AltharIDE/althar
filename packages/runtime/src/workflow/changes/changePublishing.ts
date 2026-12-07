@@ -818,6 +818,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         Effect.catchTag('GitFailed', (failed) => refusedWith(input.taskId, failed, found.connectionId, own, task.branch)),
       )
       yield* settle
+      yield* sessions.hostMoved(input.projectId)
       if (input.end === 'none') return { kind: 'pushed', branch: task.branch, left } as const
       const draft = input.end === 'draft' && host.capabilities.drafts
       const issueLinks = yield* issueLinksOf(input.taskId)
@@ -1110,10 +1111,12 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         tip,
       ])
       // Already there, nothing goes up; else only as a fast-forward, in a sentence where it isn't one.
-      if (tip !== head)
+      if (tip !== head) {
         yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
           pushTo(task.path, target, task.branch, head, undefined, onto),
         ).pipe(Effect.catchTag('GitFailed', (failed) => dependencies.refusal(input.taskId, nameOf(snapshot), failed)))
+        yield* sessions.hostMoved(input.projectId)
+      }
       yield* settle
       const { host, repository } = yield* current(input.taskId, snapshot.url)
       const read = yield* host.change(repository, snapshot.number)

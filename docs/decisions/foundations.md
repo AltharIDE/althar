@@ -124,7 +124,7 @@ Decided 26 Nov 2026. A home, the desktop and the phone ship apart, so a client c
 - **A home sends only what it lists.** Encoding stays strict: a runtime can't send a fallback, or a member its contract doesn't have. Payloads are never open, so a home refuses what it can't do rather than guessing.
 - **Adding to an open union is compatible; adding to one that isn't, breaks.** A union in an answer that will grow is opened first, in a release of its own, so the clients out there read the member when it comes. `API_VERSION` still goes up for a change no older client survives. An error's `reason` and an agent's id are words already, so a new one reads.
 
-Not open yet: a product elsewhere than in `ListConnections`, a task's phase and the literals inside a tool call. A new one of those still fails an older client. A nudge's kind and a notice's step are open since 1 Dec 2026 (below).
+Not open yet: a product elsewhere than in `ListConnections`, a task's phase and the literals inside a tool call. A new one of those still fails an older client. A nudge's kind and a notice's step are open since 1 Dec 2026 (below), and an automation's schedule since 7 Dec 2026, for monthly ones (DEV-279): an older window says it as a newer kind of schedule and changes none of its definition, since a change sends the whole of it.
 
 What leaving out costs: an event the client passes over moves nothing, its cursor neither, so it reads again what that event changed only with the next it knows; and a page of a thread whose every item is of a kind it doesn't know reads as empty, from which it can't ask for the page before. A newer home's kinds are few beside its items, so neither is likely, and both end when the client updates.
 

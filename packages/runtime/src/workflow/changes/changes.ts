@@ -604,11 +604,18 @@ export class Changes extends Context.Service<
       const sweptConflicts = new Map<string, string>()
       /* Wakes the look for conflicts before its time: a default branch moved, as Althar saw. */
       const sweepWake = yield* Queue.sliding<boolean>(1)
-      /** A default branch moved, as Althar saw: each is fetched again, and every open task looked at for a conflict with it now. */
-      const baseMoved = Effect.sync(() => {
-        fetchedAt.clear()
-        Queue.offerUnsafe(sweepWake, true)
-      })
+      /**
+       * A default branch of the project's moved, as Althar saw: each is fetched again, every open task looked at for a conflict
+       * with it now, and the project's coordinator reads it in its copies from its next turn.
+       */
+      const baseMoved = (projectId: string) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            fetchedAt.clear()
+            Queue.offerUnsafe(sweepWake, true)
+          }),
+          sessions.hostMoved(projectId),
+        )
       /* The last reason logged for each task's conflict not sent to its lead: each is logged once. */
       const logged = new Map<string, string>()
       /* Tasks the person pressed Resolve now on: why it went nowhere stays, though the rules leave it to them, until it is answered. */

@@ -133,6 +133,19 @@ coordinator's judge, not another agent.
   in one line what can't be taken back, shows the words it would post and
   the server and tool or the command. It offers Not now or the action, and
   no "always".
+- **Who answered, and where.** An answer keeps who gave it (its decision's
+  actor) and where: the kind of client it came over (the window, a paired
+  device, the socket, by the security-key confirmation, or the command
+  line's own task, which has a window's powers but keeps its answers as
+  its own) and that device; what Althar's rules or the coordinator decided
+  keeps `internal` and no device. A decision from before 7 Dec 2026 keeps
+  neither. The thread says where only when it wasn't here, in one quiet
+  line, by the device's own name, or "the command line": "Answered from
+  iPhone" under a question's answer, or once after them all where there
+  are several, "Allowed from iPhone" or "Denied · from iPhone" on a call's
+  row, cut short with the whole of it on hover. Here is this window: the
+  person's own on the home, or, in a window on another home, that window's
+  own connection.
 
 **Not built yet:** several of Althar's own tools still ask beyond this list
 and go back to it. They are starting a workflow, deleting any branch,
@@ -513,3 +526,4 @@ Anything else that blocks, refuses or asks is a bug.
 - 10 Nov 2026: Run it built, and Stop running it ([reviews § Run it](reviews.md#run-it)).
 - 18 Nov 2026: a settings change's line, and the answer to the agent, say what changed in plain words, never a list or object's JSON.
 - 24 Nov 2026: a repository's own agent settings run only once the person trusts them, as they are; adding a project asks ([trusting a repository's agent settings](#trusting-a-repositorys-agent-settings)).
+- 7 Dec 2026: an answer keeps who gave it and from which device, or that it was the command line, and the thread says where when it wasn't this window (DEV-132).

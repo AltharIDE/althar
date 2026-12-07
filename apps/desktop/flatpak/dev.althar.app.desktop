@@ -7,3 +7,4 @@ Icon=dev.althar.app
 StartupWMClass=dev.althar.app
 Comment=Althar is an environment for running software projects with AI coding agents.
 Categories=Development;
+MimeType=x-scheme-handler/althar;

@@ -396,7 +396,165 @@ pub(crate) async fn send_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::AgentWorkerFrame;
     use std::{fs, os::unix::fs::symlink};
+    use tokio::sync::mpsc;
+
+    fn file() -> AgentFileRef {
+        AgentFileRef {
+            run_id: "run_1".into(),
+            file_id: "file_1".into(),
+        }
+    }
+
+    /// What the worker said to its home, once it has said all it will.
+    fn said(mut frames: mpsc::Receiver<AgentWorkerFrame>) -> Vec<WorkerMessage> {
+        let mut out = Vec::new();
+        while let Ok(frame) = frames.try_recv() {
+            out.extend(frame.payload);
+        }
+        out
+    }
+
+    fn sha256(bytes: &[u8]) -> Vec<u8> {
+        ring::digest::digest(&ring::digest::SHA256, bytes)
+            .as_ref()
+            .to_vec()
+    }
+
+    #[tokio::test]
+    async fn puts_a_file_the_home_sends_once_all_of_it_has_come_whole() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let bytes = vec![7; CHUNK_BYTES + 10];
+        let put = |path: &str, size: usize, sha256: Vec<u8>| AgentFilePut {
+            file: Some(file()),
+            relative_path: path.into(),
+            size: size as u32,
+            sha256,
+            ..Default::default()
+        };
+        let mut taking = FilePut::new(
+            Some(root.clone()),
+            put(
+                ".althar/canvases/flow/index.html",
+                bytes.len(),
+                sha256(&bytes),
+            ),
+        )?;
+        assert!(taking.is(Some(&file())));
+        assert!(!taking.is(None));
+        assert!(!taking.take(&bytes[..CHUNK_BYTES])?);
+        // Nothing, more than a frame holds, or more than it said, is the home's mistake.
+        assert!(taking.take(b"").is_err());
+        assert!(taking.take(&bytes).is_err());
+        assert!(taking.take(&bytes[..20]).is_err());
+        assert!(taking.take(&bytes[CHUNK_BYTES..])?);
+        let (outgoing, frames) = mpsc::channel(8);
+        finish_put(outgoing.clone(), taking).await?;
+        assert_eq!(
+            fs::read(root.join(".althar/canvases/flow/index.html"))?,
+            bytes
+        );
+        // Bytes that aren't the ones it said, and a run with no checkout: nothing is written, and it says so.
+        let mut changed = FilePut::new(
+            Some(root.clone()),
+            put(".althar/other.html", 3, sha256(b"abd")),
+        )?;
+        assert!(changed.take(b"abc")?);
+        finish_put(outgoing.clone(), changed).await?;
+        let mut nowhere = FilePut::new(None, put(".althar/other.html", 3, sha256(b"abc")))?;
+        assert!(nowhere.take(b"abc")?);
+        finish_put(outgoing, nowhere).await?;
+        assert!(!root.join(".althar/other.html").exists());
+        let result = |unavailable| {
+            WorkerMessage::FilePutResult(AgentFileResult {
+                file: Some(file()),
+                unavailable,
+                ..Default::default()
+            })
+        };
+        assert_eq!(said(frames), [result(false), result(true), result(true)]);
+        // More than a file may be, or a digest that isn't SHA-256's, is refused before any of it comes.
+        assert!(FilePut::new(None, put(".althar/x", MAX_BYTES as usize + 1, sha256(b""))).is_err());
+        assert!(FilePut::new(None, put(".althar/x", 3, vec![0; 31])).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_a_file_in_pieces_and_a_folders_listing_or_says_it_has_neither() -> io::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let bytes: Vec<u8> = (0..CHUNK_BYTES + 10).map(|at| at as u8).collect();
+        fs::write(root.join("work.bin"), &bytes)?;
+        fs::create_dir(root.join("out"))?;
+        fs::write(root.join("out/a.txt"), "a")?;
+        let request = |path: &str| AgentFileRequest {
+            file: Some(file()),
+            relative_path: path.into(),
+            ..Default::default()
+        };
+        let list = |path: &str| AgentFileList {
+            file: Some(file()),
+            relative_path: path.into(),
+            ..Default::default()
+        };
+        let (outgoing, frames) = mpsc::channel(16);
+        send_file(outgoing.clone(), Some(root.clone()), request("work.bin")).await?;
+        send_file(outgoing.clone(), Some(root.clone()), request("missing")).await?;
+        send_file(outgoing.clone(), None, request("work.bin")).await?;
+        send_listing(outgoing.clone(), Some(root.clone()), list("out")).await?;
+        send_listing(outgoing.clone(), Some(root.clone()), list("missing")).await?;
+        send_listing(outgoing.clone(), None, list("out")).await?;
+        let chunk = |data: &[u8]| {
+            WorkerMessage::FileChunk(AgentFileChunk {
+                file: Some(file()),
+                data: data.to_vec(),
+            })
+        };
+        let no_file = WorkerMessage::FileResult(AgentFileResult {
+            file: Some(file()),
+            unavailable: true,
+            ..Default::default()
+        });
+        let no_listing = WorkerMessage::FileListing(AgentFileListing {
+            file: Some(file()),
+            unavailable: true,
+            files: Vec::new(),
+        });
+        assert_eq!(
+            said(frames),
+            [
+                WorkerMessage::FileResult(AgentFileResult {
+                    file: Some(file()),
+                    unavailable: false,
+                    size: bytes.len() as u32,
+                    sha256: sha256(&bytes),
+                }),
+                chunk(&bytes[..CHUNK_BYTES]),
+                chunk(&bytes[CHUNK_BYTES..]),
+                no_file.clone(),
+                no_file,
+                WorkerMessage::FileListing(AgentFileListing {
+                    file: Some(file()),
+                    unavailable: false,
+                    files: vec![AgentListedFile {
+                        path: "a.txt".into(),
+                        size: 1,
+                    }],
+                }),
+                no_listing.clone(),
+                no_listing,
+            ]
+        );
+        // A stream that has ended takes nothing more.
+        let (outgoing, frames) = mpsc::channel(1);
+        drop(frames);
+        let gone = send_file(outgoing, Some(root), request("work.bin")).await;
+        assert!(gone.is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe));
+        Ok(())
+    }
 
     #[test]
     fn writes_only_beneath_althar_and_never_through_links() -> io::Result<()> {
