@@ -2,10 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type BoardSnapshot, type BoardTask, type PlanStep } from '@althar/contracts'
+import { ApiError, type BoardSnapshot, type BoardTask, isAside, type PlanStep } from '@althar/contracts'
 
 import type { Client } from '../../../../src/renderer/data/client'
-import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides } from '../../../../src/renderer/features/project/Asides'
+import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
 import { fakeClient } from '../../../fixtures'
 import { makeQueryClient } from '../../../../src/renderer/data/reads'
 
@@ -85,13 +85,14 @@ const useScreen = (client: Client, props: { board: BoardSnapshot; lead: PlanStep
   const [cache] = useState(makeQueryClient)
   const moves = useAsideMoves(client, props.board, 'p1')
   const tasks = moves.over?.tasks ?? []
-  const scratch = tasks.filter((task) => task.scratch === true && task.phase !== 'settled')
+  // Scratch as its lanes have it: an aside that waits on the person is under Needs you instead.
+  const scratch = tasks.filter(isAside)
   const asides = useAsides({ client, cache, projectId: 'p1', lead: props.lead, scratch, tasks, moves })
   return {
     moves,
     asides,
     scratch,
-    pills: asidesOf(scratch, NOW, {
+    pills: asidesOf(withOpenAside(scratch, asides.open, tasks), NOW, {
       open: asides.open.kind === 'coordinator' ? null : asides.open.taskId,
       first: asides.first,
       ...(asides.title === undefined ? {} : { title: asides.title }),
@@ -237,6 +238,42 @@ describe('moves on asides', () => {
     expect(result.current.pills).toEqual([])
     expect(result.current.asides.open.kind).toBe('coordinator')
     expect(result.current.moves.over?.tasks.find((task) => task.taskId === 'a1')).not.toHaveProperty('scratch')
+  })
+
+  it.each(['clear', 'task'] as const)(
+    'moves the open one that waits on the person at once (%s), though the board has it under Needs you rather than on Scratch',
+    (move) => {
+      const { client } = fakeClient()
+      const waiting = { ...said, phase: 'waiting' as const }
+      const { result } = renderHook(() => useScreen(client, { board: boardOf([waiting]), lead: LEAD }))
+      act(() => result.current.asides.pick('a1'))
+      expect(result.current.scratch).toEqual([])
+      expect(result.current.pills.map((pill) => pill.id)).toEqual(['a1'])
+      expect(result.current.asides.movable).toBe(true)
+      act(() => (move === 'clear' ? result.current.asides.clear(['a1']) : result.current.asides.makeTask('a1')))
+      if (move === 'clear') expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
+      else expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
+      expect(result.current.pills).toEqual([])
+      expect(result.current.asides.open.kind).toBe('coordinator')
+    },
+  )
+
+  it('offers Make it a task on the one just sent only once the board has it, so its press always puts a card there', async () => {
+    const { client } = fakeClient({ startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-n1' }) as never) })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    await act(async () => void (await result.current.asides.say('Hi')))
+    // Open, its thread read, before the board has read it: its pill shows, and nothing of it is there to move yet.
+    expect(result.current.asides.open).toMatchObject({ kind: 'aside', taskId: id })
+    expect(result.current.asides.movable).toBe(false)
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Hi', phase: 'running' })]) })
+    expect(result.current.asides.movable).toBe(true)
+    act(() => result.current.asides.makeTask(id))
+    expect(client.shelveTask).toHaveBeenCalledWith({ taskId: id, shelf: null })
+    expect(result.current.moves.over?.tasks.find((task) => task.taskId === id)).not.toHaveProperty('scratch')
   })
 
   it('never brings back a blank pill for the one just sent, once it is cleared or made a task', async () => {
