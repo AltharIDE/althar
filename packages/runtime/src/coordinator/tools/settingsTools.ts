@@ -36,6 +36,7 @@ import { ownOf, workerAtOnceKey } from '../../kit/machine/workerAtOnce'
 import { CanvasSaves } from '../canvases/canvasSaves'
 import type { Changes } from '../../workflow/changes/changes'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
+import { CloudAccount } from '../../connections/cloudAccount'
 import { Connections } from '../../connections/connections'
 import { BranchNotFound } from '../../kit/errors/errors'
 import { coAuthorOn, setCoAuthor } from '../../connections/codeHosts/credit'
@@ -137,6 +138,7 @@ interface Section {
 
 type Needs =
   | SqlClient.SqlClient
+  | CloudAccount
   | Ledger
   | SecureRandom.SecureRandom
   | Instance
@@ -1110,16 +1112,20 @@ export class SettingsTools extends Context.Service<
         },
       ]
 
-      const sectionOf = (id: string | undefined) => {
+      // The person's Althar account is a section only while accounts are on (a feature flag, off until they ship).
+      const cloud = Context.get(context, CloudAccount)
+      const shownSections = Effect.map(cloud.on, (on) => (on ? SECTIONS : SECTIONS.filter((one) => one.id !== 'althar/account')))
+
+      const sectionOf = (id: string | undefined, among: ReadonlyArray<Section> = SECTIONS) => {
         const wanted = (id ?? '').trim().toLowerCase().replace(/^\//, '')
-        const found = SECTIONS.find((one) => one.id === wanted || one.id.endsWith(`/${wanted}`))
+        const found = among.find((one) => one.id === wanted || one.id.endsWith(`/${wanted}`))
         if (found !== undefined || wanted.startsWith('project/')) return found
         // An old address of Althar's own, from a change recorded before the sections moved: where its settings went.
         const moved = settingsSectionOf(wanted.replace(/^althar\//, ''))
-        return moved === undefined ? undefined : SECTIONS.find((one) => one.id === `althar/${moved}`)
+        return moved === undefined ? undefined : among.find((one) => one.id === `althar/${moved}`)
       }
-      const unknownSection = (id: string) =>
-        new ToolRefused({ message: `There is no section ${id}. The sections: ${SECTIONS.map((one) => one.id).join(', ')}.` })
+      const unknownSection = (id: string, among: ReadonlyArray<Section> = SECTIONS) =>
+        new ToolRefused({ message: `There is no section ${id}. The sections: ${among.map((one) => one.id).join(', ')}.` })
 
       /** A section in words: each setting with its key, its words, its value, what it takes and how it loosens. */
       const described = (section: Section, values: Values) => {
@@ -1139,12 +1145,13 @@ export class SettingsTools extends Context.Service<
 
       const readSettings = (access: ToolAccess, asked: typeof Reading.Type) =>
         Effect.gen(function* () {
+          const shown = yield* shownSections
           if (asked.section !== undefined) {
-            const section = sectionOf(asked.section)
-            if (section === undefined) return yield* unknownSection(asked.section)
+            const section = sectionOf(asked.section, shown)
+            if (section === undefined) return yield* unknownSection(asked.section, shown)
             return described(section, yield* section.read(access.projectId))
           }
-          const all = yield* Effect.forEach(SECTIONS, (section) =>
+          const all = yield* Effect.forEach(shown, (section) =>
             Effect.map(
               Effect.orElseSucceed(section.read(access.projectId), () => null),
               (values) => (values === null ? `${section.id} — ${section.title}: Althar couldn't read it now.` : described(section, values)),

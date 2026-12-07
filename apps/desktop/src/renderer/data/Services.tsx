@@ -8,6 +8,7 @@ import type { CanvasDownload, CanvasDownloaded, DraftLink, WatchEvent } from '@a
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/preferences/appPreferences'
+import type { FeatureFlag, FeatureFlags } from '../../main/preferences/featureFlags'
 import type { Viewport } from '../../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../../main/canvases/boards'
@@ -197,6 +198,15 @@ export interface TaskFoldersHost {
   readonly show: () => Promise<void>
 }
 
+/** The feature flags as main holds them (`main/preferences/featureFlags`). */
+export interface FeaturesHost {
+  readonly now: () => FeatureFlags
+  /** Calls `listener` as one changes, in any window, until the returned function is called. */
+  readonly onChange: (listener: (flags: FeatureFlags) => void) => () => void
+  /** Turns one on or off, kept for the next launch: only in a build from source; a packaged app has no way to. */
+  readonly set?: (flag: FeatureFlag, on: boolean) => Promise<FeatureFlags>
+}
+
 /** The welcome's own milestones passed to main. */
 export type WelcomeMilestone =
   | [action: 'step', step: import('@althar/ui/screens').WelcomeStep]
@@ -223,6 +233,8 @@ export interface Host {
   readonly appVersion?: string
   /** DO_NOT_TRACK is set where Althar started: usage data is off, whatever its switch says. */
   readonly doNotTrack?: boolean
+  /** Work on main that isn't released yet, each off until it is (`main/preferences/featureFlags`); absent, all off. */
+  readonly features?: FeaturesHost
   /** The desktop the window sits on, and what it says of the window's own buttons and accent (`main/desktop`); absent where main said nothing, as on an edge page. */
   readonly chrome?: () => DesktopChrome | undefined
   /** Calls `listener` as the desktop changes them, until the returned function is called. */

@@ -6,7 +6,17 @@ import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionAppro
 import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { Effect, Option, Schema } from 'effect'
-import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  MessageChannelMain,
+  shell,
+  utilityProcess,
+  webContents,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron'
 import { sshEnvironment, sshProgram } from '@althar/transport-node'
 
 import type { HomeState, WindowHome } from '../../homes/homes'
@@ -17,7 +27,7 @@ import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
 import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
 import { homePictures } from './pictures'
-import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
+import { connectHomeProcess, dialed, inspectHomeProcess, pairHomeProcess, relayedDials } from './process'
 import { homePartition, homeWindowAllows } from '../ipc/policy'
 import { findRelease, findWorkerRelease, HOST_RELEASE_KEYS, newestHostVersion, workerRelease } from './release'
 import { canSetUp, homeSetups, nativeSetupSystem, runProgram } from './setup'
@@ -58,7 +68,10 @@ export const startHomeConnections = ({
   usage,
   attention: told,
   thisComputer,
+  relayed,
 }: {
+  /** Whether a home is reached through Althar's relay too, where its own address doesn't answer: the Accounts flag (dialed). */
+  readonly relayed: () => boolean
   /** What each home with a window open says needs the person, for main's notifications and count (attention.ts). */
   readonly attention: Pick<HomeAttentionEvents, 'heard' | 'gone'>
   /**
@@ -382,6 +395,8 @@ export const startHomeConnections = ({
           log('A home connection did not stop cleanly.')
         })
   }
+  // The windows whose home was dialed through Althar's relay too, dialed again without it as Accounts go off.
+  const dials = relayedDials()
   const connect = (window: BrowserWindow): boolean => {
     const id = window.webContents.id
     if (controller.state(id).current.kind === 'local') return false
@@ -397,9 +412,11 @@ export const startHomeConnections = ({
           port2.close()
           return
         }
+        const target = dialed(home, relayed())
+        dials.dialed(id, target)
         const connection = connectHomeProcess(
           fork,
-          home,
+          target,
           port1,
           {
             connected: (identity) => {
@@ -446,7 +463,7 @@ export const startHomeConnections = ({
       try {
         const client = connectHomeProcess(
           fork,
-          home,
+          dialed(home, relayed()),
           port1,
           {
             connected: (value) => {
@@ -581,6 +598,18 @@ export const startHomeConnections = ({
     BrowserWindow.fromWebContents(event.sender)?.webContents.reload()
   })
   return {
+    /**
+     * Accounts went off: every window whose home was dialed through Althar's relay too, its connection under way or made,
+     * is dialed again at the home's own address alone, as Reconnect does. The relay names stay kept with the home.
+     */
+    relaysOff: () => {
+      for (const id of dials.take()) {
+        const contents = webContents.fromId(id)
+        if (contents === undefined || contents.isDestroyed() || controller.state(id).current.kind === 'local') continue
+        controller.begin(id)
+        contents.reload()
+      }
+    },
     state: controller.state,
     register: (window: BrowserWindow, home: WindowHome) => {
       const id = window.webContents.id

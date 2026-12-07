@@ -39,6 +39,8 @@ export const fakeCloud = async () => {
   let passesAsked = 0
   /** The reasons the next passes are refused with, in turn, as the cloud says them. */
   const passRefusals: Array<string> = []
+  // Every call made of it, as `METHOD /path`: none, while accounts are off.
+  const heard: Array<string> = []
   const next = (prefix: string) => `${prefix}_${(made += 1)}`
 
   const tokensOf = (session: Session) => ({
@@ -158,6 +160,7 @@ export const fakeCloud = async () => {
   }
 
   const server = createServer((request, response) => {
+    heard.push(`${request.method} ${new URL(request.url ?? '/', 'http://cloud.test').pathname}`)
     let text = ''
     request.on('data', (chunk: Buffer) => {
       text += chunk.toString()
@@ -193,6 +196,8 @@ export const fakeCloud = async () => {
     passesAsked: () => passesAsked,
     /** The next relay pass is refused, as the cloud refuses it: `home_removed` where this computer was unlinked. */
     refusePass: (reason: string) => void passRefusals.push(reason),
+    /** Every call made of it so far, as `METHOD /path`. */
+    heard: (): ReadonlyArray<string> => [...heard],
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }

@@ -77,7 +77,8 @@ import { AccountDeletionBanner } from './account/AccountDeletionBanner'
 import { AccountSection } from './account/AccountSection'
 import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
 import { YourAccountCard } from './account/YourAccountCard'
-import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { FIRST_SECTION, groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { useFeature } from '../../shared/window/features'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
 import s from './setting/Settings.module.css'
@@ -152,7 +153,7 @@ export interface SettingsPageProps {
 
 export function SettingsPage({
   start,
-  section,
+  section: addressed,
   onSection,
   focus,
   onTask,
@@ -164,6 +165,9 @@ export function SettingsPage({
   onComputer,
   onSignInTaken,
 }: SettingsPageProps) {
+  // The person's Althar account is behind its feature flag, off until accounts ship: off, its address opens the first section.
+  const accountsOn = useFeature('accounts')
+  const section = addressed === 'account' && !accountsOn ? FIRST_SECTION : addressed
   const preferences = usePreferences()
   const sounds = useSounds()
   const connections = useConnections()
@@ -216,11 +220,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
-      {...(home.remote ? {} : { banner: <AccountDeletionBanner /> })}
+      {...(home.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
           {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
-          {!home.remote && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
+          {!home.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />

@@ -1,4 +1,5 @@
 import { isoAfter } from '@althar/testing'
+import { ALL_OFF, type FeatureFlag, type FeatureFlags } from '../src/main/preferences/featureFlags'
 import type {
   HostReach,
   HostRepository,
@@ -1472,6 +1473,32 @@ export const fakePagesHost = (overrides: Partial<PagesHost> = {}): PagesHost => 
   onClosed: () => () => {},
   ...overrides,
 })
+
+/** The feature flags as a host hands them, each off unless given: `set` only where it is a build from source's (`dev`). */
+export const featuresHost = (flags: Partial<FeatureFlags> = {}, dev = false): NonNullable<Host['features']> => {
+  let now: FeatureFlags = { ...ALL_OFF, ...flags }
+  const listeners = new Set<(flags: FeatureFlags) => void>()
+  return {
+    // Copied each time, as the preload's contextBridge hands it over.
+    now: () => ({ ...now }),
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    ...(dev
+      ? {
+          set: vi.fn(async (flag: FeatureFlag, on: boolean) => {
+            now = { ...now, [flag]: on }
+            for (const listener of listeners) listener(now)
+            return now
+          }),
+        }
+      : {}),
+  }
+}
+
+/** A host with the person's Althar account on, as a build from source with its feature flag on hands it. */
+export const accountsOn = (): Partial<Host> => ({ features: featuresHost({ accounts: true }) })
 
 export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   ...keptPreferences(),

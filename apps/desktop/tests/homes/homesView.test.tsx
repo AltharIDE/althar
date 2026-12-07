@@ -21,7 +21,7 @@ import {
   useHomesOverview,
 } from '../../src/renderer/features/homes/useHomes'
 import { foldersOnHome, hostForHome, receiveHomeConnection } from '../../src/renderer/data/homeConnection'
-import { fakeClient, fakeHost, home as snapshot, project, remoteConnection } from '../fixtures'
+import { fakeClient, fakeHost, featuresHost, home as snapshot, project, remoteConnection } from '../fixtures'
 import type { Host } from '../../src/renderer/data/Services'
 import { refusedText } from '../../src/renderer/shared/items/files'
 import { servicesFor, withServices } from '../render'
@@ -129,12 +129,18 @@ it('says a home whose code came with relay names is reached away from its networ
   const at = fixture()
   const info = { origin: 'https://my-vps.test:6769', homeId: home.homeId, expiresAt: Number.MAX_SAFE_INTEGER }
   const relayed = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => ({ ...info, relayed: true })) }
-  const { unmount } = render(<ConnectHome homes={relayed} onClose={() => {}} />)
+  const { unmount } = render(<ConnectHome homes={relayed} onClose={() => {}} accounts />)
   await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
   expect(await screen.findByText(/Away from its network, it’s reached through Althar’s relay\./)).not.toBeNull()
   unmount()
   const direct = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => info) }
-  render(<ConnectHome homes={direct} onClose={() => {}} />)
+  const again = render(<ConnectHome homes={direct} onClose={() => {}} accounts />)
+  await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  again.unmount()
+  // Accounts off, as a release has them (their feature flag): the relay isn't said, even of a home that came with its names.
+  render(<ConnectHome homes={relayed} onClose={() => {}} />)
   await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
   expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
   expect(screen.queryByText(/Althar’s relay/)).toBeNull()
@@ -1447,4 +1453,22 @@ it('keeps focus on the method switch as an arrow key chooses another', async () 
   await arrow('ArrowLeft')
   await waitFor(() => expect(screen.getByRole('radio', { name: 'Pairing code' }).getAttribute('aria-checked')).toBe('true'))
   expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Pairing code' }))
+})
+
+it('says the relay in Connect a home only while accounts are on, following the flag as it changes in any window', async () => {
+  const at = fixture()
+  const info = { origin: 'https://my-vps.test:6769', homeId: home.homeId, expiresAt: Number.MAX_SAFE_INTEGER, relayed: true }
+  const homes = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => info) }
+  const features = featuresHost({}, true)
+  render(<HomeConnections host={{ ...fakeHost({ features }), homes }} />)
+  await act(async () => {})
+  act(() => homesUi.set({ dialog: 'connect' }))
+  await userEvent.type(await screen.findByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  await act(() => features.set?.('accounts', true))
+  expect(await screen.findByText(/Away from its network, it’s reached through Althar’s relay\./)).not.toBeNull()
+  await act(() => features.set?.('accounts', false))
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  act(() => homesUi.set({ dialog: null }))
 })
