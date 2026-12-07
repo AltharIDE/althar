@@ -17,6 +17,10 @@ the others and the agents do as it happens. Once written, it was checked against
 code and Linear's record to prove it wrong. What that found is folded in, and
 listed with the plan's weak points in [Review](#review).
 
+It is now one part of [the shape plan](shape.md), which says where homes run
+as Althar grows: positions become per project there (1.1), and in the cloud
+a sync service per organization speaks this protocol on its homes' behalf.
+
 ## In short
 
 1. **Every client keeps a store of the objects it may see.** The home keeps
@@ -42,8 +46,9 @@ listed with the plan's weak points in [Review](#review).
      answer, merge, ship) stays a command, as now. It carries its id and,
      where it decides on what was read, an expected revision. It is never
      queued to run later while offline.
-5. **One writer per home stays.** The protocol is the same whether the home
-   is a laptop's SQLite or, later, a cloud home on Postgres.
+5. **One writer per project stays.** A home on a laptop holds a person's
+   projects. In the cloud, each project has a home of its own, behind a sync
+   service ([the shape plan](shape.md)). The protocol is the same.
 6. **It builds on what is there.** That means the change feed's cursor and
    checkpoint, `WatchFrom` and `SnapshotRequired`, command ids and their
    receipts, ids the window makes, held changes, the cards the home already
@@ -679,13 +684,18 @@ sequenceDiagram
 - **The command line's attachment** (`apps/cli/src/attachment/attachment.ts`)
   can hold one in memory, where it shows more than a thread.
 
-### A cloud home, later
+### In the cloud
 
-- **The same protocol runs on a cloud home.** It keeps a log per project, the
-  same checkpoints and `SnapshotRequired`, and the same access rules: the
-  `@althar/access` rules are Rust built to WebAssembly, which Althar Cloud
-  links already.
-- **Zero is worth a look then.** Its 1.0 shipped in June 2026, and its
+- **[The shape plan](shape.md) decides where projects live there:** a home
+  per project, in its own microVM, and a Rust sync service per organization
+  that speaks this protocol to every client. It follows each home's log,
+  keeps the newest objects, and fans them out by access with
+  `althar-access`, the same rules every home runs.
+- **No Postgres authority.** An earlier version of this plan ended with a
+  cloud home on Postgres, as doc 07 had. The desktop can't run Postgres, and
+  each project would still have one running home, so the shape plan keeps
+  SQLite in every home.
+- **Zero isn't used.** Its 1.0 shipped in June 2026, and its
   server-authoritative mutators are this design's. But it needs Postgres and
   can't serve the home on a person's own computer, so it would split one
   protocol in two.
@@ -715,7 +725,7 @@ flowchart LR
   G --> P3["Phase 3<br/>Many people:<br/>who did it, presence, load"]
   P2 --> P3
   P3 --> P4["Phase 4<br/>Editing together:<br/>field edits, then shared text"]
-  P4 -.-> P5["Its own decision<br/>A cloud home on Postgres"]
+  P4 -.-> P5["The shape plan<br/>a home per project,<br/>the sync service"]
 ```
 
 ### Phase 0: measure, one rule, the phone resumes
@@ -844,10 +854,11 @@ set from 0.1), and no test finds an object sent where its read is refused.
 Done when two people editing one task's fields and description converge,
 and nothing either typed is lost without a line saying so.
 
-### Then: a cloud home
+### Then: the cloud
 
-The same protocol on Postgres, a log per project, the same access, and Zero
-looked at again. It is its own decision, not this plan's.
+A home per project and a sync service per organization, speaking the same
+protocol, with positions per project. That is [the shape plan](shape.md)'s,
+not this one's.
 
 ## Measures
 
