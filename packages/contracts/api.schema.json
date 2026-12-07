@@ -15613,6 +15613,24 @@
         "atOnce": {
           "$ref": "#/$defs/AgentsAtOnce"
         },
+        "behind": {
+          "anyOf": [
+            {
+              "enum": ["worker", "home"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["worker", "home"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
         "busy": {
           "type": "boolean"
         },
