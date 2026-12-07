@@ -414,7 +414,10 @@ export function ConnectHome({
                         On the host, <Code>althar-host status</Code> prints the same identity. Connect only if it does.
                       </>
                     ) : (
-                      'Tasks and conversations are available. Approvals need a trusted device.'
+                      <>
+                        Tasks and conversations are available. Approvals need a trusted device.
+                        {flow.pair.info?.relayed === true && ' Away from its network, it’s reached through Althar’s relay.'}
+                      </>
                     )}
                   </p>
                 )}

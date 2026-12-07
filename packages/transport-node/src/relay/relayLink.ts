@@ -15,6 +15,7 @@ import {
   RelayDomain,
   readRelayPass,
   relayHomeName,
+  relayWorkerName,
   relayLinkName,
   relayRegionHost,
   type RelayPass,
@@ -90,16 +91,18 @@ export interface RelayClient {
   readonly address: string
   /** The relay node the phone reached. */
   readonly node: string
+  /** Which of the home's doors it asked for by name (PROTOCOL.md, section 1): its API (`h-`), or its workers' (`w-`). */
+  readonly door: 'api' | 'workers'
 }
 
 /**
  * Whether the home takes a phone: with where its stream goes, or turned away as
- * over its limits (429) or full (503). A door that lets a stream go calls
+ * over its limits (429), full (503), or with no such door (404: a home that takes no workers). A door that lets a stream go calls
  * `cancel`, which aborts it as the protocol says, with RST_STREAM CANCEL.
  */
 export type RelayAnswer =
   | { readonly status: 200; readonly take: (stream: Duplex, cancel: () => void) => void }
-  | { readonly status: 429 | 503 }
+  | { readonly status: 404 | 429 | 503 }
 export type RelayDoor = (client: RelayClient) => RelayAnswer
 
 /** What happens to a link, for the home's log and, where it matters, its person. */
@@ -217,7 +220,7 @@ const systemNodes = (host: string) =>
 const nodeKey = (node: RelayNodeAddress) => `${node.address} ${node.port}`
 
 /** The phone the relay says it brings, if what it says is an address and a node's name. */
-const clientOf = (headers: IncomingHttpHeaders): RelayClient | undefined => {
+const clientOf = (headers: IncomingHttpHeaders): Omit<RelayClient, 'door'> | undefined => {
   const address = headers['althar-client']
   const node = headers['althar-relay-node']
   if (typeof address !== 'string' || typeof node !== 'string') return undefined
@@ -471,6 +474,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       Effect.gen(function* () {
         const { socket, welcome } = opened
         const name = relayHomeName(options.homeId, region, options.domain)
+        const workerName = relayWorkerName(options.homeId, region, options.domain)
         /** The pass this link's relay holds: the hello's, then each it is given. */
         let relayHas = carried
         const ended = yield* Deferred.make<Ending>()
@@ -581,10 +585,11 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             return serveControl(stream)
           }
           if (headers[':method'] !== 'CONNECT' || authority === CONTROL_AUTHORITY) return stream.close(http2.NGHTTP2_PROTOCOL_ERROR)
-          if (authority !== `${name}:443`) return turnAway(stream, 404)
+          const door = authority === `${name}:443` ? 'api' : authority === `${workerName}:443` ? 'workers' : null
+          if (door === null) return turnAway(stream, 404)
           const client = clientOf(headers)
           if (client === undefined) return turnAway(stream, 400)
-          const answer = options.door(client)
+          const answer = options.door({ ...client, door })
           if (answer.status !== 200) return turnAway(stream, answer.status)
           // Taken even if it closed just now: the door counts what it let in until that closes.
           try {

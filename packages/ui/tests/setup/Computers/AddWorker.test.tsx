@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
@@ -79,6 +79,14 @@ describe('adding a worker', () => {
     expect(onAdd).toHaveBeenCalledOnce()
     await userEvent.click(within(box).getByRole('radio', { name: 'With a code' }))
     expect(onWay).toHaveBeenCalledWith('code')
+  })
+
+  it('offers Althar’s relay at its foot over SSH, not with a code, which a worker uses at the home’s own address', () => {
+    dialog({ relay: <p>The relay’s line</p> })
+    expect(screen.getByText('The relay’s line')).toBeVisible()
+    cleanup()
+    dialog({ way: 'code', relay: <p>The relay’s line</p> })
+    expect(screen.queryByText('The relay’s line')).toBeNull()
   })
 
   it('says what is wrong with the address at its field', () => {

@@ -203,6 +203,26 @@ describe('a task held while it was drafted', () => {
       assert.deepInclude(held, { _tag: 'NotFound', kind: 'draft', id: 'never' })
     }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
+
+  it.live('holds the plan that came, where Hold comes by its call once the turn is over', () =>
+    Effect.gen(function* () {
+      const thread = yield* opened(repository())
+      const { threadId, coordinator, told, live } = thread
+      // Drafted by a call the coordinator's stream said, so the window holds it by its draft's key.
+      const key = yield* begins(thread, 'd1')
+      yield* callTool(coordinator, 'draft_task', { title: 'Add a retry', description: 'Retry the upload once. [lead:finish]' })
+      yield* callTool(coordinator, 'propose_plan', { task: 'add-a-retry', lead: { agent: 'claude-code', reason: 'Small.' }, review: null })
+      assert.isNotNull((yield* planOf('add-a-retry'))?.startsAt ?? null, 'its countdown runs')
+      // The turn is over, and its drafts go; the person pressed Hold on the card the window still showed.
+      yield* live.publish({ _tag: 'TurnEnded', threadId, turnId: 'turn', state: 'completed' })
+      yield* until(
+        Effect.sync(() => told.drafts),
+        (drafts) => drafts.length === 0,
+      )
+      yield* (yield* Coordinator).holdDraft(threadId, key, (yield* Instance).personId)
+      assert.deepStrictEqual(yield* planOf('add-a-retry'), { state: 'proposed', startsAt: null })
+    }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { countdown: heldLong }))))),
+  )
 })
 
 /** The coordinator thread's cards, as the window reads them. */

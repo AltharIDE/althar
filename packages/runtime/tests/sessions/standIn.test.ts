@@ -484,3 +484,32 @@ describe('a stand-in on the given lead’s own agent', () => {
     }).pipe(Effect.provide(withAgents({})), onTestClock),
   )
 })
+
+describe('a stand-in read against a lead picked since the plan', () => {
+  for (const [what, picked] of [
+    ['on a model and effort', { model: 'small', effort: 'high' }],
+    ['by its agent alone', {}],
+  ] as const)
+    it.effect(`reads the lead picked on the thread ${what}`, () =>
+      Effect.gen(function* () {
+        yield* knownModels
+        const projects = yield* Projects
+        const sessions = yield* Sessions
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const task = yield* projects.createTask({
+          envelope: yield* Runtime.envelope('task.create', {}),
+          projectId: project.projectId as ProjectId,
+          title: 'Prototype a better About screen',
+        })
+        yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code', model: 'large' })
+        // Another agent picked for its next turn: the pick is kept on the thread, its session stopped or not.
+        yield* sessions.chooseLead({ threadId: task.threadId, agentId: 'codex', ...picked })
+        yield* sessions.stop(task.threadId)
+        const given = { agentId: 'claude-code', model: 'large', effort: null, accountId: null, until: null }
+        const sessionId = yield* sessions.start({ threadId: task.threadId, agentId: 'opencode', model: 'large', standsIn: given })
+        const read = Option.getOrUndefined(yield* standInOf(sessionId, (yield* Limits).sameModel))
+        // Picked on a model, the thread goes back to that lead; picked by agent alone, there is no model to read it against.
+        assert.deepInclude(read, 'model' in picked ? { agentId: 'codex', ...picked } : given)
+      }).pipe(Effect.provide(withAgents({})), onTestClock),
+    )
+})

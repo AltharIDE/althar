@@ -275,6 +275,33 @@ mod tests {
         assert_eq!(side(1_000_000), MAX_SIDE as u16);
     }
 
+    #[tokio::test]
+    async fn says_what_was_printed_and_what_runs_in_front_in_frames_a_chunk_long() -> io::Result<()>
+    {
+        let (mut out, mut home) = tokio::net::unix::pipe::pipe()?;
+        frame(&mut out, PRINTED, &[b'x'; CHUNK_BYTES + 1]).await?;
+        frame(&mut out, FRONT, b"vim").await?;
+        drop(out);
+        let mut read = Vec::new();
+        home.read_to_end(&mut read).await?;
+        let mut expected = vec![PRINTED];
+        expected.extend((CHUNK_BYTES as u16).to_le_bytes());
+        expected.extend([b'x'; CHUNK_BYTES]);
+        expected.extend([PRINTED, 1, 0, b'x', FRONT, 3, 0]);
+        expected.extend(b"vim");
+        assert_eq!(read, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_terminal_nothing_holds_any_more_has_printed_its_last() {
+        assert_eq!(printed(Ok(12)).ok(), Some(Some(12)));
+        assert_eq!(printed(Ok(0)).ok(), Some(None));
+        let hung_up = io::Error::from_raw_os_error(rustix::io::Errno::IO.raw_os_error());
+        assert_eq!(printed(Err(hung_up)).ok(), Some(None));
+        assert!(printed(Err(io::Error::from(io::ErrorKind::PermissionDenied))).is_err());
+    }
+
     #[test]
     fn the_shell_is_one_that_runs() {
         let shell = login_shell();

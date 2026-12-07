@@ -459,6 +459,38 @@ describe('a GraphQL call', () => {
         yield* Effect.exit(http.graphql(Schema.Unknown, 'https://api.test/graphql', 'mutation { issueCreate { success } }')),
       )
       assert.strictEqual(failed?.reason, 'invalid_response')
+      // The service's own words stay with it, for the log.
+      assert.include(failed?.message, 'Slow down')
+    }),
+  )
+
+  it.effect('refuses a mutation whose every field came back null, in the service’s own words', () =>
+    Effect.gen(function* () {
+      // As GitHub answers an enqueue it won't do: `data` with the mutation's field null, and why in `errors`.
+      const { http } = graphql({
+        json: {
+          data: { enqueuePullRequest: null },
+          errors: [{ type: 'UNPROCESSABLE', message: 'Pull request Required status check "test" is expected.' }],
+        },
+      })
+      const failed = failure(
+        yield* Effect.exit(http.graphql(Schema.Unknown, 'https://api.test/graphql', 'mutation { enqueuePullRequest { position } }')),
+      )
+      assert.strictEqual(failed?.reason, 'rejected')
+      assert.strictEqual(failed?.message, 'Pull request Required status check "test" is expected.')
+    }),
+  )
+
+  it.effect('keeps a mutation uncertain where any one of its fields answered beside the errors', () =>
+    Effect.gen(function* () {
+      const { http } = graphql({
+        json: { data: { first: { id: '1' }, second: null }, errors: [{ message: 'The second one failed' }] },
+      })
+      const failed = failure(
+        yield* Effect.exit(http.graphql(Schema.Unknown, 'https://api.test/graphql', 'mutation { first { id } second { id } }')),
+      )
+      assert.strictEqual(failed?.reason, 'invalid_response')
+      assert.include(failed?.message, 'The second one failed')
     }),
   )
 

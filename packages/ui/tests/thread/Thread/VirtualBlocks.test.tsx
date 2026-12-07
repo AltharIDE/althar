@@ -250,6 +250,27 @@ describe('a thread drawn only near the view', () => {
     expect(scrolled).toBe(columnOf().height - VIEW)
   })
 
+  it('leaves the blocks it never drew as it laid them as a block it drew grows, so nothing far off moves', async () => {
+    const list = blocks(0, 300)
+    const { rerender } = render(<Column list={list} />)
+    await frame()
+    // Drawn again once what it drew first is measured: the window it keeps while nothing changes.
+    rerender(<Column list={list} />)
+    await frame()
+    const height = columnOf().height
+    const gap = scroller!.querySelector<HTMLElement>('[data-virtual-gap]')!.style.height
+    const last = topOf('item-299')
+    // A task's card above the view grows by a line as its task moves on: the thread is that much taller, and no more.
+    const above = list.find((one) => shows(one.id))!
+    expect(topOf(above.id)).toBeLessThan(0)
+    document.querySelector<HTMLElement>(`[data-item="${above.id}"]`)!.dataset.h = '140'
+    resized()
+    await frame()
+    expect(columnOf().height).toBe(height + 40)
+    expect(scroller!.querySelector<HTMLElement>('[data-virtual-gap]')!.style.height).toBe(gap)
+    expect(topOf('item-299')).toBe(last)
+  })
+
   it('keeps the visible part of a block still as an item above it grows within the same block', async () => {
     const list = blocks(0, 300)
     list[294] = { ...list[294]!, before: 60 }
@@ -297,6 +318,38 @@ describe('a thread drawn only near the view', () => {
       })
       await frame()
     }
+  })
+
+  it('follows the bottom as a block in view gets shorter, though more comes before the browser says it scrolled', async () => {
+    const { rerender } = render(<Column list={blocks(0, 30)} />)
+    await frame()
+    // A task's card at the bottom, as it is planned, then shorter once its task is ready: the browser keeps the view in the
+    // shorter thread, moving it up by as much, and says so only with the next frame's scroll event.
+    const card = document.querySelector<HTMLElement>('[data-item="item-29"]')!
+    card.dataset.h = '350'
+    resized()
+    await frame()
+    expect(scrolled).toBe(columnOf().height - VIEW)
+    card.dataset.h = '100'
+    scrollTo(scrolled)
+    resized()
+    // The coordinator's answer comes before that event: the view goes down to it.
+    rerender(<Column list={blocks(0, 32)} />)
+    await frame()
+    act(() => {
+      fireEvent.scroll(scroller!)
+    })
+    await frame()
+    expect(scrolled).toBe(columnOf().height - VIEW)
+    // And it goes on following, drawing each block that comes, however many.
+    for (let to = 34; to <= 60; to += 2) {
+      rerender(<Column list={blocks(0, to)} />)
+      await frame()
+      resized()
+      await frame()
+    }
+    expect(shows('item-59')).toBe(true)
+    expect(scrolled).toBe(columnOf().height - VIEW)
   })
 
   it('keeps the block in view where it was as earlier blocks come before it', async () => {

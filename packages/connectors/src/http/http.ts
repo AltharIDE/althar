@@ -324,6 +324,10 @@ export const graphqlFailure = (product: Product, error: typeof GraphqlError.Type
   return new ConnectorFailed({ product, reason, message: plainError(error.message) || 'The service refused the request' })
 }
 
+/** Whether a GraphQL answer's `data` has any field that isn't null: what a mutation that failed part-way still answers. */
+const answeredAny = (data: unknown): boolean =>
+  data !== null && data !== undefined && (typeof data !== 'object' || Object.values(data).some((field) => field !== null))
+
 class ResponseTooLarge extends Error {
   constructor(readonly limit: number) {
     super(`Response exceeds ${limit} byte size cap`)
@@ -598,10 +602,11 @@ export const makeHttp = (options: HttpOptions): Http => {
         ).pipe(Effect.catch(() => Effect.flatMap(success(answer), () => Effect.fail(invalid('The answer was not GraphQL')))))
         const first = envelope.errors?.[0]
         if (first !== undefined) {
-          // A partial mutation may already have performed its write. Never describe it as a refusal.
-          if (envelope.data != null && /\bmutation\b/.test(query))
-            return yield* Effect.fail(invalid('The mutation returned partial data with errors'))
           const failed = graphqlFailure(product, first, answer.status)
+          // A mutation that answered some field may have done that part: never a refusal, its words kept for the log. One whose
+          // every field came back null (GitHub's `{ enqueuePullRequest: null }`) did none of it, and is refused as it says.
+          if (/\bmutation\b/.test(query) && answeredAny(envelope.data))
+            return yield* Effect.fail(invalid(`The mutation returned partial data with errors: ${failed.message}`))
           if (failed.reason === 'rate_limited') {
             const retryAt = retryAtOf(answer.headers, yield* Clock.currentTimeMillis)
             return yield* Effect.fail(

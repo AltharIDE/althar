@@ -12,6 +12,7 @@ import { coordinatorFolderAt } from '../../workspace/worktrees/coordinatorFolder
 import { repositoryOf, viaHost } from './coordinatorPullRequests'
 import type { AskedAction, AskedResult, FreshAction } from '../../connections/errands/errands'
 import { Instance } from '../../store/instance/instance'
+import { Sessions } from '../../sessions/sessions'
 import { errandTaskPull } from './errandTask'
 import { branchOn, commitsOf, fetchBranch, fetchInto, fetchSpecs, git, PUSHED, pushTo } from '../../kit/git/git'
 import { redacted } from '../../kit/git/gitSaid'
@@ -47,8 +48,14 @@ type Made = Omit<AskedAction, 'read' | 'readBack' | 'act'> & {
   readonly act: (fresh: FreshAction) => Effect.Effect<AskedResult, unknown, Needs>
 }
 
-/** What these tools read and write with. */
-type Needs = SqlClient.SqlClient | Instance | Connections | RuntimeConfig
+/** What these tools read and write with, and the sessions told that the host moved. */
+type Needs = SqlClient.SqlClient | Instance | Connections | RuntimeConfig | Sessions
+
+/**
+ * What Althar made on the host moved it: the project's coordinator reads it in its copies from its next turn (DEV-324),
+ * however long after its turn the person's word or an errand's step came.
+ */
+const moved = (projectId: string) => Effect.flatMap(Sessions, (sessions) => sessions.hostMoved(projectId))
 
 /** Anything but a refusal said to the agent is said in the runtime's own words for it (store/tools/toolRefusal.ts). */
 const plainly = (error: unknown) => (error instanceof ActionNotPerformed ? error : toolRefusalOf(error))
@@ -154,8 +161,8 @@ const pushTag = (projectId: string, asked: typeof TagAsked.Type) =>
       // Where it was is proof it wasn't moved: a lost answer is tried again.
       return { state: 'absent', head: commit }
     })
-    const act = (fresh: FreshAction): Effect.Effect<AskedResult, ToolRefused | ActionNotPerformed> =>
-      remove
+    const act = (fresh: FreshAction): Effect.Effect<AskedResult, ToolRefused | ActionNotPerformed, Sessions> =>
+      (remove
         ? host.deleteTag(repository, name).pipe(Effect.as(`Deleted the tag ${name} from ${where}.`), Effect.mapError(definite))
         : host.pushTag(repository, { name, commit: fresh.head ?? '', move }).pipe(
             Effect.map(
@@ -165,6 +172,7 @@ const pushTag = (projectId: string, asked: typeof TagAsked.Type) =>
             // Moving is deleting then making it on some hosts: refused half way, it may have changed, and is read back.
             Effect.mapError((error) => (move ? refused(error.message) : definite(error))),
           )
+      ).pipe(Effect.tap(() => moved(projectId)))
     return {
       ...wordOf(asked),
       target: `${where} tag ${name}`,
@@ -642,7 +650,7 @@ const createBranch = (projectId: string, asked: typeof BranchAsked.Type) =>
         `${where} has a branch ${branch} already, on ${sha(there)}, not on ${from} (${sha(commit)}). Althar never moves a branch that is there: tell the person.`,
       )
     })
-    const act = (fresh: FreshAction): Effect.Effect<AskedResult, ToolRefused | ActionNotPerformed> =>
+    const act = (fresh: FreshAction): Effect.Effect<AskedResult, ToolRefused | ActionNotPerformed, Sessions> =>
       Effect.gen(function* () {
         const commit = fresh.head ?? ''
         // Only where there is no such branch, checked by the host as it takes the push (an empty lease): one made there
@@ -666,6 +674,7 @@ const createBranch = (projectId: string, asked: typeof BranchAsked.Type) =>
         yield* Effect.ignore(git(clone, 'update-ref', '-d', start))
         yield* Effect.ignore(git(clone, 'update-ref', '-d', `${PUSHED}${branch}`))
         yield* fetchBranch(clone, branch)
+        yield* moved(projectId)
         return `Made ${branch} on ${where}, from ${from} at ${sha(commit)}. Tasks work toward it with toward: ${branch}; the person can make it the project's Work toward in its settings.`
       })
     return {

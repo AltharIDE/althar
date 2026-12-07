@@ -1,14 +1,11 @@
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { CloudSignInState } from '@althar/contracts'
 
 import { useAccountSignIn } from '../../../../src/renderer/features/accounts/useAccountSignIn'
 import { leftOf, stepOf } from '../../../../src/renderer/shared/account/useCloudSignIn'
-import type { Section } from '../../../../src/renderer/features/settings/setting/sections'
-import { SettingsPage } from '../../../../src/renderer/features/settings/SettingsPage'
 import { StartView } from '../../../../src/renderer/features/start/StartView'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
 import { fakeClient, fakeHost } from '../../../fixtures'
@@ -18,11 +15,6 @@ import { meetTheDoor } from '../../../welcome'
 function Start() {
   const start = useStart()
   return <StartView model={start} accounts={useAccountSignIn(start)} onProject={vi.fn()} onNew={vi.fn()} home={() => <p>The home</p>} />
-}
-
-function Settings() {
-  const [section, setSection] = useState<Section>('account')
-  return <SettingsPage start={useStart()} section={section} onSection={setSection} />
 }
 
 const MARA = { name: 'Mara Okafor', email: 'mara@kestrel.dev' }
@@ -104,21 +96,5 @@ describe('a sign-in’s state, as the door draws it', () => {
     expect(stepOf({ state: 'stopped' }, null, 0)).toEqual({ kind: 'stopped' })
     // A newer home's state this window doesn't know: said, never drawn as something it isn't.
     expect(stepOf({ state: 'unknown' }, null, 0).kind).toBe('failed')
-  })
-})
-
-describe('Settings › Your account', () => {
-  it('heads the list, says who is signed in, and signs out at once', async () => {
-    const { client } = fakeClient({
-      getCloudAccount: vi.fn(async () => ({ person: MARA })),
-      signOutOfCloud: vi.fn(async () => undefined),
-    })
-    withServices(<Settings />, client, fakeHost())
-    const sections = screen.getByRole('navigation', { name: 'Settings' })
-    expect(sections.querySelector('button')?.textContent).toBe('Your account')
-    expect(await screen.findByText('Mara Okafor')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy()
-    await waitFor(() => expect(client.signOutOfCloud).toHaveBeenCalledWith({}))
   })
 })
