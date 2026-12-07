@@ -14,6 +14,7 @@ import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
 
@@ -30,7 +31,7 @@ import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import type { WorkerExecution, WorkerOpening } from '../../src/store/plans/workerExecution'
 import { WorkerTaken } from '../../src/store/plans/workerWait'
 
-import { callTool, fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
+import { callTool, fakeAgents, fakeConnectors, onTestClock, repository, ROOMY } from '../support/support'
 
 /*
  * More of the API, as the app's window has it: an agent Althar can download
@@ -137,7 +138,8 @@ const openFakeWorker = (cwd: string) =>
  * taken; `failing` starts fail first, as a worker that can't start the agent. `held` is the workspace its run holds, which
  * a test lets go of as the run ends there. `away`, once a test sets it: it isn't connected now. `wait` how long a start waits.
  */
-const oneAtATime = (wait: Duration.Duration = Duration.seconds(5)) =>
+/** A worker of an older release, one task at a time; a start waits `wait` for it away, or as long as the home does unless a test says (`home`). */
+const oneAtATime = (wait: Duration.Duration | 'home' = Duration.seconds(5)) =>
   Effect.gen(function* () {
     const workerId = 'wrk_' + '6'.repeat(32)
     const workerPath = repository()
@@ -153,7 +155,7 @@ const oneAtATime = (wait: Duration.Duration = Duration.seconds(5)) =>
       workspaceOf: new Map<string, string>(),
     }
     const { client, grant } = yield* connected({
-      workerWait: { every: Duration.millis(20), away: wait, sayAfter: Duration.zero },
+      workerWait: { every: Duration.millis(20), sayAfter: Duration.zero, ...(wait === 'home' ? {} : { away: wait }) },
       workers: {
         // Free when the tasks were planned on it, as when the person writes to a task placed there before.
         list: () => (state.away ? [] : [{ workerId, name: 'hermes-box', providers: ['codex'], busy: false, readiness: READY }]),
@@ -770,6 +772,33 @@ describe('a normal task assigned to a worker', () => {
         assert.lengthOf(state.opened, 2)
       }),
     ),
+  )
+
+  it.effect(
+    'waits for a worker away through a slow reboot, by its own reconnect rounds, and starts there once it is back two minutes on',
+    () =>
+      onTestClock(
+        Effect.scoped(
+          Effect.gen(function* () {
+            // The home's own wait for a worker away: by the worker's reconnect rounds, not a test's.
+            const { client, state, placed, says, read } = yield* oneAtATime('home')
+            const task = yield* placed('Back after a reboot')
+            state.away = true
+            yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Carry on.', disposition: 'after_current' })
+            yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+            yield* says(task.threadId, 'Waiting for hermes-box to connect again.')
+            // Two minutes on, as a slow server's reboot takes: the lead still waits for it, rather than failing.
+            yield* TestClock.adjust(Duration.minutes(2))
+            const waiting = yield* client.GetThread({ threadId: task.threadId, fresh: true })
+            assert.notInclude(JSON.stringify(waiting.items), 'isn’t connected to this home')
+            assert.lengthOf(state.opened, 1)
+            // Up again: the lead starts there, and reads what the person said.
+            state.away = false
+            yield* read(task.threadId, 'Carry on.')
+            assert.lengthOf(state.opened, 2)
+          }),
+        ),
+      ),
   )
 
   it.live('waits for its worker to stop this task’s own last run there, asking it to, and starts once it has', () =>

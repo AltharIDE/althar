@@ -5,6 +5,7 @@ import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import {
   acceptWorkerPatch,
+  keepWorkerPatchAside,
   prepareWorkerRefs,
   prepareWorkerWorkspace,
   verifyWorkerIndex,
@@ -31,6 +32,7 @@ import {
   type AgentWorkerPool,
   unreadyOf,
   type WorkerAgentProcess,
+  type WorkerBrought,
   type WorkerManagedCommand,
   type WorkerManagedProcess,
   sendSizeWords,
@@ -81,6 +83,8 @@ interface FolderRecord {
     readonly base: WorkerGitState
     /** What its sync was taking in as the home went: landed already where its checkout now has it. */
     readonly pending?: { readonly head: string; readonly tree: string }
+    /** Its last changes kept beside its checkout as its worker came back without the folder (`bringHome`): none to ask for. */
+    readonly settled?: boolean
   }>
 }
 const recordOf = (text: string | undefined): FolderRecord | undefined => {
@@ -102,7 +106,8 @@ const recordOf = (text: string | undefined): FolderRecord | undefined => {
           !OBJECT.test(entry.base?.head ?? '') ||
           !OBJECT.test(entry.base?.tree ?? '') ||
           (entry.base.home !== undefined && !OBJECT.test(entry.base.home)) ||
-          (entry.pending !== undefined && (!OBJECT.test(entry.pending.head ?? '') || !OBJECT.test(entry.pending.tree ?? ''))),
+          (entry.pending !== undefined && (!OBJECT.test(entry.pending.head ?? '') || !OBJECT.test(entry.pending.tree ?? ''))) ||
+          (entry.settled !== undefined && typeof entry.settled !== 'boolean'),
       )
     )
       return undefined
@@ -290,6 +295,12 @@ export const workerExecution = (
         : why === 'lost'
           ? `${nameOf(workerId, true)} stopped keeping the task’s folder before the home could take it up again, so the home’s copy is from its last checkpoint.`
           : `${nameOf(workerId, true)} couldn’t send the task’s last changes home as its folder closed, so the home’s copy is from its last checkpoint.`
+  /** A task's last changes on its worker that haven't come home yet, and why: they stay there until they do. */
+  const shortWords = (workerId: string, why: string) =>
+    `${nameOf(workerId, true)} came back without the task’s folder, and its last changes there haven’t come home yet: ${why} They stay on ${nameOf(workerId)}, and come home as it reconnects.`
+  /** A task's last changes on its worker, kept beside its checkout here, which had moved on meanwhile. */
+  const asideWords = (workerId: string, ref: string) =>
+    `${nameOf(workerId, true)} came back without the task’s folder, and the task’s checkout here had changed meanwhile, so its last changes there are kept beside it, at ${ref} in its repository.`
   /** The open folder of a worktree, for this worker and project, while its run is still the worker's. */
   const holdAt = (input: { readonly worktree: string; readonly workerId: string; readonly projectId: string }) => {
     const found = workspaces.get(input.worktree)
@@ -857,6 +868,23 @@ export const workerExecution = (
    * Takes up again a task's folder a worker kept going after the home's stream for it ended, as when the home restarted:
    * its work comes home at once, and it stays open a while (`TAKEN_UP_FOR`) for its lead, or a command, to join as it was.
    */
+  /**
+   * Where a repository of a kept folder stands, by its record: what the home last took of it; or, where a sync was taking
+   * something in as the home went, as far as that landed, by what its checkout here says. Its files go in first, then its
+   * commits: nothing landed; its files only, the checkout still at its last commit (its commits come again); or all of it.
+   */
+  const baseOf = (entry: FolderRecord['entries'][number]) =>
+    Effect.gen(function* () {
+      const { base, pending } = entry
+      if (pending === undefined) return base
+      const head = yield* git(entry.worktree, 'rev-parse', '--verify', 'HEAD').pipe(Effect.option)
+      const now = yield* treeOf(entry.worktree).pipe(Effect.option)
+      if (Option.isNone(head) || Option.isNone(now)) return base
+      const untouched = now.value === (base.home ?? base.tree) && head.value === base.head
+      if (!untouched && head.value === pending.head) return { head: pending.head, tree: pending.tree, home: now.value }
+      if (!untouched && head.value === base.head) return { head: base.head, tree: pending.tree, home: now.value }
+      return base
+    })
   const takeUp = (workerId: string, run: AgentRunAssignment, agent: WorkerAgentProcess) => {
     const record = recordOf(ledger?.()?.folders?.of(workerId, run.runId))
     const pool = active()
@@ -869,22 +897,15 @@ export const workerExecution = (
       whileOpening(
         record.entries.map((entry) => entry.worktree),
         Effect.gen(function* () {
-          // A sync under way as the home went: its files go in first, then its commits. Taken up from where it got to: nothing
-          // landed; its files only, the checkout still at its last commit (its commits come again); or all of it.
+          // A sync under way as the home went: taken up from where it got to (`baseOf`).
           const entries: Array<HoldEntry> = []
-          for (const { pending, ...entry } of record.entries) {
-            let base = entry.base
-            if (pending !== undefined) {
-              const head = yield* git(entry.worktree, 'rev-parse', '--verify', 'HEAD').pipe(Effect.option)
-              const now = yield* treeOf(entry.worktree).pipe(Effect.option)
-              if (Option.isSome(head) && Option.isSome(now)) {
-                const untouched = now.value === (base.home ?? base.tree) && head.value === base.head
-                if (!untouched && head.value === pending.head) base = { head: pending.head, tree: pending.tree, home: now.value }
-                else if (!untouched && head.value === base.head) base = { head: base.head, tree: pending.tree, home: now.value }
-              }
-            }
-            entries.push({ worktree: entry.worktree, directory: entry.directory, workspaceId: entry.workspaceId, base })
-          }
+          for (const entry of record.entries)
+            entries.push({
+              worktree: entry.worktree,
+              directory: entry.directory,
+              workspaceId: entry.workspaceId,
+              base: yield* baseOf(entry),
+            })
           // What the home brought the task while its worker kept it goes before the folder is taken up: a lead joining it then,
           // as one asked to resolve a conflict meanwhile, finds it.
           yield* bringCarried({ workerId, agent }, entries)
@@ -1561,13 +1582,15 @@ export const workerExecution = (
         if (!bringing.has(runId)) lostFolder(workerId, runId)
       },
       bringHome: (workerId, runId) => {
-        const record = recordOf(ledger?.()?.folders?.of(workerId, runId))
+        const folders = ledger?.()?.folders
+        const record = recordOf(folders?.of(workerId, runId))
         const [first] = record?.entries ?? []
-        // A sync under way as the home went leaves its base to what its checkout says (`takeUp`): its last checkpoint stands.
+        // Nothing kept of it, or its task's worktree here is gone: nothing to bring home to.
         if (
+          folders === undefined ||
           record === undefined ||
           first === undefined ||
-          record.entries.some((entry) => entry.pending !== undefined || !existsSync(entry.worktree) || workspaces.has(entry.worktree))
+          record.entries.some((entry) => !existsSync(entry.worktree))
         )
           return undefined
         // The task opening again there waits for it, as for a folder closing: its lead then starts from all its work.
@@ -1577,45 +1600,99 @@ export const workerExecution = (
         })
         closing.set(first.worktree, done)
         bringing.add(runId)
-        return {
-          asked: record.entries.map((entry) => ({
-            workspaceId: entry.workspaceId ?? '',
-            directory: entry.directory,
-            baseTree: entry.base.tree,
-            baseHead: entry.base.head,
-          })),
-          take: (brought, said) =>
-            Effect.runPromise(
-              Effect.gen(function* () {
-                const home = new Set<string>()
-                for (const one of brought) {
-                  const entry = record.entries.find((each) => (each.workspaceId ?? '') === one.workspaceId)
-                  if (entry === undefined) continue
-                  const took = yield* Effect.exit(acceptWorkerPatch(entry.worktree, entry.base, one))
-                  if (took._tag === 'Success') home.add(entry.worktree)
-                  else
-                    yield* Effect.logWarning('A task’s last changes on its worker couldn’t come home').pipe(
-                      Effect.annotateLogs({ worker: workerId, run: runId, cause: Cause.pretty(took.cause) }),
-                    )
-                }
-                for (const worktree of home) behindAt.delete(worktree)
-                // All of it home, nothing is said of its folder any more, as an earlier try may have.
-                if (home.size === record.entries.length) ledger?.()?.folders?.forget?.(runId)
-                // What didn't come, though the worker said how the run ended, is said as before: the home's copy is from its
-                // last checkpoint. Where its stream ended first, it is asked for again as the worker comes back.
-                else if (said) lostFolder(workerId, runId, home)
-              }).pipe(
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    for (const one of brought) one.release()
-                    bringing.delete(runId)
-                    if (closing.get(first.worktree) === done) closing.delete(first.worktree)
-                    landed()
-                  }),
-                ),
-              ),
-            ),
+        const settle = () => {
+          bringing.delete(runId)
+          if (closing.get(first.worktree) === done) closing.delete(first.worktree)
+          landed()
         }
+        return Effect.runPromise(
+          Effect.gen(function* () {
+            // Each repository from where its copy here stands: a sync the home was taking in as it went, as far as it landed.
+            const entries: Array<FolderRecord['entries'][number]> = yield* Effect.forEach(record.entries, ({ pending, ...entry }) =>
+              Effect.map(baseOf({ ...entry, ...(pending === undefined ? {} : { pending }) }), (base) => ({ ...entry, base })),
+            )
+            // Each repository's, as it comes home: where the next try starts from.
+            const keep = () => {
+              folders.keep(runId, JSON.stringify({ ...record, entries }))
+            }
+            const asked = entries.filter((entry) => entry.settled !== true)
+            const canvases = entries.length > 1
+            if (asked.length === 0 && !canvases) {
+              settle()
+              return undefined
+            }
+            const take = (brought: WorkerBrought) =>
+              Effect.runPromise(
+                Effect.gen(function* () {
+                  // A worker of a release that sends none: as before, the home's copy is from its last checkpoint.
+                  if (brought.kind === 'older') {
+                    lostFolder(workerId, runId)
+                    return true
+                  }
+                  if (brought.kind === 'short') {
+                    for (const entry of asked) behindAt.set(entry.worktree, shortWords(workerId, brought.why))
+                    return false
+                  }
+                  let whole = true
+                  for (const one of brought.checkouts) {
+                    const at = entries.findIndex((each) => (each.workspaceId ?? '') === one.workspaceId)
+                    const entry = entries[at]
+                    if (entry === undefined || entry.settled === true) continue
+                    // Into the task's checkout, where it still stands where the worker's changes start from.
+                    const into = workspaces.has(entry.worktree)
+                      ? undefined
+                      : yield* Effect.option(acceptWorkerPatch(entry.worktree, entry.base, one))
+                    if (into !== undefined && Option.isSome(into)) {
+                      entries[at] = { ...entry, base: { head: one.head, tree: one.tree, home: into.value } }
+                      behindAt.delete(entry.worktree)
+                      keep()
+                      continue
+                    }
+                    // Else, its checkout having moved meanwhile, beside it in its repository, where nothing is lost.
+                    const ref = `refs/althar/kept/${runId}`
+                    const aside = yield* Effect.exit(keepWorkerPatchAside(entry.worktree, entry.base, one, ref))
+                    if (aside._tag === 'Success') {
+                      entries[at] = { ...entry, settled: true }
+                      behindAt.set(entry.worktree, asideWords(workerId, ref))
+                      keep()
+                      continue
+                    }
+                    whole = false
+                    behindAt.set(entry.worktree, shortWords(workerId, 'The home couldn’t keep them.'))
+                    yield* Effect.logWarning('A task’s last changes on its worker couldn’t come home').pipe(
+                      Effect.annotateLogs({ worker: workerId, run: runId, cause: Cause.pretty(aside.cause) }),
+                    )
+                  }
+                  // A repository set's canvases, above its repositories.
+                  if (brought.canvases !== undefined) {
+                    const files = new Map([...brought.canvases].map(([path, bytes]) => [`${CANVASES_FOLDER}/${path}`, bytes] as const))
+                    const mirrored = yield* Effect.exit(Effect.tryPromise(() => mirrorCanvases(dirname(first.worktree), files, true)))
+                    if (mirrored._tag === 'Failure') whole = false
+                  }
+                  // All of it home: nothing is said of its folder any more, as an earlier try may have.
+                  if (whole) folders.forget?.(runId)
+                  return whole
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      if (brought.kind === 'whole') for (const one of brought.checkouts) one.release()
+                      settle()
+                    }),
+                  ),
+                ),
+              )
+            return {
+              asked: asked.map((entry) => ({
+                workspaceId: entry.workspaceId ?? '',
+                directory: entry.directory,
+                baseTree: entry.base.tree,
+                baseHead: entry.base.head,
+              })),
+              ...(canvases ? { canvases: true } : {}),
+              take,
+            }
+          }).pipe(Effect.tapError(() => Effect.sync(settle))),
+        )
       },
     },
     readFile: (input) =>

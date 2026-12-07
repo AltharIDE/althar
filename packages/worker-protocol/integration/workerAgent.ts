@@ -26,6 +26,7 @@ import { agentPreviewMethod } from '../src/agentRuns/agentPreviews.ts'
 import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc/grpc.ts'
 import {
   AgentHomeFrameSchema,
+  AgentFileListingSchema,
   AgentFileResultSchema,
   AgentRefsResultSchema,
   AgentFileChunkSchema,
@@ -1890,20 +1891,31 @@ void test(
         yield bundle
       },
     }
-    // What the home kept of the folder: its checkout as sent. What came of it, and whether the folder was still there.
-    const brought: Array<{ patch: string; head: string; folderThere: boolean }> = []
+    // What the home kept of the folder: its checkout as sent. What came of it each time, and whether the folder was still
+    // there. The first time it can't land, as on a home whose disk is full: the worker keeps the folder, and is asked again.
+    const brought: Array<{ patch: string; head: string; canvases: Array<string>; folderThere: boolean }> = []
     let workspacePath = ''
     pool.keepRuns({
       wants: () => undefined,
       taken: () => undefined,
       lost: () => undefined,
-      bringHome: () => ({
+      bringHome: async () => ({
         asked: [{ workspaceId: '', directory: '', baseTree: tree, baseHead: head }],
+        canvases: true,
         take: async (came) => {
-          for (const one of came) {
-            brought.push({ patch: readBytes(one.patch).toString(), head: one.head, folderThere: existsSync(workspacePath) })
+          if (came.kind !== 'whole') return false
+          for (const one of came.checkouts) {
+            brought.push({
+              patch: readBytes(one.patch).toString(),
+              head: one.head,
+              canvases: [...(came.canvases ?? new Map<string, Uint8Array>())].map(
+                ([at, bytes]) => `${at}: ${Buffer.from(bytes).toString()}`,
+              ),
+              folderThere: existsSync(workspacePath),
+            })
             one.release()
           }
+          return brought.length > 1
         },
       }),
     })
@@ -1935,8 +1947,10 @@ void test(
         await done
       })
       const until = async (done: () => boolean, why: string, ms = 8000) => {
-        for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) {
-          if (done()) return
+        try {
+          for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) if (done()) return
+        } catch {
+          // Its time ran out: said below, with what the worker said.
         }
         throw new Error(`${why}\n${stderr}`)
       }
@@ -1956,19 +1970,26 @@ void test(
     })
     await lead.write!(Buffer.from('a prompt\n'))
     await first.until(() => heard === 'a prompt\n', 'The lead never answered')
-    // Mid-turn, the lead edits its checkout; then the worker goes at once, as its computer restarts.
+    // Mid-turn, the lead edits its checkout and draws a canvas; then the worker goes at once, as its computer restarts.
     writeFileSync(join(workspacePath, 'README.md'), 'Home source\nedited mid-turn on the worker\n')
+    mkdirSync(join(workspacePath, '.althar/canvases/sketch'), { recursive: true })
+    writeFileSync(join(workspacePath, '.althar/canvases/sketch/index.html'), '<p>drawn mid-turn</p>')
     const gone = once(first.child, 'exit')
     first.child.kill('SIGKILL')
     await gone
     await first.until(() => folder.away?.() === true || !folder.ownsRun(), 'The home never saw the worker go')
-    // Back without the run: the edits come home, the folder still there, and only then does it go.
+    // Back without the run: the edits come home, the folder still there. Not landed the first time, the folder stays, and
+    // they come again as the worker reconnects; only once they landed does the folder go.
     const second = started()
     await second.until(() => brought.length > 0, 'Nothing came home', 20_000)
-    equal(brought.length, 1)
-    ok(brought[0]!.patch.includes('+edited mid-turn on the worker'), brought[0]!.patch)
-    equal(brought[0]!.head, head)
-    equal(brought[0]!.folderThere, true)
+    ok(existsSync(workspacePath), 'The worker removed the folder before its changes landed')
+    await second.until(() => brought.length > 1, 'The worker wasn’t asked again', 20_000)
+    for (const one of brought) {
+      ok(one.patch.includes('+edited mid-turn on the worker'), one.patch)
+      equal(one.head, head)
+      deepEqual(one.canvases, ['sketch/index.html: <p>drawn mid-turn</p>'])
+      equal(one.folderThere, true)
+    }
     await second.until(() => !existsSync(workspacePath), 'The worker kept the folder after its end was recorded')
     await second.until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never came free again')
   },
@@ -2206,28 +2227,35 @@ void test(
     const head = 'b'.repeat(40)
     const patch = Buffer.from('diff --git a/notes.md b/notes.md\n+edited on the worker before it restarted\n')
     const commits = Buffer.from('a bundle of the lead’s commit')
-    const landed: Array<{ workspaceId: string; head: string; patch: string; commits: string; recorded: boolean }> = []
+    const landed: Array<{ workspaceId: string; head: string; patch: string; commits: string; canvases: string; recorded: boolean }> = []
     const lost: string[] = []
     let landing: (() => void) | undefined
     pool.keepRuns({
       wants: () => undefined,
       taken: () => undefined,
       lost: (_worker, runId) => lost.push(runId),
-      bringHome: (_worker, runId) => ({
+      // Once the home has read where its own copy stands.
+      bringHome: async (_worker, runId) => ({
         asked: [{ workspaceId: '', directory: '', baseTree: base, baseHead: base }],
+        canvases: true,
         take: async (brought) => {
-          for (const one of brought)
+          ok(brought.kind === 'whole')
+          for (const one of brought.checkouts)
             landed.push({
               workspaceId: one.workspaceId,
               head: one.head,
               patch: readBytes(one.patch).toString(),
               commits: readBytes(one.commits).toString(),
+              canvases: [...(brought.canvases ?? new Map<string, Uint8Array>())]
+                .map(([at, bytes]) => `${at}: ${Buffer.from(bytes).toString()}`)
+                .join(),
               // Not recorded yet: the worker keeps the folder until it is.
               recorded: !runs.has(runId),
             })
           await new Promise<void>((resolve) => {
             landing = resolve
           })
+          return true
         },
       }),
     })
@@ -2270,9 +2298,29 @@ void test(
     })
     again.send({ case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch }) })
     again.send({ case: 'commits', value: create(AgentRunBytesSchema, { runId, data: commits }) })
+    // Then the canvases, which no checkout carries: their listing, and each file it listed.
+    const file = reconcile.value.canvases
+    ok(file !== undefined)
+    equal(file.runId, runId)
+    const canvas = Buffer.from('<h1>Drawn on the worker</h1>')
+    again.send({
+      case: 'fileListing',
+      value: create(AgentFileListingSchema, { file, files: [{ path: 'login/index.html', size: canvas.byteLength }] }),
+    })
+    again.send({ case: 'fileResult', value: create(AgentFileResultSchema, { file, size: canvas.byteLength, sha256: digestOf(canvas) }) })
+    again.send({ case: 'fileChunk', value: create(AgentFileChunkSchema, { file, data: canvas }) })
     again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
     for await (const _ of setInterval(10, undefined, { signal: AbortSignal.timeout(5_000) })) if (landing !== undefined) break
-    deepEqual(landed, [{ workspaceId: '', head, patch: patch.toString(), commits: commits.toString(), recorded: false }])
+    deepEqual(landed, [
+      {
+        workspaceId: '',
+        head,
+        patch: patch.toString(),
+        commits: commits.toString(),
+        canvases: `login/index.html: ${canvas.toString()}`,
+        recorded: false,
+      },
+    ])
     // Its heartbeats go on while the changes land, and its end waits for them.
     again.send({ case: 'heartbeat', value: create(AgentWorkerHeartbeatSchema, { sequence: 1 }) })
     equal((await again.read())?.case, 'heartbeat')
@@ -2289,14 +2337,17 @@ void test(
   { timeout: 15_000 },
   async (t) => {
     const { pool, connect, runs } = await fixture(t, homeId, { many: true })
-    const taken: number[] = []
+    const taken: string[] = []
     pool.keepRuns({
       wants: () => undefined,
       taken: () => undefined,
       lost: () => undefined,
       bringHome: () => ({
         asked: [{ workspaceId: '', directory: '', baseTree: 'a'.repeat(40), baseHead: 'a'.repeat(40) }],
-        take: async (brought) => void taken.push(brought.length),
+        take: async (brought) => {
+          taken.push(brought.kind)
+          return true
+        },
       }),
     })
     const worker = connect()
@@ -2316,8 +2367,99 @@ void test(
     ok((await again.read())?.case === 'reconcile')
     again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
     equal(await again.read(), undefined)
-    deepEqual(taken, [0])
+    deepEqual(taken, ['older'])
     ok(!runs.has(runId))
+  },
+)
+
+void test(
+  'a reconciled run whose changes come unavailable, damaged or not at all keeps its folder on the worker, its end not recorded',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+    const base = 'a'.repeat(40)
+    const taken: string[] = []
+    pool.keepRuns({
+      wants: () => undefined,
+      taken: () => undefined,
+      lost: () => undefined,
+      bringHome: () => ({
+        asked: [{ workspaceId: '', directory: '', baseTree: base, baseHead: base }],
+        take: async (brought) => {
+          taken.push(brought.kind === 'short' ? brought.why : brought.kind)
+          return brought.kind === 'whole'
+        },
+      }),
+    })
+    const worker = connect()
+    worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await worker.read())?.case, 'hello')
+    const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const { runId } = start.value
+    worker.send(readyFrame(runId))
+    await opening
+    worker.call.end()
+    await delay(50)
+    const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest()
+    const patch = Buffer.from('diff --git a/notes.md b/notes.md\n')
+    const empty = digestOf(Buffer.alloc(0))
+    const answers: ReadonlyArray<ReadonlyArray<AgentWorkerFrame['payload']>> = [
+      // Unreadable there.
+      [
+        {
+          case: 'snapshot',
+          value: create(AgentSnapshotResultSchema, { runId, unavailable: true, problem: 'The worker’s checkout is gone.' }),
+        },
+      ],
+      // Damaged on the way.
+      [
+        {
+          case: 'snapshot',
+          value: create(AgentSnapshotResultSchema, {
+            runId,
+            tree: 'c'.repeat(40),
+            head: base,
+            size: patch.byteLength,
+            sha256: Buffer.alloc(32),
+            commitsSize: 0,
+            commitsSha256: empty,
+          }),
+        },
+        { case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch }) },
+      ],
+      // Its end said before all of it came.
+      [
+        {
+          case: 'snapshot',
+          value: create(AgentSnapshotResultSchema, {
+            runId,
+            tree: 'c'.repeat(40),
+            head: base,
+            size: patch.byteLength,
+            sha256: digestOf(patch),
+            commitsSize: 0,
+            commitsSha256: empty,
+          }),
+        },
+      ],
+    ]
+    for (const frames of answers) {
+      const again = connect()
+      again.send(hello(workerId, journalId, true, false, false, false, false, newer))
+      equal((await again.read())?.case, 'hello')
+      ok((await again.read())?.case === 'reconcile')
+      for (const frame of frames) again.send(frame)
+      again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
+      // The stream ends without recording it: the worker keeps the folder, and is asked again as it comes back.
+      await rejects(again.read(), { code: status.UNAVAILABLE })
+      ok(runs.has(runId))
+    }
+    equal(taken.length, 3)
+    match(taken[0]!, /checkout is gone/)
+    match(taken[1]!, /damaged/)
+    match(taken[2]!, /didn’t send all/)
   },
 )
 

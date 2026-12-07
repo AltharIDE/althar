@@ -1964,7 +1964,7 @@ export class Sessions extends Context.Service<
           if (thread.role !== 'task' || thread.helper !== undefined) return undefined
           const [workspace] = yield* sql<{ id: string }>`
             SELECT id FROM workspaces WHERE task_id = ${row.taskId} AND access = 'write' AND path = ${thread.worktree}`
-          const { every, away, sayAfter } = runtimeConfig.workerWait ?? WORKER_WAIT
+          const { every, away, sayAfter } = { ...WORKER_WAIT, ...runtimeConfig.workerWait }
           const since = yield* Clock.currentTimeMillis
           const calledOff = yield* Deferred.make<void>()
           const waits = workerWaits.get(threadId) ?? new Set()

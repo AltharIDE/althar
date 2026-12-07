@@ -393,6 +393,60 @@ pub(crate) async fn send_file(
     Ok(())
 }
 
+/// Where a run's canvases are kept, beneath its folder: a repository set's, above its repositories.
+const CANVASES: &str = ".althar/canvases";
+
+/// Sends a run's canvases home as its home reconciles it (`AgentRunReconcile.canvases`): their listing, unavailable where
+/// there is no such folder, then each file it listed, in order, all with the one reference the home gave.
+pub(crate) async fn send_canvases(
+    outgoing: Sender,
+    root: Option<PathBuf>,
+    file: AgentFileRef,
+) -> io::Result<()> {
+    let listed = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || list_files(&root.ok_or_else(invalid)?, CANVASES))
+            .await
+            .map_err(io::Error::other)?
+    };
+    let files = match listed {
+        Ok(files) => files,
+        Err(_) => {
+            return send(
+                &outgoing,
+                WorkerMessage::FileListing(AgentFileListing {
+                    file: Some(file),
+                    unavailable: true,
+                    files: Vec::new(),
+                }),
+            )
+            .await;
+        }
+    };
+    send(
+        &outgoing,
+        WorkerMessage::FileListing(AgentFileListing {
+            file: Some(file.clone()),
+            unavailable: false,
+            files: files.clone(),
+        }),
+    )
+    .await?;
+    for listed in files {
+        send_file(
+            outgoing.clone(),
+            root.clone(),
+            AgentFileRequest {
+                file: Some(file.clone()),
+                workspace_id: String::new(),
+                relative_path: format!("{CANVASES}/{}", listed.path),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

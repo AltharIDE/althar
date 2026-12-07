@@ -31,7 +31,7 @@ use crate::{
     MAX_HELLO_BYTES, PROTOCOL_VERSION,
     agent_capacity::worker_capacity,
     agent_checkpoint::{CheckpointLimits, Written},
-    agent_files::{FilePut, finish_put, send_file, send_listing},
+    agent_files::{FilePut, finish_put, send_canvases, send_file, send_listing},
     agent_history,
     agent_managed::ManagedCommands,
     agent_readiness::readiness_from,
@@ -1681,6 +1681,16 @@ async fn send_home(
             capture_index: false,
         };
         let sent = send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits);
+        slot.alongside(sent).await??;
+    }
+    // A repository set's canvases, above its repositories, which no checkout carries.
+    if let Some(file) = &run.canvases {
+        if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
+            return Err(invalid("The home asked for the canvases of another run").into());
+        }
+        let root =
+            folder.filter(|path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()));
+        let sent = send_canvases(slot.outgoing.clone(), root, file.clone());
         slot.alongside(sent).await??;
     }
     Ok(())

@@ -540,3 +540,83 @@ export const acceptWorkerPatch = (
       return landed
     }),
   )
+
+/**
+ * Keeps a worker's changes beside a task's checkout, in its repository, where they can't land in it because it moved on
+ * from where they start: its commits, and on them a commit of its other changes, at `ref`. The checkout stays as it is.
+ * Fails where what came doesn't hold together, as `acceptWorkerPatch` checks it.
+ */
+export const keepWorkerPatchAside = (
+  worktree: string,
+  base: WorkerGitState,
+  incoming: WorkerGitState & {
+    readonly patch: WorkerBytes
+    readonly commits: WorkerBytes
+  },
+  ref: string,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const refuse = (reason: string) => failed(worktree, ['update-ref', ref], reason)
+      const patchSize = sizeOfBytes(incoming.patch)
+      const commitsSize = sizeOfBytes(incoming.commits)
+      if (patchSize === 0 && incoming.tree !== base.tree) return yield* refuse('The worker reported a new tree without a patch.')
+      if ((incoming.head === base.head) !== (commitsSize === 0))
+        return yield* refuse('The worker’s commit transfer does not match its checkout.')
+      const folder = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () => mkdtemp(join(tmpdir(), 'althar-worker-aside-')),
+          catch: () => refuse('Could not make a private folder for the worker’s changes.'),
+        }),
+        (path) => cleanUp(path, 'the worker changes kept aside'),
+      )
+      const received = (filename: string, bytes: WorkerBytes) =>
+        bytes instanceof Uint8Array
+          ? Effect.tryPromise({
+              try: async () => {
+                const path = join(folder, filename)
+                await writeFile(path, bytes, { mode: 0o600 })
+                return path
+              },
+              catch: () => refuse('Could not save the worker’s changes.'),
+            })
+          : Effect.succeed(bytes.file)
+      if (commitsSize > 0) {
+        const archive = yield* received('commits.bundle', incoming.commits)
+        if ((yield* git(worktree, 'bundle', 'list-heads', archive)) !== incoming.head + ' ' + COMMITS_REF)
+          return yield* refuse('The worker sent a different commit than the one it reported.')
+        yield* gitWithin(
+          APPLY_TIMEOUT_MS,
+          worktree,
+          '-c',
+          'protocol.file.allow=always',
+          'fetch',
+          '--no-write-fetch-head',
+          '--no-tags',
+          '--no-recurse-submodules',
+          archive,
+          `+${COMMITS_REF}:${ref}`,
+        )
+      }
+      if (patchSize > 0) {
+        const patch = yield* received('files.diff', incoming.patch)
+        // Its tree made in a private index, from where its changes start: nothing of the checkout's own index or files moves.
+        const projected = yield* untouched(
+          worktree,
+          Effect.gen(function* () {
+            yield* git(worktree, 'read-tree', base.tree)
+            yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'apply', '--cached', '--whitespace=nowarn', '--', patch)
+            return yield* git(worktree, 'write-tree')
+          }),
+        )
+        if (projected !== incoming.tree) return yield* refuse('The worker’s patch does not match its reported checkout.')
+      }
+      const headTree = yield* git(worktree, 'rev-parse', '--verify', `${incoming.head}^{tree}`)
+      const kept =
+        headTree === incoming.tree
+          ? incoming.head
+          : yield* commitTree(worktree, incoming.tree, incoming.head, 'The task’s last changes on its worker, kept beside its checkout')
+      yield* git(worktree, 'update-ref', ref, kept)
+      return ref
+    }),
+  )

@@ -339,13 +339,13 @@ it.live('takes up a folder its worker kept while the home restarted: its work co
   }),
 )
 
-/** A change to a worktree's README as a worker sends it: its patch against the tree the home last took, and the tree after. */
-const changeOf = (worktree: string, text: string) => {
+/** A change to a worktree's README as a worker sends it: its patch against `from` (its HEAD's tree), and the tree after. */
+const changeOf = (worktree: string, text: string, from?: string) => {
   const git = (args: Array<string>, env: Record<string, string> = {}) =>
     execFileSync('git', args, { cwd: worktree, env: { ...process.env, ...env } })
       .toString()
       .trim()
-  const base = { head: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+  const base = { head: git(['rev-parse', 'HEAD']), tree: from ?? git(['rev-parse', 'HEAD^{tree}']) }
   const index = join(mkdtempSync(join(tmpdir(), 'althar-index-')), 'index')
   const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: worktree, input: text }).toString().trim()
   git(['read-tree', base.tree], { GIT_INDEX_FILE: index })
@@ -354,6 +354,22 @@ const changeOf = (worktree: string, text: string) => {
   const patch = execFileSync('git', ['diff', '--binary', base.tree, tree], { cwd: worktree })
   return { base, tree, patch }
 }
+/** What came of a checkout, whole, as the worker pool hands it on. */
+const broughtOf = (change: ReturnType<typeof changeOf>, workspaceId = '') => ({
+  workspaceId,
+  tree: change.tree,
+  head: change.base.head,
+  patch: change.patch,
+  commits: Buffer.alloc(0),
+  release: () => undefined,
+})
+/** A kept folder's record, as the home keeps it, of one repository or a set's. */
+const recordOf = (entries: ReadonlyArray<Record<string, unknown>>) =>
+  JSON.stringify({ projectId, workspaceId: 'ws_' + 'a'.repeat(32), entries })
+const headOf = (worktree: string) => ({
+  head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree }).toString().trim(),
+  tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: worktree }).toString().trim(),
+})
 
 it.live(
   'brings a task’s last changes home as its worker reconciles the folder it came back without, before the task opens there again',
@@ -378,34 +394,34 @@ it.live(
       yield* waitFor(() => service.behind!(worktree) !== undefined)
       const change = changeOf(worktree, '# Meridian\nEdited on the worker before it restarted.\n')
       // Back without it: as the worker reconciles the run, the home asks for its checkout from what it last took of it.
-      const bringing = service.kept!.bringHome!(workerId, runId!)
-      assert.deepStrictEqual(bringing?.asked, [{ workspaceId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head }])
+      const pending = service.kept!.bringHome!(workerId, runId!)
       // As the worker pool says it lost the run: not while its changes are on their way.
       service.kept!.lost(workerId, runId!)
       assert.strictEqual(lost.size, 0)
+      const bringing = yield* Effect.promise(() => Promise.resolve(pending))
+      assert.deepStrictEqual(bringing?.asked, [{ workspaceId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head }])
+      assert.isUndefined(bringing?.canvases)
       // The task opening there again meanwhile waits for them: its lead starts from all its work.
       const runs = worker.asked.runs.length
       const reopening = Effect.runFork(Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + '7'.repeat(32)))))
       for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow
       assert.strictEqual(worker.asked.runs.length, runs)
       let released = false
-      yield* Effect.promise(() =>
-        bringing!.take(
-          [
+      const home = yield* Effect.promise(() =>
+        bringing!.take({
+          kind: 'whole',
+          checkouts: [
             {
-              workspaceId: '',
-              tree: change.tree,
-              head: change.base.head,
-              patch: change.patch,
-              commits: Buffer.alloc(0),
+              ...broughtOf(change),
               release: () => {
                 released = true
               },
             },
           ],
-          true,
-        ),
+        }),
       )
+      // All of it home: its end may be recorded, and the worker remove the folder.
+      assert.isTrue(home)
       assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the worker before it restarted.\n')
       assert.isTrue(released)
       assert.isUndefined(service.behind!(worktree))
@@ -416,36 +432,153 @@ it.live(
     }),
 )
 
-it.live('says the home’s copy is from its last checkpoint where a worker reconciled so sends nothing home', () =>
+it.live('keeps a task’s last changes on its worker where they don’t all come, asks for them again, and says so meanwhile', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
     const { ledger, folders, lost } = ledgerOf()
     const worktree = repository()
-    const workspaceId = 'ws_' + '9'.repeat(32)
+    const runId = 'war_' + '5'.repeat(32)
+    const base = headOf(worktree)
+    folders.set(runId, recordOf([{ worktree, directory: '', base }]))
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
-    const scope = yield* Scope.make()
-    yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '8'.repeat(32))).pipe(Scope.provide(scope))
-    const [runId] = [...folders.keys()]
-    worker.ends.get(runId!)?.()
-    // Gone: the home says its copy is behind the folder its worker keeps.
-    yield* waitFor(() => service.behind!(worktree) !== undefined)
-    // Its stream ends before the worker says how the run ended: nothing is said lost, and it is asked for again.
-    const first = service.kept!.bringHome!(workerId, runId!)
-    service.kept!.lost(workerId, runId!)
-    yield* Effect.promise(() => first!.take([], false))
+    const first = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    service.kept!.lost(workerId, runId)
+    // Damaged, unavailable, or the stream ended first: its end isn't recorded, and nothing is said lost.
+    assert.isFalse(yield* Effect.promise(() => first!.take({ kind: 'short', why: 'The changes the worker sent arrived damaged.' })))
     assert.strictEqual(lost.size, 0)
-    assert.include(service.behind!(worktree), 'keeps the task’s folder there')
-    const bringing = service.kept!.bringHome!(workerId, runId!)
-    // A worker of an older release: nothing comes.
-    yield* Effect.promise(() => bringing!.take([], true))
-    assert.isTrue(lost.has(runId!))
+    assert.isTrue(folders.has(runId))
+    assert.include(service.behind!(worktree), 'arrived damaged')
+    assert.include(service.behind!(worktree), 'come home as it reconnects')
+    // Asked for again, as the worker comes back: this time they come.
+    const change = changeOf(worktree, '# Meridian\nAt last.\n')
+    const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    assert.deepStrictEqual(again?.asked, [{ workspaceId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nAt last.\n')
+    assert.isUndefined(service.behind!(worktree))
+  }),
+)
+
+it.live('keeps a task’s last changes beside its checkout where that moved on meanwhile, and says where', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + '4'.repeat(32)
+    folders.set(runId, recordOf([{ worktree, directory: '', base: headOf(worktree) }]))
+    const change = changeOf(worktree, '# Meridian\nEdited on the worker.\n')
+    // The person edited the task here meanwhile.
+    writeFileSync(join(worktree, 'README.md'), '# Meridian\nEdited on the home.\n')
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    // Kept in its repository rather than lost: its end may be recorded.
+    assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the home.\n')
+    const ref = `refs/althar/kept/${runId}`
+    assert.strictEqual(
+      execFileSync('git', ['show', `${ref}:README.md`], { cwd: worktree }).toString(),
+      '# Meridian\nEdited on the worker.\n',
+    )
+    assert.include(service.behind!(worktree), ref)
+    // Settled: asked for again, it isn't.
+    const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    assert.isUndefined(again)
+  }),
+)
+
+it.live('asks from where a sync the home was taking in as it went got to', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + '3'.repeat(32)
+    const base = headOf(worktree)
+    // A sync's files landed here as the home went, before it could say so: its record still says pending.
+    const synced = changeOf(worktree, '# Meridian\nSynced.\n')
+    writeFileSync(join(worktree, 'README.md'), '# Meridian\nSynced.\n')
+    folders.set(runId, recordOf([{ worktree, directory: '', base, pending: { head: base.head, tree: synced.tree } }]))
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    assert.deepStrictEqual(bringing?.asked, [{ workspaceId: '', directory: '', baseTree: synced.tree, baseHead: base.head }])
+    // What the worker did after that comes home on it.
+    const change = changeOf(worktree, '# Meridian\nSynced, then more.\n', synced.tree)
+    assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nSynced, then more.\n')
+  }),
+)
+
+it.live('brings a repository set’s canvases home with its repositories’ changes', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const root = mkdtempSync(join(tmpdir(), 'althar-set-'))
+    const api = join(root, 'api')
+    const web = join(root, 'web')
+    cpSync(repository(), api, { recursive: true })
+    cpSync(repository(), web, { recursive: true })
+    const [apiId, webId] = ['ws_' + '1'.repeat(32), 'ws_' + '2'.repeat(32)]
+    const runId = 'war_' + '2'.repeat(32)
+    folders.set(
+      runId,
+      recordOf([
+        { worktree: api, directory: 'api', workspaceId: apiId, base: headOf(api) },
+        { worktree: web, directory: 'web', workspaceId: webId, base: headOf(web) },
+      ]),
+    )
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    assert.isTrue(bringing?.canvases)
+    assert.deepStrictEqual(
+      bringing?.asked.map(({ workspaceId, directory }) => [workspaceId, directory]),
+      [
+        [apiId, 'api'],
+        [webId, 'web'],
+      ],
+    )
+    const apiChange = changeOf(api, '# Meridian\nThe API, edited.\n')
+    const webChange = changeOf(web, '# Meridian\nThe web, edited.\n')
+    const home = yield* Effect.promise(() =>
+      bringing!.take({
+        kind: 'whole',
+        checkouts: [broughtOf(apiChange, apiId), broughtOf(webChange, webId)],
+        canvases: new Map([['login-flow/index.html', Buffer.from('<h1>Login, drawn on the worker</h1>')]]),
+      }),
+    )
+    assert.isTrue(home)
+    assert.strictEqual(readFileSync(join(web, 'README.md'), 'utf8'), '# Meridian\nThe web, edited.\n')
+    assert.strictEqual(readFileSync(join(root, '.althar/canvases/login-flow/index.html'), 'utf8'), '<h1>Login, drawn on the worker</h1>')
+  }),
+)
+
+it.live('says the home’s copy is from its last checkpoint where a worker of an older release sends nothing home', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders, lost } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + '1'.repeat(32)
+    folders.set(runId, recordOf([{ worktree, directory: '', base: headOf(worktree) }]))
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    service.kept!.lost(workerId, runId)
+    // As before: its end is recorded as it says it.
+    assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'older' })))
+    assert.isTrue(lost.has(runId))
     assert.include(service.behind!(worktree), 'stopped keeping the task’s folder')
-    yield* Scope.close(scope, Exit.void)
   }),
 )
 
