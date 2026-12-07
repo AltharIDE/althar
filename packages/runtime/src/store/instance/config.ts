@@ -286,6 +286,11 @@ export interface WorkflowConfig {
   /** How long a change's checks may run, while Althar sees them through, before the change is the person's: 45 minutes unless a test says (ADR-041). */
   readonly checksStuck?: Duration.Duration
   /**
+   * How long a change's lead holds back from its failed checks while another agent is at work on its pull request: 20
+   * minutes unless a test says otherwise (DEV-206).
+   */
+  readonly othersWait?: Duration.Duration
+  /**
    * How long a publish step that failed for a reason that may pass (the code host's 5xx, a rate limit, a timeout, a dropped
    * connection) waits before Althar tries it once more by itself: 30 seconds unless a test says otherwise (DEV-173).
    */
