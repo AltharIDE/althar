@@ -128,20 +128,36 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
   const plan = useRef<Plan | null>(null)
   const top = useRef<HTMLDivElement>(null)
   const bottom = useRef<HTMLDivElement>(null)
+  /** The guess a block not measured yet stands as, and how many measured blocks of which heights it was made from. */
+  const guessed = useRef<{ readonly sizes: Map<string, Size>; readonly from: number; readonly guess: number } | null>(null)
+
+  /**
+   * How tall a block of `all` not measured yet is guessed to be: as the blocks measured so far suggest, made again only as
+   * more of them are measured, or fewer are the thread's. A block measured again as it changes, as a task's card grows
+   * when its task moves on, leaves it as it was: every block it stands for would move by a fraction of a pixel for it, and
+   * what is in view with them, as the view scrolls by whole ones to follow the bottom or keep a block where it was.
+   */
+  const guessOf = (all: ReadonlyArray<string>) => {
+    let measured = 0
+    let total = 0
+    for (const key of all) {
+      const size = sizes.get(key)
+      if (size !== undefined && !size.empty) {
+        measured++
+        total += size.lead + size.height
+      }
+    }
+    const was = guessed.current
+    if (was !== null && was.sizes === sizes && was.from === measured) return was.guess
+    const guess = measured === 0 ? ESTIMATE : total / measured
+    guessed.current = { sizes, from: measured, guess }
+    return guess
+  }
 
   const keys: string[] = []
   for (let i = 0; i < count; i++) keys.push(keyOf(i))
   const indexOf = new Map(keys.map((key, i) => [key, i]))
-  let measured = 0
-  let total = 0
-  for (const key of keys) {
-    const size = sizes.get(key)
-    if (size !== undefined && !size.empty) {
-      measured++
-      total += size.lead + size.height
-    }
-  }
-  const estimate = measured === 0 ? ESTIMATE : total / measured
+  const estimate = guessOf(keys)
   const prefix = new Float64Array(count + 1)
   for (let i = 0; i < count; i++) {
     const size = sizes.get(keys[i]!)
@@ -289,26 +305,13 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
     }
     if (changed && plan.current !== null) {
       const now = plan.current
-      const guess = estimateOf(now.keys)
+      const guess = guessOf(now.keys)
       for (let i = 0; i < now.keys.length; i++) {
         const size = sizes.get(now.keys[i]!)
         now.prefix[i + 1] = now.prefix[i]! + (size === undefined ? guess : size.lead + size.height)
       }
     }
     return changed
-  }
-
-  const estimateOf = (all: ReadonlyArray<string>) => {
-    let n = 0
-    let sum = 0
-    for (const key of all) {
-      const size = sizes.get(key)
-      if (size !== undefined && !size.empty) {
-        n++
-        sum += size.lead + size.height
-      }
-    }
-    return n === 0 ? ESTIMATE : sum / n
   }
 
   /** Whether the thread shows: hidden (a kept screen, React's Activity), nothing is measured or moved. */

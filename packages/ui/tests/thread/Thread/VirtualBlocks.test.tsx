@@ -250,6 +250,27 @@ describe('a thread drawn only near the view', () => {
     expect(scrolled).toBe(columnOf().height - VIEW)
   })
 
+  it('leaves the blocks it never drew as it laid them as a block it drew grows, so nothing far off moves', async () => {
+    const list = blocks(0, 300)
+    const { rerender } = render(<Column list={list} />)
+    await frame()
+    // Drawn again once what it drew first is measured: the window it keeps while nothing changes.
+    rerender(<Column list={list} />)
+    await frame()
+    const height = columnOf().height
+    const gap = scroller!.querySelector<HTMLElement>('[data-virtual-gap]')!.style.height
+    const last = topOf('item-299')
+    // A task's card above the view grows by a line as its task moves on: the thread is that much taller, and no more.
+    const above = list.find((one) => shows(one.id))!
+    expect(topOf(above.id)).toBeLessThan(0)
+    document.querySelector<HTMLElement>(`[data-item="${above.id}"]`)!.dataset.h = '140'
+    resized()
+    await frame()
+    expect(columnOf().height).toBe(height + 40)
+    expect(scroller!.querySelector<HTMLElement>('[data-virtual-gap]')!.style.height).toBe(gap)
+    expect(topOf('item-299')).toBe(last)
+  })
+
   it('keeps the visible part of a block still as an item above it grows within the same block', async () => {
     const list = blocks(0, 300)
     list[294] = { ...list[294]!, before: 60 }
