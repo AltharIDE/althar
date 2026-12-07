@@ -45,7 +45,7 @@ export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
   '0.12.0': [
     {
       title: 'Remote homes',
-      why: 'Run Althar’s home on a server of yours, and a window on it works as this computer’s own, every setting and your editor included. Go between homes in place, in the same window, while its workers take several tasks at once with every agent and carry on through a dropped connection.',
+      why: 'Run Althar’s home on a server of yours, still experimental: a window on it changes every setting of the home and its projects as this computer’s does, and opens its files in your editor where you reach it over SSH. Go between homes in place, in the same window, while its workers take several tasks at once with every agent and carry on through a dropped connection.',
       picture: 'homes',
       covers: [0, 1],
     },

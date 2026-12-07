@@ -41,7 +41,7 @@ const WRITTEN: readonly Release[] = [
     changes: [
       {
         kind: 'new',
-        text: 'Remote homes: a window on a home on another computer works as this computer’s own, from renaming a task to every setting of the home and its projects.',
+        text: 'Remote homes, still experimental: a window on a home on another computer does what this one’s does for tasks, from renaming one to every setting of the home and its projects.',
       },
       {
         kind: 'new',
@@ -49,7 +49,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Your editor on a home’s files: open a remote home’s task folder or file in VS Code, Cursor, Windsurf or Zed here, over SSH.',
+        text: 'Your editor on a home’s files: on a home you reach over SSH, open a task’s folder or file in VS Code, Cursor, Windsurf or Zed here.',
       },
       {
         kind: 'new',
@@ -141,7 +141,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A finished task’s folder goes as it finishes, and a disk without room is said plainly.',
+        text: 'Under Smart, a finished task’s folder is cleaned up sooner, and a disk without room is said plainly.',
       },
       {
         kind: 'improved',
