@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@althar/ui/primitives'
 
-import type { HomesHost } from '../../../homes/homes'
+import type { HomesHost, PairingInfo } from '../../../homes/homes'
 import { useConnect } from './ConnectHome'
 import { homeProblem, nameFrom } from './useHomes'
 
@@ -18,7 +18,7 @@ const usePair = (homes: HomesHost, onDone: () => void) => {
   const [name, setNameNow] = useState('')
   const [named, setNamed] = useState(false)
   const [code, setCodeNow] = useState('')
-  const [info, setInfo] = useState<{ origin: string; homeId: string; expiresAt: number } | null>(null)
+  const [info, setInfo] = useState<PairingInfo | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const live = useRef(true)

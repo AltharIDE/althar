@@ -317,6 +317,10 @@ export const fakeConnectors = (
     /** Linear's fake, or one for each workspace, by the token that signs in to it. */
     readonly linear?: FakeService | Readonly<Record<string, FakeService>>
     readonly trello?: FakeService
+    /** The other code hosts, each there only where a test gives its fake. */
+    readonly gitlab?: FakeService
+    readonly bitbucket_cloud?: FakeService
+    readonly bitbucket_dc?: FakeService
   },
   more: {
     readonly fetch?: Fetch
@@ -340,6 +344,10 @@ export const fakeConnectors = (
           make: () => (services.trello === undefined ? {} : { tracker: services.trello }),
           access: services.trello?.access ?? null,
         },
+        ...(['gitlab', 'bitbucket_cloud', 'bitbucket_dc'] as const).flatMap((product) => {
+          const service = services[product]
+          return service === undefined ? [] : [{ ...products[product], make: () => ({ host: service }), access: service.access }]
+        }),
       ],
       fetch: more.fetch ?? (() => Promise.reject(new Error('No network in tests'))),
       clientIds: more.clientIds ?? {},
@@ -369,6 +377,8 @@ export const runtime = (
     /** How long a change's checks may run before it is the person's; 45 minutes unless a test says. */
     readonly checksStuck?: Duration.Duration
     readonly checksTold?: Duration.Duration
+    /** How long a lead holds back from failed checks while another agent is at work on its pull request; 20 minutes unless a test says. */
+    readonly othersWait?: Duration.Duration
     /** How long a publish step that may pass waits before it is tried again; none at all unless a test says. */
     readonly publishAgain?: Duration.Duration
     /** How long a task is under way after its agent went or its lead's turn ended; none at all unless a test says. */
@@ -403,6 +413,8 @@ export const runtime = (
     readonly setups?: SetupOptions
     /** How this computer's load is read. */
     readonly load?: LoadOptions
+    /** How often the search index looks for what changed, once it has caught up: every 300 milliseconds unless a test says. */
+    readonly finderEvery?: Duration.Duration
     /** How plan usage is read from each agent. */
     readonly usage?: PlanUsageOptions
     /** When a lead that ended its turn counts as done, and how long a round waits for one that isn't. */
@@ -468,6 +480,7 @@ export const runtime = (
     checksAppear: more.checksAppear ?? Duration.zero,
     ...(more.checksStuck === undefined ? {} : { checksStuck: more.checksStuck }),
     ...(more.checksTold === undefined ? {} : { checksTold: more.checksTold }),
+    ...(more.othersWait === undefined ? {} : { othersWait: more.othersWait }),
     publishAgain: more.publishAgain ?? Duration.zero,
     ...(more.agentConfigs === undefined ? {} : { agentConfigs: more.agentConfigs }),
     betweenAgents: more.betweenAgents ?? Duration.zero,
@@ -485,6 +498,7 @@ export const runtime = (
     ...(more.editors === undefined ? {} : { editors: more.editors }),
     setups: { shell: '/bin/sh', ...more.setups },
     ...(more.load === undefined ? {} : { load: more.load }),
+    ...(more.finderEvery === undefined ? {} : { finderEvery: more.finderEvery }),
     // No test reads a real sign-in: a provider's usage endpoint answers that there is none, unless a test says.
     usage: { readEndpoint: () => Promise.resolve({ kind: 'none' as const }), ...more.usage },
     // A round waits a moment, not two seconds, for its lead to report what it left running after its turn: the fake
@@ -558,6 +572,13 @@ export const task = (title = 'Retry checkout') =>
  * brings on too: a quiet turn's stall at ten minutes, a plan's countdown at five.
  */
 export const later = () => Date.now() + 2 * 60_000
+
+/**
+ * A reset two weeks off, for a test on the real clock that reads when the reset is in what the thread says
+ * (`whenWords`): that far off it is said as its date whatever the time is now, so a notice said before midnight
+ * reads the same to an assertion made after it (#1246). One nearer gains a weekday as the day turns.
+ */
+export const weeksAway = () => Date.now() + 14 * 24 * 60 * 60_000
 
 /** The test's clock moved on to a reset as an agent's error gives it, to the second, and no further: nothing due after it comes yet. */
 export const atReset = (at: number) => TestClock.setTime(Math.ceil(at / 1000) * 1000)

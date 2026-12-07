@@ -1,4 +1,5 @@
 import { DevicePairings } from './api/clients/devicePairings'
+import { RelayReaches } from './api/clients/relayReach'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
 import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
@@ -7,6 +8,8 @@ import { startupLayer } from './kit/background/startup'
 
 import { Accounts } from './agents/accounts/accounts'
 import { AgentCatalog } from './agents/installs/agentCatalog'
+import { setupTalk } from './agents/tools/agentTools'
+import { SetupHealth } from './agents/tools/setupHealth'
 import { Artifacts } from './store/artifacts/artifacts'
 import { backgroundLayer } from './kit/background/background'
 import { Automations } from './workflow/tasks/automations'
@@ -44,6 +47,7 @@ import { ComputerTools } from './coordinator/tools/computerTools'
 import { Canvases } from './coordinator/canvases/canvases'
 import { CanvasSaves } from './coordinator/canvases/canvasSaves'
 import { Elsewhere } from './workflow/tasks/elsewhere'
+import { Shelves } from './workflow/tasks/shelves'
 import { Situations } from './workflow/tasks/situations'
 import { PlanUsage } from './agents/accounts/planUsage'
 import { Permissions } from './policy/permissions/permissions'
@@ -163,7 +167,7 @@ export const layer = (options: RuntimeLayerOptions) => {
       Layer.provideMerge(
         Errands.layer.pipe(
           Layer.provideMerge(
-            DevicePairings.layer.pipe(
+            Layer.mergeAll(DevicePairings.layer, RelayReaches.layer).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),
               Layer.provideMerge(startupLayer('instance', Instance.layer)),
             ),
@@ -196,7 +200,8 @@ export const layer = (options: RuntimeLayerOptions) => {
   // Each project's rules; each agent's accounts, whether each is signed in, and which are out of usage until their reset (ADR-012).
   // The models each agent offers, read from its sessions, or asked of it once: sessions name them to the coordinator.
   // Whether the computer is online, as the app says, and whether an agent's service answers (ADR-060).
-  const catalog = AgentCatalog.layer.pipe(Layer.provideMerge(base))
+  // What of the person's own setup their agents load, read as Settings opens (agents/tools/setupHealth.ts).
+  const catalog = Layer.mergeAll(AgentCatalog.layer, SetupHealth.layer(setupTalk)).pipe(Layer.provideMerge(base))
   const connected = startupLayer('connectivity', Connectivity.layer).pipe(Layer.provideMerge(catalog))
   const able = Layer.mergeAll(
     startupLayer('limits', Limits.layer),
@@ -255,7 +260,7 @@ export const layer = (options: RuntimeLayerOptions) => {
   // Runs drive a task's steps; plans start runs when their time comes; the person steers a task's course; the coordinator plans tasks and passes messages on.
   // Finished tasks' folders go after their wait, or when the person cleans up, and come back when needed (ADR-056).
   // Worktrees whose link to their repository broke are repaired as Althar starts, or as git fails in one (decisions: workspaces-and-runs, A worktree whose link broke).
-  const work = Layer.mergeAll(Tasks.layer, FolderCleanup.layer, WorktreeRepair.layer).pipe(
+  const work = Layer.mergeAll(Tasks.layer, Shelves.layer, FolderCleanup.layer, WorktreeRepair.layer).pipe(
     Layer.provideMerge(Plans.layer.pipe(Layer.provideMerge(startupLayer('runs', Runs.layer).pipe(Layer.provideMerge(shown))))),
   )
   // Signing accounts in inside Althar, with each agent's own login (ADR-012).
@@ -297,7 +302,10 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
       // What an earlier launch owed after an end and didn't finish comes first, now every reaction to it listens.
-      return Effect.andThen(Context.get(services, FollowUps).resume, Effect.andThen(sessions.recoverQueued, sessions.recoverGoals))
+      return Effect.andThen(
+        Context.get(services, FollowUps).resume,
+        Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+      )
     }),
   )
 }

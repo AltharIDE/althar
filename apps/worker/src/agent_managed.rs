@@ -17,8 +17,8 @@ use tonic::transport::Channel;
 
 use crate::{
     agent::{
-        AgentUnit, CHUNK_BYTES, COULD_NOT_START, Failure, LOST_LEASE, Provider, STOP_TIMEOUT,
-        Sender, local_deadline, send, stop_group, unit_write, update_unit_lease,
+        AgentUnit, CHUNK_BYTES, Failure, LOST_LEASE, Provider, STOP_TIMEOUT, Sender,
+        launch_failure, local_deadline, send, stop_group, unit_write, update_unit_lease,
     },
     agent_preview::forward_preview,
     agent_said::{HELD, HelperLink},
@@ -26,6 +26,7 @@ use crate::{
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_terminal::{FRONT, PRINTED, UNIT_FLOW, UNIT_SIZE, login_shell, side, terminal_args},
     agent_workspace::WorkspaceTransfer,
+    althar_relay::PreviewPace,
     valid_id,
     wire::{
         AgentHelperResume, AgentHelperResumed, AgentHelperStart, AgentManagedExit,
@@ -203,7 +204,13 @@ impl ManagedCommands {
         }
     }
 
-    pub(crate) fn preview(&mut self, request: AgentPreviewOpen, channel: Channel) {
+    /// Opens a preview of a command's server over `channel`, at `pace` where it is given (agent_preview.rs).
+    pub(crate) fn preview(
+        &mut self,
+        request: AgentPreviewOpen,
+        channel: Channel,
+        pace: Option<Arc<PreviewPace>>,
+    ) {
         let Some(managed) = request
             .managed
             .filter(|managed| managed.run_id == self.run_id)
@@ -234,7 +241,7 @@ impl ManagedCommands {
             tokio::select! {
                 _ = stopped.changed() => {},
                 _ = process.changed() => {},
-                _ = forward_preview(channel, request.tunnel_id, group, port) => {},
+                _ = forward_preview(channel, request.tunnel_id, group, port, pace) => {},
             }
         });
     }
@@ -832,7 +839,7 @@ impl Command {
                         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
                             let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                             return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                                Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                                Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                                 None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                                 Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                             });
@@ -898,7 +905,7 @@ impl Command {
                     if size == 0 {
                         let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                         return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                            Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                             None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                             Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                         });
@@ -982,7 +989,7 @@ impl Command {
                     if size == 0 {
                         let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                         return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                            Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                             None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                             Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                         });
@@ -1044,5 +1051,105 @@ impl Command {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUN: &str = "war_0123456789abcdef0123456789abcdef";
+    const ENDED: &str = "proc_0123456789abcdef0123456789abcdef";
+
+    fn named(run_id: &str, command_id: &str) -> Option<AgentManagedRef> {
+        Some(AgentManagedRef {
+            run_id: run_id.into(),
+            command_id: command_id.into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn refuses_what_names_no_command_of_its_run_and_lets_go_of_what_names_one_that_ended()
+    -> io::Result<()> {
+        let (outgoing, mut frames) = mpsc::channel(4);
+        let mut commands = ManagedCommands::new(
+            RUN,
+            Path::new("/nonexistent"),
+            "run.scope",
+            &[],
+            outgoing,
+            Instant::now(),
+            true,
+        );
+        assert!(!commands.has_commands());
+        commands.renew(Instant::now());
+        // None, another run's, or a command ID that isn't one.
+        for refused in [
+            None,
+            named("war_ffffffffffffffffffffffffffffffff", ENDED),
+            named(RUN, "proc_1"),
+        ] {
+            let start = AgentManagedStart {
+                managed: refused.clone(),
+                command: "true".into(),
+                ..Default::default()
+            };
+            assert!(commands.start(start).is_err());
+            let size = AgentTerminalSize {
+                managed: refused.clone(),
+                cols: 80,
+                rows: 24,
+            };
+            assert!(commands.terminal_size(size).is_err());
+            let flow = AgentTerminalFlow {
+                managed: refused.clone(),
+                paused: true,
+            };
+            assert!(commands.terminal_flow(flow).is_err());
+            let input = AgentManagedInput {
+                managed: refused.clone(),
+                data: b"y\n".to_vec(),
+            };
+            assert!(commands.input(input).is_err());
+            if let Some(refused) = refused {
+                assert!(commands.stop(refused).await.is_err());
+            }
+        }
+        // One that ended in between: what the home says of it goes nowhere, but more than a frame holds is its mistake.
+        let size = AgentTerminalSize {
+            managed: named(RUN, ENDED),
+            cols: 120,
+            rows: 40,
+        };
+        assert!(commands.terminal_size(size).is_ok());
+        let flow = AgentTerminalFlow {
+            managed: named(RUN, ENDED),
+            paused: true,
+        };
+        assert!(commands.terminal_flow(flow).is_ok());
+        let input = |data: Vec<u8>| AgentManagedInput {
+            managed: named(RUN, ENDED),
+            data,
+        };
+        assert!(commands.input(input(b"y\n".to_vec())).is_ok());
+        assert!(commands.input(input(Vec::new())).is_err());
+        assert!(commands.input(input(vec![b'y'; CHUNK_BYTES + 1])).is_err());
+        if let Some(ended) = named(RUN, ENDED) {
+            commands.stop(ended).await?;
+        }
+        assert!(commands.checkout(ENDED).is_none());
+        // Its stream ends and is taken up again: it has nothing to go on with.
+        commands.detach();
+        let (again, _) = mpsc::channel(4);
+        let wanted = AgentHelperResume {
+            command_id: ENDED.into(),
+            output_received: 0,
+        };
+        let resumed = commands.resume(again, &[wanted]);
+        assert!(resumed.is_empty());
+        commands.attach(&resumed);
+        assert!(!commands.has_commands());
+        assert!(frames.try_recv().is_err());
+        Ok(())
     }
 }

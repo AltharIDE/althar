@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
 import { until } from '@althar/testing/effect'
-import { AgentRunOutcome, AgentWorkerUpdateOutcome, type AgentWorkerHello } from '@althar/worker-protocol'
+import { AgentRunOutcome, AgentWorkerUpdateOutcome, WORKER_VERSION_REFUSED, type AgentWorkerHello } from '@althar/worker-protocol'
 import { isWorkerBusy, WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
@@ -362,6 +362,29 @@ it.live('refuses a worker that can’t be asked, fails one asked while away that
       // Connected, it's refused at once.
       assert.strictEqual(yield* Effect.flip(home.update!(workerId)), WORKER_UPDATE_UNSUPPORTED)
       assert.strictEqual(yield* Effect.flip(home.update!(`wrk_${'9'.repeat(32)}`)), 'This home has no such worker.')
+    }),
+  ),
+)
+
+it.live('says which of a worker and its home to update where the protocol it speaks keeps it from connecting', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { workerId, connect, standing } = yield* aHome
+      // Updated past its home: refused in words that say the home is the one to update, and said in its list.
+      const ahead = yield* connect()
+      const refused = yield* Effect.promise(() =>
+        ahead.hello({ ...hello(workerId, '0.4.0'), version: 2 }).then(
+          () => undefined,
+          (error: unknown) => error,
+        ),
+      )
+      assert.include(refused, { details: WORKER_VERSION_REFUSED.home })
+      assert.deepInclude(standing(), { connected: false, behind: 'home' })
+      // Back on its home's version, it connects, and nothing is said of it.
+      const back = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true })
+      assert.notProperty(standing(), 'behind')
     }),
   ),
 )

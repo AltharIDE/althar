@@ -20,8 +20,11 @@ const placeOf = (origin: Extract<Origin, { kind: 'project' }>) => ({
   ...(origin.automation === undefined ? {} : { automation: origin.automation }),
 })
 
-/** One task's screen: everything it reads is its own, from the first render, and it is kept while the person is elsewhere (`KeptScreens`). */
-export const TaskScreen = memo(function TaskScreen({ threadId }: { threadId: string }) {
+/**
+ * One task's screen: everything it reads is its own, from the first render, and it is kept while the person is elsewhere
+ * (`KeptScreens`); or drawn ahead, hidden, as they reach for it, until it shows (`drawnAhead`).
+ */
+export const TaskScreen = memo(function TaskScreen({ threadId, drawnAhead = false }: { threadId: string; drawnAhead?: boolean }) {
   const navigate = useNavigate()
   const model = useTask(threadId)
   const ways = useSettingsWays()
@@ -63,6 +66,7 @@ export const TaskScreen = memo(function TaskScreen({ threadId }: { threadId: str
       onInstall={ways.agents}
       onConnections={ways.connections}
       onOpenTask={(other) => void navigate({ to: '/threads/$threadId', params: { threadId: other } })}
+      drawnAhead={drawnAhead}
     />
   )
 })

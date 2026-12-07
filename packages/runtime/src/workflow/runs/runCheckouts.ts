@@ -183,8 +183,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
           where.kind === 'taken'
             ? { why: 'taken', by: where.by }
             : where.kind === 'changes'
-              ? { why: 'changes', repository: where.repository }
-              : undefined
+              ? { why: 'changes', repository: where.repository, ...(where.midway === undefined ? {} : { midway: where.midway }) }
+              : where.kind === 'overwrites'
+                ? { why: 'changes', repository: where.repository, overwrites: where.files }
+                : undefined
         const next: CheckoutHold = {
           place: { how: 'start' },
           since: hold?.since ?? (yield* timestamp),

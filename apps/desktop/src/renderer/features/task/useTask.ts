@@ -401,7 +401,7 @@ export interface TaskModel {
 }
 
 export const useTask = (threadId: string): TaskModel => {
-  const { client, cache } = useServices()
+  const { client, cache, feed } = useServices()
   // Kept by the window: back on the board meanwhile, its card says Merging, and why it didn't, if it doesn't.
   const merge = useMerge()
   const read = reads(client)
@@ -411,12 +411,17 @@ export const useTask = (threadId: string): TaskModel => {
   const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
   const thread = useQuery(read.thread(threadId))
   const { refetch } = thread
-  const lastShown = useRef<string | null>(null)
-  // A kept screen stops hearing items while hidden. Its latest page catches up when it shows again.
+  const projectId = thread.data?.project.id ?? null
+  // A kept screen stops hearing its thread while hidden. Shown again, its latest page catches up where the feed said
+  // something of it meanwhile (`missed`), or where it held none to ask by: read again at every return, it was read and
+  // decoded on this thread each time, and the runtime read it ahead of the task the person opened next.
+  const hiddenAt = useRef<{ readonly threadId: string; readonly at: number } | null>(null)
   useEffect(() => {
-    if (lastShown.current === threadId) void refetch({ cancelRefetch: false })
-    lastShown.current = threadId
-  }, [refetch, threadId])
+    const was = hiddenAt.current
+    if (was !== null && was.threadId === threadId && (projectId === null || feed.missed(was.at, { threadId, projectId })))
+      void refetch({ cancelRefetch: false })
+    return () => void (hiddenAt.current = { threadId, at: feed.now() })
+  }, [feed, refetch, threadId, projectId])
   // Its conversation: the thread as the window keeps it, what the person says to its lead, and who leads (shared/conversation).
   const conversation = useConversation<ThreadSnapshot>({
     key: keys.thread(threadId),

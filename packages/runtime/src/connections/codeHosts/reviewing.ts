@@ -43,6 +43,8 @@ export const Reviewed = Schema.Struct({
   base: Schema.String,
   /** Where its change starts here: where its head meets its base, or its base where they never meet. */
   baseCommit: Schema.String,
+  /** It had merged when Althar fetched it, as a review after its merge reads it: its base has its change now. */
+  merged: Schema.optional(Schema.Boolean),
   additions: Schema.NullOr(Schema.Int),
   deletions: Schema.NullOr(Schema.Int),
   changedFiles: Schema.NullOr(Schema.Int),
@@ -100,11 +102,21 @@ export const pullRequestWords = (review: Pick<Reviewed, 'number' | 'words'>) =>
 export const outsideWhy = (review: Pick<Reviewed, 'author' | 'fork' | 'repository'>) =>
   review.fork !== null ? 'from a fork' : `by ${review.author}, whom the host doesn't name one of ${review.repository.join('/')}'s people`
 
-/** What a review task's lead is told it is, where it reads, what it may do, and how it ends: its brief, before the thread so far. */
-export const reviewBrief = (task: { readonly cwd: string; readonly review: Reviewed; readonly trust?: 'safe' | 'full' | null }) => {
+/**
+ * What a review task's lead is told it is, where it reads, what it may do, and how it ends: its brief, before the thread
+ * so far. The repository's own instructions for its reviewers, where it has some, come before what to look for.
+ */
+export const reviewBrief = (task: {
+  readonly cwd: string
+  readonly review: Reviewed
+  readonly trust?: 'safe' | 'full' | null
+  /** The repository's own instructions for its reviewers, as the brief says them (policy/reviewInstructions.ts). */
+  readonly instructions?: string | null
+}) => {
   const { review } = task
   const trust = task.trust ?? null
   const name = pullRequestWords(review)
+  const instructions = task.instructions ?? null
   return [
     `You are reviewing someone else's pull request, in Althar: ${review.author}'s ${name}, "${review.title}", on ${review.repository.join('/')}, into ${review.base}. Althar keeps the task's record and answers your permission requests.`,
     review.outside
@@ -117,6 +129,7 @@ export const reviewBrief = (task: { readonly cwd: string; readonly review: Revie
         ? 'The person said Run safely: its packages are installed from its lockfile with their install scripts off, only from the registries its base branch names, and nothing of the person’s setup is copied in. Run its own commands, its tests and its app, in your sandbox, which has no network. What didn’t install is said in the thread; Trust fully is the person’s to say.'
         : `You only read: read files, search, and run commands that only look, such as git diff and git log. You run nothing of the pull request: no install, no build, no tests, no scripts; Althar refuses them for this task.${review.outside ? ' You have no network either: what you know of it comes from its code here and from read_pull_request.' : ''} Where the person says to run it, call run_it: it asks them how far to trust its code, and you're started again as they say.`,
     "Read what it says, what people said on it, and how its checks went with Althar's read_pull_request tool.",
+    ...(instructions === null ? [] : [instructions]),
     "Look for what would make it wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the repository doesn't ask for. Then call Althar's draft_review tool once: your verdict (approve, changes, or comment), a summary of a few lines saying what it does and what you found, and your comments, each on a line of the change as it now reads (a file's path and a line number in the new file), with what is wrong or worth saying and its severity (blocking, major, minor or nit).",
     "Your review stays in the draft's card until the person posts it, keeping or dropping each comment and choosing the verdict: yours is a suggestion. When the person explicitly asks you to post it, call post_review with their message ID from read_turn; on this review task it takes your latest draft, updates its card and settles the task. Never post on your own initiative. Once drafted, say in a sentence or two what you found; the person reads the card for the rest. Asked for more, draft again: the card shows your latest draft.",
     LAST_MESSAGE_REVIEWING,

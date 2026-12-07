@@ -15,6 +15,7 @@ import {
   projectSettings,
   startTask,
   still,
+  toConversation,
   toFirstProject,
 } from './support'
 
@@ -257,6 +258,9 @@ test('a task finished in a project only on this computer merges here, or puts th
 
     await startTask(page, 'Add a station picker', '[lead:edit] [lead:finish]')
     await page.getByRole('button', { name: /Open task/ }).click()
+    // Its conversation, where the notice is: a task already ready when it opens opens on its Outputs instead, as the lead
+    // that edits and finishes at once often is by then.
+    await toConversation(page)
     await expect(page.getByText('The task ends on its branch.')).toBeVisible()
     await page
       .getByRole('radiogroup', { name: 'Face' })

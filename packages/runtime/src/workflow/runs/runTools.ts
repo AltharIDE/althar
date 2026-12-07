@@ -12,6 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import { RuntimeConfig } from '../../store/instance/config'
 import { conventionsAt } from '../../policy/conventions'
+import { changeReviewInstructions, reviewInstructionsFollowed } from '../../policy/reviewInstructions'
 import { coordinatorFolderAt } from '../../workspace/worktrees/coordinatorFolder'
 import { thisDevice } from '../../store/words/device'
 import type { GitFailed } from '../../kit/errors/errors'
@@ -34,7 +35,9 @@ import {
 } from '../../store/artifacts/evidence'
 import { evidenceGallery, galleryEditProblem } from './evidenceGallery'
 import { observeExternal, prepareExternalWait, WAIT_FOR_UNREAD, WaitFor } from './externalWaits'
+import { callsToBeTask } from './toBeTask'
 import { branchOnFirstWrite, unbranched } from '../../workspace/worktrees/firstWrite'
+import { asideFact, buildsAs } from '../../workspace/tasks/scratch'
 import { commitsAhead, uncommittedFiles } from '../../kit/git/git'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
@@ -312,7 +315,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * person's answer starts the lead again where it stopped. Never a step
      * done, so no review runs and the task isn't ready.
      */
-    const waitForPerson = (access: ToolAccess, { question }: typeof WaitingForPerson.Type) =>
+    const waitForPerson = (access: ToolAccess, { question, make_it_a_task: toBeTask }: typeof WaitingForPerson.Type) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const asked = question.replace(/\s+/g, ' ').trim()
@@ -324,7 +327,27 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           return yield* new ToolRefused({
             message: 'Only a task’s lead waits on the person: the coordinator talks with them in its thread.',
           })
-        const current = yield* currentRun(access.taskId)
+        const taskId = access.taskId
+        // One waiting to be made a task is kept in one transaction with the look at whether it still has to be: the person's press
+        // comes before it, and there is nothing to wait for, or after, and finds it (workflow/tasks/shelves.ts).
+        const hold = holdForPerson(access, taskId, asked, toBeTask === true)
+        return yield* toBeTask === true ? sql.withTransaction(hold) : hold
+      })
+
+    const holdForPerson = (access: ToolAccess, taskId: string, asked: string, toBeTask: boolean) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        if (toBeTask) {
+          const builds = yield* buildsAs(taskId)
+          if (builds === 'task') return 'This is a task already, so there is nothing to wait for: carry on.'
+          if (builds === 'becomes')
+            return 'There is nothing to wait for: call install_dependencies or run_project, and this becomes a task by itself.'
+        }
+        const current = yield* currentRun(taskId)
+        if (current === undefined && toBeTask) {
+          yield* asideFact(taskId, 'task.waits_to_be_task')
+          return 'Say in your answer that they make it a task with Make it a task over the composer, and end your turn: once they press it, you carry on by yourself.'
+        }
         // After its plan, a turn is a conversation (a task is a conversation plus parts): its question is its answer, and the
         // person's reply is the next turn.
         if (current === undefined)
@@ -346,6 +369,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
             agentId: agent?.agentId ?? null,
             round: attempt.iteration,
             open: 0,
+            toBeTask,
           },
         )
         return `Althar has your question. Your step waits in the person’s Needs you; their answer starts you again. End your turn now.`
@@ -563,7 +587,8 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         const [waitingOnPerson] = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${current.taskId} AND kind = 'stuck' AND state = 'open'
               AND json_extract(payload, '$.why') = 'waiting_on_person' LIMIT 1`
-        if (waitingOnPerson !== undefined)
+        // One that asked only to be made a task, and is one, has its answer: its report withdraws the call.
+        if (waitingOnPerson !== undefined && (yield* callsToBeTask('board', current.taskId)).length === 0)
           return yield* new ToolRefused({
             message:
               'You are waiting on the person’s answer: end your turn. Their answer starts you again; don’t call finish_step until the work is done.',
@@ -828,6 +853,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         const current = access.taskId === null ? undefined : yield* currentRun(access.taskId)
         const attempt = current === undefined ? undefined : yield* running(current, ['review'])
         if (current === undefined || attempt === undefined) return yield* new ToolRefused({ message: 'No review is waiting on you.' })
+        // The repository's own instructions its brief gave it, read as it read them, which its report names, so the person sees
+        // what it went by. Where git can't read them the report fails as where the store can't, and the reviewer tries again.
+        const instructions = reviewInstructionsFollowed(yield* changeReviewInstructions(current.taskId, instance.deviceId))
         const recorded = yield* sql.withTransaction(
           Effect.gen(function* () {
             if (!(yield* keeps(current, attempt.id, { step: 'review', verdict: reviewed.verdict, summary: reviewed.summary })))
@@ -863,6 +891,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
               verdict: reviewed.verdict,
               summary: reviewed.summary,
               findings,
+              ...(instructions.length === 0 ? {} : { instructions }),
               agentId: reviewer?.agentId ?? null,
               ...(model === null ? {} : { model }),
             })
@@ -1062,6 +1091,11 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
                 type: 'string',
                 description:
                   'The question, in one line, the decision in a few words, with the options where there are any. Put the background in what you write just before it, which stays in the thread.',
+              },
+              make_it_a_task: {
+                type: 'boolean',
+                description:
+                  'True in an aside that waits only for the person to press Make it a task, as where the work needs an install, a build or a run: their press then starts you again, with no answer to write.',
               },
             },
             required: ['question'],

@@ -28,7 +28,13 @@ import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from '../../kit
  * task's lead, reviewer or helper while it starts or is in a turn. A
  * task takes one place for background work using CPU, if no agent of its
  * already holds one. An idle session, a finished step's leftover commands
- * and an agent waiting on the person take no place. The
+ * and an agent waiting on the person take no place. What was left running
+ * counts only beside an agent at work here: with none at work, the first that
+ * waits has a place, whatever was left running and whatever memory or the CPU
+ * says, so it never takes the last place, which is an agent's (DEV-323,
+ * DEV-326). A place so lent is its task's no more (`lent`): its next work
+ * waits as work under way for the next place to free, rather than going on
+ * beside what took it, until it has one by its turn. The
  * coordinator, its asides, the permission judge and the runs Althar makes itself take no
  * place. An aside's lead starts and takes every turn at once, including after a restart;
  * once it leaves Scratch it takes a task's place again.
@@ -136,6 +142,10 @@ export interface WorkerLoad {
   readonly sideBySide: boolean
   /** It takes no more now: as many at work there as its number, or it updates; an older release, one at work or held. */
   readonly full: boolean
+  /** It updates, and takes nothing till it is back. */
+  readonly updating?: boolean
+  /** Of an older release, the task whose folder it holds, which it runs until that run ends; null where busy with none. */
+  readonly holds?: string | null
 }
 
 /** How many may be at once, and why. */
@@ -453,6 +463,19 @@ export class Busy extends Context.Service<
       const here = (at: ReadonlySet<string>, placed: ReadonlyMap<string, string>) =>
         [...at].filter((key) => workerOf(agentOf(key), placed) === undefined).length
       /**
+       * How many of this computer's places count as taken for what waits for one (DEV-323, DEV-326): each agent starting or
+       * in a turn here, and each task kept only by what its agents left running (`left`), beside at least one agent at work.
+       * None while no agent is at work here, so the first that waits has a place, whatever was left running and whatever
+       * memory or the CPU says: what was left running never takes the last place, which is an agent's.
+       */
+      const takenHere = (at: ReadonlySet<string>, left: ReadonlySet<string>, placed: ReadonlyMap<string, string>) => {
+        const ours = [...at].filter((key) => workerOf(agentOf(key), placed) === undefined)
+        return ours.some((key) => !left.has(key)) ? ours.length : 0
+      }
+      /** The places held only by what a task's agents left running, by their keys (`Holder.kept`). */
+      const leftOnly = (holders: ReadonlyArray<Holder>) =>
+        new Set(holders.flatMap((holder) => (holder.kept ? [keyOf(holder.taskId, holder.review, holder.helper)] : [])))
+      /**
        * Each of the home's workers as the queue reads it (`WorkerSeat`), by id: whether it runs tasks side by side, and of an
        * older release the task whose workspace it holds, which it runs until that run ends, between turns too; and what its
        * number comes from. None where it can't be read.
@@ -628,6 +651,13 @@ export class Busy extends Context.Service<
        * anything else that waits, as the task's own (ADR-037), over the number too, as it was the task's.
        */
       const owed = new Map<string, ReadonlySet<string>>()
+      /*
+       * Tasks whose place here, kept only by what their agents left running, went to work let in while no agent was at work
+       * (DEV-323): it is theirs no more to go on in at once, else each such moment would let one more agent work than the
+       * number. Their next work waits as work under way, ahead of new work, for the next place to free. Theirs again once
+       * their work has a place by its turn, or what they left running keeps none.
+       */
+      const lent = new Set<string>()
       /* What the cards of waiting tasks last said, so they are read again when it changes. */
       let said = ''
       /* The tasks the person started anyway: what of theirs waits stands as what the person did, until it has a place. */
@@ -655,7 +685,6 @@ export class Busy extends Context.Service<
       })
 
       const capacity = ({ count }: AtOnce) => pressure.capacity(count)
-      const admission = Effect.map(atOnce, capacity)
       /**
        * Reads the CPU of what sessions left running, and keeps whether each is at work. A server that sits idle isn't:
        * it takes no place however long it runs (ADR-032). One just started, or whose CPU can't be read, counts, until
@@ -698,6 +727,11 @@ export class Busy extends Context.Service<
 
       /** The agents at work now, each once (`at`), and who holds each place (`holders`): a task kept only by what its agents left running holds one. */
       const atWork = Effect.gen(function* () {
+        // What is on its way, read before anything else. A hold is let go only once what holds the place next is so: a turn
+        // let go of its hold as it begins is running already, a step's start has been admitted in the store. Read first, a
+        // hold let go meanwhile is found again in what is read after it. Read after the sessions, a turn that began between
+        // the two was in neither, and the next in line started beside it in a place that wasn't free (#1112).
+        const onItsWay = [...starting.keys()]
         const scratch = yield* asides
         // What the store says is under way, on the thread it is on: a step of a running run on an agent, a round its lead was
         // asked about, an agent starting.
@@ -741,7 +775,7 @@ export class Busy extends Context.Service<
         // Ended tasks cannot retain places through stale step records or background commands.
         // Their live turns still count, including a helper working after its lead finishes.
         const taskSessions = yield* sessions.onTasks
-        const candidateIds = [...starting.keys()]
+        const candidateIds = onItsWay
           .map((key) => agentOf(key).taskId)
           .concat(
             under.map((row) => row.taskId),
@@ -807,7 +841,7 @@ export class Busy extends Context.Service<
             session.threadId,
           ]),
         )
-        for (const key of starting.keys()) {
+        for (const key of onItsWay) {
           const agent = agentOf(key)
           take(agent.taskId, agent.review === true, liveThreads.get(key) ?? null, 'starting', agent.helper)
         }
@@ -873,6 +907,27 @@ export class Busy extends Context.Service<
         const its = holders.filter((holder) => holder.taskId === taskId)
         const [one] = its
         return its.length === 1 && one?.kept === true && (one.workerId ?? '') === pool ? keyOf(taskId, one.review, one.helper) : undefined
+      }
+      /** Whether a task's place kept by what it left running is lent (`lent`), no longer its own: let go once it holds none here. */
+      const lentOut = (taskId: string, holders: ReadonlyArray<Holder>) => {
+        if (lent.has(taskId) && !holders.some((holder) => holder.taskId === taskId && holder.workerId === undefined)) lent.delete(taskId)
+        return lent.has(taskId)
+      }
+      /** Whether an agent has its place already: at work, or in a place its task keeps by what it left running and hasn't lent. */
+      const hasPlace = (agent: Agent, at: ReadonlySet<string>, left: ReadonlySet<string>) => {
+        const key = keyOf(agent.taskId, agent.review, agent.helper)
+        return at.has(key) && !(left.has(key) && lent.has(agent.taskId))
+      }
+      /**
+       * Work let in here with no agent at work, where what was left running would have filled every place it may have: the
+       * places kept so, but its own task's, are lent to it (`lent`). Its own task's are its own again.
+       */
+      const lend = (taskId: string, holders: ReadonlyArray<Holder>, left: ReadonlySet<string>, filled: boolean) => {
+        lent.delete(taskId)
+        if (filled)
+          for (const holder of holders)
+            if (holder.taskId !== taskId && holder.workerId === undefined && left.has(keyOf(holder.taskId, holder.review, holder.helper)))
+              lent.add(holder.taskId)
       }
 
       /** Whether nothing of a task has had an agent yet: no turn of any of its agents reached one. */
@@ -1059,7 +1114,9 @@ export class Busy extends Context.Service<
           const key = keyOf(agent.taskId, agent.review, agent.helper)
           const tasks = yield* automated
           const order = orderIn(asked, agent.taskId, tasks)
-          if (at.has(key)) return true
+          const left = leftOnly(holders)
+          const lends = lentOut(agent.taskId, holders)
+          if (hasPlace(agent, at, left)) return true
           // What the person did never waits for a place here; on a worker it waits as anything placed there does, for the
           // worker to have room: a lead whose session is still open takes a place there as one started afresh would.
           if (order === 'person') {
@@ -1073,7 +1130,7 @@ export class Busy extends Context.Service<
           if (helpersFull(agent, at)) return false
           const others = (yield* everything).filter((one) => waiterKey(one) !== key)
           const placed = yield* placedWith(work, [agent, ...others])
-          if (agent.helper === undefined && keptPlace(agent.taskId, holders, poolOf(agent, placed)) !== undefined) return true
+          if (agent.helper === undefined && !lends && keptPlace(agent.taskId, holders, poolOf(agent, placed)) !== undefined) return true
           if (automationsFull(order, at, tasks)) return false
           // This stands after all else of its rank, unless the person put it somewhere in Up next: then it stands there.
           const asking: Waiter = { ...agent, order: asked, since: '\uffff', start: Effect.void }
@@ -1081,7 +1138,7 @@ export class Busy extends Context.Service<
           // Waiting for nothing of this computer's, what may stand before it is what waits for its worker.
           const before = (one: Ranked, mine: Ranked) =>
             waiterKey(one.waiter) !== key &&
-            !at.has(waiterKey(one.waiter)) &&
+            !hasPlace(one.waiter, at, left) &&
             ahead(one, mine) <= 0 &&
             !helpersFull(one.waiter, at) &&
             !automationsFull(one.order, at, tasks)
@@ -1094,11 +1151,13 @@ export class Busy extends Context.Service<
             const mine = standing(queue)
             return !queue.some((one) => one.waiter.taskId !== agent.taskId && workerOf(one.waiter, placed) === worker && before(one, mine))
           }
-          const most = yield* admission
-          const busy = here(at, placed)
+          const most = capacity(yield* atOnce)
+          const busy = takenHere(at, left, placed)
           // Every place of the number taken, only a small task's lead has room, in the quick lane beyond it.
           const beyond = busy >= most
           if (beyond && busy >= roomUpTo(most, agent, yield* smallOf([agent.taskId]))) return false
+          // No agent at work, it has a place, though what was left running fills every one it may have: those are lent to it.
+          const filled = busy === 0 && here(at, placed) >= most && here(at, placed) >= roomUpTo(most, agent, yield* smallOf([agent.taskId]))
           // Work waiting for a place of its own here, standing where this does or before it, goes first; what waits on an
           // agent at work, or is on its way, takes none, nor what its kind's limit holds back, nor what runs on a worker. In the
           // quick lane, only what could take its place stands before it.
@@ -1106,10 +1165,12 @@ export class Busy extends Context.Service<
           const small = beyond ? yield* smallOf(queue.map(({ waiter }) => waiter.taskId)) : new Set<string>()
           // Ranked with the rest, it is among them.
           const mine = standing(queue)
-          return !queue.some(
+          const room = !queue.some(
             (one) =>
               workerOf(one.waiter, placed) === undefined && before(one, mine) && (!beyond || roomUpTo(most, one.waiter, small) > most),
           )
+          if (room) lend(agent.taskId, holders, left, filled)
+          return room
         })
 
       /** Whether the person's own words wait in the thread to be delivered: then a turn there is theirs. What Althar writes quietly is its own. */
@@ -1140,6 +1201,8 @@ export class Busy extends Context.Service<
           }
           const work = yield* atWork
           const { at: busy, holders } = work
+          // What lent its place and holds none here now has nothing lent.
+          for (const taskId of lent) lentOut(taskId, holders)
           const on = yield* placedWith(
             work,
             queue.map(({ waiter }) => waiter),
@@ -1156,6 +1219,8 @@ export class Busy extends Context.Service<
           // Which of what waits is planned small, read only where every place of the number may be taken: those have the quick lane.
           const small = here(busy, on) + queue.length > most ? yield* smallOf(queue.map(({ waiter }) => waiter.taskId)) : new Set<string>()
           const left: Array<string> = []
+          // The places held only by what was left running, as this look gives them on: one its task's next work takes is an agent's.
+          const leftRunning = leftOnly(holders)
           // The tasks whose place kept by what they left running is taken in this look: by one of their work only.
           const taken = new Set<string>()
           // Fewer may work for now than the person's number: what would have a place with it is held back, and says why.
@@ -1168,33 +1233,47 @@ export class Busy extends Context.Service<
             const key = waiterKey(waiter)
             // On its way already: it is counted, and not started twice.
             if (starting.has(key)) continue
+            // Its place already: at work, or kept by what it left running and not lent.
+            const lends = lentOut(waiter.taskId, holders)
+            const has = hasPlace(waiter, busy, leftRunning)
             // Offline, only what the person did starts, and what follows on for an agent at work.
-            if (!online && order !== 'person' && !busy.has(key)) {
+            if (!online && order !== 'person' && !has) {
               left.push(waiter.taskId)
               continue
             }
             // A task's helpers take four places at most at once (ADR-087), however many are free: the rest wait their turn, after a
             // restart too, where what waited is started from here.
-            if (!busy.has(key) && helpersFull(waiter, busy)) {
+            if (!has && helpersFull(waiter, busy)) {
               left.push(waiter.taskId)
               continue
             }
             const pool = poolOf(waiter, on)
-            const kept = taken.has(waiter.taskId) ? undefined : keptPlace(waiter.taskId, holders, pool)
+            const own = taken.has(waiter.taskId) ? undefined : keptPlace(waiter.taskId, holders, pool)
+            // Lent while nothing was at work, the place it kept isn't its own to go on in at once: it waits its turn for one.
+            const kept = lends ? undefined : own
             // Owed its task's place, in its pool, which its agent has freed since: it takes that place, though others hold every one.
             const back = (owed.get(waiter.taskId)?.has(pool) ?? false) && !holders.some((holder) => holder.taskId === waiter.taskId)
             // On the home's worker its plan placed it on, it takes none of the places here: only that worker having no room
             // keeps it waiting, its own number, never this computer's number, memory or CPU.
             const worker = workerOf(waiter, on)
+            const taking = worker === undefined ? takenHere(busy, leftRunning, on) : 0
             const full =
               worker === undefined
-                ? here(busy, on) >= roomUpTo(most, waiter, small)
+                ? taking >= roomUpTo(most, waiter, small)
                 : workerTaken(worker, waiter.taskId, busy, on, onWorkers, 'sessionId' in waiter)
+            // A new place here with no agent at work, where what was left running fills every one it may have: those are lent to it.
+            const filled =
+              worker === undefined &&
+              order !== 'person' &&
+              kept === undefined &&
+              !back &&
+              taking === 0 &&
+              here(busy, on) >= roomUpTo(most, waiter, small)
             // Its task's own place, kept or owed, is no new one: an automation's run takes it beyond how many may be at work. A new
             // place it takes only while fewer automations than it may have are at work, wherever the person put it in Up next.
             // What the person did never waits for a place here, but waits for its worker to have room, as anything does.
             const waits =
-              !busy.has(key) &&
+              !has &&
               (order === 'person'
                 ? worker !== undefined && workerTaken(worker, waiter.taskId, busy, on, onWorkers, 'sessionId' in waiter)
                 : kept === undefined && !back && (full || automationsFull(order, busy, tasks)))
@@ -1213,13 +1292,17 @@ export class Busy extends Context.Service<
               left.push(waiter.taskId)
               continue
             }
-            // Its task's own place: what its agents left running goes on in it, counted no more.
-            if (kept !== undefined) {
-              busy.delete(kept)
+            // Its task's own place, or one it lent and has back by its turn: what its agents left running goes on in it, counted
+            // no more.
+            if (own !== undefined) {
+              busy.delete(own)
+              leftRunning.delete(own)
               taken.add(waiter.taskId)
             }
+            if (!has && order !== 'person') lend(waiter.taskId, holders, leftRunning, filled)
             owed.delete(waiter.taskId)
             if (!chatting(waiter, scratch)) busy.add(key)
+            leftRunning.delete(key)
             hold(key)
             // Started anyway, it has its place: what of it waits next stands where it would.
             const started = anyway.delete(waiter.taskId)
@@ -1472,10 +1555,11 @@ export class Busy extends Context.Service<
                   // task never loses its place between its own steps. What that agent left running goes on in it, counted once.
                   const before = how.after === undefined ? undefined : keyOf(taskId, how.after === 'review')
                   // Only within one pool: a lead's place on a worker is no place here for its reviewer.
+                  // Not a place its task lent while nothing was at work (`lent`): that is the next to free's.
                   const handed =
                     before !== undefined &&
                     before !== key &&
-                    work.at.has(before) &&
+                    hasPlace(agentOf(before), work.at, leftOnly(work.holders)) &&
                     poolOf(agentOf(before), work.placed) === poolOf({ taskId, review: how.review }, work.placed)
                   const room =
                     handed ||
@@ -1812,7 +1896,8 @@ export class Busy extends Context.Service<
               const full = seat.sideBySide
                 ? seat.updating || seat.updateAsked || running.length >= atOnce.count
                 : running.length > 0 || seat.holds !== undefined
-              return [workerId, { running, atOnce, sideBySide: seat.sideBySide, full } satisfies WorkerLoad] as const
+              const why = { ...(seat.updating ? { updating: true } : {}), ...(seat.holds === undefined ? {} : { holds: seat.holds }) }
+              return [workerId, { running, atOnce, sideBySide: seat.sideBySide, full, ...why } satisfies WorkerLoad] as const
             }),
           ) as ReadonlyMap<string, WorkerLoad>
         }),

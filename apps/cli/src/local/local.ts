@@ -37,7 +37,18 @@ export const messageOf = (cause: Cause.Cause<unknown>) => {
   return String(error)
 }
 
-/** The runtime started for this process, and the API served to it over a port, as a window has it. */
+/**
+ * Why the command line's own task stopped, in a line. Where Althar already has the profile open, its store is held,
+ * so it says how to join its work over the socket instead (`inspect`, `attach`), or to use a profile of its own.
+ */
+export const startFailure = (cause: Cause.Cause<unknown>, profile: string) => {
+  const error = Cause.squash(cause)
+  return typeof error === 'object' && error !== null && '_tag' in error && error._tag === 'DatabaseInUse'
+    ? `Althar is open on this profile. Join its work instead: althar inspect --profile "${profile}" lists its projects, and althar attach --profile "${profile}" joins one. Or use another --profile for a session of its own.`
+    : messageOf(cause)
+}
+
+/** The runtime started for this process, and the API served to it over a port, as a window has it, saying it is the command line. */
 export const startLocal = (options: HostOptions) =>
   Effect.gen(function* () {
     const host = yield* startHost(options)
@@ -51,7 +62,7 @@ export const startLocal = (options: HostOptions) =>
     yield* Effect.forkScoped(
       host.serve(
         emitterPort(channel.port1, (data) => data),
-        'window',
+        'command_line',
       ),
     )
     const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))

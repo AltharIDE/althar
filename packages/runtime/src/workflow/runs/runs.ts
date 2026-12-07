@@ -20,7 +20,7 @@ import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
-import { envelope } from '../../store/records/envelope'
+import { type DecisionSender, envelope } from '../../store/records/envelope'
 import { NoChangeToOpen, NotFound, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
@@ -86,6 +86,7 @@ import {
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
 import { type Placed, makeRunRecovery } from './recovery'
+import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
 import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
@@ -136,6 +137,10 @@ export class Runs extends Context.Service<
       readonly attentionId: string
       readonly answer: StuckAnswer
       readonly sender?: MessageSender | undefined
+      /** Given again after a restart: one this command answered, whose step Althar stopped before carrying on, goes on. */
+      readonly afterRestart?: boolean
+      /** Where its decision keeps it came from, where that isn't `sender`: the command line, whose messages are a window's. */
+      readonly from?: DecisionSender
     }): Effect.Effect<void, unknown>
     /**
      * Carries on the run a task's stop suspended, from the step it was on:
@@ -153,6 +158,7 @@ export class Runs extends Context.Service<
      */
     answer(input: {
       readonly envelope: CommandEnvelope
+      readonly sender?: DecisionSender
       readonly attentionId: string
       readonly answers: Readonly<Record<string, FieldAnswer>>
     }): Effect.Effect<void, unknown>
@@ -1876,6 +1882,18 @@ export class Runs extends Context.Service<
               releaseExternalOn(said.threadId, 'person'),
             )
 
+      const followUps = yield* FollowUps
+      /** A task off Scratch whose lead's open call asked only for that: the call is answered, and its lead carries on. */
+      const carryOnAsTask = (threadId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [task] = yield* sql<{ taskId: string }>`SELECT task_id FROM threads WHERE id = ${threadId} AND kind = 'task'`
+          const [call] = task === undefined ? [] : yield* callsToBeTask('board', task.taskId)
+          if (call === undefined) return false
+          yield* oweMade(followUps, call)
+          return true
+        })
+
       /**
        * When a step's agent ends a turn without reporting, it is reminded once,
        * and then the step is handed on (`noReport`). When it goes (and no other agent
@@ -1892,6 +1910,8 @@ export class Runs extends Context.Service<
           if (event._tag === 'TurnEnded' && event.compacting === true && event.errorClass !== 'usage_limit') return
           // A quick task's writes still acquire their own branch when its turn ends, even when it yielded to a wait.
           yield* firstWriteOn(event.threadId)
+          // It may have left Scratch by its own work, or while its lead was told to go on: a call that asked only that is answered.
+          if (event._tag === 'TurnEnded' && event.state === 'completed' && (yield* carryOnAsTask(event.threadId))) return
           // A turn can end after its task settled while it was working. It owes no further report: a reminder would race
           // settling, keep its agent alive, and prevent a waiting Local task from taking the checkout.
           // A new conversation after Done still carries on normally; only the turn already under way as it settled ends here.
@@ -3095,7 +3115,7 @@ export class Runs extends Context.Service<
       // on something outside, the turn they start carries its step on, and an end is checked for the report its step needs.
       // After a restart, which carries a step on itself (recovery.ts), an end has only a quick task's first write looked
       // for again, which is safe twice: it branches only a worktree with no branch yet.
-      yield* (yield* FollowUps).after(
+      yield* followUps.after(
         'Runs.followUp',
         ['PersonSaid', 'TurnStarted', 'TurnEnded', 'SessionEnded'],
         // Left to fail there, where what failed is kept with what followed.

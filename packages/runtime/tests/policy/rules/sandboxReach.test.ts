@@ -444,7 +444,10 @@ describe('a lead’s session', () => {
     Effect.gen(function* () {
       const path = repository()
       writeFileSync(join(path, 'package.json'), JSON.stringify({ name: 'mobile', dependencies: { expo: '58' } }))
-      git(path, 'add', 'package.json')
+      // A bun lockfile, as desktopApp's: the install Althar works out for its worktree stops at once, where with none it was
+      // npm's, which fetched Expo from the registry before the lead could start.
+      writeFileSync(join(path, 'bun.lock'), '{}\n')
+      git(path, 'add', 'package.json', 'bun.lock')
       git(path, 'commit', '-q', '-m', 'Expo app')
       const sandbox = yield* leading(
         { permissions: 'rules', allowEverything: false, sandbox: { commands: { added: [], removed: ['pod install'] } } },

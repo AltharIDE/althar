@@ -183,8 +183,12 @@ interface HomesUi {
   readonly chips: number
   /** Add a worker…, asked from the menu: Settings › Computers opens it as it shows. */
   readonly addWorker: boolean
+  /** A home the window is going to, by its name, until its window takes this one's place (otherHomes.ts). */
+  readonly going: string | null
+  /** Why the window couldn't go to a home, said at the menu's top until it's opened again. */
+  readonly problem: string | null
 }
-let ui: HomesUi = { menu: false, dialog: null, chips: 0, addWorker: false }
+let ui: HomesUi = { menu: false, dialog: null, chips: 0, addWorker: false, going: null, problem: null }
 const listeners = new Set<() => void>()
 /** What is open over this window for its homes. Each window is its own page, so this is the window's own. */
 export const homesUi = {

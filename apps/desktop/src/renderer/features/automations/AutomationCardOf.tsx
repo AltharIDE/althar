@@ -1,4 +1,10 @@
-import type { AgentStatus, AutomationDefinition, AutomationStep } from '@althar/contracts'
+import {
+  type AgentStatus,
+  type AutomationDefinition,
+  type AutomationStep,
+  type HeardAutomationDefinition,
+  isKnownSchedule,
+} from '@althar/contracts'
 import { AutomationCard, type AutomationCardProps, type AutomationPick } from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/models/ModelChoice'
@@ -7,6 +13,7 @@ import {
   ENDS,
   endsValueOf,
   endsWords,
+  knownDefinition,
   limitWords,
   nextSlot,
   nextWords,
@@ -25,9 +32,11 @@ import {
  * An automation's definition as the kit's card draws it: its schedule in
  * the When menu, its lead and reviewer in the window's model picker, what it
  * ends in, and its limits in words. Each change the person makes is the
- * whole definition again, as ChangeAutomation takes it. Where it can't be
- * changed, each row says its value; where the coordinator changed it, what
- * it was, struck through.
+ * whole definition again, as ChangeAutomation takes it, so one on a
+ * schedule a newer home has, which this window doesn't know, isn't changed
+ * here: it would send another in its place. Where it can't be changed, each
+ * row says its value; where the coordinator changed it, what it was, struck
+ * through.
  */
 
 /** The reviewer a run gets once one is added: another agent than its lead's, else its lead's, each on its own model. */
@@ -41,9 +50,9 @@ export interface AutomationCardOfProps extends Pick<
   AutomationCardProps,
   'stage' | 'holds' | 'writing' | 'promptMissing' | 'onTryOnce' | 'onTurnOn' | 'onUndo' | 'onOpen' | 'busy' | 'className'
 > {
-  definition: AutomationDefinition
+  definition: HeardAutomationDefinition
   /** What the coordinator changed it from. */
-  was?: AutomationDefinition | null
+  was?: HeardAutomationDefinition | null
   project: string
   /** When it runs next, as the runtime says. */
   nextAt?: string | null
@@ -51,7 +60,7 @@ export interface AutomationCardOfProps extends Pick<
   fromSchedule?: boolean
   /** The agents its pickers offer. */
   agents: ReadonlyArray<AgentStatus>
-  /** The whole definition, changed. Without it, nothing on the card can be changed. */
+  /** The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be changed. */
   onChange?: (definition: AutomationDefinition) => void
   /** Its prompt can be edited, with Edit and Done, or as it is written. */
   editsPrompt?: boolean
@@ -71,22 +80,24 @@ export function AutomationCardOf({
 }: AutomationCardOfProps) {
   const named = useModelNames()
   const work = definition.work
-  const change = onChange
+  // What a change is made from: the definition as the window can send it back, where it can.
+  const known = knownDefinition(definition)
+  const edit = known === null || onChange === undefined ? null : { known, change: onChange }
   const nameOf = (step: AutomationStep) => named(step.agentId, step.model).name
   const picker = ({ role, owner }: AutomationPick) => {
     const step = role === 'lead' ? definition.lead : work.kind === 'task' ? work.review : null
     if (step === null) return null
-    if (change === undefined) return nameOf(step)
+    if (edit === null) return nameOf(step)
     return (
       <ModelChoice
         owner={owner}
         agents={agents}
         value={{ agentId: step.agentId, model: step.model, effort: step.effort ?? null }}
         onChange={(choice) =>
-          change(
+          edit.change(
             role === 'lead'
-              ? { ...definition, lead: choice }
-              : { ...definition, work: work.kind === 'task' ? { ...work, review: choice } : work },
+              ? { ...edit.known, lead: choice }
+              : { ...edit.known, work: work.kind === 'task' ? { ...work, review: choice } : work },
           )
         }
         variant="field"
@@ -100,7 +111,7 @@ export function AutomationCardOf({
       : was.work.review === null
         ? 'None'
         : nameOf(was.work.review)
-  const next = nextAt ?? (fromSchedule ? nextSlot(definition.schedule).toISOString() : null)
+  const next = nextAt ?? (fromSchedule && isKnownSchedule(definition.schedule) ? nextSlot(definition.schedule).toISOString() : null)
   return (
     <AutomationCard
       {...rest}
@@ -119,11 +130,11 @@ export function AutomationCardOf({
             review: {
               on: work.review !== null,
               ...(reviewWas === undefined ? {} : { was: reviewWas }),
-              ...(change === undefined
+              ...(edit === null
                 ? {}
                 : {
-                    onAdd: () => change({ ...definition, work: { ...work, review: reviewerFor(definition.lead, agents) } }),
-                    onSkip: () => change({ ...definition, work: { ...work, review: null } }),
+                    onAdd: () => edit.change({ ...edit.known, work: { ...work, review: reviewerFor(definition.lead, agents) } }),
+                    onSkip: () => edit.change({ ...edit.known, work: { ...work, review: null } }),
                   }),
             },
           }
@@ -132,15 +143,15 @@ export function AutomationCardOf({
       endsValue={endsValueOf(work)}
       {...(was === null || endsValueOf(was.work) === endsValueOf(work) ? {} : { endsWas: endsWords(was.work) })}
       limits={limitWords(definition)}
-      {...(change === undefined
+      {...(edit === null
         ? {}
         : {
-            onWhenChange: (value: string) => change({ ...definition, schedule: scheduleOf(value, definition.schedule) }),
-            time: timeOf(definition.schedule),
+            onWhenChange: (value: string) => edit.change({ ...edit.known, schedule: scheduleOf(value, edit.known.schedule) }),
+            time: timeOf(edit.known.schedule),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) =>
-              change({ ...definition, schedule: weeklyOf(time) }),
-            onEndsChange: (value: string) => change({ ...definition, work: workOf(value, work) }),
-            ...(editsPrompt ? { onPromptChange: (prompt: string) => change({ ...definition, prompt }) } : {}),
+              edit.change({ ...edit.known, schedule: weeklyOf(time) }),
+            onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }),
+            ...(editsPrompt ? { onPromptChange: (prompt: string) => edit.change({ ...edit.known, prompt }) } : {}),
           })}
     />
   )

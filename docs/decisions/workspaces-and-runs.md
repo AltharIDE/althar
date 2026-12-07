@@ -76,13 +76,38 @@ person's checkout. So a task may work Local, in each repository's own clone
   coordinator is told who works Local now and is asked to plan in a worktree
   meanwhile, saying why, unless the task can wait.
 - **Althar never switches a checkout with uncommitted changes, and never
-  stashes, resets or cleans it.** Clean and on its default branch, Althar
-  makes the task's branch, checks it out and remembers where it was
-  (`returns_to`). With uncommitted changes it asks the person (wait until
-  they're committed, or start in a worktree). On a branch of the person's
-  own it asks: the task's branch from where tasks start, start from the
-  person's branch, or a worktree. An answer holds only while the checkout
-  stays as it was when asked.
+  stashes, resets or cleans it.** Uncommitted changes are files git tracks:
+  changed, staged or deleted, or a merge, rebase, cherry-pick, revert or
+  `git am` under way. Clean and on its default branch, Althar makes the
+  task's branch, checks it out and remembers where it was (`returns_to`). With
+  uncommitted changes it asks the person (wait until they're committed, or
+  start in a worktree); its card lists them by name, and in the middle of a
+  merge or a rebase it asks to wait for that to finish instead, and waiting
+  says so ("Waits until app's rebase is finished"). On a branch of the
+  person's own it asks: the task's branch from where tasks start, start
+  from the person's branch, or a worktree. An answer holds only while the
+  checkout stays as it was when asked.
+- **Untracked files never hold a task** (DEV-322). A design export or a
+  build's output that git doesn't track isn't the person's uncommitted
+  work, and a switch leaves it as it is, so a checkout with only untracked
+  files is clean: the task takes it without asking. Where the card asks
+  about tracked changes, it counts the untracked files under them, by the
+  top-level folders most are in ("412 untracked files, mostly in dist/ and
+  build/, stay as they are"), and never asks for them to be committed. Git
+  itself still refuses a switch that would overwrite an untracked file, or a
+  folder of them, and Althar says so plainly, with the files and what to do,
+  and waits rather than fail: the task's start takes no checkout until git
+  would switch every one, and waits Up next ("Waits until app's untracked
+  README.md is moved or removed"), its × holding it as any wait's does; a
+  move to Local waits, its worktree kept; the checkout's way back waits,
+  said once in the thread. Each starts or moves by itself once git would.
+- **What a Local task made there is its own.** The untracked files of a
+  checkout are noted as the task takes it, so those that appear while it
+  works, and aren't committed, are the task's: a move to a worktree commits
+  them on its branch, which takes them along, and tells the lead; the
+  checkout's way back names them, left in the person's checkout; and
+  publishing, attaching or moving the task toward another branch counts
+  them with the tracked changes, never the person's own untracked files.
 - **The checkout goes back when the task is settled,** once nothing of the
   task still runs: switched back to the branch it was on, if it is clean and
   still on the task's branch. With uncommitted changes it stays, says so,
@@ -90,6 +115,15 @@ person's checkout. So a task may work Local, in each repository's own clone
   themselves stays where they put it. A settled task opened again carries on
   in a worktree, on its branch. Removing a project gives its checkouts back
   the same way.
+- **A Local task waiting to start isn't thrown away with its card.** An
+  aside the coordinator started Local whose pill's × is pressed before it
+  began, its card asking about the checkout or its step waiting for it, is
+  held rather than cleared: what it asked is withdrawn, and it goes to the
+  board, Up next, where it starts when the person starts it, or is
+  abandoned there. The coordinator's `read_task` says what a Local task
+  waits for before it starts (the person's answer about their checkout, or
+  the checkout itself), so it doesn't start another task for the same work
+  meanwhile.
 - **The person may edit while a task works there.** The lead is told the
   folder is the person's: commit only its own files, by name, and never
   switch branch, stash, reset, restore or clean. Git that would throw away
@@ -111,14 +145,17 @@ a time.
 
 - **To Local:** what the worktree hadn't committed is committed on the
   task's branch first. Then, once the person's checkout is free (no other
-  task holds it) and clean, it switches to the task's branch, remembering
-  where it was (`returns_to`), and the worktree folder goes; the branch
-  stays. On a branch of the person's own, it asks first ("switch it, or stay
-  in the worktree"), and their answer holds while the checkout is as they
-  saw it.
+  task holds it) and clean, the worktree lets go of the branch (detached at
+  its head), the checkout switches to it, remembering where it was
+  (`returns_to`), and only then does the worktree folder go; the branch
+  stays. Where git won't switch, the worktree takes its branch back and the
+  move waits, naming the files. On a branch of the person's own, it asks
+  first ("switch it, or stay in the worktree"), and their answer holds while
+  the checkout is as they saw it.
 - **To a worktree:** clean and still on the task's branch, the checkout goes
-  back where it was; already on another branch, the branch is free. Then a
-  worktree takes the branch, set up as any is. With changes not committed,
+  back where it was, the files the task made there committed on its branch
+  first; already on another branch, the branch is free. Then a worktree
+  takes the branch, set up as any is. With changes not committed,
   which are the person's, the move waits and the task carries on in Local.
 - **What holds a move** is kept on the workspace (`moving_to`), said once in
   the thread and on the folder's row ("Moves to a worktree once Board.tsx is
@@ -222,9 +259,38 @@ first lead in a repository works it out, and Althar replays it.
   setup to record from it.
 - **Secret files are copied** like any other file the setup names, because
   the person asked for it. The lead can read the checkout already.
+- **A teardown is recorded beside it** where the setup starts something
+  outside the folder that would outlive it, such as a Compose stack and its
+  volumes: `record_setup`'s `teardown`, the commands that undo it
+  (`docker compose down --volumes`). Althar offers none of its own, whatever
+  the folder holds; a teardown is only what a lead or the person recorded.
+  It runs in each task's folder just before the folder goes: its finished
+  folder removed, a change of it joined or dropped, or the task moved to the
+  person's checkout. It runs as the setup does (the repository's folder,
+  the person's login shell, outside any sandbox, as Althar's own process),
+  with the teardown recorded then, for two minutes at most, and never holds
+  the folder up: one that fails, runs out of time or can't start is logged
+  and said in the task's thread ("kestrel-api's teardown failed with exit
+  code 1, so what its setup started may still be running."), what it printed
+  folded under it, and the folder goes all the same. One that went through
+  says nothing. Never in a folder nothing set up (an aside's), another
+  tool's, or the person's checkout; on a worker it is kept with the worker's
+  setup but not run yet, as a run's folder there is its own. A teardown
+  that reaches past this computer (`terraform destroy`, `kubectl delete`, a
+  publish) is refused as it is recorded: those always ask
+  ([what agents may do](what-agents-may-do.md)).
+- **Each task's folder names its own Compose stack.** Everything Althar
+  starts for a task's worktree (its setup and teardown, its runs, its
+  agents, a terminal there) has `COMPOSE_PROJECT_NAME` set to the project's
+  and the task's folder names (`kestrel-api-retry-checkout`), so two tasks of
+  one repository, and the person's own checkout, which Compose names after
+  its folder, never take each other's containers. A Local task, and a
+  worker's folder, which is named for its run, are left as they are.
 - **The person can see and change it** in the project's settings, under
-  Running: a tab per repository, its commands and the files copied, as
-  numbered lines typed in place. A change there replaces what the lead
+  Running, "Setup and teardown": a tab per repository, its commands, the
+  files copied and its teardown ("Teardown, as each task's folder goes",
+  "Nothing to undo." where there is none), as numbered lines typed in place.
+  A window that doesn't show the teardown leaves it as it is. A change there replaces what the lead
   recorded and is the person's: it is kept with no task id, and a lead's
   `record_setup` asks the person before replacing it, and never takes the
   lead's word that they agreed. Clearing it (after a confirm) keeps nothing, so the next lead records it again. Nothing has

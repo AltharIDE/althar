@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Fragment } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Delivery } from '../../../src/foundations/vocabulary'
@@ -32,6 +33,23 @@ function Conversation({ reply = 'First answer', earlier = false }: { reply?: str
           <Prose>Second answer</Prose>
         </Turn>
         <You delivery={Delivery.Queued}>Waiting to send</You>
+      </Thread>
+    </TaskFace>
+  )
+}
+
+function Long({ count }: { count: number }) {
+  return (
+    <TaskFace composer={null}>
+      <Thread label="Chat">
+        {Array.from({ length: count }, (_, i) => (
+          <Fragment key={i}>
+            <You>{`Question ${i + 1}`}</You>
+            <Turn voice="Agent">
+              <Prose>{`Answer ${i + 1}`}</Prose>
+            </Turn>
+          </Fragment>
+        ))}
       </Thread>
     </TaskFace>
   )
@@ -90,6 +108,50 @@ describe('conversation navigation', () => {
     expect(second).toHaveAttribute('aria-current', 'location')
     fireEvent.scroll(scroller, { target: { scrollTop: 0 } })
     expect(first).toHaveAttribute('aria-current', 'location')
+  })
+
+  it('readies the previews of the messages its view can reach, and of one the keys come to from afar', async () => {
+    render(<Long count={100} />)
+    const nav = await navigation()
+    const stops = within(nav).getAllByRole('button')
+    expect(stops).toHaveLength(100)
+    // A preview's trigger says whether it is open; a stop with none ready says nothing.
+    await waitFor(() => expect(stops[10]).toHaveAttribute('data-state', 'closed'))
+    expect(stops[60]).not.toHaveAttribute('data-state')
+    expect(stops[99]).toHaveAttribute('data-state', 'closed')
+    // The keys come to a stop out of reach: it keeps the focus, and shows its preview as any stop does.
+    act(() => stops[80]?.focus())
+    const far = within(nav).getByRole('button', { name: 'Go to message 81: Question 81' })
+    expect(far).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Answer 81')
+    // Scrolled to, the stops in view are ready.
+    fireEvent.scroll(nav, { target: { scrollTop: 900 } })
+    expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toHaveAttribute('data-state', 'closed')
+  })
+
+  it('takes the person to a message whose stop they pressed out of reach, drawing the stop as it was until the press is over', async () => {
+    const { container } = render(<Long count={100} />)
+    const nav = await navigation()
+    const scroller = container.querySelector('[data-floats-host] > div > div')
+    const prompt = screen.getByText('Question 61').closest('article')
+    if (!(scroller instanceof HTMLElement) || !prompt) throw new Error('Conversation not mounted')
+    scroller.scrollTop = 0
+    vi.spyOn(prompt, 'getBoundingClientRect').mockImplementation(() => ({ top: 6000 - scroller.scrollTop }) as DOMRect)
+    const pressed = within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })
+    expect(pressed).not.toHaveAttribute('data-state')
+    // Pressed, it takes the focus, as a button does, and the view scrolls to it: both would ready its preview.
+    fireEvent.pointerDown(pressed)
+    act(() => pressed.focus())
+    fireEvent.scroll(nav, { target: { scrollTop: 900 } })
+    // Released, the click lands on the tick the press began on: still there, as it was.
+    expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toBe(pressed)
+    fireEvent.pointerUp(pressed)
+    fireEvent.click(pressed)
+    expect(scroller.scrollTop).toBe(5970)
+    // Then its preview is ready, and the focus stays on it: it shows, as on any stop focused.
+    await waitFor(() => expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toHaveAttribute('data-state'))
+    expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Answer 61')
   })
 
   it('leaves short conversations and empty chats clear', async () => {

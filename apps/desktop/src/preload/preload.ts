@@ -15,12 +15,13 @@ import {
 import { contextBridge, webUtils } from 'electron'
 import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../homes/workers'
 
-import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
+import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -28,7 +29,7 @@ import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { PageKey, PageMove, PagePin, PageRun, PageState } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../overlay/ground'
-import { ask, hear, say } from './ipc'
+import { ask, askNow, hear, say } from './ipc'
 
 /*
  * The window's bridge to the main process, and nothing more: the port to the
@@ -91,6 +92,25 @@ hear('althar:chrome', (_event, next: unknown) => {
   for (const listener of chromes) listener(next)
 })
 
+/*
+ * The feature flags, as main holds them as this page loads, and then as one changes (main/preferences/featureFlags.ts):
+ * read at once, so the first frame shows only what is on now, a reload after a change included. All off, with no way to
+ * change them, where main can't say.
+ */
+const handedFeatures = (() => {
+  try {
+    return featuresIn(askNow('althar:features-now'))
+  } catch {
+    return featuresIn(null)
+  }
+})()
+let featureFlags = handedFeatures.flags
+const featureListeners = new Set<(flags: FeatureFlags) => void>()
+hear('althar:feature-flags', (_event, next: unknown) => {
+  featureFlags = flagsIn(next)
+  for (const listener of featureListeners) listener(featureFlags)
+})
+
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
 let pending: { threadId: string; asked: boolean } | undefined
 const opening = new Set<(threadId: string, asked: boolean) => void>()
@@ -98,6 +118,20 @@ hear('althar:open', (_event, threadId: unknown, asked: unknown) => {
   if (typeof threadId !== 'string') return
   if (opening.size === 0) pending = { threadId, asked: asked === true }
   for (const listener of opening) listener(threadId, asked === true)
+})
+
+/* A link that drafts a task in a project (althar://new), as main read it: held until the page listens, as a window just opened on one doesn't yet. */
+const linksHeld: Array<DraftLink> = []
+const linking = new Set<(link: DraftLink) => void>()
+const isDraftLink = (value: unknown): value is DraftLink => {
+  if (typeof value !== 'object' || value === null) return false
+  const link = value as Record<string, unknown>
+  return link.kind === 'draft' ? typeof link.project === 'string' && typeof link.text === 'string' : link.kind === 'refused'
+}
+hear('althar:draft-link', (_event, link: unknown) => {
+  if (!isDraftLink(link)) return
+  if (linking.size === 0) linksHeld.push(link)
+  for (const listener of linking) listener(link)
 })
 
 /* A store the runtime can't serve (an update that couldn't move it, a profile in use), as the main process says: held for a page that listens later. */
@@ -239,8 +273,10 @@ contextBridge.exposeInMainWorld('althar', {
     connect: (checkId: string, name: string) => ask('althar:homes-connect', checkId, name),
     save: (checkId: string, name: string) => ask('althar:homes-save', checkId, name),
     open: (id: string, projectId?: string) => ask('althar:homes-open', id, projectId),
+    openApart: (id: string) => ask('althar:homes-open', id, undefined, false, true),
     openNew: (id: string) => ask('althar:homes-open', id, undefined, true),
     rename: (id: string, name: string) => ask('althar:homes-rename', id, name),
+    relays: (names: ReadonlyArray<string>) => ask('althar:homes-relays', names),
     change: (id: string, checkId: string) => ask('althar:homes-change', id, checkId),
     forget: (id: string) => ask('althar:homes-forget', id),
     restore: (id: string) => ask('althar:homes-restore', id),
@@ -319,6 +355,15 @@ contextBridge.exposeInMainWorld('althar', {
   },
   // Usage data stays off while it is set, whatever its switch says; the switch shows so.
   doNotTrack: doNotTrack(process.env),
+  // Work on main that isn't released yet, each off until it is; only a build from source can turn one on.
+  features: {
+    now: (): FeatureFlags => featureFlags,
+    onChange: (listener: (flags: FeatureFlags) => void): (() => void) => {
+      featureListeners.add(listener)
+      return () => void featureListeners.delete(listener)
+    },
+    ...(handedFeatures.dev ? { set: (flag: FeatureFlag, on: boolean) => ask('althar:set-feature-flag', flag, on) } : {}),
+  },
   window: (action: WindowAction): void => say('althar:window', action),
   // Which desktop, and where its window buttons go, in its own manner (ADR-098); absent on an edge page, which draws none.
   chrome: (): DesktopChrome | undefined => chrome,
@@ -361,6 +406,7 @@ contextBridge.exposeInMainWorld('althar', {
   saveWorkerSnapshot: (request: { readonly projectId: string; readonly taskId: string }): Promise<void> =>
     ask('althar:save-worker-snapshot', request),
   editorPicture: (id: string): Promise<string | null> => ask('althar:editor-picture', id),
+  savePicture: (address: string, name: string) => ask('althar:save-picture', address, name),
   findRepositories: () => ask('althar:find-repositories'),
   clonePlace: () => ask('althar:clone-place'),
   openFolderAccess: (): Promise<boolean> => ask('althar:open-folder-access'),
@@ -531,5 +577,10 @@ contextBridge.exposeInMainWorld('althar', {
       pending = undefined
     }
     return () => void opening.delete(listener)
+  },
+  onDraftLink: (listener: (link: DraftLink) => void): (() => void) => {
+    linking.add(listener)
+    for (const link of linksHeld.splice(0)) listener(link)
+    return () => void linking.delete(listener)
   },
 } satisfies Host)

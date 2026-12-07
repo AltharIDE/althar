@@ -198,6 +198,11 @@ export interface EnrolledWorkerState {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /**
+   * Of it and its home, the one to update for the protocol they speak: connected, the worker, a version behind its home,
+   * which serves it all the same; not, the one whose version kept it from connecting.
+   */
+  readonly behind?: 'worker' | 'home'
   /** Where an update asked of it stands, where one was. */
   readonly update?: WorkerUpdate
   /**
@@ -237,6 +242,13 @@ export interface WorkerAdmin {
 export interface WorkerExecutionPlatform {
   /** Agent programs installed on the home, for the workers it manages. */
   readonly wantAgents?: (ids: ReadonlyArray<string>) => void
+  /**
+   * The home's names at Althar's relay (`h-…`), in order, none without one, given as they change: its workers hear its
+   * names for them there (`w-…`), to reach it through the relay where its own addresses don't answer (apps/relay/PROTOCOL.md,
+   * section 9). A worker port it opens later is given the last as it opens; a host that opens its own opens it before the
+   * relay's door, so it is there to be given them.
+   */
+  readonly relayNames?: (names: ReadonlyArray<string>) => void
   readonly list: (projectId: string) => ReadonlyArray<ProjectWorker>
   /** Every worker the home enrolled, connected or not, in the order they were; null while it isn't listening for workers. */
   readonly enrolled?: () => ReadonlyArray<EnrolledWorkerState> | null

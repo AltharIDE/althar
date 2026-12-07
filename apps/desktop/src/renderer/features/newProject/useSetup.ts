@@ -14,7 +14,16 @@ import { productBrand } from '../../shared/words/products'
 import { changesOn, hostnameOf, remoteOf } from '../../shared/repositories/remotes'
 import { serviceBrand, serviceName, serviceOfProduct } from '../connections/ways'
 import { useHomeName } from '../homes/useHomes'
-import { type Draft, type DraftClone, type DraftHome, type DraftIssues, type DraftPlan, type DraftStore, sameRepository } from './draft'
+import {
+  backOf,
+  type Draft,
+  type DraftClone,
+  type DraftHome,
+  type DraftIssues,
+  type DraftPlan,
+  type DraftStore,
+  sameRepository,
+} from './draft'
 
 /*
  * The setup a new project's page shows beside its name, worked out from its
@@ -76,6 +85,8 @@ export interface SetupModel {
   readonly statuses: { readonly source: SetupStatus; readonly home: SetupStatus; readonly issues: SetupStatus }
   /** What Create will do, in a line; while it does it, what it is doing. */
   readonly footNote: string | null
+  /** The project removed from Althar the folders chosen were, which Create brings back as it was; null where it makes one. */
+  readonly back: { readonly id: string; readonly name: string } | null
   readonly plan: DraftPlan
 }
 
@@ -150,12 +161,16 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
   const clonedOf = (id: string) => (way === 'clone' ? mine.find((folder) => folder.clone === id) : undefined)
   // The first chosen not cloned yet: what Create clones next.
   const next = draft.clones.find((clone) => clonedOf(clone.id) === undefined)
+  // A project removed from Althar, brought back as it was: nothing of where its code lives or its issues is chosen for it.
+  const back = way === 'folder' ? backOf(draft) : null
   const local =
-    way === 'new'
-      ? draft.fresh !== null || mine.some((folder) => folder.remote === null)
-      : way === 'folder'
-        ? mine.length === 1 && mine[0]?.remote === null
-        : false
+    back !== null
+      ? false
+      : way === 'new'
+        ? draft.fresh !== null || mine.some((folder) => folder.remote === null)
+        : way === 'folder'
+          ? mine.length === 1 && mine[0]?.remote === null
+          : false
   // The hosts it can be put on.
   const homes = publishes ? codeHosts : []
   const homeConnection = (() => {
@@ -211,7 +226,7 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
   })()
   const containers = useQuery({
     ...read.containers(trackerChoice.kind === 'tracker' ? trackerChoice.connectionId : ''),
-    enabled: trackerChoice.kind === 'tracker',
+    enabled: back === null && trackerChoice.kind === 'tracker',
   })
   const container =
     trackerChoice.kind === 'tracker'
@@ -223,11 +238,13 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
     // A host chosen is a host to put it on, whatever is still being read: only Only on this computer keeps it here.
     publish: local && homeConnection !== null ? { connectionId: homeConnection, owner, name: repoName.trim(), private: hidden } : null,
     tracker:
-      trackerChoice.kind === 'tracker'
-        ? { connectionId: trackerChoice.connectionId, container }
-        : trackerChoice.kind === 'host' && codeProduct?.connectionId != null
-          ? { connectionId: codeProduct.connectionId, container: { id: codeProduct.where, name: codeProduct.where } }
-          : null,
+      back !== null
+        ? null
+        : trackerChoice.kind === 'tracker'
+          ? { connectionId: trackerChoice.connectionId, container }
+          : trackerChoice.kind === 'host' && codeProduct?.connectionId != null
+            ? { connectionId: codeProduct.connectionId, container: { id: codeProduct.where, name: codeProduct.where } }
+            : null,
   }
 
   const home: SetupModel['home'] = (() => {
@@ -288,7 +305,7 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
     if (draft.steps.home === 'doing' && plan.publish !== null)
       return `Making ${plan.publish.owner?.id ?? '…'}/${plan.publish.name} on ${codeHosts.find((one) => one.id === plan.publish?.connectionId)?.name ?? 'its host'}…`
     if (draft.steps.home === 'idle' && plan.publish?.owner === null) return 'Reading where it can go…'
-    return `Opening ${draft.name.trim()}…`
+    return back === null ? `Opening ${draft.name.trim()}…` : `Bringing back ${back.name}…`
   })()
   const said = (() => {
     const parts: Array<string> = []
@@ -341,6 +358,7 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
     },
     statuses: { source: status(draft.steps.source), home: status(draft.steps.home), issues: status(draft.steps.issues) },
     footNote: doing ?? said,
+    back,
     plan,
     onWay: (next) => change((now) => ({ ...now, way: next, error: null })),
     onQuery: (query) => change((now) => ({ ...now, query })),

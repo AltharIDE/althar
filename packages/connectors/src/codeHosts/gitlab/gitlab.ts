@@ -10,6 +10,7 @@ import { ApprovalsAnswer, ApprovalStateAnswer, gitlabRulesOf, ProjectRules, Requ
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitLabReleases } from './gitlabReleases'
 import { postHostReview } from '../hostReviews'
+import { authorAsCommitted, botName, mentioned } from '../mentions'
 import { pageOfCursor, tail } from '../github/github'
 import type {
   Account,
@@ -185,6 +186,13 @@ type MergeAnswer = typeof MergeAnswer.Type
 
 const VersionAnswer = Schema.Struct({ version: Schema.String })
 const BranchAnswer = Schema.Struct({ commit: Schema.Struct({ id: Schema.String }) })
+/** A commit as GitLab reads one: its author as git names them, which GitLab links to no account here. */
+const CommitAnswer = Schema.Struct({ author_name: Schema.String, author_email: Schema.String })
+/**
+ * The addresses GitLab gives its bots, which commit as themselves: a project's or a group's access token
+ * (`project_12_bot_3f9a@noreply.gitlab.com`, `project12_bot2@noreply…`) and a service account (`service_account_…@noreply…`).
+ */
+const BOT_ADDRESS = /^(?:(?:project|group)_?\d+_bot\w*|service_account\w*)@noreply\./i
 
 const JobAnswer = Schema.Struct({
   id: Schema.Number,
@@ -601,6 +609,10 @@ export const GITLAB_HOSTING: Hosting = {
   mergesAtHead: true,
   autoMergesAtHead: true,
   rerunsWhole: false,
+  // A user, a bot's too, is mentioned by its username.
+  mentions: (body, login) => mentioned(body, login),
+  // Claude in a project's pipeline answers `@claude` on a merge request with a push.
+  codingAgents: ['claude'],
   says: {
     queueButton: 'Set to auto-merge',
     notRerun: "only a pipeline's job runs again from Althar, and it isn't one",
@@ -790,7 +802,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
     name: user.name ?? null,
   }))
 
-  const findChange = (repository: Repository, source: string, from?: Repository) =>
+  const findChanges = (repository: Repository, source: string, from?: Repository) =>
     Effect.map(
       http.json(
         Schema.Array(MergeAnswer),
@@ -800,10 +812,14 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       (requests) => {
         // A fork's branch of the same name isn't this one: the project it is on says whose it is.
         const on = (from ?? repository).id
-        const found = requests.find((request) => request.source_project_id === undefined || String(request.source_project_id) === on)
-        return found === undefined ? null : changeOf(found)
+        return requests
+          .filter((request) => request.source_project_id === undefined || String(request.source_project_id) === on)
+          .map((request) => changeOf(request))
       },
     )
+
+  const findChange = (repository: Repository, source: string, from?: Repository) =>
+    Effect.map(findChanges(repository, source, from), (found) => found[0] ?? null)
 
   const read = (repository: Repository, number: number) => http.json(MergeAnswer, 'GET', `${project(repository)}/merge_requests/${number}`)
   /**
@@ -1152,6 +1168,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
     account,
     repository: (path) => Effect.map(http.json(ProjectAnswer, 'GET', project(path)), repositoryOf),
     findChange,
+    findChanges,
     openChange: (repository, change) =>
       http
         // From a fork, the merge request is made on the fork, into the project it was forked from.
@@ -1345,6 +1362,12 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
         http.json(BranchAnswer, 'GET', `${project(repository)}/repository/branches/${encodeURIComponent(branch)}`),
         (answer) => answer.commit.id,
       ),
+    // Its author as git names them: a bot where its address is one GitLab gives its bots.
+    madeBy: (repository, sha) =>
+      Effect.map(http.json(CommitAnswer, 'GET', `${project(repository)}/repository/commits/${encodeURIComponent(sha)}`), (made) => {
+        const author = { name: made.author_name, email: made.author_email }
+        return authorAsCommitted(author, BOT_ADDRESS.test(author.email) || botName(author.name))
+      }),
     // The commit is in the branch where it is where the two meet.
     contains: (repository, change, sha) =>
       change.headSha === null

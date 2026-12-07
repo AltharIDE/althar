@@ -7,6 +7,7 @@ import type { RootProps } from '../../lib/dom/props'
 import { Rhythm } from '../../lib/dom/rhythm'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './You.module.css'
 
@@ -219,16 +220,19 @@ function AttachmentChip({
           <span className={s.name}>{a.name}</span>
         </>
       )
-      if (!openImage)
-        return (
-          <span className={cx(s.chip, s.image, s.still)} role="img" aria-label={a.alt ?? a.name}>
-            {body}
-          </span>
-        )
       return (
-        <button type="button" className={cx(s.chip, s.image)} aria-label={t.view(a.name)} onClick={() => openImage(a, imagesIn(set))}>
-          {body}
-        </button>
+        <span className={s.held}>
+          {openImage ? (
+            <button type="button" className={cx(s.chip, s.image)} aria-label={t.view(a.name)} onClick={() => openImage(a, imagesIn(set))}>
+              {body}
+            </button>
+          ) : (
+            <span className={cx(s.chip, s.image, s.still)} role="img" aria-label={a.alt ?? a.name}>
+              {body}
+            </span>
+          )}
+          <SavePicture image={a} />
+        </span>
       )
     }
     case AttachmentKind.File:

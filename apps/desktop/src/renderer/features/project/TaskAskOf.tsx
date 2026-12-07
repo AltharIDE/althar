@@ -4,6 +4,7 @@ import { TaskAsk } from '@althar/ui/coordinator'
 import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
+import { opens } from '../../data/intent'
 import { useServices } from '../../data/Services'
 import type { TaskAskContent } from '../../shared/thread/thread'
 import s from './TaskAskOf.module.css'
@@ -57,6 +58,7 @@ export function TaskAskOf({
         {...(ask.said === null ? {} : { said: ask.said })}
         busy={busy === ask}
         onAnswer={answer}
+        {...opens(ask.threadId)}
         onOpen={() => onOpen(ask.threadId)}
       />
       {error !== null && <Problem className={s.failure}>{text.failed(error)}</Problem>}

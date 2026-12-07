@@ -38,7 +38,7 @@ import {
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
-import { CANVASES_FOLDER } from '@althar/contracts'
+import { CANVASES_FOLDER, relayWorkerNamesOf } from '@althar/contracts'
 import { Cause, Duration, Effect, Exit, Option, Schedule, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../../kit/errors/errors'
@@ -113,7 +113,8 @@ const recordOf = (text: string | undefined): FolderRecord | undefined => {
 }
 
 const unavailable = (error: unknown): string => {
-  if (error instanceof Error) return error.message
+  // One with no words of its own is still named, never an empty reason.
+  if (error instanceof Error) return error.message || error.name
   return typeof error === 'string' ? error : 'The worker connection was lost.'
 }
 
@@ -1234,9 +1235,15 @@ export const workerExecution = (
     live.has(workerId) ||
     (active()?.connected() ?? []).some((one) => one.workerId === workerId && (one.busy || (one.running ?? 0) > 0))
   const named = () => new Map((ledger?.()?.workers() ?? []).flatMap(({ workerId, name }) => (name === undefined ? [] : [[workerId, name]])))
+  /** The home's names for its workers at Althar's relay, as the runtime gave them last: its worker pool's, as it opens. */
+  let atRelay: ReadonlyArray<string> = []
   /** The home's managed enrollment, its worker port opened first where it isn't yet. */
   const managed = Effect.gen(function* () {
-    const listening = ledger?.() ?? (open === undefined ? undefined : yield* open())
+    let listening = ledger?.()
+    if (listening === undefined && open !== undefined) {
+      listening = yield* open()
+      active()?.relayNames(atRelay)
+    }
     if (listening?.managed === undefined) return yield* Effect.fail('This home takes workers by its operator’s certificates.')
     return listening.managed
   })
@@ -1246,7 +1253,17 @@ export const workerExecution = (
     open === undefined
       ? undefined
       : {
-          add: (input) => Effect.flatMap(managed, (enrollment) => Effect.try({ try: () => enrollment.enroll(input), catch: said })),
+          // With the home's names at the relay as they are now, so a worker set up away from its network reaches it first time.
+          add: (input) =>
+            Effect.flatMap(managed, (enrollment) =>
+              Effect.try({
+                try: () => {
+                  const grant = enrollment.enroll(input)
+                  return atRelay.length === 0 ? grant : { ...grant, relays: [...atRelay] }
+                },
+                catch: said,
+              }),
+            ),
           code: (name) => Effect.flatMap(managed, (enrollment) => Effect.tryPromise({ try: () => enrollment.code(name), catch: said })),
           assign: (workerId, projectIds) =>
             Effect.flatMap(managed, (enrollment) => Effect.try({ try: () => enrollment.assign(workerId, projectIds), catch: said })),
@@ -1298,6 +1315,11 @@ export const workerExecution = (
       })
     },
     wantAgents: (ids) => active()?.wantAgents(ids),
+    // Its workers' door is its `w-` name in each region, where its API's is its `h-` name (apps/relay/PROTOCOL.md, section 1).
+    relayNames: (names) => {
+      atRelay = relayWorkerNamesOf(names)
+      active()?.relayNames(atRelay)
+    },
     enrolled: () => {
       const listing = ledger?.()
       if (listing === undefined) return null
@@ -1319,14 +1341,27 @@ export const workerExecution = (
           ...(seen === undefined ? {} : { seen }),
           ...(codes.length === 0 ? {} : { joinedWith: codes }),
         }
-        if (worker === undefined)
-          return { workerId, ...known, connected: false, busy: workspaceId !== undefined, providers: [], projectIds, ...holding }
+        if (worker === undefined) {
+          // Refused for the protocol it speaks: which of it and its home to update, so it connects.
+          const refused = active()?.refusedFor(workerId)
+          return {
+            workerId,
+            ...known,
+            ...(refused === undefined ? {} : { behind: refused }),
+            connected: false,
+            busy: workspaceId !== undefined,
+            providers: [],
+            projectIds,
+            ...holding,
+          }
+        }
         return {
           workerId,
           ...known,
           ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
           ...(worker.release === undefined ? {} : { release: worker.release }),
           ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+          ...(worker.behind === true ? { behind: 'worker' as const } : {}),
           ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
           ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
           connected: true,
@@ -1646,6 +1681,8 @@ export const workerExecution = (
                 (result) => ({
                   code: result.exitCode ?? null,
                   signal: result.outcome === AgentRunOutcome.STOPPED ? 'SIGTERM' : null,
+                  // What the worker said of it, as where it couldn't launch the agent once the run was ready.
+                  ...(result.problem ? { reason: result.problem } : {}),
                 }),
                 () => ({ code: null, signal: null }),
               ),

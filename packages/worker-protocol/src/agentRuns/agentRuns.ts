@@ -30,7 +30,7 @@ import {
   type AgentWorkerReadiness,
   type AgentWorkspaceSetupResult,
 } from '../gen/althar/worker/v1/control_pb.ts'
-import { validWorkerProtocolId, WORKER_PROTOCOL_VERSION } from '../handshake/handshake.ts'
+import { olderOf, validWorkerProtocolId, WORKER_PROTOCOL_VERSION, WORKER_VERSION_REFUSED, workerVersionOf } from '../handshake/handshake.ts'
 import {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORIES,
@@ -138,6 +138,10 @@ const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
 export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
+/** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
+const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+/** One for each region a home's pass names, at most. */
+const MAX_RELAY_NAMES = 8
 // eslint-disable-next-line no-control-regex -- Why a worker couldn't send its changes is shown, on one line.
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
@@ -393,6 +397,8 @@ export interface AvailableAgentWorker {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
+  readonly behind?: boolean
   /** What its own check found, where it has checked. */
   readonly readiness?: WorkerReadiness
   /** It offers its agents for any project the home grants it. */
@@ -441,7 +447,7 @@ interface Slot {
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
   readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
   /** What it said of itself; who is signed in, again with its heartbeats. */
-  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest'>
+  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
@@ -607,11 +613,23 @@ export const makeAgentWorkerPool = (
    * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
    * takes them up is given, as it starts.
    */
-  options: { readonly takesKeptRuns?: boolean } = {},
+  options: {
+    readonly takesKeptRuns?: boolean
+    /** The protocol version it speaks: its own, but in a test of a home a version ahead of its workers. */
+    readonly version?: number
+  } = {},
 ) => {
+  const protocol = options.version ?? WORKER_PROTOCOL_VERSION
+  /**
+   * The workers it refused for the protocol they speak, by which of the two to update, as each one's last hello said: the
+   * worker, too far behind; or the home, which a worker is ahead of. A hello it takes forgets it.
+   */
+  const refused = new Map<string, 'worker' | 'home'>()
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
+  /** The home's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
+  let namesAtRelay: ReadonlyArray<string> = []
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
   /** The stream that said last what its worker is: each says the same, the latest most recently. */
   const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
@@ -1368,8 +1386,16 @@ export const makeAgentWorkerPool = (
           return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
         const { payload } = fromBinary(AgentWorkerFrameSchema, bytes, { readUnknownFields: false })
         if (slot === undefined) {
-          if (payload.case !== 'hello' || payload.value.workerId !== workerId || payload.value.version !== WORKER_PROTOCOL_VERSION)
-            return fail(status.PERMISSION_DENIED, 'The worker identity or protocol version did not match.')
+          if (payload.case !== 'hello' || payload.value.workerId !== workerId)
+            return fail(status.PERMISSION_DENIED, 'The worker identity did not match.')
+          // Its own version, or one behind, which it serves all the same; further apart, refused, saying which to update.
+          const speaks = workerVersionOf(payload.value.version, payload.value.version, protocol)
+          if (speaks === undefined) {
+            const older = olderOf(payload.value.version, protocol)
+            refused.set(workerId, older)
+            return fail(status.PERMISSION_DENIED, WORKER_VERSION_REFUSED[older])
+          }
+          refused.delete(workerId)
           const { capabilities } = payload.value
           const distinct = new Set(capabilities.map(({ projectId, providerId }) => `${projectId}/${providerId}`))
           if (
@@ -1422,6 +1448,7 @@ export const makeAgentWorkerPool = (
               ...(hello.anyProject ? { anyProject: true } : {}),
               ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
               ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+              ...(speaks < protocol ? { behind: true } : {}),
             },
             capabilities,
             history: {
@@ -1501,7 +1528,8 @@ export const makeAgentWorkerPool = (
             value: create(AgentHomeHelloSchema, {
               homeId,
               workerId,
-              version: WORKER_PROTOCOL_VERSION,
+              // The version they speak: a worker a version behind hears its own, and talks on.
+              version: speaks,
               leaseMs: AGENT_WORKER_LEASE_MS,
               reserveBeforeTransfer,
               // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
@@ -1585,6 +1613,8 @@ export const makeAgentWorkerPool = (
             value: create(AgentWorkerHeartbeatSchema, {
               sequence,
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+              // On every stream, at work or not: one that loses the home's own addresses tries these next.
+              relayNames: [...namesAtRelay],
             }),
           })
           return
@@ -1907,6 +1937,14 @@ export const makeAgentWorkerPool = (
     wantAgents: (ids: ReadonlyArray<string>): void => {
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
     },
+    /**
+     * The home's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries
+     * them, so a worker away from the home's network reaches it through the relay once its own addresses don't answer.
+     * None where the home has no relay.
+     */
+    relayNames: (names: ReadonlyArray<string>): void => {
+      namesAtRelay = [...new Set(names.filter((name) => name.length <= 253 && RELAY_WORKER_NAME.test(name)))].slice(0, MAX_RELAY_NAMES)
+    },
     /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
     keepRuns: (handlers: AgentKeptRuns): void => {
       kept = handlers
@@ -2014,6 +2052,8 @@ export const makeAgentWorkerPool = (
     },
     /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
     retryUpdate: (workerId: string): void => dispatch(workerId),
+    /** Of a worker it refused for the protocol it speaks and its home, the one to update; none for one it serves. */
+    refusedFor: (workerId: string): 'worker' | 'home' | undefined => refused.get(workerId),
     /** Takes back an update asked for that the worker hasn't been told of yet: whether there was one. */
     cancelUpdate: (workerId: string): boolean => {
       const state = updates.get(workerId)?.update.state

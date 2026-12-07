@@ -249,8 +249,8 @@ export const makeStallWatch = (limits: StallLimits) => {
     if (event._tag === 'Launches' || event._tag === 'Terminals' || event._tag === 'PlanUsage') return []
     // A draft as far as written is what an agent's own events said, heard already.
     if (event._tag === 'Drafting') return []
-    // Nor is the computer's connection.
-    if (event._tag === 'Connection') return []
+    // Nor is the computer's connection, or its Althar account.
+    if (event._tag === 'Connection' || event._tag === 'CloudAccount') return []
     const watch = watchOf(event.threadId, now)
     watch.heardAt = now
     switch (event._tag) {
@@ -287,6 +287,7 @@ export const makeStallWatch = (limits: StallLimits) => {
         return []
       // What the person said is heard; the turn it reaches is what the watch follows.
       case 'PersonSaid':
+      case 'AsideMade':
         return []
       case 'AttentionNeeded':
         watch.asking.add(event.attentionId)

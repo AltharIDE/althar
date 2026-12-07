@@ -23,7 +23,7 @@ test('changes a repository’s setup in Running: kept, read back, and a refused 
   try {
     await openFirstProject(electronApp, page, repository(projects))
     await projectSettings(page, 'Running')
-    const group = page.getByRole('region', { name: 'Before each task starts' })
+    const group = page.getByRole('region', { name: 'Setup and teardown' })
     const commands = page.getByRole('textbox', { name: /: commands$/ })
     const files = page.getByRole('textbox', { name: /: files copied from your checkout$/ })
     await expect(commands).toHaveAttribute('placeholder', 'None yet: the first task’s agent sets it.')
