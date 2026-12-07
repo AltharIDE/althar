@@ -27,8 +27,6 @@ export enum Kind {
   Editor = 'editor',
   /** A coding agent itself, in a terminal or an editor's extension: Claude Code, OpenCode, Aider. */
   Agent = 'agent',
-  /** Reaching agents from a phone or another computer: Happy, Omnara. */
-  Remote = 'remote',
   /** Reviewing pull requests with AI: CodeRabbit, Graphite. */
   Review = 'review',
 }
@@ -40,7 +38,6 @@ export const KIND_WORD: Record<Kind, string> = {
   [Kind.CloudPlatform]: 'Cloud agent platform',
   [Kind.Editor]: 'AI editor',
   [Kind.Agent]: 'Coding agent',
-  [Kind.Remote]: 'Remote control',
   [Kind.Review]: 'AI code review',
 }
 
@@ -432,6 +429,8 @@ export interface Competitor {
   /** The slugs of Paradev's comparison pages that cover it, under paradev.com/compare/. */
   paradev: string[]
   sources: Source[]
+  /** What its sources didn't settle, each a sentence: check it before a page says it. */
+  unconfirmed?: string[]
   /** The day its facts were last checked against its sources, YYYY-MM-DD. */
   checked: string
 }

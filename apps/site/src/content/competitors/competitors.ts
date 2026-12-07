@@ -3,7 +3,6 @@ import { CLOUD_PLATFORMS } from './cloud'
 import { EDITORS } from './editors'
 import { WORKFLOW_ENGINES } from './engines'
 import { type Competitor, Kind } from './model'
-import { REMOTE_CONTROLS } from './remote'
 import { REVIEWERS } from './review'
 import { TERMINAL_MANAGERS } from './terminals'
 import { WORKSPACES } from './workspaces'
@@ -20,7 +19,6 @@ export const BY_KIND: Record<Kind, readonly Competitor[]> = {
   [Kind.CloudPlatform]: CLOUD_PLATFORMS,
   [Kind.Editor]: EDITORS,
   [Kind.Agent]: CODING_AGENTS,
-  [Kind.Remote]: REMOTE_CONTROLS,
   [Kind.Review]: REVIEWERS,
 }
 
