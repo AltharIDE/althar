@@ -130,27 +130,28 @@ const LEAST_RUNS = 3
 export const moreRuns = (planned: number, seconds: number, share: number): number =>
   Math.max(LEAST_RUNS - 1, Math.min(planned - 1, Math.floor(share / Math.max(seconds, 1)) - 1))
 
+/** Runs Bun with these arguments in a package's folder, and gives its exit status. */
+type RunsBun = (args: ReadonlyArray<string>, cwd: string) => number | null
+
 /**
  * Runs each package's changed tests once, timed, and then again as many times as planned or as fit in its share of
  * the plan's seconds, in an order shuffled by the run's number, with no retry: one failure in any run fails it. Every
  * package runs even when one before it fails, so a run says all that broke, and the seed it prints runs the same
- * order again (`--sequence.seed`).
+ * order again (`--sequence.seed`). Whether every run passed.
  */
-const run = ({ parts, runs, seconds }: Plan['linux']) => {
+const run = ({ parts, runs, seconds }: Plan['linux'], seed: string, bun: RunsBun): boolean => {
   // A plan without its runs or its seconds would run each test NaN times, which is once more and checks nothing.
   if (!Number.isFinite(runs) || !Number.isFinite(seconds)) {
     process.stdout.write(`::error::The stress plan needs its runs and seconds, as numbers: ${JSON.stringify({ runs, seconds })}.\n`)
-    process.exit(1)
+    return false
   }
-  const seed = process.env.GITHUB_RUN_ID ?? '1'
   const share = seconds / Math.max(parts.length, 1)
   process.stdout.write(`Each test runs up to ${runs} times, shuffled with seed ${seed}.\n`)
   const vitest = (dir: string, files: ReadonlyArray<string>, repeats: number) =>
-    spawnSync(
-      'bun',
+    bun(
       ['run', 'test', `--repeats=${repeats}`, '--retry=0', '--sequence.shuffle', `--sequence.seed=${seed}`, '--passWithNoTests', ...files],
-      { cwd: dir, stdio: 'inherit' },
-    ).status
+      dir,
+    )
   const failed = parts.filter(({ dir, files }) => {
     process.stdout.write(`::group::${dir}: ${files.join(' ')}\n`)
     const started = performance.now()
@@ -163,28 +164,20 @@ const run = ({ parts, runs, seconds }: Plan['linux']) => {
     process.stdout.write('::endgroup::\n')
     return status !== 0
   })
-  if (failed.length > 0) {
+  if (failed.length > 0)
     process.stdout.write(
       `::error::A changed test failed in one of its runs, in ${failed.map(({ dir }) => dir).join(', ')}. It fails sometimes: find why before it lands.\n`,
     )
-    process.exit(1)
-  }
+  return failed.length === 0
 }
 
-const [mode, list, when] = process.argv.slice(2)
-if (mode === 'changed' && list !== undefined)
-  process.stdout.write(
-    changedSince(list)
-      .map((path) => `${path}\n`)
-      .join(''),
-  )
-const output = process.env.GITHUB_OUTPUT
-if (mode === 'plan' && list !== undefined && output !== undefined) {
+/** Writes the plan for the changed paths in the file `list`, a path a line, to the file `output` (GITHUB_OUTPUT), and to the log. */
+const writePlan = (list: string, when: When, output: string) => {
   const planned = plan(
     readFileSync(list, 'utf8')
       .split('\n')
       .filter((line) => line.trim() !== ''),
-    when === 'nightly' ? 'nightly' : 'pull request',
+    when,
   )
   appendFileSync(
     output,
@@ -200,4 +193,30 @@ if (mode === 'plan' && list !== undefined && output !== undefined) {
   )
   process.stdout.write(`${JSON.stringify(planned, undefined, 2)}\n`)
 }
-if (mode === 'run' && process.env.PLAN !== undefined) run(JSON.parse(process.env.PLAN) as Plan['linux'])
+
+/**
+ * What `bun stress.ts` does with its arguments, in the environment its step gives it, as the file's comment says:
+ * `changed <base>` prints what changed since `base` (`changedSince`, with `git`), `plan <changed> [nightly]` writes
+ * the plan where GITHUB_OUTPUT says, and `run` runs the part of it in PLAN, shuffled by the run's number. Whether it
+ * passed; anything else runs nothing.
+ */
+export const command = (
+  [mode, list, when]: ReadonlyArray<string>,
+  env = process.env,
+  git?: (args: ReadonlyArray<string>) => string,
+  bun: RunsBun = (args, cwd) => spawnSync('bun', args, { cwd, stdio: 'inherit' }).status,
+): boolean => {
+  if (mode === 'changed' && list !== undefined)
+    process.stdout.write(
+      changedSince(list, git)
+        .map((path) => `${path}\n`)
+        .join(''),
+    )
+  if (mode === 'plan' && list !== undefined && env.GITHUB_OUTPUT !== undefined)
+    writePlan(list, when === 'nightly' ? 'nightly' : 'pull request', env.GITHUB_OUTPUT)
+  if (mode === 'run' && env.PLAN !== undefined) return run(JSON.parse(env.PLAN) as Plan['linux'], env.GITHUB_RUN_ID ?? '1', bun)
+  return true
+}
+
+/* Run by its path, not imported: a test's process may have arguments, and a PLAN, of its own. */
+if ((process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/stress.ts') && !command(process.argv.slice(2))) process.exit(1)
