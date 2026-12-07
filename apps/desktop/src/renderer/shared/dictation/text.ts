@@ -1,4 +1,11 @@
-import type { DictationTrayText } from '@althar/ui'
+import { type DictationTrayText } from '@althar/ui/composer'
+import { chord, keys } from '@althar/ui/foundations'
+import { type DictationSettingsText } from '@althar/ui/setup'
+
+import { device } from '../words/device'
+
+/** The shortcut that starts and stops dictation anywhere in the window, as this system writes it. It clashes with no default of macOS, Windows or Linux, nor with any of Althar's own (⌘D is a task's diff, ⌘⇧C comments on a page). */
+export const SHORTCUT = chord(keys.mod, keys.shift, 'D')
 
 /*
  * Dictation's words for each system. The kit's own are the Mac's; Windows
@@ -8,9 +15,8 @@ import type { DictationTrayText } from '@althar/ui'
 
 const windows: Partial<DictationTrayText> = {
   offer: 'Dictation needs a speech model on this PC',
-  offerNote: 'It turns what you say into text here; nothing you say leaves this PC.',
+  offerNote: 'Runs on this PC.',
   asking: 'Waiting for Windows to allow the microphone',
-  askingNote: 'Answer the question Windows shows to go on.',
   deniedNote:
     'Turn on microphone access, and access for desktop apps, in Settings › Privacy & security › Microphone, then press the microphone again.',
   openPrivacy: 'Open Settings',
@@ -19,9 +25,8 @@ const windows: Partial<DictationTrayText> = {
 
 const linux: Partial<DictationTrayText> = {
   offer: 'Dictation needs a speech model on this computer',
-  offerNote: 'It turns what you say into text here; nothing you say leaves this computer.',
+  offerNote: 'Runs on this computer.',
   asking: 'Waiting for the system to allow the microphone',
-  askingNote: 'Answer the question the system shows to go on.',
   deniedNote: 'The system refused the microphone. Allow it in your desktop’s privacy or sound settings, then press the microphone again.',
   noMicrophoneNote: 'Connect one, or choose an input in your desktop’s sound settings.',
 }
@@ -30,6 +35,22 @@ export const trayText = (platform: string): Partial<DictationTrayText> => {
   if (platform === 'win32') return windows
   if (platform === 'darwin') return {}
   return linux
+}
+
+/** The Settings section's words for each system: the same names the tray uses, and this computer by its own name. */
+export const settingsText = (platform: string): Partial<DictationSettingsText> => {
+  const here = platform === 'win32' ? 'this PC' : platform === 'darwin' ? 'this Mac' : device.this
+  const base: Partial<DictationSettingsText> = {
+    absent: (name, size) => `${name} isn’t on ${here}. Dictating downloads it first (${size}).`,
+    partial: (name, onDisk, size) => `${name} is only partly on ${here}: ${onDisk} of ${size} on disk.`,
+  }
+  if (platform === 'win32')
+    return {
+      ...base,
+      denied: 'Microphone access is off for Althar, so dictation can’t hear you. Turn on microphone access, and access for desktop apps.',
+      openSettings: 'Open Settings',
+    }
+  return base
 }
 
 /** Bytes, as the tray says them: megabytes, or gigabytes from a thousand of them. */

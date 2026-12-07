@@ -2,25 +2,31 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
-import { type ProjectTab, Room } from '@althar/ui'
+import type { ProjectTab } from '@althar/ui/chrome'
 
+import { useMerging } from '../../data/merges'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { kitInk } from '../../shared/inks'
+import { useServices } from '../../data/Services'
+import { kitInk } from '../../shared/words/inks'
+import { yoursByProject } from '../board/lanes'
 import { draftActions, draftsOf, inkOf } from '../newProject/draft'
-import { FIRST_SECTION, type Section } from '../settings/sections'
+import { FIRST_SECTION, type Section } from '../settings/setting/sections'
+import { originStoreOf } from '../task/origin'
+import { useWelcoming } from '../start/welcome'
 import { arrived, closed, moved, settingsClosed, settingsOn, tabsStoreOf } from './store'
-import { afterClosing, firstOpen, type Place, tabOf, whereOf, yoursIn } from './tabs'
+import { afterClosing, firstOpen, type Place, tabOf, whereOf } from './tabs'
+import { useWarmHome, useWarmTabs } from './warm'
 
 /*
  * The window's tabs: one for each project the person keeps open, with where
  * in each they last were, so pressing a tab goes back there. Going into a
  * project, from anywhere, gives it a tab. Every project's tab says whether
- * a task is under way there and what waits on the person, as the window's
- * projects are read: again whenever a project, a task, a run, a session or a
- * call changes. A project being made has a tab of its own, at the end, as a
- * browser's new tab; made, it becomes the project's tab, which has the
- * project's id already. Althar's settings have a tab too, beside the home's,
+ * a task is under way there, from the projects, and what waits on the person
+ * there, as that project's board counts it, from the home: again whenever a
+ * project, a task, a run, a session or a call changes. A project being made
+ * has a tab of its own, at the end, as a browser's new tab; made, it becomes
+ * the project's tab, which has the project's id already. Althar's settings
+ * have a tab too, beside the home's,
  * from going into them until it is closed, which goes back to the section
  * it was on.
  */
@@ -30,7 +36,11 @@ export const text = {
   newProject: 'New project',
 }
 
+const EMPTY_PLACES: Readonly<Record<string, Place>> = {}
+
 export interface TabsModel {
+  readonly home: boolean
+  readonly closeHome: () => void
   readonly tabs: ReadonlyArray<ProjectTab>
   /** The projects without a tab. */
   readonly others: ReadonlyArray<ProjectTab>
@@ -38,18 +48,20 @@ export interface TabsModel {
   readonly current: string | null
   /** What waits on the person across every project. */
   readonly yours: number
-  /** There is no project at all yet, as read: the first screen has the whole window. */
+  /** There is no project at all yet, as read, or the welcome is still on show: the first screen has the whole window. */
   readonly none: boolean
   /** Althar's settings: whether they have a tab, and whether it has the window. */
   readonly settings: { readonly open: boolean; readonly current: boolean }
   readonly select: (id: string | null) => void
+  /** A tab is pointed at, a project's or (null) the home's: what it shows is read ahead, where the window doesn't hold it as it is. */
+  readonly preview: (id: string | null) => void
   readonly close: (id: string) => void
   readonly open: (id: string) => void
   /** A project's tab moves before another's, or to the end: the order is kept. */
   readonly reorder: (id: string, beforeId: string | null) => void
   /** Starts a new project in a tab of its own, or goes to the one being made; folders dropped are added to it. */
   readonly newProject: (files?: ReadonlyArray<File>) => void
-  /** The new project was made: its tab is the project's own, open on its conversation. */
+  /** The new project was made: its tab is the project's own, open on Home, as a project with no kept view is. */
   readonly made: (projectId: string) => void
   /** The new project's tab closes, and nothing is made. */
   readonly closeNew: () => void
@@ -67,15 +79,22 @@ export const useTabs = (): TabsModel => {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const store = tabsStoreOf(client)
+  const origins = originStoreOf(client)
   const { kept, threads } = useSyncExternalStore(store.subscribe, store.get)
   const drafts = draftsOf(client)
   const draft = useSyncExternalStore(drafts.subscribe, drafts.get)
   // Unread, or not read this time, the tabs keep what they last showed.
   const projects = useQuery(reads(client).projects()).data?.projects ?? null
+  // What waits on the person in each project, as its board counts it: the home has the same cards, with the phase each is in now,
+  // so a dot never lights for work the board puts in Running (a change whose checks run), or for a task kept for later.
+  const home = useQuery({ ...reads(client).home(), enabled: projects !== null && projects.length > 0 }).data ?? null
+  const { merging } = useMerging(home?.tasks ?? null)
+  const yours = useMemo(() => (home === null ? new Map<string, number>() : yoursByProject(home, merging)), [home, merging])
+  const yoursInProject = (projectId: string) => yours.get(projectId) ?? 0
 
   const where = whereOf(pathname)
   const known =
-    where.kind === 'home' || where.kind === 'new' || where.kind === 'settings'
+    where.kind === 'home' || where.kind === 'new' || where.kind === 'settings' || where.kind === 'page' || where.kind === 'althar'
       ? null
       : where.kind === 'project'
         ? where.projectId
@@ -118,10 +137,12 @@ export const useTabs = (): TabsModel => {
         case 'project':
           return navigate({ to: '/projects/$projectId', params: { projectId: id } })
         case 'thread':
+          // The tab's place, not an opening of the task: back still goes where it was opened from.
+          origins.byTab(at.threadId)
           return navigate({ to: '/threads/$threadId', params: { threadId: at.threadId } })
       }
     },
-    [navigate],
+    [navigate, origins],
   )
 
   const byId = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project])), [projects])
@@ -129,9 +150,14 @@ export const useTabs = (): TabsModel => {
   const open = (kept?.open ?? []).filter((id) => projects === null || byId.has(id))
   const tabs = open.flatMap((id) => {
     const project = byId.get(id)
-    return project === undefined ? [] : [tabOf(project)]
+    return project === undefined ? [] : [tabOf(project, yoursInProject(project.id))]
   })
-  const places = kept?.places ?? {}
+  const places = kept?.places ?? EMPTY_PLACES
+  // Every open tab's place stays in the window's cache, read ahead, so going to one never waits on the runtime.
+  const preview = useWarmTabs(open, places)
+  // And the home's, once there are projects: going back to it never waits either.
+  const welcoming = useWelcoming()
+  const previewHome = useWarmHome(projects !== null && projects.length > 0)
   // The project being made, at the end; once made, its own tab has its id, and stands in its place.
   const making: ProjectTab | null =
     draft === null || draft.made || open.includes(draft.id)
@@ -160,20 +186,49 @@ export const useTabs = (): TabsModel => {
     leaving(draft.id, go(afterClosing([...open, draft.id], draft.id), places))
   }
 
+  const homeVisible = kept?.home !== false || (where.kind === 'home' && open.length === 0)
+  const first = open[0]
+  // With Home dismissed, the window never rests at /: a launch starts there, and so do the callers that go home on their own
+  // (ProjectScreen once its project is removed, TaskScreen, the browser route's redirect). Deliberately, all of them fall
+  // through to the first kept tab. This runs as an effect, after the store has filtered the kept tabs by the projects that
+  // still exist, which a route's beforeLoad can't know yet.
+  useEffect(() => {
+    if (where.kind === 'home' && kept?.home === false && first !== undefined) void go(first, places)
+  }, [where.kind, kept, first, go, places])
+
   return {
+    home: homeVisible,
+    closeHome: () => {
+      if (open.length === 0 && !onNew && kept?.settings === undefined) return
+      store.change((was) => ({ ...was, home: false }))
+      if (where.kind === 'home') {
+        if (first !== undefined) void go(first, places)
+        else if (kept?.settings !== undefined) void navigate({ to: '/settings/$section', params: { section: kept.settings } })
+      }
+    },
     tabs: making === null ? tabs : [...tabs, making],
-    others: (projects ?? []).filter((project) => !open.includes(project.id)).map(tabOf),
+    others: (projects ?? []).filter((project) => !open.includes(project.id)).map((project) => tabOf(project, yoursInProject(project.id))),
     current: onNew ? (draft?.id ?? null) : current,
-    yours: (projects ?? []).reduce((sum, project) => sum + yoursIn(project), 0),
-    none: projects !== null && projects.length === 0,
+    yours: (projects ?? []).reduce((sum, project) => sum + yoursInProject(project.id), 0),
+    // This computer's first screen, before there's a project or while the welcome is still on show over the one made on its
+    // way: the window is all page, with no tabs. Anywhere else it has its bar, settings and Althar's page included, so there's
+    // always a way back. A home on another computer always has it: its welcome sits under Home, with the gear and the home.
+    none: client.connection === undefined && where.kind === 'home' && ((projects !== null && projects.length === 0) || welcoming),
     settings: { open: onSettings || kept?.settings !== undefined, current: onSettings },
     select: (id) => {
+      if (id === null && kept?.home === false) store.change((was) => ({ ...was, home: true }))
       if (id !== null && id === making?.id) return void navigate({ to: '/new' })
       void go(id, places)
+    },
+    preview: (id) => {
+      if (id === null) return previewHome()
+      if (id !== making?.id) preview(id)
     },
     close: (id) => {
       if (id === making?.id) return closeNew()
       store.change(closed(id))
+      // The last project's tab gone, the window falls back to Home, which is shown again rather than still dismissed.
+      if (open.length === 1 && open[0] === id && kept?.home === false) store.change((was) => ({ ...was, home: true }))
       if (id === current && !onNew && !onSettings) void go(afterClosing(open, id), places)
     },
     reorder: (id, beforeId) => store.change(moved(id, beforeId)),
@@ -189,7 +244,7 @@ export const useTabs = (): TabsModel => {
     made: (projectId) => {
       store.change(arrived(projectId, { kind: 'project' }))
       drafts.change(projectId, (now) => ({ ...now, made: true }))
-      leaving(projectId, navigate({ to: '/projects/$projectId', params: { projectId }, search: { room: Room.Talk } }))
+      leaving(projectId, navigate({ to: '/projects/$projectId', params: { projectId } }))
     },
     closeNew,
     visit: store.visit,

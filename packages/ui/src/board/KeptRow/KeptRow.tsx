@@ -1,6 +1,8 @@
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { Problem } from '../../primitives/Problem/Problem'
 import b from '../Board/Board.module.css'
 import { CardTitle } from '../Board/CardTitle'
 import s from './KeptRow.module.css'
@@ -21,28 +23,31 @@ export const keptRowText: KeptRowText = {
   done: 'Done',
 }
 
-export interface KeptRowProps {
-  title: string
-  /** When it was kept, in words: kept 5h ago. */
-  at: string
-  current?: boolean
-  onOpen?: () => void
-  /** Settles it; absent where it isn't the person's to settle here. */
-  onDone?: () => void
-  /** What Done does, on hover: that it stops its page, where it left one running. */
-  doneHint?: string
-  /** Done under way. */
-  busy?: boolean
-  /** What went wrong settling it, in words. */
-  error?: string
-  text?: Partial<KeptRowText>
-}
+export type KeptRowProps = RootProps<
+  'article',
+  {
+    title: string
+    /** When it was kept, in words: kept 5h ago. */
+    at: string
+    current?: boolean
+    onOpen?: () => void
+    /** Settles it; absent where it isn't the person's to settle here. */
+    onDone?: () => void
+    /** What Done does, on hover: that it stops its page, where it left one running. */
+    doneHint?: string
+    /** Done under way. */
+    busy?: boolean
+    /** What went wrong settling it, in words. */
+    error?: string
+    text?: Partial<KeptRowText>
+  }
+>
 
 /** One row of what was kept for later. Put it in a BoardList. */
-export function KeptRow({ title, at, current, onOpen, onDone, doneHint, busy = false, error, text }: KeptRowProps) {
+export function KeptRow({ title, at, current, onOpen, onDone, doneHint, busy = false, error, text, className, ...rest }: KeptRowProps) {
   const t = { ...keptRowText, ...text }
   return (
-    <article className={cx(b.row, s.row)} aria-current={current || undefined}>
+    <article className={cx(b.row, s.row, className)} aria-current={current || undefined} {...rest}>
       <CardTitle className={s.title} onOpen={onOpen}>
         {title}
       </CardTitle>
@@ -50,14 +55,14 @@ export function KeptRow({ title, at, current, onOpen, onDone, doneHint, busy = f
       {onDone && (
         <span className={s.done}>
           <Tooltip label={doneHint === undefined ? t.done : `${t.done}: ${doneHint}`}>
-            <IconButton icon="check" label={t.done} size="small" tooltipShut busy={busy} onClick={onDone} />
+            <IconButton icon="check" label={t.done} size="small" tooltip={false} busy={busy} onClick={onDone} />
           </Tooltip>
         </span>
       )}
       {error && (
-        <p className={s.error} role="alert">
+        <Problem size="small" className={s.error}>
           {error}
-        </p>
+        </Problem>
       )}
     </article>
   )

@@ -1,23 +1,30 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contracts'
-import { RemoveProject, SettingsLayout, SettingsNav } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { SettingsLayout, SettingsNav } from '@althar/ui/setup'
 
-import { shortFolder } from '../../shared/folders'
+import { canCall } from '../../data/client'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
 import { ConnectDialog, type Opening } from '../connections/ConnectDialog'
 import type { ConnectionsModel } from '../connections/useConnections'
 import type { Tracker } from '../project/front'
 import { RulesSection } from '../rules/RulesSection'
+import { ChangedBy } from '../settings/setting/ChangedBy'
+import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { type RulesModel, useRules } from '../rules/useRules'
 import { CodeSection } from './CodeSection'
 import { GeneralSection } from './GeneralSection'
 import { NotesSection } from './NotesSection'
+import { ProjectQuickCards } from './ProjectQuickCards'
 import { RunningSection } from './RunningSection'
+import { TasksSection } from './TasksSection'
 import { HEADING, PROJECT_GROUPS, type ProjectSection, projectSectionText } from './sections'
 import type { ProjectSettingsModel } from './useProjectSettings'
 
 /*
- * A project's settings, as a view of the project under its front page, laid
+ * A project's settings, as a view of the project under its header, laid
  * out as Althar's own Settings are: down the side, its sections by what each
  * is about, a violet dot by Code and issues where a connection waits on the
  * person, and at the foot, apart and in red, taking the project out of
@@ -31,6 +38,30 @@ export const text = {
   remove: 'Remove from Althar…',
 }
 
+/**
+ * Each section, where a window on another computer's home can't show it: what isn't shown, and what still holds there.
+ * Where it is shown but can't be changed from here, it says so in one line of its own (HomeHolds).
+ */
+export const unshown = {
+  general: { icon: 'gear', title: (home: string) => `This project’s name stays on ${home} for now`, line: farText('it') },
+  tasks: {
+    icon: 'work',
+    title: (home: string) => `How this project’s tasks go stays on ${home} for now`,
+    line: `${farText('it')} Its tasks there still go as it’s set.`,
+  },
+  rules: {
+    icon: 'lock',
+    title: (home: string) => `This project’s rules stay on ${home} for now`,
+    line: `${farText('them')} Its agents there still follow them.`,
+  },
+  running: { icon: 'play', title: (home: string) => `What this project runs stays on ${home} for now`, line: farText('it') },
+  notes: {
+    icon: 'quote',
+    title: (home: string) => `The coordinator’s notes stay on ${home} for now`,
+    line: `${farText('them')} The coordinator still goes by them.`,
+  },
+} satisfies Record<string, Unshown>
+
 export interface ProjectSettingsPageProps {
   readonly projectId: string
   readonly model: ProjectSettingsModel
@@ -40,8 +71,10 @@ export interface ProjectSettingsPageProps {
   readonly connections: ConnectionsModel
   /** The trackers its tasks' issues are on, the one most of them name first. */
   readonly trackers: ReadonlyArray<Tracker>
-  /** Its repositories, each with the host its work goes to and whether Althar is signed in there; null until they are read. */
-  readonly repositories: ReadonlyArray<Pick<ProjectRepository, 'host'>> | null
+  /** Its repositories, each with the host its work goes to and whether Althar is signed in there, and its setup; null until they are read. */
+  readonly repositories: ReadonlyArray<
+    Pick<ProjectRepository, 'id' | 'name' | 'path' | 'host' | 'setup' | 'defaultBranch' | 'workToward' | 'branches'>
+  > | null
   /** Something its work goes to waits on the person: a dot beside Code and issues. */
   readonly connectionsNeedYou: boolean
   /** What it runs, in its order; null until its coordinator is read. */
@@ -63,6 +96,7 @@ export function ProjectSettingsPage({
   onConnections,
 }: ProjectSettingsPageProps) {
   const [connecting, setConnecting] = useState<Opening | null>(null)
+  const { client } = useServices()
   // Here, not in the rules' section, so a change on its way outlasts a look at another section.
   const rules = useRules(projectId)
   const open = projectSectionText[section]
@@ -72,25 +106,31 @@ export function ProjectSettingsPage({
       <SettingsLayout
         section={section}
         title={open.title}
-        {...(open.lede === undefined ? {} : { lede: open.lede })}
         headingLevel={HEADING.title}
         side={
-          <SettingsNav
-            label={text.label}
-            groups={PROJECT_GROUPS.map((group) =>
-              group.map((id) => ({
-                id,
-                title: projectSectionText[id].title,
-                icon: projectSectionText[id].icon,
-                ...(id === 'code' && connectionsNeedYou ? { yours: true } : {}),
-              })),
-            )}
-            value={section}
-            onChange={onSection}
-            action={{ title: text.remove, icon: 'close', danger: true, onSelect: model.askRemove }}
-          />
+          <>
+            <ProjectQuickCards model={model} onOpen={() => onSection('tasks')} />
+            <SettingsNav
+              label={text.label}
+              groups={PROJECT_GROUPS.map((group) =>
+                group.map((id) => ({
+                  id,
+                  title: projectSectionText[id].title,
+                  icon: projectSectionText[id].icon,
+                  ...(id === 'code' && connectionsNeedYou ? { yours: true } : {}),
+                })),
+              )}
+              value={section}
+              onChange={onSection}
+              // Removed only where the home lets this window: another computer's home keeps its projects' removal to itself.
+              {...(canCall(client, 'RemoveProject')
+                ? { action: { title: text.remove, icon: 'close' as const, danger: true, onSelect: model.askRemove } }
+                : {})}
+            />
+          </>
         }
       >
+        <ChangedBy projectId={projectId} section={`project/${section}`} />
         <SectionBody
           section={section}
           projectId={projectId}
@@ -144,25 +184,44 @@ function SectionBody({
 }) {
   switch (section) {
     case 'general':
-      return <GeneralSection model={model} seed={projectId} />
+      return (
+        <HomeHolds changes={['RenameProject', 'SetProjectInk']} unshown={unshown.general}>
+          <GeneralSection model={model} seed={projectId} />
+        </HomeHolds>
+      )
+    case 'tasks':
+      return (
+        <HomeHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.tasks}>
+          <TasksSection model={model} seed={projectId} rulesModel={rules} repositories={repositories} onCode={() => onSection('code')} />
+        </HomeHolds>
+      )
     case 'code':
       return <CodeSection projectId={projectId} trackers={trackers} list={list} onConnect={onConnect} onManage={onConnections} />
     case 'rules':
-      return <RulesSection model={rules} />
+      return (
+        <HomeHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.rules}>
+          <RulesSection model={rules} />
+        </HomeHolds>
+      )
     case 'running':
       return (
-        <RunningSection
-          projectId={projectId}
-          project={model.name ?? ''}
-          runnables={runnables}
-          rules={model.rules}
-          repositories={repositories}
-          worktrees={model.project?.worktrees ?? null}
-          onRules={() => onSection('rules')}
-          onCode={() => onSection('code')}
-        />
+        <HomeHolds changes={['KeepRunnable', 'DropRunnable', 'OrderRunnables', 'SetRepository']} unshown={unshown.running}>
+          <RunningSection
+            projectId={projectId}
+            project={model.name ?? ''}
+            runnables={runnables}
+            repositories={repositories}
+            worktrees={model.project?.worktrees ?? null}
+            {...(model.rules === null ? {} : { worksIn: model.rules.worksIn })}
+            onWorksIn={() => onSection('tasks')}
+          />
+        </HomeHolds>
       )
     case 'notes':
-      return <NotesSection model={model} />
+      return (
+        <HomeHolds reads={['GetProjectNotes']} changes={['EditProjectNote', 'DropProjectNote']} unshown={unshown.notes}>
+          <NotesSection model={model} />
+        </HomeHolds>
+      )
   }
 }

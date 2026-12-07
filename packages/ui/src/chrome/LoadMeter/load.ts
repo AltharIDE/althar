@@ -8,13 +8,19 @@ import { MemoryPressure, unreachable } from '../../foundations/vocabulary'
  * changes.
  */
 
-/** One piece of Althar's work, and its share of this computer: a task's agents and runs, a project's coordinator, or a run of its default branch. */
+/**
+ * One piece of Althar's work, and its share of this computer: a task's agents
+ * and runs, a project's coordinator, a run of its default branch, or Althar
+ * itself.
+ */
 export interface LoadRow {
   id: string
-  /** What it is, as the person knows it: the task's title, or the project's coordinator. */
+  /** What it is, as the person knows it: the task's title, the project's coordinator, or Althar. */
   title: string
-  /** The project it is in. */
-  project: string
+  /** The project it is in; none for Althar itself. */
+  project?: string
+  /** Whether the row opens its work: Althar itself has none to open. */
+  opens?: boolean
   /** The agent leading it, by name; none for a run. */
   agent?: string
   mark?: Brand
@@ -52,16 +58,55 @@ export interface LoadGlance {
   history: readonly LoadPoint[]
 }
 
-/** How loaded it is in a word, for the peek's head. */
-export enum LoadLevel {
-  Quiet = 'quiet',
-  Busy = 'busy',
-  Full = 'full',
+/** Why fewer agents than the person's number may work for now: this computer's memory, or its CPU, is under pressure. */
+export type AgentsWhy = 'memory' | 'cpu'
+
+/**
+ * The agents this computer runs at once, as they stand: how many are at work
+ * of the person's number, how many may work for now, fewer while the computer
+ * is under load, and why, and how many tasks wait for one.
+ */
+export interface LoadAgents {
+  busy: number
+  /** The person's number, Agents at once, or the default. */
+  configured: number
+  /** How many may work for now: `configured`, or fewer while the computer is under load. */
+  atOnce: number
+  /** Why fewer, while it is. */
+  why: AgentsWhy | null
+  waiting: number
+  /** Besides `busy`, the agents at work on the home's workers: they take none of this computer's places. */
+  onWorkers?: number | undefined
 }
 
-/** From here the CPU counts as full; from BUSY, as busy. */
-const FULL = 0.9
-const BUSY = 0.45
+/**
+ * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, out of
+ * memory or disk space, or not connected.
+ */
+export type WorkerState = 'working' | 'free' | 'full' | 'offline'
+
+/** One of the home's workers, as the peek lists it under the home's own readings. */
+export interface LoadWorker {
+  id: string
+  /** As the person knows it: Linux worker 3f9a2c. */
+  name: string
+  state: WorkerState
+  /** Under the name: how busy it is against its own number, and what it has free. */
+  detail: string
+}
+
+/** Fewer than the number may work for now, and why; null while as many may as it says. */
+export const fewerOf = ({ atOnce, configured, why }: Pick<LoadAgents, 'atOnce' | 'configured' | 'why'>) =>
+  why !== null && atOnce < configured ? { atOnce, why } : null
+
+/** Until when fewer may work: “until memory frees up”. */
+export const freesUpWords = (why: AgentsWhy) => `until ${why === 'memory' ? 'memory' : 'the CPU'} frees up`
+
+/** Fewer for now, and until when, as the peek and the slider say it: “1 at a time until memory frees up”. */
+export const fewerWords = (atOnce: number, why: AgentsWhy) => `${atOnce} at a time ${freesUpWords(why)}`
+
+/** A task held back by it, as Up next and the task say it: “Held back until memory frees up”. */
+export const heldBackWords = (why: AgentsWhy) => `Held back ${freesUpWords(why)}`
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -77,11 +122,6 @@ export const strained = (pressure: MemoryPressure | null): pressure is MemoryPre
     default:
       return unreachable(pressure)
   }
-}
-
-export const levelOf = (load: Pick<LoadGlance, 'cpu' | 'pressure'>): LoadLevel => {
-  if (load.cpu >= FULL || strained(load.pressure)) return LoadLevel.Full
-  return load.cpu >= BUSY ? LoadLevel.Busy : LoadLevel.Quiet
 }
 
 /** A share, 0 to 1, as a whole percent. */

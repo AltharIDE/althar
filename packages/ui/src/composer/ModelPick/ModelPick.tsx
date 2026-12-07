@@ -3,8 +3,8 @@ import { useEffect, useRef } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
-import { cx } from '../../lib/cx'
-import { useControlled } from '../../lib/controlled'
+import { cx } from '../../lib/dom/cx'
+import { useControlled } from '../../lib/dom/controlled'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Popover } from '../../primitives/Popover/Popover'
@@ -17,7 +17,6 @@ export interface ModelPickText {
   /** The button's name: whose pick it is, then what it shows. */
   current: (owner: string, model: string, effort: string | null) => string
   pinned: string
-  notPinned: string
   effort: string
   /** The effort in use is the model's default. */
   isDefault: (model: string) => string
@@ -27,6 +26,8 @@ export interface ModelPickText {
   all: string
   /** The row that takes this model off what it was picked for. */
   remove: string
+  /** The row that opens everyone on the work, where the pick is one of several: the lead's, of a plan with a review. */
+  team: string
   /** Going ahead with a pick that asked first, and not. */
   proceed: string
   cancel: string
@@ -36,13 +37,13 @@ export const modelPickText: ModelPickText = {
   label: (owner) => `${owner} model and effort`,
   current: (owner, model, effort) => `${owner}: ${model}${effort ? ` ${effort}` : ''}`,
   pinned: 'Pinned models',
-  notPinned: 'not pinned',
   effort: 'Effort',
   isDefault: (model) => `${model} default`,
   otherDefault: (level) => `default ${level}`,
   makeDefault: 'Make this default',
   all: 'All models',
   remove: 'Remove from this step',
+  team: 'Change the team…',
   proceed: 'Switch',
   cancel: 'Cancel',
 }
@@ -64,6 +65,8 @@ export interface ModelPickProps {
   onBrowse?: () => void
   /** Take this model off what it was picked for, like one of a step's two reviewers. Without it, there is no such row. */
   onRemove?: () => void
+  /** Open everyone on the work, in a dialog the consumer shows: the lead's pick of a plan that hasn't begun. Without it, there is no such row. */
+  onTeam?: () => void
   /** How many models there are in all, on the browse row. */
   count?: number
   /** Whose model this is: Lead, Coordinator, Review. */
@@ -72,8 +75,6 @@ export interface ModelPickProps {
   variant?: 'quiet' | 'field'
   /** Where the list opens: above in a composer, below in a plan. */
   placement?: 'above' | 'below'
-  /** A word beside a model in the list, such as that picking it hands the conversation to another agent. */
-  note?: (model: ModelInfo) => string | undefined
   /** What picking a model would do that needs a yes first, in a sentence. Picking such a model asks, in the list, before `onChange`. */
   confirm?: (model: ModelInfo) => string | undefined
   /** The model waiting on that yes: one picked here, or elsewhere, like the consumer's browser. */
@@ -101,11 +102,11 @@ export function ModelPick({
   onMakeDefault,
   onBrowse,
   onRemove,
+  onTeam,
   count,
   owner,
   variant = 'quiet',
   placement = 'above',
-  note,
   confirm,
   asking: askingProp,
   defaultAsking = null,
@@ -137,128 +138,142 @@ export function ModelPick({
   const list = isPinned(model) ? pinned : [model, ...pinned]
   /* A model with no effort levels gets no control, whatever effort says. */
   const level = model.efforts.length > 0 ? effort : null
+  /* An agent's level called "Default" says nothing about how hard it thinks: the chip leaves it out, the list still has it. */
+  const shownLevel = level !== null && level.toLowerCase() !== 'default' ? level : null
 
   return (
-    <Popover
-      label={t.label(owner)}
-      placement={placement}
-      // Wide enough for the six efforts Claude Code offers, each on its own.
-      width={328}
-      padded={false}
-      open={isOpen}
-      onOpenChange={setOpen}
-      className={s.pop}
-      trigger={
-        <button type="button" className={cx(s.button, s[variant])} aria-label={t.current(owner, model.short, level)}>
-          <Model model={model} short className={s.name} />
-          {level !== null && <span className={s.effort}>{level}</span>}
-          <Icon name="chevronD" size={10} className={s.chev} />
-        </button>
-      }
-    >
-      <div className={s.head}>{owner}</div>
-      {/* one of them is in use: a radio group, so arrows move between them and a screen reader hears which is checked */}
-      <RadioGroup.Root
-        className={s.list}
-        aria-label={t.pinned}
-        value={model.id}
-        onValueChange={(id) => {
-          const x = list.find((candidate) => candidate.id === id)
-          if (x !== undefined && id !== model.id) pick(x)
-        }}
-        loop
+    <>
+      <Popover
+        label={t.label(owner)}
+        placement={placement}
+        // Wide enough for the six efforts Claude Code offers, each on its own.
+        width={328}
+        padded={false}
+        open={isOpen}
+        onOpenChange={setOpen}
+        className={s.pop}
+        trigger={
+          <button type="button" className={cx(s.button, s[variant])} aria-label={t.current(owner, model.short, level)}>
+            <Model model={model} short className={s.name} />
+            <span className={s.tail}>
+              {shownLevel !== null && <span className={s.effort}>{shownLevel}</span>}
+              <Icon name="chevronD" size={10} className={s.chev} />
+            </span>
+          </button>
+        }
       >
-        {list.map((x) => {
-          const said = note?.(x)
-          return (
+        <div className={s.head}>{owner}</div>
+        {/* one of them is in use: a radio group, so arrows move between them and a screen reader hears which is checked */}
+        <RadioGroup.Root
+          className={s.list}
+          aria-label={t.pinned}
+          value={model.id}
+          onValueChange={(id) => {
+            const x = list.find((candidate) => candidate.id === id)
+            if (x !== undefined && id !== model.id) pick(x)
+          }}
+          loop
+        >
+          {list.map((x) => (
             <RadioGroup.Item key={x.id} value={x.id} className={cx(s.option, x.id === model.id && s.current)}>
               <Model model={x} />
-              {!isPinned(x) && <span className={s.unpinned}>{t.notPinned}</span>}
-              {said !== undefined && <span className={s.note}>{said}</span>}
               <Icon name="check" size={11} className={s.check} />
             </RadioGroup.Item>
-          )
-        })}
-      </RadioGroup.Root>
+          ))}
+        </RadioGroup.Root>
 
-      {asking !== null && question !== undefined && (
-        <div className={s.ask} role="group" aria-label={question}>
-          <p className={s.question}>{question}</p>
-          <div className={s.answers}>
-            <Button
-              ref={proceed}
-              size="small"
-              variant="signal"
-              onClick={() => {
-                setAsking(null)
-                onChange(asking.id)
-              }}
-            >
-              {t.proceed}
-            </Button>
-            <Button size="small" variant="quiet" onClick={() => setAsking(null)}>
-              {t.cancel}
-            </Button>
+        {asking !== null && question !== undefined && (
+          <div className={s.ask} role="group" aria-label={question}>
+            <p className={s.question}>{question}</p>
+            <div className={s.answers}>
+              <Button
+                ref={proceed}
+                size="small"
+                variant="signal"
+                onClick={() => {
+                  setAsking(null)
+                  onChange(asking.id)
+                }}
+              >
+                {t.proceed}
+              </Button>
+              <Button size="small" variant="quiet" onClick={() => setAsking(null)}>
+                {t.cancel}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {level !== null && (
-        <div className={s.section}>
-          <div className={s.sectionTop}>
-            <span className={s.sectionKey} aria-hidden="true">
-              {t.effort}
-            </span>
-            {level === defaultEffort ? (
-              <span className={s.sectionNote}>{t.isDefault(model.short)}</span>
-            ) : (
-              <span className={s.sectionNote}>
-                {defaultEffort && t.otherDefault(defaultEffort)}
-                {onMakeDefault && (
-                  <>
-                    {defaultEffort && ' · '}
-                    <LinkButton onClick={() => onMakeDefault(level)}>{t.makeDefault}</LinkButton>
-                  </>
-                )}
+        {level !== null && (
+          <div className={s.section}>
+            <div className={s.sectionTop}>
+              <span className={s.sectionKey} aria-hidden="true">
+                {t.effort}
               </span>
-            )}
+              {level === defaultEffort ? (
+                <span className={s.sectionNote}>{t.isDefault(model.short)}</span>
+              ) : (
+                <span className={s.sectionNote}>
+                  {defaultEffort && t.otherDefault(defaultEffort)}
+                  {onMakeDefault && (
+                    <>
+                      {defaultEffort && ' · '}
+                      <LinkButton onClick={() => onMakeDefault(level)}>{t.makeDefault}</LinkButton>
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+            <Segmented
+              label={t.effort}
+              options={model.efforts.map((l) => ({ value: l, label: l }))}
+              value={level}
+              onChange={onEffort}
+              className={s.efforts}
+            />
           </div>
-          <Segmented
-            label={t.effort}
-            options={model.efforts.map((l) => ({ value: l, label: l }))}
-            value={level}
-            onChange={onEffort}
-            className={s.efforts}
-          />
-        </div>
-      )}
+        )}
 
-      {onBrowse && (
-        <button
-          type="button"
-          className={s.all}
-          onClick={() => {
-            setOpen(false)
-            onBrowse()
-          }}
-        >
-          {t.all}
-          {count !== undefined && <span className={s.count}>{count}</span>}
-          <Icon name="chevron" size={10} />
-        </button>
-      )}
-      {onRemove && (
-        <button
-          type="button"
-          className={cx(s.all, s.remove)}
-          onClick={() => {
-            setOpen(false)
-            onRemove()
-          }}
-        >
-          {t.remove}
-        </button>
-      )}
-    </Popover>
+        {onBrowse && (
+          <button
+            type="button"
+            className={s.all}
+            onClick={() => {
+              setOpen(false)
+              onBrowse()
+            }}
+          >
+            {t.all}
+            {count !== undefined && <span className={s.count}>{count}</span>}
+            <Icon name="chevron" size={10} />
+          </button>
+        )}
+        {onTeam && (
+          <button
+            type="button"
+            className={cx(s.all, s.remove)}
+            onClick={() => {
+              setOpen(false)
+              onTeam()
+            }}
+          >
+            {t.team}
+            <Icon name="chevron" size={10} />
+          </button>
+        )}
+        {onRemove && (
+          <button
+            type="button"
+            className={cx(s.all, s.remove)}
+            onClick={() => {
+              setOpen(false)
+              onRemove()
+            }}
+          >
+            {t.remove}
+          </button>
+        )}
+      </Popover>
+    </>
   )
 }

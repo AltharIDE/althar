@@ -27,6 +27,19 @@ const GROUPS: { title: string; swatches: Swatch[] }[] = [
     ],
   },
   {
+    title: 'Roles',
+    swatches: [
+      { name: '--paper', note: 'fields, cards and chosen options on a raised sheet' },
+      { name: '--hover-paper', note: 'a row the pointer or the keys are on' },
+      { name: '--pressed-paper', note: 'that row, pressed' },
+      { name: '--chip', note: 'a small fill that holds words: code, a key' },
+      { name: '--well', note: 'a recess in a card' },
+      { name: '--tile', note: 'a small square that holds a glyph on a sheet' },
+      { name: '--ink-fill', note: 'the ink as a fill' },
+      { name: '--signal-fill', note: 'violet that carries words' },
+    ],
+  },
+  {
     title: 'Ink',
     swatches: [
       { name: '--t-1', note: 'primary' },
@@ -50,11 +63,15 @@ const GROUPS: { title: string; swatches: Swatch[] }[] = [
     swatches: [
       { name: '--project-clay', note: 'a project’s mark, nothing else' },
       { name: '--project-ochre', note: 'a project’s mark' },
+      { name: '--project-sand', note: 'a project’s mark' },
       { name: '--project-olive', note: 'a project’s mark' },
       { name: '--project-moss', note: 'a project’s mark' },
       { name: '--project-teal', note: 'a project’s mark' },
       { name: '--project-slate', note: 'a project’s mark' },
+      { name: '--project-indigo', note: 'a project’s mark' },
+      { name: '--project-plum', note: 'a project’s mark' },
       { name: '--project-rose', note: 'a project’s mark' },
+      { name: '--project-brick', note: 'a project’s mark' },
       { name: '--project-umber', note: 'a project’s mark' },
     ],
   },
@@ -118,9 +135,6 @@ const meta = { title: 'Foundations/Tokens', component: Colours } satisfies Meta<
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Colour: Story = {}
-export const Typography: Story = { render: () => <Type /> }
-export const ShadowsAndRadii: Story = { render: () => <Materials /> }
 export const AllStates: Story = {
   name: 'All',
   render: () => (

@@ -2,14 +2,15 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Fragment, useRef, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { STAGES, T432 } from '../../fixtures/coordinator'
-import { CODEX, OPUS, SONNET } from '../../fixtures/models'
+import { STAGES, T432 } from '../../fixtures/work/coordinator'
+import { CODEX, OPUS, SONNET } from '../../fixtures/world/models'
+import { Brand } from '../../foundations/brands/brands'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Thread } from '../../thread/Thread/Thread'
-import { TaskCard, TaskMark } from './TaskCard'
+import { TaskCard, taskCardText, TaskMark } from './TaskCard'
 
 const meta = {
   title: 'Coordinator/TaskCard',
@@ -34,6 +35,18 @@ export const Running: Story = {
   },
 }
 
+/** From several issues, on any trackers: each one's mark and key in its foot. */
+export const FromSeveralIssues: Story = {
+  args: {
+    from: { mark: Brand.Linear, id: 'DEV-211', linear: true, also: [{ mark: Brand.Linear, id: 'DEV-37', linear: true }] },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('DEV-211')).toBeVisible()
+    await expect(c.getByText('DEV-37')).toBeVisible()
+  },
+}
+
 /** Its lead at an effort it was set to, by the coordinator or the person: said beside its model. */
 export const WithEffort: Story = {
   args: { effort: 'High' },
@@ -43,7 +56,7 @@ export const WithEffort: Story = {
 }
 
 /** Something in it waits on you: violet, and the button answers. */
-export const WaitingOnYou: Story = {
+export const NeedsYou: Story = {
   args: {
     task: '431',
     status: TaskStatus.Yours,
@@ -54,6 +67,38 @@ export const WaitingOnYou: Story = {
     now: 'Verify on staging · a command that reaches staging',
     steps: ['Triage', 'Implement', 'Review', 'Security review', 'Verify', 'Draft PR'],
     at: 4,
+  },
+}
+
+/** The app's word for a ready change with something in its way, which its card says in place of Needs you. */
+const NOT_READY = 'Not ready to accept'
+
+/**
+ * Its failing checks brought to you by its lead, as nothing the change can fix: violet, it waits on you, in the board's word,
+ * with its lead's line. Nothing asks a question, so the button opens it rather than answering.
+ */
+export const ChecksHandedBack: Story = {
+  args: {
+    task: '433',
+    status: TaskStatus.Yours,
+    asks: false,
+    title: 'Fix the remaining disclosure eval fails',
+    lead: OPUS,
+    effort: 'High',
+    from: undefined,
+    started: '5h ago',
+    now: 'OpenRouter is out of credit: both evals get 402 Payment Required, even with one eval running alone',
+    pr: 'MR !89',
+    steps: ['Implement', 'Review'],
+    at: 1,
+    text: { status: { ...taskCardText.status, [TaskStatus.Yours]: NOT_READY } },
+  },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(NOT_READY)).toBeVisible()
+    await expect(c.queryByRole('button', { name: /Answer/ })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: /Open task/ }))
+    await expect(args.onOpen).toHaveBeenCalledWith('433')
   },
 }
 
@@ -84,6 +129,30 @@ export const Paused: Story = {
     now: 'Security review waits for Claude Code · resets 14:00',
     steps: ['Implement', 'Review', 'Security review', 'Draft PR'],
     at: 2,
+  },
+}
+
+/** Its step waits for the connection, the computer offline: Paused, and it carries on by itself once it is back. */
+export const WaitingForTheConnection: Story = {
+  args: { status: TaskStatus.Paused, now: 'Waiting for the connection', started: '12m ago' },
+}
+
+/** Stopped by another task's lead: who, and the reason it gave, under the title, as much as two lines, whole on hover. */
+export const StoppedByALead: Story = {
+  args: {
+    task: '431',
+    status: TaskStatus.Stopped,
+    title: 'Mobile: thread list loses its place after a reconnect',
+    lead: OPUS,
+    from: undefined,
+    started: 'ran 12m',
+    why: 'Stopped by Phone pairs with this Mac over Wi-Fi: its reconnect code is being rewritten there first',
+    steps: ['Implement', 'Review'],
+    at: 0,
+  },
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement)
+    await expect(card.getByTitle(/^Stopped by Phone pairs with this Mac over Wi-Fi: its reconnect/)).toBeInTheDocument()
   },
 }
 
@@ -162,7 +231,7 @@ export const Widths: Story = {
   render: (args) => {
     const cards = [
       { ...args, ...Done.args, from: T432.from },
-      { ...args, ...WaitingOnYou.args, from: T432.from, pr: 'Draft PR 1187, after Draft PR 1102 and PR 1090' },
+      { ...args, ...NeedsYou.args, from: T432.from, pr: 'Draft PR 1187, after Draft PR 1102 and PR 1090' },
       { ...args, ...Paused.args },
       { ...args, status: TaskStatus.Queued, now: 'Waiting for a free agent · 2 are busy', started: '1m ago' },
       { ...args, ...Stopped.args },
@@ -208,7 +277,7 @@ export const LongFacts: Story = {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, width: 320 }}>
         <TaskCard {...args} lead={SONNET} effort="High" from={from} />
         <TaskCard {...args} lead={SONNET} effort="High" from={from} pr="Draft PR 1187" />
-        <TaskCard {...args} {...WaitingOnYou.args} lead={SONNET} from={from} pr="Draft PR 1187" />
+        <TaskCard {...args} {...NeedsYou.args} lead={SONNET} from={from} pr="Draft PR 1187" />
       </div>
     )
   },
@@ -223,7 +292,7 @@ export const AllStates: Story = {
       size="thread"
       cells={[
         { state: 'running', node: <TaskCard {...args} /> },
-        { state: 'waiting on you', node: <TaskCard {...args} {...WaitingOnYou.args} /> },
+        { state: 'needs you', node: <TaskCard {...args} {...NeedsYou.args} /> },
         { state: 'done', node: <TaskCard {...args} {...Done.args} /> },
         { state: 'paused', node: <TaskCard {...args} {...Paused.args} /> },
         { state: 'stopped', node: <TaskCard {...args} {...Stopped.args} /> },
@@ -271,3 +340,5 @@ export const AllStates: Story = {
     />
   ),
 }
+
+export const ErrandWaiting: Story = { args: { errands: ['Merges once checks pass'] } }

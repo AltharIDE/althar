@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ALLOWED, BY_RULE, MANY, PROJECT, REQUESTS, STAGING } from '../../fixtures/meridian'
-import { SCRIPT } from '../../fixtures/longCommand'
-import { OPUS } from '../../fixtures/models'
+import { ALLOWED, BY_RULE, MANY, PROJECT, REQUESTS, STAGING } from '../../fixtures/world/kestrel'
+import { SCRIPT } from '../../fixtures/thread/longCommand'
+import { OPUS } from '../../fixtures/world/models'
 import { AllowedBy, Decision, PermissionScope } from '../../foundations/vocabulary'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -24,6 +24,21 @@ export const Asks: Story = {}
 /** A long script: the card shows it whole in a block of its own that scrolls, with Copy; it never lengthens the card. */
 export const LongScript: Story = {
   args: { what: 'Prototype: tasks waiting for a free agent', cmd: SCRIPT },
+}
+
+/** With everything allowed, only what can't be undone asks (ADR-067): it says why in one line, and offers no always allow. */
+export const EverythingAllowed: Story = {
+  args: {
+    id: 'push-main',
+    step: 'Implement',
+    agent: OPUS,
+    what: 'Push to main',
+    cmd: 'git push origin main',
+    why: "A push to main asks even with everything allowed: once others have it, it can't be taken back.",
+    prefix: undefined,
+    kind: undefined,
+    offers: [Decision.AllowOnce, Decision.Deny, Decision.DenyAlways],
+  },
 }
 
 /** Keys pick an option; Enter answers. A yes beats once in violet and folds to a line with Undo. */
@@ -55,7 +70,7 @@ export const Answered: Story = { args: { defaultAnswer: ALWAYS } }
 
 /** A rule saved meanwhile answered it before you did. Not yours to undo. */
 export const AnsweredByRule: Story = {
-  args: { defaultAnswer: ALWAYS, answeredBy: { by: AllowedBy.Rule, rule: 'Meridian’s staging rule' } },
+  args: { defaultAnswer: ALWAYS, answeredBy: { by: AllowedBy.Rule, rule: 'Kestrel’s staging rule' } },
 }
 
 /** The lead answered while it waited for you. */
@@ -97,7 +112,7 @@ export const HeldForYou: Story = {
     defaultDecision: Decision.DenyAlways,
     held: (
       <>
-        Meridian always asks you about this, so there’s no “always allow”.{' '}
+        Kestrel always asks you about this, so there’s no “always allow”.{' '}
         <LinkButton onClick={fn()}>Allow everything on this task</LinkButton>
       </>
     ),
@@ -125,8 +140,6 @@ export const OnlyByPrefix: Story = {
   },
 }
 
-export const Stacked: Story = { render: () => <Permissions items={REQUESTS} project={PROJECT} onAnswer={fn()} /> }
-
 /** Allow all allows each once; the card in front beats for all of them, then the stack folds to one line. */
 export const AllowAll: Story = {
   render: (args) => <Permissions items={REQUESTS} project={PROJECT} onAnswer={args.onAnswer} />,
@@ -138,9 +151,6 @@ export const AllowAll: Story = {
   },
 }
 
-/** Many at once: never more than two behind the front card. */
-export const ManyAtOnce: Story = { render: () => <Permissions items={MANY} project={PROJECT} onAnswer={fn()} /> }
-
 /** A stack of one is a card, and folds as one. */
 export const StackOfOne: Story = {
   render: (args) => <Permissions items={[STAGING]} project={PROJECT} onAnswer={args.onAnswer} />,
@@ -151,14 +161,6 @@ export const StackOfOne: Story = {
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Allowed once'))
   },
 }
-/** Without a kind, "always" offers only the prefix and the exact command. */
-export const NoKind: Story = { args: { kind: undefined } }
-
-export const AllowedWithoutYou: Story = { render: () => <Allowed items={ALLOWED} project={PROJECT} /> }
-export const AllowedWithoutYouOpen: Story = { render: () => <Allowed items={ALLOWED} project={PROJECT} defaultOpen /> }
-
-/** A rule answered, in a thread with no steps to tell apart: the command and the rule. */
-export const AllowedByRule: Story = { render: () => <Allowed items={BY_RULE} project={PROJECT} defaultOpen /> }
 
 /* Each answer picked, an option hovered and focused, the submit pressed, the stack, answered, and what was allowed without you. */
 export const AllStates: Story = {

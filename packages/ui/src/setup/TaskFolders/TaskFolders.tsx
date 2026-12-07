@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Caret } from '../../primitives/Fold/Fold'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Popover } from '../../primitives/Popover/Popover'
+import { Problem } from '../../primitives/Problem/Problem'
 import { Select } from '../../primitives/Select/Select'
 import { SettingRow } from '../Preferences/Preferences'
 import s from './TaskFolders.module.css'
@@ -20,7 +21,11 @@ import s from './TaskFolders.module.css'
  * and its own Remove, which takes the place of its words and size on the row
  * the pointer is on and asks first, under the row, where something of the
  * person's goes with it. Clean up asks nothing: what it takes loses nothing
- * for good. No violet: nothing here needs the person.
+ * for good. Until each of a group's folders is measured, its figure is a
+ * placeholder and its part of the bar is left out: a part never shows as the
+ * whole. With none yet, the legend says what the bar will show and how a
+ * folder gets there, by an empty key, rather than a card inside the row. No
+ * violet: nothing here needs the person.
  */
 
 /** When finished tasks' folders go: by how each task ended, or one wait for all, or only when the person cleans up. */
@@ -59,6 +64,8 @@ export interface TaskFoldersText {
   freed: (bytes: number) => string
   /** The folders' sizes are still being worked out. */
   measuring: string
+  /** What folders take where some couldn't be measured: what those that could take, in bytes. */
+  unknown: (bytes: number) => string
   /** What the legend opens, as a screen reader names it. */
   list: string
   goesHead: string
@@ -69,14 +76,17 @@ export interface TaskFoldersText {
   remove: string
   removeAnyway: string
   cancel: string
+  /** With no finished task's folder on this computer: what the bar will show, and how one gets there. */
+  none: string
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`)
 
-/** Bytes as GB, or MB under one: 2.3 GB, 14 GB, 640 MB. */
+/** Bytes as GB, or MB under one: 2.3 GB, 14 GB, 640 MB, under 1 MB. */
 const sizeOf = (bytes: number): string => {
   const gb = bytes / 1024 ** 3
-  if (gb < 1) return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
+  if (bytes < 1024 ** 2) return bytes === 0 ? '0 MB' : 'under 1 MB'
+  if (gb < 1) return `${Math.round(bytes / 1024 ** 2)} MB`
   return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`
 }
 
@@ -85,18 +95,19 @@ export const taskFoldersText: TaskFoldersText = {
   waits: {
     smart: {
       label: 'Smart',
-      note: 'Reviews right away, merged after 3 days, done after a week, abandoned after 2 weeks. Sooner when space runs low.',
+      note: 'As each task finishes, unless something still needs it. Its branch stays, and it comes back when needed.',
     },
-    day: { label: 'After a day', note: 'A day after a task settles. Their branches stay.' },
-    week: { label: 'After a week', note: 'A week after a task settles. Their branches stay.' },
-    month: { label: 'After a month', note: 'A month after a task settles. Their branches stay.' },
-    never: { label: 'Only when I clean up', note: 'Nothing goes by itself.' },
+    day: { label: 'After a day', note: 'Sooner when space runs low. Their branches stay.' },
+    week: { label: 'After a week', note: 'Sooner when space runs low. Their branches stay.' },
+    month: { label: 'After a month', note: 'Sooner when space runs low. Their branches stay.' },
+    never: { label: 'Only when I clean up', note: 'Their branches stay.' },
   },
   canGo: 'Can go now',
   held: 'Held back',
   cleanUp: 'Clean up',
   freed: (bytes) => `Freed ${sizeOf(bytes)} just now`,
   measuring: 'Measuring…',
+  unknown: (bytes) => (bytes === 0 ? 'unknown' : `at least ${sizeOf(bytes)}`),
   list: 'Finished tasks’ folders',
   goesHead: 'Goes with Clean up',
   heldHead: 'Held back',
@@ -110,6 +121,7 @@ export const taskFoldersText: TaskFoldersText = {
   remove: 'Remove',
   removeAnyway: 'Remove anyway',
   cancel: 'Cancel',
+  none: 'No finished tasks’ folders yet. A task’s joins the bar once the task is finished.',
 }
 
 /** The choices, in the order the menu offers them. */
@@ -125,8 +137,17 @@ const WHY_GLYPH: Record<HeldWhy, IconName> = {
   unreadable: 'close',
 }
 
-/** What folders take, of those measured. */
-const total = (folders: ReadonlyArray<FinishedFolder>) => folders.reduce((sum, one) => sum + (one.bytes ?? 0), 0)
+/** What removing folders frees; null until each is measured, never a part as if it were the whole. */
+const total = (folders: ReadonlyArray<FinishedFolder>) =>
+  folders.reduce<number | null>((sum, one) => (sum === null || one.bytes === null ? null : sum + one.bytes), 0)
+
+/** Folders' total; while some are being measured, a placeholder in its place; where some couldn't be, what the rest take, as such. */
+function Total({ folders, measuring, t }: { folders: ReadonlyArray<FinishedFolder>; measuring: boolean; t: TaskFoldersText }) {
+  const bytes = total(folders)
+  if (bytes !== null) return <>{sizeOf(bytes)}</>
+  if (measuring) return <span className={s.pending}>{t.measuring}</span>
+  return <>{t.unknown(folders.reduce((sum, one) => sum + (one.bytes ?? 0), 0))}</>
+}
 
 /** Removing it by hand loses something of the person's: its Remove is red. */
 const loses = (why: HeldWhy) => why === 'uncommitted' || why === 'unreadable'
@@ -140,8 +161,10 @@ export interface TaskFoldersProps {
   goes: ReadonlyArray<FinishedFolder>
   /** Folders whose wait is up, which Althar holds back; each removed by hand, but while it runs. */
   held: ReadonlyArray<HeldFolder>
-  onCleanUp: () => void
-  onRemove: (id: string) => void
+  /** Removes every folder Clean up takes; without it, as where only the person may, they're listed with nothing to press. */
+  onCleanUp?: () => void
+  /** Removes one held folder; without it, the held ones are listed with nothing to press. */
+  onRemove?: (id: string) => void
   /** Opens a folder's task from its row; without it, the rows only say. */
   onOpen?: (id: string) => void
   /** Their sizes are still being worked out. */
@@ -152,6 +175,10 @@ export interface TaskFoldersProps {
   busy?: string | null
   /** What went wrong, in words. */
   error?: string
+  /** The person was sent here to free space: the row comes into view and lights for a moment, so they see where they landed. */
+  lit?: boolean
+  /** Whether the folders themselves are known: without them, as on a home that doesn't list them to this window, only the choice of when. */
+  listed?: boolean
   text?: Partial<TaskFoldersText>
 }
 
@@ -190,11 +217,12 @@ function HeldRow({
   one: HeldFolder
   asking: boolean
   onAsk: (asking: boolean) => void
-  onRemove: () => void
+  /** Removes it; without it, the row only says why it is held. */
+  onRemove: (() => void) | undefined
   busy: boolean
   t: TaskFoldersText
 }) {
-  const removable = one.why !== 'running'
+  const removable = one.why !== 'running' && onRemove !== undefined
   return (
     <li className={cx(s.item, asking && s.asking, removable && !asking && s.removable)}>
       <Icon name={WHY_GLYPH[one.why]} size={11} className={cx(s.mark, s.warm)} />
@@ -210,7 +238,7 @@ function HeldRow({
           </Button>
         </span>
       )}
-      {asking && one.why !== 'running' && (
+      {asking && removable && (
         <fieldset className={s.ask} aria-label={`${t.remove}: ${one.title}`}>
           <span className={s.askWords}>{t.ask[one.why](one.count ?? 0)}</span>
           <LinkButton onClick={() => onAsk(false)}>{t.cancel}</LinkButton>
@@ -230,8 +258,9 @@ function FolderList({
   onRemove,
   onOpen,
   busy,
+  measuring,
   t,
-}: Pick<TaskFoldersProps, 'goes' | 'held' | 'onRemove' | 'onOpen' | 'busy'> & { t: TaskFoldersText }) {
+}: Pick<TaskFoldersProps, 'goes' | 'held' | 'onRemove' | 'onOpen' | 'busy'> & { measuring: boolean; t: TaskFoldersText }) {
   const [asking, setAsking] = useState<string | null>(null)
   return (
     <div className={s.list}>
@@ -239,7 +268,9 @@ function FolderList({
         <section className={s.section} aria-label={t.goesHead}>
           <div className={s.head}>
             <h3 className={s.eyebrow}>{t.goesHead}</h3>
-            <span className={s.total}>{sizeOf(total(goes))}</span>
+            <span className={s.total}>
+              <Total folders={goes} measuring={measuring} t={t} />
+            </span>
           </div>
           <ul className={s.rows}>
             {goes.map((one) => (
@@ -252,7 +283,9 @@ function FolderList({
         <section className={cx(s.section, goes.length > 0 && s.apart)} aria-label={t.heldHead}>
           <div className={s.head}>
             <h3 className={s.eyebrow}>{t.heldHead}</h3>
-            <span className={s.total}>{sizeOf(total(held))}</span>
+            <span className={s.total}>
+              <Total folders={held} measuring={measuring} t={t} />
+            </span>
           </div>
           <ul className={s.rows}>
             {held.map((one) => (
@@ -261,7 +294,7 @@ function FolderList({
                 one={one}
                 asking={asking === one.id}
                 onAsk={(on) => setAsking(on ? one.id : null)}
-                onRemove={() => onRemove(one.id)}
+                onRemove={onRemove === undefined ? undefined : () => onRemove(one.id)}
                 busy={busy === one.id}
                 t={t}
               />
@@ -290,26 +323,50 @@ export function TaskFolders({
   freed = null,
   busy = null,
   error,
+  lit = false,
+  listed = true,
   text,
 }: TaskFoldersProps) {
   const t = { ...taskFoldersText, ...text, waits: { ...taskFoldersText.waits, ...text?.waits } }
+  const row = useRef<HTMLDivElement>(null)
+  const [glow, setGlow] = useState(lit)
+  useEffect(() => {
+    if (!lit) return
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    row.current?.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' })
+    const off = window.setTimeout(() => setGlow(false), 1100)
+    return () => window.clearTimeout(off)
+  }, [lit])
+  // Where they landed takes focus too, while it's lit: Clean up, else the list of folders, else the wait. A list
+  // read again as they land can bring Clean up in, which takes it then.
+  const cleanable = goes.length > 0
+  useEffect(() => {
+    if (!glow) return
+    const at = row.current?.querySelector<HTMLElement>('[data-lands]') ?? row.current?.querySelector<HTMLElement>('button, [tabindex="0"]')
+    at?.focus({ preventScroll: true })
+  }, [glow, cleanable])
   const going = total(goes)
   const holding = total(held)
   const width = (n: number) => `${disk === null || disk.total === 0 ? 0 : (Math.max(0, n) / disk.total) * 100}%`
   const any = goes.length > 0 || held.length > 0
+  const none = !any && !measuring && freed === null
   return (
     <SettingRow
+      ref={row}
+      className={cx(lit && s.lit, glow && s.glow)}
       title={t.title}
       note={t.waits[wait].note}
       glyph={<Icon name="folder" size={15} />}
       under={
-        (disk !== null || any || measuring || freed !== null || error !== undefined) && (
+        // With none, the legend still says what the bar will show: the row never ends on a blank.
+        listed &&
+        (disk !== null || any || measuring || freed !== null || error !== undefined || none) && (
           <div className={s.space}>
             {disk !== null && (
               <span className={s.bar} aria-hidden="true">
-                <i className={s.others} style={{ width: width(disk.used - going - holding) }} />
-                <i className={s.heldPart} style={{ width: width(holding) }} />
-                <i className={s.goesPart} style={{ width: width(going) }} />
+                <i className={s.others} style={{ width: width(disk.used - (going ?? 0) - (holding ?? 0)) }} />
+                <i className={s.heldPart} style={{ width: width(holding ?? 0) }} />
+                <i className={s.goesPart} style={{ width: width(going ?? 0) }} />
               </span>
             )}
             <span className={s.legend}>
@@ -321,40 +378,56 @@ export function TaskFolders({
                   width={480}
                   padded={false}
                   trigger={
-                    <button type="button" className={s.keys}>
+                    <button type="button" className={s.keys} {...(goes.length > 0 ? {} : { 'data-lands': '' })}>
                       {goes.length > 0 && (
                         <span className={s.key}>
                           <i className={s.hatch} aria-hidden="true" />
-                          {t.canGo} <b>{sizeOf(going)}</b>
+                          {t.canGo}{' '}
+                          <b>
+                            <Total folders={goes} measuring={measuring} t={t} />
+                          </b>
                         </span>
                       )}
                       {held.length > 0 && (
                         <span className={s.key}>
                           <i className={s.pale} aria-hidden="true" />
-                          {t.held} <b>{sizeOf(holding)}</b>
+                          {t.held}{' '}
+                          <b>
+                            <Total folders={held} measuring={measuring} t={t} />
+                          </b>
                         </span>
                       )}
                       <Caret />
                     </button>
                   }
                 >
-                  <FolderList goes={goes} held={held} onRemove={onRemove} {...(onOpen === undefined ? {} : { onOpen })} busy={busy} t={t} />
+                  <FolderList
+                    goes={goes}
+                    held={held}
+                    {...(onRemove === undefined ? {} : { onRemove })}
+                    {...(onOpen === undefined ? {} : { onOpen })}
+                    busy={busy}
+                    measuring={measuring}
+                    t={t}
+                  />
                 </Popover>
               )}
-              {measuring && <span>{t.measuring}</span>}
+              {none && (
+                <span className={cx(s.key, s.none)}>
+                  <i className={s.emptyKey} aria-hidden="true" />
+                  {t.none}
+                </span>
+              )}
+              {measuring && going !== null && holding !== null && <span>{t.measuring}</span>}
               <span className={s.grow} />
               {freed !== null && <span>{t.freed(freed)}</span>}
-              {goes.length > 0 && (
-                <Button size="small" busy={busy === 'clean'} onClick={onCleanUp}>
+              {goes.length > 0 && onCleanUp !== undefined && (
+                <Button size="small" busy={busy === 'clean'} onClick={onCleanUp} data-lands="">
                   {t.cleanUp}
                 </Button>
               )}
             </span>
-            {error !== undefined && (
-              <p className={s.error} role="alert">
-                {error}
-              </p>
-            )}
+            {error !== undefined && <Problem size="small">{error}</Problem>}
           </div>
         )
       }

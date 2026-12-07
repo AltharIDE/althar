@@ -3,37 +3,53 @@ import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type Re
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { IssueDraftState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
-import { Rhythm } from '../../lib/rhythm'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
+import { Rhythm } from '../../lib/dom/rhythm'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldArea, FieldError } from '../../primitives/Field/Field'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { Problem } from '../../primitives/Problem/Problem'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './IssueDraft.module.css'
 
 /*
  * An issue the coordinator drafted on one of your trackers, as a card in its
- * thread. Nothing reaches the tracker until you file it: you can change it
- * first, or throw it away. If filing fails the card says why and can be filed
- * again. Filed or discarded, it folds to a line: the issue's key and link, or
- * that it was thrown away.
+ * thread, with what else it is filed with (its project, milestone, assignee)
+ * beside its priority and labels. Nothing reaches the tracker until you file
+ * it: you can change it first, or throw it away; or file this one and every
+ * later one at once. Filed, it may wait before its tracker is asked: its
+ * turn behind another on the same account, or the time the tracker said to
+ * wait until; you can still throw it away meanwhile, and nothing is sent. If
+ * filing fails the card says why and can be filed again. Filed or discarded, it folds to a line: the issue's key and link,
+ * and what its tracker left off; or that it was thrown away. One filed at
+ * once, without asking, says so, and you can ask to be asked first.
  */
 
 export interface IssueDraftText {
-  /** What it is and where it goes: Issue draft · Linear · Meridian. */
+  /** What it is and where it goes: Issue draft · Linear · Kestrel. */
   kicker: (source: string, container: string) => string
   /** The labels, as quiet text. */
   labelled: (labels: readonly string[]) => string
+  /** Files this one, and has every later issue filed at once, without a card. */
+  alwaysAtOnce: string
+  /** On one filed at once: have each later one wait on a card again. */
+  alwaysAsk: string
+  /** Before what its tracker left off once filed. */
+  leftOff: string
+  /** Its priority, as quiet text beside them. */
+  prioritised: (priority: string) => string
   showAll: string
   showLess: string
-  /** Beside the buttons, until it is filed. */
-  note: string
   /** Beside the buttons, while it is being filed. */
   filing: (source: string) => string
+  /** Beside the buttons, while it waits its turn on the tracker. */
+  waiting: (source: string) => string
+  /** Beside the buttons, while it waits for the time the tracker said, as a clock says it: 14:05. */
+  waitingUntil: (source: string, time: string) => string
   /** Before why it wasn't filed. */
   failed: (source: string) => string
   /** Before why it may be on the tracker already, its answer lost. */
@@ -63,10 +79,15 @@ export interface IssueDraftText {
 export const issueDraftText: IssueDraftText = {
   kicker: (source, container) => `Issue draft · ${source} · ${container}`,
   labelled: (labels) => `Labels: ${labels.join(', ')}`,
+  alwaysAtOnce: 'Always file at once',
+  alwaysAsk: 'Always ask first',
+  leftOff: 'Left off:',
+  prioritised: (priority) => `Priority: ${priority}`,
   showAll: 'Show all',
   showLess: 'Show less',
-  note: 'Nothing is filed until you file it.',
   filing: (source) => `Filing on ${source}…`,
+  waiting: (source) => `Waiting its turn on ${source}…`,
+  waitingUntil: (source, time) => `${source} asked Althar to wait. Filing at ${time}…`,
   failed: (source) => `Couldn’t file it on ${source}.`,
   uncertain: (source) => `This may be on ${source} already.`,
   discard: 'Discard',
@@ -106,9 +127,19 @@ export type IssueDraftProps = RootProps<
     /** The body drawn, where the consumer draws Markdown; the plain text otherwise. */
     bodyView?: ReactNode
     labels: readonly string[]
+    /** The priority it is filed with, in the tracker's word: Low. */
+    priority?: string
+    /** What else it is filed with, a phrase each in the tracker's words: Project: Q4 launch, Milestone: Beta. */
+    details?: readonly string[]
+    /** Once filed, what its tracker left off, a line each: a label it hasn't, a field it refused. */
+    leftOff?: readonly string[]
+    /** Filed at once, without asking: its line says it can ask first next time. */
+    direct?: boolean
     state: IssueDraftState
     /** Why it wasn't filed, while it stands failed; or why it may have been, while uncertain. */
     error?: string
+    /** While it waits, the time its tracker said to wait until, as a clock says it: 14:05. */
+    waitingUntil?: string
     /** The issue, once filed: its key, and its link. */
     issue?: { key: string; href: string }
     /** File it, or file it again after it failed or may have. */
@@ -116,6 +147,10 @@ export type IssueDraftProps = RootProps<
     /** Save what the person changed in the edit form. */
     onChange?: (edit: IssueDraftEdit) => void
     onDiscard?: () => void
+    /** File it, and every later issue, at once. Without it, no such link. */
+    onAlwaysAtOnce?: () => void
+    /** On one filed at once: have each later issue wait on its card. Without it, no such link. */
+    onAlwaysAsk?: () => void
     /** A save is under way: the form's save button shows it. */
     saving?: boolean
     headingLevel?: HeadingLevel
@@ -142,12 +177,19 @@ export function IssueDraft({
   body,
   bodyView,
   labels,
+  priority,
+  details = [],
+  leftOff = [],
+  direct = false,
   state,
   error,
+  waitingUntil,
   issue,
   onFile,
   onChange,
   onDiscard,
+  onAlwaysAtOnce,
+  onAlwaysAsk,
   saving = false,
   headingLevel = 3,
   text,
@@ -168,7 +210,13 @@ export function IssueDraft({
     case IssueDraftState.Filed: {
       const href = safeHref(issue?.href)
       return (
-        <article ref={setLine} tabIndex={-1} className={cx(s.line, className)} data-rhythm={Rhythm.Fold} {...rest}>
+        <article
+          ref={setLine}
+          tabIndex={-1}
+          className={cx(s.line, leftOff.length > 0 && s.lineWraps, className)}
+          data-rhythm={Rhythm.Fold}
+          {...rest}
+        >
           <BrandMark brand={mark} size={12} className={s.lineMark} />
           <span className={s.said}>
             {t.filed(source)}{' '}
@@ -182,6 +230,16 @@ export function IssueDraft({
             )}
           </span>
           <span className={s.lineTitle}>{title}</span>
+          {direct && onAlwaysAsk && (
+            <LinkButton className={s.lineAsk} onClick={onAlwaysAsk}>
+              {t.alwaysAsk}
+            </LinkButton>
+          )}
+          {leftOff.length > 0 && (
+            <span className={s.leftOff}>
+              {t.leftOff} {leftOff.join(' ')}
+            </span>
+          )}
         </article>
       )
     }
@@ -194,17 +252,19 @@ export function IssueDraft({
         </article>
       )
     case IssueDraftState.Pending:
+    case IssueDraftState.Waiting:
     case IssueDraftState.Filing:
     case IssueDraftState.Failed:
     case IssueDraftState.Uncertain:
       return (
         <DraftCard
           root={{ ...rest, ref, className }}
-          draft={{ mark, source, container, title, body, bodyView, labels, error }}
+          draft={{ mark, source, container, title, body, bodyView, labels, priority, details, error, waitingUntil }}
           state={state}
           onFile={onFile}
           onChange={onChange}
           onDiscard={onDiscard}
+          onAlwaysAtOnce={onAlwaysAtOnce}
           saving={saving}
           headingLevel={headingLevel}
           t={t}
@@ -221,6 +281,7 @@ function folds(state: IssueDraftState) {
     case IssueDraftState.Discarded:
       return true
     case IssueDraftState.Pending:
+    case IssueDraftState.Waiting:
     case IssueDraftState.Filing:
     case IssueDraftState.Failed:
     case IssueDraftState.Uncertain:
@@ -232,19 +293,24 @@ function folds(state: IssueDraftState) {
 
 interface CardProps {
   root: ComponentPropsWithRef<'article'>
-  draft: Pick<IssueDraftProps, 'mark' | 'source' | 'container' | 'title' | 'body' | 'bodyView' | 'labels' | 'error'>
+  draft: Pick<
+    IssueDraftProps,
+    'mark' | 'source' | 'container' | 'title' | 'body' | 'bodyView' | 'labels' | 'priority' | 'details' | 'error' | 'waitingUntil'
+  >
   state: IssueDraftState
   onFile?: () => void
   onChange?: (edit: IssueDraftEdit) => void
   onDiscard?: () => void
+  onAlwaysAtOnce?: () => void
   saving: boolean
   headingLevel: HeadingLevel
   t: IssueDraftText
 }
 
 /** The draft before it is filed: what it says, and the buttons that file it, change it, or throw it away. */
-function DraftCard({ root, draft, state, onFile, onChange, onDiscard, saving, headingLevel, t }: CardProps) {
-  const { mark, source, container, title, body, bodyView, labels, error } = draft
+function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAtOnce, saving, headingLevel, t }: CardProps) {
+  const { mark, source, container, title, body, bodyView, labels, priority, details = [], error, waitingUntil } = draft
+  const quiet = [...(priority ? [t.prioritised(priority)] : []), ...details, ...(labels.length > 0 ? [t.labelled(labels)] : [])]
   const { className, ...rest } = root
   const kickerId = useId()
   const titleId = useId()
@@ -252,10 +318,13 @@ function DraftCard({ root, draft, state, onFile, onChange, onDiscard, saving, he
   const [editing, setEditing] = useState(false)
   const [sent, setSent] = useState(false)
   const [all, setAll] = useState(false)
+  /* waiting, it can still be thrown away, which sends nothing; being filed, it can't */
+  const waiting = state === IssueDraftState.Waiting
   const filing = state === IssueDraftState.Filing
+  const busy = waiting || filing
   const failed = state === IssueDraftState.Failed
   const unsure = state === IssueDraftState.Uncertain
-  const open = editing && !filing
+  const open = editing && !busy
   /* saved: the form stays while the save is under way, and closes once it isn't */
   if (sent && !saving) {
     setSent(false)
@@ -309,39 +378,51 @@ function DraftCard({ root, draft, state, onFile, onChange, onDiscard, saving, he
               )}
             </div>
           )}
-          {labels.length > 0 && <p className={s.labels}>{t.labelled(labels)}</p>}
+          {quiet.length > 0 && <p className={s.labels}>{quiet.join(' · ')}</p>}
+          {failed && (
+            <Problem size="small" className={s.problem}>
+              {t.failed(source)}
+              {error && <> {error}</>}
+            </Problem>
+          )}
           <div aria-live="polite">
-            {failed && (
-              <p className={s.error}>
-                {t.failed(source)}
-                {error && <> {error}</>}
-              </p>
-            )}
             {unsure && (
-              <p className={cx(s.error, s.unsure)}>
+              <p className={s.unsure}>
                 {t.uncertain(source)}
                 {error && <> {error}</>}
               </p>
             )}
           </div>
-          <div className={s.foot}>
-            <span className={s.note}>{filing ? t.filing(source) : t.note}</span>
-            {onDiscard && !filing && (
-              <Button variant="quiet" onClick={onDiscard}>
-                {t.discard}
-              </Button>
-            )}
-            {onChange && !filing && (
-              <Button ref={edit} onClick={() => setEditing(true)}>
-                {t.edit}
-              </Button>
-            )}
-            {onFile && (
-              <Button variant="signal" busy={filing} onClick={onFile}>
-                {failed || unsure ? t.fileAgain : t.file}
-              </Button>
-            )}
-          </div>
+          {/* no foot where there is nothing to say or press */}
+          {(busy || onAlwaysAtOnce !== undefined || onDiscard !== undefined || onChange !== undefined || onFile !== undefined) && (
+            <div className={s.foot}>
+              <span className={s.note} aria-live="polite">
+                {filing
+                  ? t.filing(source)
+                  : waiting
+                    ? waitingUntil
+                      ? t.waitingUntil(source, waitingUntil)
+                      : t.waiting(source)
+                    : onAlwaysAtOnce &&
+                      state === IssueDraftState.Pending && <LinkButton onClick={onAlwaysAtOnce}>{t.alwaysAtOnce}</LinkButton>}
+              </span>
+              {onDiscard && !filing && (
+                <Button variant="quiet" onClick={onDiscard}>
+                  {t.discard}
+                </Button>
+              )}
+              {onChange && !busy && (
+                <Button ref={edit} onClick={() => setEditing(true)}>
+                  {t.edit}
+                </Button>
+              )}
+              {onFile && (
+                <Button variant="signal" busy={busy} onClick={onFile}>
+                  {failed || unsure ? t.fileAgain : t.file}
+                </Button>
+              )}
+            </div>
+          )}
         </>
       )}
     </article>

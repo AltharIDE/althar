@@ -1,0 +1,135 @@
+import { assert, describe, it } from '@effect/vitest'
+import { Schema } from 'effect'
+
+import { Api } from '../../src/protocol/api'
+import { AutomationDefinition, AutomationSnapshot, AutomationsSnapshot } from '../../src/automations/automations'
+import { ThreadItem } from '../../src/api/shared'
+import {
+  daysWords,
+  HeardSchedule,
+  isKnownSchedule,
+  Schedule,
+  scheduleInLine,
+  scheduleWords,
+  timeWords,
+} from '../../src/automations/schedules'
+
+const weekdays = { every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' } as const
+/** A schedule of a kind a newer home has: the first of each month, at 9:00. */
+const monthly = { every: 'month', on: { day: 1 }, at: '09:00' }
+
+const definitionOn = (schedule: unknown) => ({
+  name: 'Morning review',
+  prompt: 'Review the new pull requests.',
+  schedule,
+  zone: 'Europe/London',
+  lead: { agentId: 'claude-code', model: 'opus' },
+  work: { kind: 'review' },
+  allowEverything: true,
+  minutes: 45,
+  late: 'once',
+})
+const summaryOn = (schedule: unknown) => ({
+  id: 'auto1',
+  projectId: 'p1',
+  name: 'Morning review',
+  prompt: 'Review the new pull requests.',
+  schedule,
+  work: 'review',
+  state: 'on',
+  pausedBy: null,
+  pauseReason: null,
+  nextAt: '2026-12-01T09:00:00.000Z',
+  latest: [],
+})
+
+describe('schedules', () => {
+  it('says a schedule in words', () => {
+    assert.strictEqual(scheduleWords({ every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' }), 'Every weekday at 9:00')
+    assert.strictEqual(scheduleWords({ every: 'week', days: [7, 1, 2, 3, 4, 5, 6], at: '02:00' }), 'Every night at 2:00')
+    assert.strictEqual(scheduleWords({ every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at: '09:00' }), 'Every day at 9:00')
+    assert.strictEqual(scheduleWords({ every: 'week', days: [5], at: '16:30' }), 'Every Friday at 16:30')
+    assert.strictEqual(scheduleWords({ every: 'week', days: [6, 7], at: '10:00' }), 'Every weekend at 10:00')
+    assert.strictEqual(scheduleWords({ every: 'week', days: [4, 1, 1], at: '09:00' }), 'Every Monday and Thursday at 9:00')
+    assert.strictEqual(daysWords([1, 3, 5]), 'Every Monday, Wednesday and Friday')
+    assert.strictEqual(scheduleWords({ every: 'hour', minute: 0 }), 'Every hour')
+    assert.strictEqual(scheduleWords({ every: 'hour', minute: 5 }), 'Every hour at :05')
+    assert.strictEqual(timeWords('22:30'), '22:30')
+    assert.strictEqual(scheduleInLine({ every: 'week', days: [5], at: '16:00' }), 'every Friday at 16:00')
+  })
+
+  it('takes only times of day, at least a day, and minutes past the hour', () => {
+    const decode = Schema.decodeUnknownExit(Schedule)
+    assert.isTrue(decode({ every: 'week', days: [1], at: '23:59' })._tag === 'Success')
+    assert.isTrue(decode({ every: 'week', days: [1], at: '24:00' })._tag === 'Failure')
+    assert.isTrue(decode({ every: 'week', days: [1], at: '9:00' })._tag === 'Failure')
+    assert.isTrue(decode({ every: 'week', days: [], at: '09:00' })._tag === 'Failure')
+    assert.isTrue(decode({ every: 'week', days: [8], at: '09:00' })._tag === 'Failure')
+    assert.isTrue(decode({ every: 'hour', minute: 60 })._tag === 'Failure')
+  })
+
+  it('takes a definition with a name of a few words', () => {
+    const decode = Schema.decodeUnknownExit(AutomationDefinition)
+    const one = definitionOn(weekdays)
+    assert.isTrue(decode(one)._tag === 'Success')
+    assert.isTrue(decode({ ...one, name: '' })._tag === 'Failure')
+    assert.isTrue(decode({ ...one, minutes: 1 })._tag === 'Failure')
+    assert.isTrue(decode({ ...one, work: { kind: 'task', review: null, end: 'ready' } })._tag === 'Success')
+  })
+})
+
+describe('a schedule of a kind a newer home has', () => {
+  it('reads as unknown, and one this client knows as itself', () => {
+    const decode = Schema.decodeUnknownSync(HeardSchedule)
+    assert.deepStrictEqual(decode(monthly), { every: 'unknown' })
+    assert.isFalse(isKnownSchedule(decode(monthly)))
+    assert.deepStrictEqual(decode(weekdays), weekdays)
+    assert.isTrue(isKnownSchedule(decode({ every: 'hour', minute: 15 })))
+    // Only a kind it doesn't know: one it knows, said wrong, still fails.
+    assert.throws(() => decode({ every: 'week', days: [], at: '09:00' }))
+    assert.throws(() => decode({ every: 7 }))
+  })
+
+  it('reads in the tab, the page and the coordinator’s card, the rest of each as said', () => {
+    const tab = Schema.decodeUnknownSync(AutomationsSnapshot)({ cursor: 1, automations: [summaryOn(monthly)], allPaused: false })
+    assert.deepStrictEqual(tab.automations[0]?.schedule, { every: 'unknown' })
+    assert.strictEqual(tab.automations[0]?.name, 'Morning review')
+    const page = Schema.decodeUnknownSync(AutomationSnapshot)({
+      cursor: 1,
+      automation: { ...summaryOn(monthly), definition: definitionOn(monthly), postsReviews: false, runs: [], allPaused: false },
+    })
+    assert.deepStrictEqual(page.automation.schedule, { every: 'unknown' })
+    assert.deepStrictEqual(page.automation.definition.schedule, { every: 'unknown' })
+    assert.strictEqual(page.automation.definition.minutes, 45)
+    const card = Schema.decodeUnknownSync(ThreadItem)({
+      id: 'i1',
+      sequence: 1,
+      agentId: null,
+      createdAt: '2026-11-20T09:00:00.000Z',
+      kind: 'automation',
+      content: {
+        automationId: 'auto1',
+        definition: definitionOn(monthly),
+        was: definitionOn(weekdays),
+        ask: null,
+        state: 'on',
+        nextAt: null,
+      },
+    })
+    assert.deepStrictEqual(card.kind === 'automation' && card.content.definition.schedule, { every: 'unknown' })
+    assert.deepStrictEqual(card.kind === 'automation' && card.content.was?.schedule, weekdays)
+  })
+
+  it('is never sent, and a home takes only a kind it knows', () => {
+    assert.throws(() => Schema.encodeUnknownSync(HeardSchedule)({ every: 'unknown' }))
+    assert.deepStrictEqual(Schema.encodeUnknownSync(HeardSchedule)(weekdays), weekdays)
+    // What a client sends to make or change one is closed: a home refuses a kind it doesn't know rather than guessing.
+    assert.isTrue(Schema.decodeUnknownExit(Schedule)(monthly)._tag === 'Failure')
+    const change = Api.requests.get('ChangeAutomation')
+    assert.isDefined(change)
+    const payload = Schema.decodeUnknownExit(change?.payloadSchema ?? Schema.Never)
+    const commandId = `cmd_${'0'.repeat(32)}`
+    assert.isTrue(payload({ commandId, automationId: 'auto1', definition: definitionOn(monthly) })._tag === 'Failure')
+    assert.isTrue(payload({ commandId, automationId: 'auto1', definition: definitionOn(weekdays) })._tag === 'Success')
+  })
+})

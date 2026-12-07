@@ -1,13 +1,14 @@
-import { Brand, BrandMark, Logo } from '@althar/ui'
+import { Brand, BrandMark, Logo } from '@althar/ui/foundations'
 import { type CSSProperties, useEffect, useId, useRef, useState } from 'react'
 
 import { LINKS } from '../content/facts'
+import { DiscordMark } from './DiscordMark'
 import { useHydrated, useStill } from '../lib/browser'
 import { cx } from '../lib/cx'
 import { useDownload } from '../lib/download'
 import { useHere } from '../lib/pathname'
 import { glassDrop, type GlassDrop } from './glassDrop'
-import { useLightUnder } from './lightUnder'
+import { useLightUnder } from './LightUnder'
 import { scrolledAway } from './menuScroll'
 import s from './Nav.module.css'
 
@@ -21,7 +22,7 @@ import s from './Nav.module.css'
  *
  * Pointed at or tabbed through, the pages and GitHub have a drop of the
  * same glass under them, gliding from one to the next (glassDrop). It comes
- * in as the page opens: with the light, on the homepage (`opening`).
+ * in as the page opens: after the first screen, on the homepage (`opening`).
  *
  * The glass is a layer of its own beside what reads on it, never around it:
  * a box with a backdrop filter is where the boxes in it stop seeing the
@@ -32,8 +33,9 @@ import s from './Nav.module.css'
 export const PAGES = [
   { href: '/', name: 'Home' },
   { href: '/shifts', name: 'Shifts' },
-  { href: '/thesis', name: 'Thesis' },
+  { href: '/changelog', name: 'Changelog' },
   { href: '/docs', name: 'Docs' },
+  { href: '/office-hours', name: 'Office hours' },
 ]
 
 /** Whether the page has scrolled past `past` px. */
@@ -51,7 +53,7 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/** `opening`: the page opens with the hero's light rising and its mark unveiling, and the nav comes in after it. */
+/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it. */
 export function Nav({ opening = false }: { opening?: boolean } = {}) {
   const here = useHere()
   const bar = useRef<HTMLElement>(null)
@@ -202,7 +204,11 @@ export function Nav({ opening = false }: { opening?: boolean } = {}) {
               {p.name}
             </a>
           ))}
-          <a href={LINKS.repo} style={nth(PAGES.length)} onClick={close}>
+          <a href={LINKS.discord} style={nth(PAGES.length)} onClick={close}>
+            <DiscordMark size={16} />
+            Discord
+          </a>
+          <a href={LINKS.repo} style={nth(PAGES.length + 1)} onClick={close}>
             <BrandMark brand={Brand.GitHub} size={16} />
             GitHub
           </a>

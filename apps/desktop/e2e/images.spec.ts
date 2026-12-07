@@ -6,14 +6,15 @@ import { crc32, deflateSync } from 'node:zlib'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, startTask, toConversation } from './support'
+import { launch, openFirstProject, say, shown, startTask, still, toConversation } from './support'
 
 /*
  * Images dropped on a composer, in a real window with the fake agents: shown
  * small before they go, sent with what the person says, and read by the
  * agent as image blocks (the fake says what it was sent: `saw images: …`).
- * A picture wider than the window sends is drawn smaller first; a file that
- * isn't a picture is refused with a word of why. The coordinator's composer
+ * A picture wider than the window sends is drawn smaller first; a file with
+ * nothing on disk behind it is refused with a word of why (files.spec.ts
+ * sends files that are). The coordinator's composer
  * takes them as a task's does.
  */
 
@@ -60,9 +61,9 @@ const drop = async (
     files.map((file) => ({ name: file.name, type: file.type, base64: file.bytes.toString('base64') })),
   )
   await target.dispatchEvent('dragenter', { dataTransfer })
-  await expect(page.getByText('Drop to add them to your message')).toBeVisible()
+  await expect(page.getByText('Drop to add to your message')).toBeVisible()
   await target.dispatchEvent('drop', { dataTransfer })
-  await expect(page.getByText('Drop to add them to your message')).toHaveCount(0)
+  await expect(page.getByText('Drop to add to your message')).toHaveCount(0)
 }
 
 const composer = (page: Page) => page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
@@ -74,19 +75,20 @@ test('sends images dropped on a composer to the coordinator and to a lead, which
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
-    // The coordinator: a screenshot, and a file that isn't a picture, refused with why.
+    // The coordinator: a screenshot, and a file the window made, with nothing behind it to send as a file, refused with why.
     await composer(page).click()
     await drop(page, composer(page), [
       { name: 'refunds.png', type: 'image/png', bytes: png(640, 400) },
       { name: 'notes.txt', type: 'text/plain', bytes: Buffer.from('Refunds share the partner budget.') },
     ])
-    await expect(page.getByText('notes.txt isn’t a PNG, JPEG, GIF or WebP image, so it can’t be sent.')).toBeVisible()
-    await expect(page.getByRole('list', { name: '1 image to send' }).getByRole('img', { name: 'refunds.png' })).toBeVisible()
+    await expect(page.getByText('Althar couldn’t read notes.txt.')).toBeVisible()
+    await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'refunds.png' })).toBeVisible()
     await page.screenshot({ path: 'test-results/images-coordinator-composer.png' })
     await startTask(page, 'Fix the refunds layout')
-    await expect(page.getByText(/saw images: image\/png \d+ B/).first()).toBeVisible()
+    // The completed coordinator turn can already be folded into its work. Its reply still proves it read the image.
+    await expect(page.getByText(/saw images: image\/png \d+ B/).first()).toBeAttached()
     await expect(page.getByRole('button', { name: 'View refunds.png' })).toBeVisible()
     await expect(page.getByRole('list', { name: /to send/ })).toHaveCount(0)
 
@@ -95,17 +97,24 @@ test('sends images dropped on a composer to the coordinator and to a lead, which
     await page.getByRole('button', { name: /Open task/ }).click()
     await toConversation(page)
     await expect(page.getByText(/Checkout retries once when the payment call fails/).first()).toBeVisible()
+    // Its thread opens with what the person said and the screenshot they sent with it, and its lead was sent it with its brief.
+    const asked = page.getByRole('article', { name: 'You' }).filter({ hasText: 'Fix the refunds layout' })
+    await expect(asked).toBeVisible()
+    await asked.screenshot({ path: 'test-results/images-task-opens-with.png', scale: 'css' })
+    await expect(asked.getByRole('button', { name: 'View refunds.png' })).toBeVisible()
+    // What its first turn said is folded into its work, out of sight.
+    await expect(page.getByText(/saw images: image\/png \d+ B/).first()).toBeAttached()
     await drop(page, composer(page), [{ name: 'wide.png', type: 'image/png', bytes: png(3000, 1500) }])
-    await expect(page.getByRole('list', { name: '1 image to send' }).getByRole('img', { name: 'wide.png' })).toBeVisible()
+    await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'wide.png' })).toBeVisible()
     await page.screenshot({ path: 'test-results/images-task-composer.png' })
     await say(page, 'What is off here?')
-    // What the lead was sent: the picture as drawn smaller, in its thread alone.
-    await expect(page.getByText(/saw images: image\/png \d+ B/)).toBeVisible()
+    // What the lead was sent: the picture as drawn smaller, in its thread alone. The coordinator's, kept hidden, has its own.
+    await expect(shown(page, /saw images: image\/png \d+ B/).last()).toBeVisible()
     // On the message, from the store, it opens full size, as wide as it was sent.
     await page.getByRole('button', { name: 'View wide.png' }).click()
     const dialog = page.getByRole('dialog')
     await expect.poll(() => dialog.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2000)
-    await page.waitForTimeout(400)
+    await still(page)
     await page.screenshot({ path: 'test-results/images-sent.png' })
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)

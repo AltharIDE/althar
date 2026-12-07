@@ -1,14 +1,29 @@
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
+import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { Button } from '../../primitives/Button/Button'
 import { Choices } from '../../primitives/Choices/Choices'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Select } from '../../primitives/Select/Select'
 import { Switch } from '../../primitives/Switch/Switch'
+import { type AgentsWhy, fewerWords } from '../../chrome/LoadMeter/load'
+import { EmptyState } from '../EmptyState/EmptyState'
 import s from './Preferences.module.css'
 
 /*
@@ -81,15 +96,16 @@ export interface SettingRowProps {
   /** Under the row, across it: what the row opens, such as a row that depends on it. */
   under?: ReactNode
   className?: string
+  ref?: Ref<HTMLDivElement>
 }
 
 /** One setting: its name and line, and the control at the end. */
-export function SettingRow({ title, note, glyph, mark, indent = false, children, under, className }: SettingRowProps) {
+export function SettingRow({ title, note, glyph, mark, indent = false, children, under, className, ref }: SettingRowProps) {
   const id = useId()
   const ids = { labelledBy: `${id}-t`, ...(note === undefined ? {} : { describedBy: `${id}-n` }) }
   const picture = glyph ?? mark
   return (
-    <div className={cx(s.row, indent && s.indent, picture !== undefined && s.withGlyph, className)}>
+    <div ref={ref} className={cx(s.row, indent && s.indent, picture !== undefined && s.withGlyph, className)}>
       {picture !== undefined && (
         <span className={glyph === undefined ? s.asIs : s.glyph} aria-hidden="true">
           {picture}
@@ -115,6 +131,8 @@ export interface SettingSwitchProps {
   title: string
   note?: ReactNode
   glyph?: ReactNode
+  /** A picture with its own colours before the name, in place of a glyph, as SettingRow takes one. */
+  mark?: ReactNode
   checked: boolean
   onChange: (checked: boolean) => void
   disabled?: boolean | undefined
@@ -123,9 +141,9 @@ export interface SettingSwitchProps {
 }
 
 /** A setting that is on or off, taking effect at once. */
-export function SettingSwitch({ title, note, glyph, checked, onChange, disabled, indent, under }: SettingSwitchProps) {
+export function SettingSwitch({ title, note, glyph, mark, checked, onChange, disabled, indent, under }: SettingSwitchProps) {
   return (
-    <SettingRow title={title} note={note} glyph={glyph} indent={indent} under={under}>
+    <SettingRow title={title} note={note} glyph={glyph} mark={mark} indent={indent} under={under}>
       {(ids) => <Switch checked={checked} onChange={onChange} {...(disabled === undefined ? {} : { disabled })} {...ids} />}
     </SettingRow>
   )
@@ -137,14 +155,12 @@ export interface KeepAwakeText {
   title: string
   note: string
   battery: string
-  batteryNote: string
 }
 
 export const keepAwakeText: KeepAwakeText = {
-  title: 'Keep this Mac awake while work runs',
-  note: 'Work stops when the Mac sleeps. The display can still sleep.',
+  title: `Keep ${device.this} awake while work runs`,
+  note: 'The display can still sleep.',
   battery: 'On battery too',
-  batteryNote: 'Otherwise only while it’s plugged in.',
 }
 
 export interface KeepAwakeProps {
@@ -168,7 +184,7 @@ export function KeepAwake({ on, onChange, onBattery, onBatteryChange, text }: Ke
       onChange={onChange}
       under={
         <div className={cx(s.well, !on && s.wellOff)}>
-          <SettingSwitch title={t.battery} note={t.batteryNote} checked={onBattery} onChange={onBatteryChange} disabled={!on} />
+          <SettingSwitch title={t.battery} checked={onBattery} onChange={onBatteryChange} disabled={!on} />
         </div>
       }
     />
@@ -186,10 +202,12 @@ export interface AtOnceMachine {
 
 export interface AgentsAtOnceText {
   title: string
-  /** What the number means as it moves: at the default, why; under it or past it, what that does to this Mac. */
+  /** What the number means as it moves: at the default, what it comes from; past it, what that does to this Mac. */
   note: (count: number, machine: AtOnceMachine) => string
   /** Compact, one plain line whatever the number. */
   short: string
+  /** Fewer may work for now than the number says, and until when: said at the number, in its note's place. */
+  fewer: (atOnce: number, why: AgentsWhy) => string
   /** The default's mark on the scale. */
   mark: (machine: AtOnceMachine) => string
   /** The number as a screen reader says it: the default's, said to be. */
@@ -201,15 +219,15 @@ export interface AgentsAtOnceText {
 export const agentsAtOnceText: AgentsAtOnceText = {
   title: 'Agents at once',
   note: (n, { count, memory, cores }) => {
-    if (n === count) return `${n}: this Mac has ${memory} GB and ${cores} cores. More tasks than that wait their turn.`
-    if (n === 1) return '1: one at a time. The calmest this Mac can be.'
-    if (n < count) return `${n}: fewer than this Mac could carry.`
-    if (n <= count + 2) return `${n}: a little more than this Mac’s ${memory} GB suggests. Tests may slow down.`
-    return `${n}: well past what this Mac’s ${memory} GB suggests. Expect it to run hot.`
+    if (n === count) return `Default for ${memory} GB and ${cores} cores`
+    if (n <= count) return 'Below the default'
+    if (n <= count + 2) return 'Tests may slow down'
+    return 'May run hot'
   },
-  short: 'More tasks than this wait their turn.',
-  mark: ({ count }) => `${count} · this Mac`,
-  value: (n, { count }) => (n === count ? `${n}, this Mac’s default` : String(n)),
+  short: 'The rest wait their turn',
+  fewer: fewerWords,
+  mark: ({ count }) => `${count} · ${device.this}`,
+  value: (n, { count }) => (n === count ? `${n}, ${device.this}’s default` : String(n)),
   reset: 'Use the default',
 }
 
@@ -224,12 +242,16 @@ export interface AgentsAtOnceProps {
   most?: number
   /** A number of their own; null goes back to the default, as does the default's own number. */
   onChange: (count: number | null) => void
+  /** Fewer may work for now than the number says, while this computer is under load, and why: the note says so at the number. */
+  fewer?: { readonly atOnce: number; readonly why: AgentsWhy } | null
   /**
    * Alone on a sheet of its own, as the quick settings have it: one plain
    * line under its name, a step on the track for each number, and no scale
    * under it, the default only its mark. The sheet's padding is its own.
    */
   compact?: boolean
+  /** Shown as it stands, unchangeable: where the machine it's about doesn't take a change from here. Nothing moves or sends. */
+  disabled?: boolean
   text?: Partial<AgentsAtOnceText>
 }
 
@@ -238,10 +260,21 @@ export interface AgentsAtOnceProps {
  * track from one to the most, the default from its memory and cores marked
  * on it. The thumb clicks into the default as it passes; past it the track,
  * the number and the row's glyph warm, and the glyph breathes faster, the
- * further it goes. A drag goes out once it is let go. It says nothing of
- * what runs now: Settings stays calm.
+ * further it goes. A drag goes out once it is let go. Of what runs now it
+ * says only that fewer may work for a while, and why, while that is so: the
+ * number stays the person's, and Settings stays calm.
  */
-export function AgentsAtOnce({ count, own: kept, machine, most = 16, onChange, compact = false, text }: AgentsAtOnceProps) {
+export function AgentsAtOnce({
+  count,
+  own: kept,
+  machine,
+  most = 16,
+  onChange,
+  fewer,
+  compact = false,
+  disabled = false,
+  text,
+}: AgentsAtOnceProps) {
   const t = { ...agentsAtOnceText, ...text }
   // While the thumb is held, the number it is on; it goes out once let go.
   const [held, setHeld] = useState<number | null>(null)
@@ -250,6 +283,8 @@ export function AgentsAtOnce({ count, own: kept, machine, most = 16, onChange, c
   const n = held ?? count
   const own = held === null ? (kept ?? n !== machine.count) : n !== machine.count
   const heat = Math.max(0, Math.min(1, (n - machine.count) / Math.max(1, most - machine.count)))
+  // At the number, not while the thumb is held: fewer for now, where it is fewer than this number.
+  const now = fewer != null && held === null && fewer.atOnce < count ? t.fewer(fewer.atOnce, fewer.why) : null
   const at = (v: number) => `${((v - 1) / Math.max(1, most - 1)) * 100}%`
   const clamp = (v: number) => Math.max(1, Math.min(most, v))
   const show = (next: number) => {
@@ -277,8 +312,8 @@ export function AgentsAtOnce({ count, own: kept, machine, most = 16, onChange, c
       {...(compact ? { className: s.compact } : {})}
       note={
         <>
-          {compact ? t.short : t.note(n, machine)}
-          {own && held === null && (
+          {now ?? (compact ? t.short : t.note(n, machine))}
+          {own && held === null && !disabled && (
             <>
               {' '}
               <LinkButton
@@ -305,13 +340,15 @@ export function AgentsAtOnce({ count, own: kept, machine, most = 16, onChange, c
             ref={track}
             className={s.track}
             role="slider"
-            tabIndex={0}
+            // Unchangeable, it takes no focus, press or key: it says what it is, and that it can't be changed.
+            {...(disabled ? { 'aria-disabled': true, 'data-disabled': '' } : { tabIndex: 0 })}
             aria-label={t.title}
             aria-valuemin={1}
             aria-valuemax={most}
             aria-valuenow={n}
             aria-valuetext={t.value(n, machine)}
             onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
+              if (disabled) return
               e.currentTarget.setPointerCapture?.(e.pointerId)
               hold(from(e.clientX))
             }}
@@ -325,6 +362,7 @@ export function AgentsAtOnce({ count, own: kept, machine, most = 16, onChange, c
             }}
             onPointerCancel={() => setHeld(null)}
             onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+              if (disabled) return
               const steps: Record<string, number> = {
                 ArrowRight: n + 1,
                 ArrowUp: n + 1,
@@ -382,9 +420,19 @@ export function AgentsAtOnce({ count, own: kept, machine, most = 16, onChange, c
 
 export interface OpenFilesInText {
   title: string
+  /** With no editor found: what will be here, and how one gets here. */
+  none: string
+  noneLine: string
+  /** Looks for editors again, once one is installed. */
+  lookAgain: string
 }
 
-export const openFilesInText: OpenFilesInText = { title: 'Open files in' }
+export const openFilesInText: OpenFilesInText = {
+  title: 'Open files in',
+  none: 'No editor found',
+  noneLine: `Install an editor such as VS Code, Cursor or Zed, and it shows here. Until then, files open in ${device.files}.`,
+  lookAgain: 'Look again',
+}
 
 export interface EditorOption<V extends string> {
   value: V
@@ -398,13 +446,45 @@ export interface OpenFilesInProps<V extends string> {
   editors: readonly EditorOption<V>[]
   value: V | null
   onChange: (editor: V) => void
+  /** Looks for editors again; offered only with none found. Without it, nothing to press. */
+  onLookAgain?: () => void
+  /** Looking for them again is under way. */
+  looking?: boolean
+  /** The rank of the heading that says none was found. */
+  headingLevel?: HeadingLevel
   text?: Partial<OpenFilesInText>
 }
 
-/** Which editor a task's files and folder open in, each by its own icon. */
-export function OpenFilesIn<V extends string>({ editors, value, onChange, text }: OpenFilesInProps<V>) {
+/** Which editor a task's files and folder open in, each by its own icon; with none found, what will be here and how one gets here. */
+export function OpenFilesIn<V extends string>({
+  editors,
+  value,
+  onChange,
+  onLookAgain,
+  looking = false,
+  headingLevel = 3,
+  text,
+}: OpenFilesInProps<V>) {
   const t = { ...openFilesInText, ...text }
   const id = useId()
+  if (editors.length === 0)
+    return (
+      <EmptyState
+        icon="file"
+        title={t.none}
+        line={t.noneLine}
+        headingLevel={headingLevel}
+        {...(onLookAgain === undefined
+          ? {}
+          : {
+              actions: (
+                <Button size="small" icon="reload" busy={looking} onClick={onLookAgain}>
+                  {t.lookAgain}
+                </Button>
+              ),
+            })}
+      />
+    )
   return (
     <div className={s.block}>
       <span id={id} className={s.title}>
@@ -423,6 +503,155 @@ export function OpenFilesIn<V extends string>({ editors, value, onChange, text }
         onChange={onChange}
       />
     </div>
+  )
+}
+
+/* ---- dictation -------------------------------------------------------------------- */
+
+export interface DictationSettingsText {
+  microphone: string
+  microphoneNote: string
+  systemDefault: string
+  permission: string
+  allowed: string
+  denied: string
+  /** Where the system asks the first time (macOS). */
+  ask: string
+  /** Where Althar can't tell (Linux). */
+  unknown: string
+  openSettings: string
+  /** The word at the row's end, for each. */
+  states: Record<DictationPermission, string>
+  model: string
+  remove: string
+  /** Under Remove, once the model is here. */
+  removeNote: string
+  /** Where the model isn't on the computer: what dictating does. */
+  absent: (name: string, size: string) => string
+  present: (name: string, onDisk: string) => string
+  /** A download that stopped part-way left some of it on disk. */
+  partial: (name: string, onDisk: string, size: string) => string
+  downloading: (name: string, got: string, size: string) => string
+}
+
+export const dictationSettingsText: DictationSettingsText = {
+  microphone: 'Microphone',
+  microphoneNote: 'Which input dictation listens to.',
+  systemDefault: 'System default',
+  permission: 'Permission',
+  allowed: 'Dictation is allowed to use the microphone.',
+  denied: 'The microphone is turned off for Althar, so dictation can’t hear you.',
+  ask: 'The system asks the first time you dictate.',
+  unknown: 'Althar can’t check this on your system. Dictation tells you if the microphone can’t be used.',
+  openSettings: 'Open System Settings',
+  states: { allowed: 'Allowed', denied: 'Not allowed', ask: 'Not asked yet', unknown: 'Not checked' },
+  model: 'Speech model',
+  remove: 'Remove',
+  removeNote: 'Removing it frees the space. The next time you dictate, Althar downloads it again.',
+  absent: (name, size) => `${name} isn’t on this computer. Dictating downloads it first (${size}).`,
+  present: (name, onDisk) => `${name}, ${onDisk} on disk.`,
+  partial: (name, onDisk, size) => `${name} is only partly here: ${onDisk} of ${size} on disk.`,
+  downloading: (name, got, size) => `Downloading ${name}: ${got} of ${size}.`,
+}
+
+export type DictationPermission = 'allowed' | 'denied' | 'ask' | 'unknown'
+
+export interface DictationSettingsProps {
+  /** The inputs the system names; none until it lets Althar hear one. */
+  microphones: readonly { id: string; label: string }[]
+  /** The chosen input's id, or null for the system's default. */
+  microphone: string | null
+  onMicrophone: (id: string | null) => void
+  permission: DictationPermission
+  /** Opens the system's microphone settings; absent where there are none to open. */
+  onOpenSettings?: () => void
+  model: {
+    name: string
+    state: 'present' | 'partial' | 'absent' | 'downloading'
+    /** What it takes on disk, as words: 670 MB. */
+    onDisk: string
+    /** What the whole model is, as words. */
+    size: string
+    /** What has come down so far, as words, while it downloads. */
+    got?: string
+  }
+  onRemove: () => void
+  /** Removing is under way. */
+  removing?: boolean
+  text?: Partial<DictationSettingsText>
+}
+
+const DEFAULT_INPUT = 'default'
+
+/** Dictation's settings: the microphone it hears, whether the system lets it, and the speech model on disk, with Remove to free it. */
+export function DictationSettings({
+  microphones,
+  microphone,
+  onMicrophone,
+  permission,
+  onOpenSettings,
+  model,
+  onRemove,
+  removing = false,
+  text,
+}: DictationSettingsProps) {
+  const t = { ...dictationSettingsText, ...text }
+  const there = microphone !== null && microphones.some((m) => m.id === microphone)
+  const modelNote =
+    model.state === 'present'
+      ? t.present(model.name, model.onDisk)
+      : model.state === 'partial'
+        ? t.partial(model.name, model.onDisk, model.size)
+        : model.state === 'downloading'
+          ? t.downloading(model.name, model.got ?? model.onDisk, model.size)
+          : t.absent(model.name, model.size)
+  return (
+    <SettingList>
+      <SettingRow title={t.microphone} note={t.microphoneNote} glyph={<Icon name="mic" size={15} />}>
+        {() => (
+          <Select
+            variant="filled"
+            width={200}
+            label={t.microphone}
+            options={[{ value: DEFAULT_INPUT, label: t.systemDefault }, ...microphones.map((m) => ({ value: m.id, label: m.label }))]}
+            value={there ? microphone : DEFAULT_INPUT}
+            onChange={(id) => onMicrophone(id === DEFAULT_INPUT ? null : id)}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        title={t.permission}
+        note={
+          <>
+            {permission === 'allowed' ? t.allowed : permission === 'denied' ? t.denied : permission === 'ask' ? t.ask : t.unknown}
+            {permission === 'denied' && onOpenSettings !== undefined && (
+              <>
+                {' '}
+                <LinkButton onClick={onOpenSettings}>{t.openSettings}</LinkButton>
+              </>
+            )}
+          </>
+        }
+      >
+        {() => (
+          <span className={s.state} data-state={permission}>
+            {t.states[permission]}
+          </span>
+        )}
+      </SettingRow>
+      <SettingRow
+        title={t.model}
+        note={model.state === 'present' || model.state === 'partial' ? `${modelNote} ${t.removeNote}` : modelNote}
+      >
+        {() =>
+          model.state === 'present' || model.state === 'partial' ? (
+            <Button size="small" variant="danger" busy={removing} onClick={onRemove}>
+              {t.remove}
+            </Button>
+          ) : null
+        }
+      </SettingRow>
+    </SettingList>
   )
 }
 
@@ -482,7 +711,7 @@ export function NotificationSettings({ value, onChange, count = true, text }: No
 
 export interface NotificationSoundText {
   title: string
-  note: string
+  note?: string
   none: string
   /** The system's own sound, where there are no named ones to choose from. */
   system: string
@@ -491,7 +720,6 @@ export interface NotificationSoundText {
 
 export const notificationSoundText: NotificationSoundText = {
   title: 'Sound',
-  note: 'One of this Mac’s alert sounds, with each notification.',
   none: 'None',
   system: 'The system’s sound',
   play: (sound) => `Play ${sound}`,
@@ -553,7 +781,7 @@ export interface UsageDataText {
 
 export const usageDataText: UsageDataText = {
   title: 'Usage data',
-  note: 'Anonymous: steps such as a project made or a task settled. Never your code, what is written, or any name.',
+  note: 'Anonymous. Never your code or any name.',
   doNotTrack: 'Off while DO_NOT_TRACK is set.',
 }
 
@@ -590,7 +818,7 @@ export interface CrashReportsText {
 
 export const crashReportsText: CrashReportsText = {
   title: 'Crash reports',
-  note: 'What failed and where in Althar’s code, when it crashes or hits an error. Never your code, what is written, or any name.',
+  note: 'What failed, and where. Never your code or any name.',
   doNotTrack: 'Off while DO_NOT_TRACK is set.',
 }
 
@@ -624,7 +852,7 @@ export interface CrashReportsLineText {
 
 export const crashReportsLineText: CrashReportsLineText = {
   title: 'Crash reports',
-  note: 'go to Althar’s team when something fails: what failed and where, never your code or any name.',
+  note: 'go to Althar’s team. Never your code or any name.',
   doNotTrack: 'are off while DO_NOT_TRACK is set.',
 }
 
@@ -788,5 +1016,122 @@ export function EdgeHere({ title, note, why, picture, className }: EdgeHereProps
         {why !== undefined && <span className={s.hereWhy}>{why}</span>}
       </div>
     </div>
+  )
+}
+
+/* ---- browser --------------------------------------------------------------------- */
+
+/** Where a link in a thread opens: beside the conversation for a local address and in the person's browser for the web, always beside, or always in their browser. */
+export type LinksOpen = 'local' | 'beside' | 'outside'
+
+/** How long pages keep cookies: until the page closes, until Althar quits, until the task is done, or as long as each site asks. */
+export type CookieKeep = 'page' | 'quit' | 'task' | 'site'
+
+export interface BrowserPreferencesText {
+  links: string
+  linksNote: string
+  linksNoteBeside: string
+  linksNoteOutside: string
+  local: string
+  beside: string
+  outside: string
+  keep: string
+  keepNote: string
+  keeps: Readonly<Record<CookieKeep, string>>
+  stored: string
+  storedNote: string
+  cleared: string
+  clear: string
+}
+
+export const browserPreferencesText: BrowserPreferencesText = {
+  links: 'Links from threads',
+  linksNote:
+    'What runs on this computer opens beside; the web, where you’re signed in, opens in your browser. A task’s run always opens beside.',
+  linksNoteBeside: 'Every link opens beside the conversation, the web too. A task’s run always opens beside.',
+  linksNoteOutside: 'Every link opens in your browser. A task’s run still opens beside its conversation.',
+  local: 'Local only',
+  beside: 'All beside',
+  outside: 'All in your browser',
+  keep: 'Keep cookies',
+  keepNote: 'Each task’s pages keep their own, apart from your browser’s and other tasks’.',
+  keeps: {
+    page: 'Until the page closes',
+    quit: 'Until Althar quits',
+    task: 'Until the task is done',
+    site: 'As long as each site asks',
+  },
+  stored: 'Cookies and storage',
+  storedNote: 'What every page beside a conversation has kept.',
+  cleared: 'None kept.',
+  clear: 'Clear all',
+}
+
+export interface BrowserPreferencesProps {
+  links: LinksOpen
+  onLinks: (links: LinksOpen) => void
+  keep: CookieKeep
+  onKeep: (keep: CookieKeep) => void
+  /** Clears every page's cookies and storage. */
+  onClear: () => void
+  /** Clearing is under way. */
+  clearing?: boolean
+  /** Cleared, since this section opened. */
+  cleared?: boolean
+  text?: Partial<BrowserPreferencesText>
+}
+
+/** The pages beside conversations: where a thread's links open, how long pages keep cookies, and clearing what they kept. */
+export function BrowserPreferences({
+  links,
+  onLinks,
+  keep,
+  onKeep,
+  onClear,
+  clearing = false,
+  cleared = false,
+  text,
+}: BrowserPreferencesProps) {
+  const t = { ...browserPreferencesText, ...text }
+  const keeps: ReadonlyArray<CookieKeep> = ['page', 'quit', 'task', 'site']
+  return (
+    <SettingList>
+      <SettingRow
+        title={t.links}
+        note={links === 'beside' ? t.linksNoteBeside : links === 'outside' ? t.linksNoteOutside : t.linksNote}
+        glyph={<Icon name="globe" size={15} />}
+      >
+        {() => (
+          <Segmented<LinksOpen>
+            label={t.links}
+            value={links}
+            onChange={onLinks}
+            options={[
+              { value: 'local', label: t.local },
+              { value: 'beside', label: t.beside },
+              { value: 'outside', label: t.outside },
+            ]}
+          />
+        )}
+      </SettingRow>
+      <SettingRow title={t.keep} note={t.keepNote} glyph={<Icon name="cookie" size={15} />}>
+        {() => (
+          <Select<CookieKeep>
+            label={t.keep}
+            width={230}
+            options={keeps.map((value) => ({ value, label: t.keeps[value] }))}
+            value={keep}
+            onChange={onKeep}
+          />
+        )}
+      </SettingRow>
+      <SettingRow title={t.stored} note={cleared ? t.cleared : t.storedNote} glyph={<Icon name="remove" size={15} />}>
+        {() => (
+          <Button size="small" busy={clearing} onClick={onClear}>
+            {t.clear}
+          </Button>
+        )}
+      </SettingRow>
+    </SettingList>
   )
 }

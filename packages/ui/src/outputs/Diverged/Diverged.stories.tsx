@@ -71,7 +71,7 @@ export const Moved: Story = {
 export const Refused: Story = { args: { kind: 'moved', local: 2, onPullRequest: null, onReplace: undefined } }
 
 /** In a task of several repositories, which one's pull request. */
-export const InOneOfSeveral: Story = { args: { pullRequest: 'web’s pull request', named: 'meridian/web #124' } }
+export const InOneOfSeveral: Story = { args: { pullRequest: 'web’s pull request', named: 'kestrel/web #124' } }
 
 /** The lead is being asked: that button works, the other waits. */
 export const Asking: Story = { args: { merging: true, locked: true } }

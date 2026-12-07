@@ -3,6 +3,8 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
+import { EASE_OUT, MOTION, SCALE } from '../src/lib/motion/motion'
+
 /*
  * The colour tokens, light and dark, as files: dark is a full second set
  * (every colour of tokens.css set again in dark.css, but for what is the
@@ -40,7 +42,8 @@ const light = declarations(readFileSync(join(styles, 'tokens.css'), 'utf8'), ':r
 const dark = declarations(readFileSync(join(styles, 'dark.css'), 'utf8'), ":root[data-theme='dark']")
 
 /** What isn't a colour: stacking, radii, type, air, motion. */
-const NOT_COLOUR = /^--(z-|r-|r$|font|mono|sp$|measure|ease|fast|base|slow|fold|prose|lede|frost-blur$)/
+const NOT_COLOUR =
+  /^--(z-|r-|r$|font|mono|sp$|measure|page-|ease|fast|base|slow|slide|fold|enter$|exit$|stream-in$|move$|press$|scale-|prose|lede|frost-blur$)/
 
 /**
  * The same in every theme, so dark.css leaves them alone: what is drawn on
@@ -64,14 +67,25 @@ const SAME_IN_EVERY_THEME = new Set([
   '--term-danger',
   '--mark-clay',
   '--mark-ochre',
+  '--mark-sand',
   '--mark-olive',
   '--mark-moss',
   '--mark-teal',
   '--mark-slate',
+  '--mark-indigo',
+  '--mark-plum',
   '--mark-rose',
+  '--mark-brick',
   '--mark-umber',
   '--paper-plain',
   '--bot',
+  // A desktop's own close colours (Windows' red, Ubuntu's orange) and the white on them, as that desktop keeps them in both schemes.
+  '--window-close',
+  '--window-close-yaru',
+  '--on-window-close',
+  '--window-close-soft',
+  '--window-close-soft-pressed',
+  '--on-window-close-soft',
 ])
 
 describe('the dark theme as a set of tokens', () => {
@@ -268,7 +282,6 @@ const PAIRS: ReadonlyArray<readonly [ink: string, on: ReadonlyArray<string>, at:
   ['--live', ['--n-1', '--live-dim'], TEXT],
   ['--danger', ['--n-1'], TEXT],
   ['--danger', ['--n-1', '--danger-dim'], TEXT],
-  ['--ok', ['--n-1'], TEXT],
   ['--add-ink', ['--add-line'], TEXT],
   ['--add-ink', ['--add-word'], TEXT],
   ['--del-ink', ['--del-line'], TEXT],
@@ -292,15 +305,34 @@ const PAIRS: ReadonlyArray<readonly [ink: string, on: ReadonlyArray<string>, at:
   ['--del-sign', ['--del-gutter'], MARK],
   ['--linear', ['--n-1'], MARK],
   ['--knob-off', ['--n-1', '--line-2'], MARK],
+  // DEV-152: green as words, a field's edge against the page (1.4.11), and the faint ink of project settings' notes
+  ['--ok-ink', ['--n-1'], TEXT],
+  ['--ok-ink', ['--n-2'], TEXT],
+  ['--field-edge', ['--n-2'], MARK], // light only: dark keeps its hairline
+  ['--field-edge', ['--n-1'], MARK],
+  ['--field-edge', ['--paper'], MARK], // a field on the raised paper
+  ['--field-edge-hover', ['--n-2', '--n-1', '--paper'], MARK],
+  ['--t-3', ['--signal-paper'], TEXT],
+  ['--signal-ink', ['--signal-dim'], TEXT], // a status chip on the page
 ]
 
-describe('the dark theme, read', () => {
-  it.each(PAIRS.map(([ink, on, at]) => ({ ink, on: on.join(' under '), at, surfaces: on })))(
-    '$ink on $on reaches $at:1',
-    ({ ink, surfaces, at }) => {
-      expect(contrast(ink, surfaces, 'dark')).toBeGreaterThanOrEqual(at)
-    },
-  )
+/** Light pairs outside DEV-152's table that still fall short: not asserted for light until they are fixed. */
+const LIGHT_ONLY = new Set(['--field-edge', '--field-edge-hover'])
+const LIGHT_OPEN = new Set(['--kbd-ink', '--danger-dim', '--knob-off'])
+
+describe.each(['dark', 'light'] as const)('the %s theme, read', (theme) => {
+  it.each(
+    PAIRS.filter(([ink, on]) => (theme === 'dark' ? !LIGHT_ONLY.has(ink) : ![ink, ...on].some((name) => LIGHT_OPEN.has(name)))).map(
+      ([ink, on, at]) => ({
+        ink,
+        on: on.join(' under '),
+        at,
+        surfaces: on,
+      }),
+    ),
+  )('$ink on $on reaches $at:1', ({ ink, surfaces, at }) => {
+    expect(contrast(ink, surfaces, theme)).toBeGreaterThanOrEqual(at)
+  })
 
   it('resolves colours as a browser does', () => {
     // the parts of the resolver the pairs lean on, against values a browser gives
@@ -323,6 +355,38 @@ describe('the dark theme, read', () => {
       expect(Math.abs(got.r * 255 - r)).toBeLessThanOrEqual(1)
       expect(Math.abs(got.g * 255 - g)).toBeLessThanOrEqual(1)
       expect(Math.abs(got.b * 255 - b)).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
+describe('the motion tokens', () => {
+  /** A curve as written, one point a line, read as one line. */
+  const curve = (name: string) =>
+    light
+      .get(name)
+      ?.replace(/\(\s*/, '(')
+      .replace(/,?\s*\)$/, ')')
+
+  it('are the springs and timings script moves by, so CSS and script move alike', () => {
+    expect(light.get('--ease-out')).toBe(EASE_OUT)
+    expect(light.get('--enter')).toBe(`${MOTION.enter.duration}ms`)
+    expect(light.get('--exit')).toBe(`${MOTION.exit.duration}ms`)
+    expect(light.get('--move')).toBe(`${MOTION.move.duration}ms`)
+    expect(curve('--ease-move')).toBe(MOTION.move.easing)
+    expect(light.get('--slide')).toBe(`${MOTION.slide.duration}ms`)
+    expect(curve('--ease-slide')).toBe(MOTION.slide.easing)
+    expect(light.get('--scale-pop')).toBe(String(SCALE.pop))
+    expect(light.get('--scale-press')).toBe(String(SCALE.press))
+  })
+
+  it('leave quicker than they come, and settle the springs at their place', () => {
+    expect(MOTION.exit.duration).toBeLessThan(MOTION.enter.duration)
+    for (const one of [MOTION.move, MOTION.slide]) {
+      const points = one.easing.slice('linear('.length, -1).split(', ').map(Number)
+      expect(points[0]).toBe(0)
+      expect(points.at(-1)).toBe(1)
+      // A hair past its place and back, never a bounce.
+      expect(Math.max(...points)).toBeLessThan(1.02)
     }
   })
 })

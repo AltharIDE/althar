@@ -15,21 +15,19 @@ const meta = {
   parameters: { layout: 'padded' },
   decorators: [(Story) => <div style={{ maxWidth: 720 }}>{Story()}</div>],
   args: {
-    kicker: 'Meridian · settings',
+    kicker: 'Kestrel · settings',
     title: 'This project',
     lede: 'For every task in it.',
     foot: 'Changes apply to tasks started after them.',
     children: (
       <FormRow label="Name" note="You can rename it any time." htmlFor="panel-name">
-        <Field id="panel-name" defaultValue="Meridian" />
+        <Field id="panel-name" defaultValue="Kestrel" />
       </FormRow>
     ),
   },
 } satisfies Meta<SectionArgs>
 export default meta
 type Story = StoryObj<typeof meta>
-
-export const Default: Story = {}
 
 /** As a form, with the buttons that submit it in the foot. */
 export const AsAForm: Story = {
@@ -51,9 +49,6 @@ export const AsAForm: Story = {
     </Panel>
   ),
 }
-
-/** Just a title and its rows. */
-export const Bare: Story = { args: { kicker: undefined, lede: undefined, foot: undefined } }
 
 export const AllStates: Story = {
   render: (args) => (

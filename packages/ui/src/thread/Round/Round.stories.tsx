@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { OPUS } from '../../fixtures/world/models'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { EvidenceKind, ToolKind, ToolState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -145,18 +145,6 @@ export const AllStates: Story = {
               <Markdown source="Looks good to me." />
             </Round>
           ),
-        },
-        {
-          state: 'dark',
-          node: (
-            <Round {...args}>
-              <Markdown source={ACK} />
-              <WorkLine took="11m 40s" summary="edited 2 files">
-                {work}
-              </WorkLine>
-            </Round>
-          ),
-          dark: true,
         },
       ]}
     />

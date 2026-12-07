@@ -16,7 +16,7 @@ import {
   CONNECTED,
   MARK_GLANCES,
   SERVICES,
-} from '../../fixtures/setup'
+} from '../../fixtures/setup/setup'
 import { Choices, type ChoiceOption } from '../../primitives/Choices/Choices'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -83,7 +83,7 @@ const small = (picture: ReactNode) => <span style={{ display: 'block', width: 36
 const sheet = (
   <div style={{ display: 'grid', gap: 8, padding: 14, borderRadius: 12, background: 'var(--paper)', fontSize: 12 }}>
     <b>2 need you</b>
-    <span>Meridian · Publish to npm asks to run npm publish</span>
+    <span>Kestrel · Publish to npm asks to run npm publish</span>
     <span>Halyard · Retry the checkout call is ready</span>
   </div>
 )
@@ -101,7 +101,7 @@ const island = (
   >
     <div style={{ display: 'grid', gap: 8, marginTop: 30 }}>
       <b>2 need you</b>
-      <span>Meridian · Publish to npm asks to run npm publish</span>
+      <span>Kestrel · Publish to npm asks to run npm publish</span>
       <span>Halyard · Retry the checkout call is ready</span>
     </div>
   </div>
@@ -306,9 +306,7 @@ function Settings({
       {open === 'edge' && (
         <ControlDetail title="In other apps" onBack={back}>
           <ControlSheet>
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--t-3)' }}>
-              Where Althar shows what needs you, while you work in another app.
-            </p>
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--t-3)' }}>Where what needs you shows</p>
             {where.page ? (
               <EdgeHere
                 title={where.page.title}
@@ -343,7 +341,7 @@ function Settings({
       {open === 'connect' && (
         <ControlDetail
           title="GitHub"
-          aside="For Meridian"
+          aside="For Kestrel"
           onBack={() => setOpen('hosts')}
           text={{ back: 'Back to code hosts and trackers' }}
         >
@@ -351,7 +349,7 @@ function Settings({
             <ConnectCard
               brand={Brand.GitHub}
               title="Connect GitHub"
-              line="For Meridian: northwind/meridian-api and northwind/meridian-web"
+              line="For Kestrel: northwind/kestrel-api and northwind/kestrel-web"
               foot="Kept encrypted on this Mac. Agents never get it; they reach GitHub through Althar."
             >
               <ConnectWays
@@ -599,14 +597,14 @@ export const QuickFoot: Story = {
   ),
 }
 
-/** Open at rest, and the parts on their own: modules placed and not, the lines, a link on and off, a long foot wrapping, and the Dock the icon shows in. */
+/** The parts on their own: modules placed and not, the lines, a link on and off, a long foot wrapping, and the Dock the icon shows in. Open, it is AtRest; a card, ConnectingAService. */
 export const AllStates: Story = {
+  // Across the page, not at its end as the panel opens.
+  decorators: [(Story) => <div style={{ flex: 1 }}>{Story()}</div>],
   render: () => (
     <States
       size="wide"
       cells={[
-        { state: 'open', node: <Settings /> },
-        { state: 'a card', node: <Settings start="connect" /> },
         {
           state: 'modules, not placed',
           node: frame(

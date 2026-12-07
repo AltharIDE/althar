@@ -1,8 +1,9 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useReorder } from '../../lib/useReorder'
-import { Menu, MenuItem } from '../../primitives/Menu/Menu'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import { useReorder } from '../../lib/motion/useReorder'
+import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import b from '../Board/Board.module.css'
 import s from './NextLine.module.css'
 
@@ -17,7 +18,15 @@ import s from './NextLine.module.css'
  * a click on it, or Enter on it, opens the same moves as a menu, the way
  * without dragging, and ⌥⇧↑ and ⌥⇧↓ on a row's grip move it a place. Escape
  * while dragging puts the row back. How the row is followed is the project
- * tabs' (`useReorder`), down a column instead of along a bar.
+ * tabs' (`useReorder`), down a column instead of along a bar. Moved by its
+ * menu or by key, or put back where a move failed, a row slides to its place
+ * (ListMotion, the board's where it is in one); dragged, it is the drag's.
+ *
+ * The line is one order however its rows differ: a row of one group (what
+ * continues, the line, plans waiting to start) goes anywhere in it that
+ * `place` lets it stand, and a group's heading heads the first of its rows
+ * wherever they stand. A row's
+ * menu may offer more than moves, after them (`more`).
  */
 
 export interface NextLineText {
@@ -43,6 +52,8 @@ export interface NextLineRow {
   readonly id: string
   /** What the row's grip names. */
   readonly title: string
+  /** Which of the line's groups it is in: a heading of the group's (`heads`) goes over the first of them after another group's. */
+  readonly group?: string
 }
 
 export interface NextLineProps {
@@ -56,6 +67,22 @@ export interface NextLineProps {
    * fails. Without it, nothing moves and no grip shows.
    */
   onMove?: (id: string, to: number) => void | Promise<unknown>
+  /**
+   * Where a row put at `to`, from 0, among the others (`others`, the line without it) goes: another place where it can't
+   * stand there, or null where it doesn't move at all. Without it, where it is put. The line shows it there, and the menu
+   * offers only moves that move it.
+   */
+  place?: (id: string, to: number, others: ReadonlyArray<string>) => number | null
+  /** A heading by group, over the first of its rows that follows another group's: a quiet divider, such as Planned. */
+  heads?: Readonly<Record<string, ReactNode>>
+  /**
+   * A group whose first rows stand apart from the rest of it by their place rather than by which rows they are: the first
+   * `first` of `group`, as the line shows them, stay in it, and those after go in `rest`, so `rest`'s heading moves as a row
+   * is moved past it. Up next's rows held back for now are its first rows waiting, however they are moved.
+   */
+  split?: { readonly group: string; readonly first: number; readonly rest: string }
+  /** More of what a row's menu offers, after its moves, as menu items; null for nothing more. A row with more has its grip though nothing moves. */
+  more?: (id: string) => ReactNode
   text?: Partial<NextLineText>
 }
 
@@ -92,10 +119,10 @@ interface Put {
   readonly settled: boolean
 }
 
-export function NextLine({ rows, render, onMove, text }: NextLineProps) {
+export function NextLine({ rows, render, onMove, place, heads, split, more, text }: NextLineProps) {
   const t = { ...nextLineText, ...text }
   const ids = rows.map((row) => row.id)
-  const byId = new Map(rows.map((row) => [row.id, row]))
+  const given = new Map(rows.map((row) => [row.id, row]))
   const [put, setPut] = useState<Put | null>(null)
   const [menu, setMenu] = useState<string | null>(null)
   const list = useRef<HTMLOListElement>(null)
@@ -105,7 +132,16 @@ export function NextLine({ rows, render, onMove, text }: NextLineProps) {
     drawn.current = ids
   })
   // What was put, with what joined since at its end and what left gone.
-  const shown = put === null ? ids : [...put.order.filter((id) => byId.has(id)), ...ids.filter((id) => !put.order.includes(id))]
+  const shown = put === null ? ids : [...put.order.filter((id) => given.has(id)), ...ids.filter((id) => !put.order.includes(id))]
+  // Each row with the group it stands in as shown: a split group's first rows keep it, the rest are its rest.
+  const byId = new Map<string, NextLineRow>()
+  let seen = 0
+  for (const id of shown) {
+    const row = given.get(id)
+    if (row === undefined) continue
+    if (split === undefined || row.group !== split.group) byId.set(id, row)
+    else byId.set(id, seen++ < split.first ? row : { ...row, group: split.rest })
+  }
   // The line given says what is shown, or has changed since the move was acknowledged: it rules again.
   if (put !== null && (same(shown, ids) || (put.settled && !same(ids, put.from)))) setPut(null)
   useEffect(() => {
@@ -115,9 +151,23 @@ export function NextLine({ rows, render, onMove, text }: NextLineProps) {
   }, [put])
   const movable = onMove !== undefined && rows.length > 1
 
+  // The line with a row put at `to`, where it can stand; null where that moves nothing.
+  const putting = (id: string, to: number) => {
+    const at =
+      place === undefined
+        ? to
+        : place(
+            id,
+            to,
+            shown.filter((one) => one !== id),
+          )
+    const next = at === null ? shown : moved(shown, id, at)
+    return same(next, shown) ? null : next
+  }
+
   const move = (id: string, to: number) => {
-    const next = moved(shown, id, to)
-    if (same(next, shown)) return
+    const next = putting(id, to)
+    if (next === null) return
     const going = onMove?.(id, next.indexOf(id))
     const mine: Put = { order: next, from: ids, settled: going === undefined }
     setPut(mine)
@@ -167,75 +217,91 @@ export function NextLine({ rows, render, onMove, text }: NextLineProps) {
   }
 
   return (
-    <ol ref={list} className={cx(b.list, s.list, dragging !== null && s.sorting)}>
-      {shown.map((id, index) => {
-        const row = byId.get(id)
-        if (row === undefined) return null
-        const held = movable ? bind(id) : undefined
-        const lifted = dragging?.id === id
-        return (
-          <li
-            key={id}
-            data-row={id}
-            className={cx(s.item, lifted && s.lifted, lifted && dragging.settling && s.settling)}
-            style={shifted(id)}
-            {...(held === undefined
-              ? {}
-              : {
-                  onPointerDown: held.onPointerDown,
-                  onPointerMove: held.onPointerMove,
-                  onPointerUp: held.onPointerUp,
-                  onPointerCancel: held.onPointerCancel,
-                  onLostPointerCapture: held.onLostPointerCapture,
-                  onClickCapture: held.onClickCapture,
-                  // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
-                  onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
-                    // Not the menu's, which React sends up through its portal.
-                    if (!event.currentTarget.contains(event.target as Node)) return
-                    held.onKeyDown(event)
-                    if (!event.defaultPrevented) return
-                    event.stopPropagation()
-                    refocus.current = id
-                  },
-                })}
-          >
-            {movable && (
-              <Menu
-                label={t.menu}
-                open={menu === id}
-                onOpenChange={(open) => setMenu(open ? id : null)}
-                placement="below"
-                align="start"
-                trigger={
-                  <button
-                    type="button"
-                    data-grip=""
-                    className={s.grip}
-                    aria-label={t.grip(row.title)}
-                    // Opened by its click, which a drag from it doesn't make, rather than by the press that may start one.
-                    onPointerDown={(event: PointerEvent<HTMLElement>) => event.button === 0 && event.preventDefault()}
-                    onClick={() => setMenu(id)}
-                  />
-                }
-              >
-                <MenuItem icon="up" disabled={index === 0} onSelect={() => move(id, 0)}>
-                  {t.front}
-                </MenuItem>
-                <MenuItem disabled={index === 0} onSelect={() => move(id, index - 1)}>
-                  {t.up}
-                </MenuItem>
-                <MenuItem disabled={index === shown.length - 1} onSelect={() => move(id, index + 1)}>
-                  {t.down}
-                </MenuItem>
-                <MenuItem icon="down" disabled={index === shown.length - 1} onSelect={() => move(id, shown.length - 1)}>
-                  {t.back}
-                </MenuItem>
-              </Menu>
-            )}
-            {render(id, index + 1)}
-          </li>
-        )
-      })}
-    </ol>
+    // Its rows move as its order does: drawn again with the same order, nothing reads where they stand.
+    <ListMotion within={list} still={dragging !== null} version={line}>
+      <ol ref={list} className={cx(b.list, s.list, dragging !== null && s.sorting)}>
+        {shown.map((id, index) => {
+          const row = byId.get(id)
+          if (row === undefined) return null
+          const held = movable ? bind(id) : undefined
+          const lifted = dragging?.id === id
+          const extra = more?.(id) ?? null
+          const before = index === 0 ? undefined : byId.get(shown[index - 1] ?? '')
+          const head = row.group !== undefined && before !== undefined && before.group !== row.group ? heads?.[row.group] : undefined
+          return (
+            <li
+              key={id}
+              data-row={id}
+              data-move={id}
+              className={cx(s.item, head != null && s.headed, lifted && s.lifted, lifted && dragging.settling && s.settling)}
+              style={shifted(id)}
+              {...(held === undefined
+                ? {}
+                : {
+                    onPointerDown: held.onPointerDown,
+                    onPointerMove: held.onPointerMove,
+                    onPointerUp: held.onPointerUp,
+                    onPointerCancel: held.onPointerCancel,
+                    onLostPointerCapture: held.onLostPointerCapture,
+                    onClickCapture: held.onClickCapture,
+                    // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
+                    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
+                      // Not the menu's, which React sends up through its portal.
+                      if (!event.currentTarget.contains(event.target as Node)) return
+                      held.onKeyDown(event)
+                      if (!event.defaultPrevented) return
+                      event.stopPropagation()
+                      refocus.current = id
+                    },
+                  })}
+            >
+              {head != null && <div className={s.head}>{head}</div>}
+              <div className={s.body}>
+                {(movable || extra !== null) && (
+                  <Menu
+                    label={t.menu}
+                    open={menu === id}
+                    onOpenChange={(open) => setMenu(open ? id : null)}
+                    placement="below"
+                    align="start"
+                    trigger={
+                      <button
+                        type="button"
+                        data-grip=""
+                        className={s.grip}
+                        aria-label={t.grip(row.title)}
+                        // Opened by its click, which a drag from it doesn't make, rather than by the press that may start one.
+                        onPointerDown={(event: PointerEvent<HTMLElement>) => event.button === 0 && event.preventDefault()}
+                        onClick={() => setMenu(id)}
+                      />
+                    }
+                  >
+                    {movable && (
+                      <>
+                        <MenuItem icon="up" disabled={putting(id, 0) === null} onSelect={() => move(id, 0)}>
+                          {t.front}
+                        </MenuItem>
+                        <MenuItem disabled={index === 0 || putting(id, index - 1) === null} onSelect={() => move(id, index - 1)}>
+                          {t.up}
+                        </MenuItem>
+                        <MenuItem disabled={putting(id, index + 1) === null} onSelect={() => move(id, index + 1)}>
+                          {t.down}
+                        </MenuItem>
+                        <MenuItem icon="down" disabled={putting(id, shown.length - 1) === null} onSelect={() => move(id, shown.length - 1)}>
+                          {t.back}
+                        </MenuItem>
+                      </>
+                    )}
+                    {movable && extra !== null && <MenuSeparator />}
+                    {extra}
+                  </Menu>
+                )}
+                {render(id, index + 1)}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+    </ListMotion>
   )
 }

@@ -1,15 +1,16 @@
 import { describe } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import type { Credential } from '../../src/credential'
-import { makeBitbucketCloud } from '../../src/bitbucketCloud'
-import { makeBitbucketDataCenter } from '../../src/bitbucketDataCenter'
-import { makeGitHub } from '../../src/github'
-import { makeGitLab } from '../../src/gitlab'
-import { makeJiraCloud, makeJiraDataCenter } from '../../src/jira'
-import { makeLinear } from '../../src/linear'
-import { products } from '../../src/products'
-import { makeTrello } from '../../src/trello'
+import type { Credential } from '../../src/credentials/credential'
+import { makeBitbucketCloud } from '../../src/codeHosts/bitbucket/bitbucketCloud'
+import { makeBitbucketDataCenter } from '../../src/codeHosts/bitbucket/bitbucketDataCenter'
+import { makeGitHub } from '../../src/codeHosts/github/github'
+import { makeGitLab } from '../../src/codeHosts/gitlab/gitlab'
+import { makeJiraCloud, makeJiraDataCenter } from '../../src/trackers/jira/jira'
+import { makeLinear } from '../../src/trackers/linear/linear'
+import { products } from '../../src/products/products'
+import { makeTrello } from '../../src/trackers/trello/trello'
+import { makeClickUp } from '../../src/trackers/clickup/clickup'
 import { hostContract, trackerContract } from '../contract'
 
 /*
@@ -278,5 +279,20 @@ describe.skipIf(trelloKey === '' || trelloToken === '' || trelloCard === '')('Tr
       credential: Effect.succeed({ kind: 'app', key: trelloKey, token: trelloToken }),
     }),
     ref: trelloCard,
+  })
+})
+
+const clickupToken = env('ALTHAR_CLICKUP_TOKEN')
+const clickupTask = env('ALTHAR_CLICKUP_TASK')
+describe.skipIf(clickupToken === '' || clickupTask === '')('ClickUp', () => {
+  trackerContract({
+    name: 'ClickUp',
+    tracker: makeClickUp({
+      fetch,
+      apiUrl: products.clickup.apiFor('https://app.clickup.com'),
+      webUrl: 'https://app.clickup.com',
+      credential: Effect.succeed({ kind: 'key', token: clickupToken }),
+    }),
+    ref: clickupTask,
   })
 })

@@ -13,6 +13,11 @@
     box-shadow var(--fast) var(--ease);
 }
 
+/* It takes the focus as an attachment is taken off, for Undo; the field shows where typing goes, the composer needs no ring of its own. */
+.composer:focus {
+  outline: none;
+}
+
 .composer:focus-within {
   border-color: var(--line-3);
   box-shadow: var(--lift-2);
@@ -68,6 +73,31 @@
   pointer-events: none;
 }
 
+/* a command picked, drawn over the field letter for letter, as the words arriving are: the field's own text goes clear under it */
+.commandWords {
+  position: relative;
+  max-height: 200px;
+  overflow: hidden;
+  padding: 1px 4px 0 1px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--t-1);
+  pointer-events: none;
+  align-self: start;
+}
+
+/* the command's name in Althar's colour: what is done is Althar's, not said to the agent */
+.commandName {
+  color: var(--live);
+}
+
+/* what it takes, ahead of the caret, as a placeholder is drawn */
+.ahead {
+  color: var(--t-3);
+}
+
 /* what is written, drawn here while words arrive, since the field's own text goes clear under it */
 .written {
   color: var(--t-1);
@@ -118,7 +148,7 @@
 }
 
 .queued:hover {
-  background: var(--n-3);
+  background: var(--hover-paper);
 }
 
 .queuedText {
@@ -143,15 +173,11 @@
   color: var(--t-3);
 }
 
-.queuedText > .queuedAttached:not(:first-child)::before {
-  content: ' · ';
-}
-
 /* images held over the composer: its edge drawn dashed, and what dropping does said over the field */
 .composer.over {
   border-style: dashed;
   border-color: var(--t-3);
-  background: var(--n-1);
+  background: var(--hover-faint);
 }
 
 .dropping {
@@ -187,7 +213,7 @@
   height: 56px;
   border-radius: 8px;
   overflow: hidden;
-  background: var(--n-2);
+  background: var(--well);
   box-shadow: inset 0 0 0 1px var(--line-2);
 }
 
@@ -211,7 +237,61 @@
   box-shadow: var(--lift);
 }
 
-/* what the consumer says of images: a line over the field; empty, it takes no room, its gap given back */
+/* a file or folder waiting to go: a chip as tall as an image beside it, its name cut short where it is long */
+.file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 56px;
+  max-width: 240px;
+  padding: 0 34px 0 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.fileIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--tile);
+  color: var(--t-2);
+}
+
+.fileMain {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.fileName {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileMeta {
+  font-size: 11px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+
+.fileRemove {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+}
+
+/* a line over the field: what was written down while you were away */
 .imageNote {
   display: block;
   margin: 0 0 2px -1px;
@@ -220,10 +300,9 @@
   color: var(--t-2);
 }
 
-.imageNote:empty {
-  height: 0;
-  margin: -4px 0 0;
-  overflow: hidden;
+/* what couldn't be added or sent, over the field, its mark in line with the text */
+.problem {
+  margin: 0 0 2px;
 }
 
 /* the composer with what sits on its top edge: what floats over the thread, and a tray joined to it in the flow */
@@ -250,8 +329,15 @@
   gap: 8px;
   /* the thread under its empty corners stays clickable */
   pointer-events: none;
+  /* what floats there narrows as the composer does; its width is the composer's, whatever floats in it */
+  container: composer-edge / inline-size;
+}
+/* a slot with nothing in it takes no room, or its gap: what floats is measured, and the end of the thread kept clear of it */
+.floats > :empty {
+  display: none;
 }
 .above,
+.notice,
 .carried > * {
   pointer-events: auto;
 }
@@ -268,6 +354,25 @@
   flex-wrap: wrap-reverse;
   gap: 6px;
   max-width: 100%;
+}
+
+.notice {
+  align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift-card);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--t-2);
+  overflow-wrap: anywhere;
+}
+.notice > * + * {
+  margin-top: 4px;
 }
 
 .bar {
@@ -362,7 +467,7 @@
   height: 28px;
   padding: 0 8px;
   border-radius: 7px;
-  background: var(--n-2);
+  background: var(--tile);
   color: var(--t-1);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;

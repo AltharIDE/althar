@@ -1,5 +1,5 @@
 import type { CliSignIn, ConnectGuide, ConnectionSummary, ConnectPlace, Product, ProductOption, Service } from '@althar/contracts'
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 /*
  * The ways in to a service, and the steps of each, from what the runtime
@@ -10,7 +10,7 @@ import { Brand } from '@althar/ui'
  * Only ways that can work here are offered.
  */
 
-export const SERVICES: ReadonlyArray<Service> = ['github', 'gitlab', 'bitbucket', 'linear', 'jira', 'trello']
+export const SERVICES: ReadonlyArray<Service> = ['github', 'gitlab', 'bitbucket', 'linear', 'jira', 'trello', 'clickup']
 
 const SERVICE: Readonly<Record<Service, { readonly name: string; readonly brand: Brand; readonly host: boolean }>> = {
   github: { name: 'GitHub', brand: Brand.GitHub, host: true },
@@ -19,6 +19,7 @@ const SERVICE: Readonly<Record<Service, { readonly name: string; readonly brand:
   linear: { name: 'Linear', brand: Brand.Linear, host: false },
   jira: { name: 'Jira', brand: Brand.Jira, host: false },
   trello: { name: 'Trello', brand: Brand.Trello, host: false },
+  clickup: { name: 'ClickUp', brand: Brand.ClickUp, host: false },
 }
 
 export const serviceName = (service: Service): string => SERVICE[service].name
@@ -39,6 +40,7 @@ const SERVICE_OF: Readonly<Record<Product, Service>> = {
   jira_cloud: 'jira',
   jira_dc: 'jira',
   trello: 'trello',
+  clickup: 'clickup',
 }
 
 /** The service a product is an edition of: Bitbucket for Bitbucket Cloud and Data Center alike. */
@@ -106,7 +108,7 @@ export const waysOf = (
   if (service === 'gitlab') for (const place of servers) ways.push(serverWay(place.product, place, serverSteps(place.product)))
   if (hosted?.browserSignIn === true && hosted.hostedUrl !== null) ways.push(browserWay(hosted, hosted.hostedUrl))
   for (const cli of clis) if (cli.webUrl === hosted?.hostedUrl) ways.push(cliWay(cli))
-  // A token made on the hosted service's page; Trello's for a Power-Up key of the person's.
+  // A token made on the hosted service's page; Trello's for a Power-Up key of the person's, beside Althar's app or without it.
   if (hosted !== undefined && hosted.hostedUrl !== null) ways.push(tokenWay(hosted.product, hosted.hostedUrl, products))
   // gh or glab signed in to a server a remote names is a way to that server too.
   for (const cli of clis) if (cli.webUrl !== hosted?.hostedUrl) ways.push(cliWay(cli))
@@ -141,9 +143,13 @@ const browserWay = (option: ProductOption, webUrl: string): Way => ({
   kind: 'browser',
   product: option.product,
   webUrl,
-  // GitHub's sign-in is its app's, which is then let in to the projects' owner.
+  // GitHub's sign-in is its app's, which is then let in to the projects' owner; Linear's and Trello's are approved on a page that comes back here.
   steps:
-    option.product === 'github' ? ['code', 'install', 'check'] : option.product === 'linear' ? ['approve', 'check'] : ['code', 'check'],
+    option.product === 'github'
+      ? ['code', 'install', 'check']
+      : option.product === 'linear' || option.product === 'trello'
+        ? ['approve', 'check']
+        : ['code', 'check'],
 })
 
 const cliWay = (cli: CliSignIn): Way => ({

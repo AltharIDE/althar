@@ -1,21 +1,39 @@
+import { isoAfter } from '@althar/testing'
 import type {
+  HostReach,
+  HostRepository,
+  RepositoryOwner,
   AccountSignInState,
   AgentModels,
   AgentStatus,
+  AgentTools,
+  AutomationDefinition,
+  AutomationRun,
+  AutomationsSnapshot,
   ChangeSummary,
   ConnectGuide,
   ConnectionCheck,
   ConnectionList,
   ConnectionSummary,
   CoordinatorSnapshot,
+  HeardAutomationCard,
+  HeardAutomationSummary,
+  HeardAutomationView,
   HomeSnapshot,
+  InstalledSkill,
   Load,
+  PlanUsage,
   Picture,
   ProjectNote,
+  ProjectTracker,
+  TrackerContainer,
   ProjectRulesView,
   ProjectRepository,
+  TaskFindings,
+  TaskLineComments,
   ProjectSummary,
   RepositoryScript,
+  SkillReviewCard,
   Runnable,
   Status,
   TaskSummary,
@@ -23,13 +41,17 @@ import type {
   ThreadSnapshot,
   Unfurl,
   WatchEvent,
+  ConnectionInfo,
+  HomeFolders,
 } from '@althar/contracts'
+import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
-import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/appPreferences'
-import type { Client, ProjectRulesChange } from '../src/renderer/data/client'
+import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/preferences/appPreferences'
+import { type Client, type ProjectRulesChange, refusedHere } from '../src/renderer/data/client'
 import { withChange } from '../src/renderer/features/rules/useRules'
-import type { Host } from '../src/renderer/data/services'
+import type { Host, PagesHost } from '../src/renderer/data/Services'
+import type { HomeState, HomesHost } from '../src/homes/homes'
 
 /* What the runtime would say, as plain values, and a client that says it. */
 
@@ -57,19 +79,33 @@ export const projectRules: ProjectRulesView = {
   alwaysAllow: [],
   commands: [],
   end: null,
+  worksIn: 'worktree',
   resolveConflicts: false,
+  pushCommits: true,
+  postScreenshots: false,
+  trustedBots: [],
+  suggestedBots: [],
+  leadsReachWeb: true,
   usageLimit: 'move',
-  rotateAccounts: false,
+  rotateAccounts: true,
+  accountStrategy: 'most_room',
   onlyAccounts: null,
   branchPattern: null,
   titlePattern: null,
   moveIssues: true,
+  linkIssues: true,
+  afterMergeReview: 'major',
+  repositoryFiles: { writeSkills: false, writeOpenSpec: false, pushProtected: false },
   conventions: [{ repository: 'api', branch: null, title: null, template: null }],
   sandbox: {
     commands: ['bunx playwright', 'node scripts/e2e.ts', 'ps', 'env -i'],
     hosts: ['github.com', 'registry.npmjs.org'],
     edits: { commands: { added: [], removed: [] }, hosts: { added: [], removed: [] } },
   },
+  tally: [
+    { kind: 'outside', asked: 13, allowed: 13, refused: 0, workedAround: 0 },
+    { kind: 'unclear', asked: 0, allowed: 0, refused: 5, workedAround: 4 },
+  ],
 }
 
 export const agents: ReadonlyArray<AgentStatus> = [
@@ -174,102 +210,112 @@ export const models: ReadonlyArray<AgentModels> = [
 export const repositories: ReadonlyArray<ProjectRepository> = [
   {
     id: 'repo_api',
-    name: 'meridian-api',
-    path: '/Users/me/code/meridian-api',
+    name: 'kestrel-api',
+    path: '/Users/me/code/kestrel-api',
     folder: null,
     branch: 'main',
     host: {
       product: 'github',
       name: 'GitHub',
       instance: null,
-      path: 'meridian/api',
-      url: 'https://github.com/meridian/api',
+      path: 'kestrel/api',
+      url: 'https://github.com/kestrel/api',
       account: { login: 'you', state: 'ready' },
     },
     role: 'service',
     fork: null,
     tasks: 1,
+    setup: { copy: ['.env'], commands: ['bun install --frozen-lockfile'], by: 'agent' },
   },
   {
     id: 'repo_web',
-    name: 'meridian-web',
-    path: '/Users/me/code/meridian-web',
+    name: 'kestrel-web',
+    path: '/Users/me/code/kestrel-web',
     folder: null,
     branch: 'main',
     host: {
       product: 'github',
       name: 'GitHub',
       instance: null,
-      path: 'you/meridian-web',
-      url: 'https://github.com/you/meridian-web',
+      path: 'you/kestrel-web',
+      url: 'https://github.com/you/kestrel-web',
       account: { login: 'you', state: 'ready' },
     },
     role: 'frontend',
-    fork: { fork: 'you/meridian-web', upstream: 'meridian/web', target: 'fork' },
+    fork: {
+      fork: 'you/kestrel-web',
+      upstream: 'kestrel/web',
+      remote: 'upstream',
+      by: 'names',
+      target: 'fork',
+      canPush: null,
+      offer: false,
+    },
     tasks: 0,
+    setup: null,
   },
   {
     id: 'repo_infra',
-    name: 'meridian-infra',
-    path: '/Users/me/code/meridian-infra',
+    name: 'kestrel-infra',
+    path: '/Users/me/code/kestrel-infra',
     folder: null,
     branch: 'trunk',
     host: {
       product: 'gitlab',
       name: 'GitLab',
       instance: null,
-      path: 'meridian-ops/infra',
-      url: 'https://gitlab.com/meridian-ops/infra',
+      path: 'kestrel-ops/infra',
+      url: 'https://gitlab.com/kestrel-ops/infra',
       account: null,
     },
     role: 'infrastructure',
     fork: null,
     tasks: 0,
+    setup: null,
   },
 ]
 
-/** What meridian runs: its repository's own way, worked out from it, and Storybook, which the person added. */
+/** What kestrel runs: its repository's own way, worked out from it, and Storybook, which the person added. */
 export const runnables: ReadonlyArray<Runnable> = [
-  { id: 'rnbl_dev', name: null, command: 'bun run dev', repository: 'meridian-api', own: true, from: 'repository' },
+  { id: 'rnbl_dev', name: null, command: 'bun run dev', repository: 'kestrel-api', own: true, from: 'repository' },
   {
     id: 'rnbl_storybook',
     name: 'Storybook',
-    command: 'bun --filter @meridian/ui storybook',
-    repository: 'meridian-api',
+    command: 'bun --filter @kestrel/ui storybook',
+    repository: 'kestrel-api',
     own: false,
     from: 'person',
   },
 ]
 
-/** meridian's package.json scripts, the root's and a workspace's. */
+/** kestrel's package.json scripts, the root's and a workspace's. */
 export const scripts: ReadonlyArray<RepositoryScript> = [
-  { repository: 'meridian-api', package: 'meridian', name: 'dev', body: 'vite', command: 'bun run dev' },
-  { repository: 'meridian-api', package: 'meridian', name: 'test:watch', body: 'vitest', command: 'bun run test:watch' },
+  { repository: 'kestrel-api', package: 'kestrel', name: 'dev', body: 'vite', command: 'bun run dev' },
+  { repository: 'kestrel-api', package: 'kestrel', name: 'test:watch', body: 'vitest', command: 'bun run test:watch' },
   {
-    repository: 'meridian-api',
-    package: '@meridian/ui',
+    repository: 'kestrel-api',
+    package: '@kestrel/ui',
     name: 'storybook',
     body: 'storybook dev',
-    command: 'bun --filter @meridian/ui storybook',
+    command: 'bun --filter @kestrel/ui storybook',
   },
 ]
 
 export const project: ProjectSummary = {
   id: 'p1',
-  name: 'meridian',
-  slug: 'meridian',
+  name: 'kestrel',
+  slug: 'kestrel',
   ink: 'teal',
   lastWorkAt: '2026-10-05T09:00:00.000Z',
-  repository: '/code/meridian',
-  repositories: ['meridian'],
-  worktrees: '/Users/me/Althar/meridian',
+  repository: '/code/kestrel',
+  repositories: ['kestrel'],
+  worktrees: '/Users/me/Althar/kestrel',
   tasks: 1,
   running: 1,
-  waiting: 0,
+  yours: 0,
   working: 1,
-  ready: 0,
   usageLimit: 'move',
-  rotateAccounts: false,
+  rotateAccounts: true,
   onlyAccounts: null,
 }
 
@@ -289,7 +335,7 @@ export const task: TaskSummary = {
 const GiB = 1024 ** 3
 const MiB = 1024 ** 2
 
-/** This Mac a moment ago, 32 GB of it: the task's lead running its suite, meridian's coordinator, and its default branch running. */
+/** This Mac a moment ago, 32 GB of it: the task's lead running its suite, kestrel's coordinator, its default branch running, and Althar itself. */
 export const load: Load = {
   cpu: 0.42,
   memoryUsed: 12.5 * GiB,
@@ -299,7 +345,7 @@ export const load: Load = {
     {
       kind: 'task',
       projectId: 'p1',
-      project: 'meridian',
+      project: 'kestrel',
       taskId: 't1',
       threadId: 'th1',
       title: 'Add a retry',
@@ -311,7 +357,7 @@ export const load: Load = {
     {
       kind: 'coordinator',
       projectId: 'p1',
-      project: 'meridian',
+      project: 'kestrel',
       taskId: null,
       threadId: null,
       title: null,
@@ -323,7 +369,7 @@ export const load: Load = {
     {
       kind: 'run',
       projectId: 'p1',
-      project: 'meridian',
+      project: 'kestrel',
       taskId: null,
       threadId: null,
       title: null,
@@ -333,6 +379,7 @@ export const load: Load = {
       processes: 3,
     },
   ],
+  althar: { cpu: 0.015, memory: 700 * MiB, processes: 9 },
   history: [
     { cpu: 0.2, work: 0.1 },
     { cpu: 0.42, work: 0.33 },
@@ -356,7 +403,7 @@ export const items = {
     ...next(),
     agentId: null,
     kind: 'user_message',
-    content: { text, links, pictures },
+    content: { text, links, pictures, files: [] },
     input,
   }),
   says: (text: string, agentId = 'claude-code', id?: string): ThreadItem => ({
@@ -401,6 +448,13 @@ export const items = {
       ...content,
     },
   }),
+  /** Pictures the lead showed the person (show_pictures), each with its caption. */
+  shows: (pictures: Extract<ThreadItem, { kind: 'pictures' }>['content']['pictures'], agentId = 'claude-code'): ThreadItem => ({
+    ...next(),
+    agentId,
+    kind: 'pictures',
+    content: { pictures },
+  }),
   plan: (entries: ReadonlyArray<{ content: string; status: string }>, agentId = 'claude-code'): ThreadItem => ({
     ...next(),
     agentId,
@@ -426,6 +480,22 @@ export const items = {
       unverified: null,
       agentId: null,
       change: null,
+      ...content,
+    },
+  }),
+  mergeLine: (content: Partial<Extract<ThreadItem, { kind: 'merge_line' }>['content']> = {}): ThreadItem => ({
+    ...next(),
+    agentId: null,
+    kind: 'merge_line',
+    content: {
+      key: 'github:kestrel/api main',
+      branch: null,
+      rows: [
+        { number: 778, title: 'Follow-up PRs say what they do', url: 'https://github.com/kestrel/api/pull/778', state: 'merged' },
+        { number: 783, title: 'The model picker shows a change at once', url: 'https://github.com/kestrel/api/pull/783', state: 'queued' },
+        { number: 773, title: 'Board cards show handed-back pictures', url: 'https://github.com/kestrel/api/pull/773', state: 'checks' },
+        { number: 779, title: 'A queued task can be held', url: 'https://github.com/kestrel/api/pull/779', state: 'waiting' },
+      ],
       ...content,
     },
   }),
@@ -495,13 +565,50 @@ export const items = {
       draftId: 'idr_1',
       product: 'linear',
       tracker: 'Linear',
-      container: 'Meridian',
+      container: 'Kestrel',
       title: 'Refunds skip the rate limiter',
       body: 'Charges go through it; **refunds** don’t.',
       labels: ['payments'],
+      priority: null,
       state: 'pending',
       error: null,
       issue: null,
+      ...content,
+    },
+  }),
+  /** Changes the coordinator proposed to two issues on Linear, waiting on the person. */
+  changes: (content: Partial<Extract<ThreadItem, { kind: 'issue_changes' }>['content']> = {}): ThreadItem => ({
+    ...next(),
+    agentId: null,
+    kind: 'issue_changes',
+    content: {
+      changesId: 'ich_1',
+      note: null,
+      state: 'pending',
+      error: null,
+      direct: false,
+      issues: [
+        {
+          product: 'linear',
+          tracker: 'Linear',
+          key: 'DEV-67',
+          url: 'https://linear.app/m/issue/DEV-67',
+          title: 'Refunds skip the rate limiter',
+          changes: [{ field: 'status', to: 'Done' }],
+          applied: null,
+          error: null,
+        },
+        {
+          product: 'linear',
+          tracker: 'Linear',
+          key: 'DEV-142',
+          url: 'https://linear.app/m/issue/DEV-142',
+          title: 'Nightly export is slow',
+          changes: [{ field: 'priority', to: 'Low' }],
+          applied: null,
+          error: null,
+        },
+      ],
       ...content,
     },
   }),
@@ -513,9 +620,9 @@ export const items = {
     content: {
       draftId: 'rdr_1',
       product: 'github',
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1212,
-      url: 'https://github.com/meridian/api/pull/1212',
+      url: 'https://github.com/kestrel/api/pull/1212',
       title: 'Honour Retry-After on refund webhooks',
       author: 'ninemate',
       outside: true,
@@ -556,7 +663,7 @@ export const items = {
     agentId: null,
     kind: 'setup',
     content: {
-      repository: 'meridian',
+      repository: 'kestrel',
       command: 'bun install --frozen-lockfile',
       kept: false,
       startedAt: NOW,
@@ -569,7 +676,7 @@ export const items = {
     agentId: null,
     kind: 'push_request',
     content: {
-      url: 'https://github.com/meridian/api/pull/12',
+      url: 'https://github.com/kestrel/api/pull/12',
       where: 'PR #12',
       product: 'github',
       head: 'def4567890',
@@ -585,7 +692,123 @@ export const items = {
       ...content,
     },
   }),
+  /** An automation's card in the coordinator's thread: proposed, as the coordinator made it, by default. */
+  automation: (content: Partial<HeardAutomationCard> = {}, id?: string): ThreadItem => ({
+    ...next(),
+    ...(id === undefined ? {} : { id }),
+    agentId: null,
+    kind: 'automation',
+    content: {
+      automationId: 'auto1',
+      definition: definition(),
+      was: null,
+      ask: null,
+      state: 'proposed',
+      nextAt: null,
+      ...content,
+    },
+  }),
+  /** The coordinator asking to stop a task, from a turn the person didn't start. */
+  taskAsk: (content: Partial<Extract<ThreadItem, { kind: 'task_ask' }>['content']> = {}, id?: string): ThreadItem => ({
+    ...next(),
+    ...(id === undefined ? {} : { id }),
+    agentId: null,
+    kind: 'task_ask',
+    content: {
+      taskId: 'task1',
+      threadId: 'th-task1',
+      slug: 'review-the-importer',
+      title: 'Review the importer',
+      move: 'stop',
+      why: 'Its pull request was closed.',
+      state: 'open',
+      said: null,
+      ...content,
+    },
+  }),
+  /** An agent's change to a setting: made, with Undo, unless said otherwise. */
+  setting: (content: Partial<Extract<ThreadItem, { kind: 'setting' }>['content']> = {}, id?: string): ThreadItem => ({
+    ...next(),
+    ...(id === undefined ? {} : { id }),
+    agentId: null,
+    kind: 'setting',
+    content: {
+      changeId: 'change1',
+      section: 'althar/plans-and-reviews',
+      title: 'Plans and reviews',
+      project: null,
+      moves: [{ key: 'rounds', label: 'Review rounds', before: '3', after: '5', changes: ['Review rounds: 3 → 5'] }],
+      by: { kind: 'coordinator', taskId: null, title: null },
+      loosens: false,
+      words: null,
+      why: null,
+      state: 'done',
+      said: null,
+      ...content,
+    },
+  }),
 }
+
+/** What an automation is: the morning review, of each new pull request, every weekday at 9:00, led by Claude Code. */
+export const definition = (overrides: Partial<AutomationDefinition> = {}): AutomationDefinition => ({
+  name: 'Morning review',
+  prompt: 'Review the pull requests opened since yesterday by anyone but me.',
+  schedule: { every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' },
+  zone: 'Europe/London',
+  lead: { agentId: 'claude-code', model: null, effort: null },
+  work: { kind: 'review' },
+  allowEverything: true,
+  minutes: 45,
+  late: 'once',
+  ...overrides,
+})
+
+/** One of its runs: one that made a review, today at 9:00, by default. */
+export const automationRun = (overrides: Partial<AutomationRun> = {}): AutomationRun => ({
+  id: 'occ1',
+  cause: 'schedule',
+  state: 'made',
+  dueAt: '2026-09-29T09:00:00.000Z',
+  at: '2026-09-29T09:02:00.000Z',
+  subject: 'Review #264',
+  reason: null,
+  task: { id: 't9', threadId: 'th9', title: 'Review #264' },
+  ...overrides,
+})
+
+/** The morning review as the Automations tab lists it: on, next tomorrow at 9:00. */
+export const automationSummary = (overrides: Partial<HeardAutomationSummary> = {}): HeardAutomationSummary => ({
+  id: 'auto1',
+  projectId: 'p1',
+  name: 'Morning review',
+  prompt: 'Review the pull requests opened since yesterday by anyone but me.',
+  schedule: { every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' },
+  work: 'review',
+  state: 'on',
+  pausedBy: null,
+  pauseReason: null,
+  nextAt: '2026-09-30T09:00:00.000Z',
+  latest: [automationRun()],
+  ...overrides,
+})
+
+/** A project's automations, for its tab: the morning review alone, by default. */
+export const automationsSnapshot = (overrides: Partial<AutomationsSnapshot> = {}): AutomationsSnapshot => ({
+  cursor: 6,
+  automations: [automationSummary()],
+  allPaused: false,
+  ...overrides,
+})
+
+/** The morning review as its page shows it. */
+export const automationView = (overrides: Partial<HeardAutomationView> = {}): HeardAutomationView => ({
+  ...automationSummary(),
+  definition: definition(),
+  postsReviews: false,
+  runs: [automationRun()],
+  allPaused: false,
+  ...overrides,
+})
 
 type TaskCardContent = Extract<ThreadItem, { kind: 'task' }>['content']
 
@@ -637,11 +860,12 @@ export const card = (overrides: Partial<TaskCardContent> = {}): TaskCardContent 
 export const coordinatorSnapshot = (overrides: Partial<CoordinatorSnapshot> = {}): CoordinatorSnapshot => ({
   threadId: 'thc',
   cursor: 5,
-  project: { id: 'p1', name: 'meridian' },
+  project: { id: 'p1', name: 'kestrel' },
   session: null,
   suggested: { agentId: 'claude-code', agentName: 'Claude Code', model: null, effort: null, available: true },
   items: [],
   earlier: false,
+  view: { cleared: false, earlierOpen: false, from: null, clearable: false, forgettable: false, version: 1 },
   host: null,
   runnables: [],
   launches: [],
@@ -653,13 +877,13 @@ export const change = (overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
   product: 'github',
   number: 12,
   title: 'Add a retry',
-  url: 'https://github.com/meridian/api/pull/12',
+  url: 'https://github.com/kestrel/api/pull/12',
   state: 'open',
   draft: true,
   noun: 'pull request',
   short: 'PR',
   prefix: '#',
-  repository: 'meridian/api',
+  repository: 'kestrel/api',
   slug: null,
   additions: 12,
   deletions: 3,
@@ -687,7 +911,7 @@ export const change = (overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
 export const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot => ({
   threadId: 'th1',
   cursor: 10,
-  project: { id: 'p1', name: 'meridian' },
+  project: { id: 'p1', name: 'kestrel' },
   host: { product: 'github', name: 'GitHub', webUrl: 'https://github.com', connected: true },
   task: {
     id: 't1',
@@ -697,7 +921,7 @@ export const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapsho
     slug: 'add-a-retry',
     state: 'active',
     branch: 'althar/add-a-retry',
-    worktree: '/w/meridian',
+    worktree: '/w/kestrel',
     baseRef: 'main',
     phase: 'running',
     waits: null,
@@ -754,7 +978,7 @@ export const githubConnection: ConnectionSummary = {
   state: 'ready',
 }
 
-/** What can be connected here, and what is: GitHub and Linear take a token; nothing connected yet; meridian's code is on GitHub. */
+/** What can be connected here, and what is: GitHub and Linear take a token; nothing connected yet; kestrel's code is on GitHub. */
 export const connectionList: ConnectionList = {
   cursor: 2,
   connections: [],
@@ -781,6 +1005,7 @@ export const connectionList: ConnectionList = {
       tracker: true,
       hostedUrl: 'https://linear.app',
       selfHosted: false,
+      workspaces: true,
       browserSignIn: false,
       tokenNeeds: null,
       tokenPrefixes: ['lin_api_'],
@@ -788,27 +1013,25 @@ export const connectionList: ConnectionList = {
       keyChecks: [],
     },
   ],
-  places: [
-    { product: 'github', webUrl: 'https://github.com', project: 'meridian', remote: null, repositories: ['northwind/meridian-api'] },
-  ],
+  places: [{ product: 'github', webUrl: 'https://github.com', project: 'kestrel', remote: null, repositories: ['northwind/kestrel-api'] }],
 }
 
-/** Where a GitHub token is made for meridian, filled in. */
+/** Where a GitHub token is made for kestrel, filled in. */
 export const GITHUB_TOKEN_PAGE =
-  'https://github.com/settings/personal-access-tokens/new?name=Althar+for+meridian&target_name=northwind&expires_in=90&contents=write'
+  'https://github.com/settings/personal-access-tokens/new?name=Althar+for+kestrel&target_name=northwind&expires_in=90&contents=write'
 
-/** What connecting GitHub starts from: meridian's repository on it, and gh signed in to it as you. */
+/** What connecting GitHub starts from: kestrel's repository on it, and gh signed in to it as you. */
 export const githubGuide: ConnectGuide = {
   service: 'github',
   places: [
-    { product: 'github', webUrl: 'https://github.com', project: 'meridian', remote: 'origin', repositories: ['northwind/meridian-api'] },
+    { product: 'github', webUrl: 'https://github.com', project: 'kestrel', remote: 'origin', repositories: ['northwind/kestrel-api'] },
   ],
   clis: [{ product: 'github', webUrl: 'https://github.com', tool: 'gh', account: 'you', scopes: ['repo', 'workflow', 'read:org'] }],
   email: null,
   tokenPages: [{ product: 'github', webUrl: 'https://github.com', url: GITHUB_TOKEN_PAGE }],
 }
 
-/** Everything a GitHub connection needs, which it can do; its token runs out on 8 January 2027. */
+/** Everything a GitHub connection needs, which it can do; its token has another 30 days to run. */
 export const githubCheck: ConnectionCheck = {
   connectionId: 'conn1',
   lines: [
@@ -819,60 +1042,214 @@ export const githubCheck: ConnectionCheck = {
     { need: 'checks', state: 'ok', fact: null, count: null, reason: null },
     { need: 'issues', state: 'ok', fact: null, count: null, reason: null },
   ],
-  expiresAt: '2027-01-08T00:00:00.000Z',
+  expiresAt: isoAfter(30 * 86_400_000),
   renews: false,
   settings: 'https://github.com/settings/personal-access-tokens',
 }
 
-/** A client whose every call resolves with the fixtures, and whose watch the test drives with `emit`. */
+/** A skill the person has installed, and one from GitHub to review. */
+export const installedSkill: InstalledSkill = {
+  id: 'brainstorming',
+  source: 'local',
+  description: 'Use before building a new feature or change whose intent or design is not settled yet.',
+  license: 'MIT',
+  repo: null,
+  subpath: null,
+  ref: null,
+  sha: null,
+  treeHash: 'b'.repeat(64),
+  review: 'reviewed',
+  active: true,
+  canRollBack: false,
+}
+
+export const skillCard: SkillReviewCard = {
+  id: 'release-notes',
+  source: { kind: 'github', repo: 'acme/agent-skills', ref: 'HEAD', sha: 'a'.repeat(40), subpath: 'skills/release-notes' },
+  treeHash: 'c'.repeat(64),
+  name: 'release-notes',
+  description: 'Use when writing the notes for a release.',
+  license: 'MIT',
+  instructions: '---\nname: release-notes\n---\nWrite the notes.\n',
+  files: [{ path: 'SKILL.md', bytes: 48, sha256: 'd'.repeat(64), executable: false }],
+  findings: [],
+  installable: true,
+  installed: null,
+  changes: [],
+}
+
+/** The person's MCP servers and skills, as a profile that reads none has them. */
+export const agentTools: AgentTools = {
+  enabled: true,
+  servers: [],
+  skills: [],
+  serverSync: { on: false, settle: [], since: [], targets: [], errors: [] },
+  skillSync: { on: false, settle: [], since: [], targets: [], errors: [] },
+  places: [
+    { agent: 'claude', file: '~/.claude.json', folder: '~/.claude/skills' },
+    { agent: 'codex', file: '~/.codex/config.toml', folder: '~/.agents/skills' },
+    { agent: 'opencode', file: '~/.config/opencode/opencode.json', folder: '~/.config/opencode/skills' },
+  ],
+  checkedAt: null,
+}
+
+/** What a client has that isn't a call: its connection, and what a promise or a printout looks for. */
+const NOT_CALLS = new Set(['connection', 'then', 'toJSON'])
+
+/**
+ * A client with the calls given, and every other call a mock made the first time it is read, resolving to nothing:
+ * the same mock each time after, so a test can still say what it answers, spy on it or ask how it was called.
+ */
+const callsOnDemand = (given: Partial<Client>): Client => {
+  const made = (target: Partial<Client>, name: string | symbol) => {
+    const call = typeof name === 'string' && /^[a-z][A-Za-z]*$/.test(name) && !NOT_CALLS.has(name)
+    if (!call || name in target) return
+    const answersNothing = vi.fn(async () => undefined)
+    Reflect.set(target, name, answersNothing)
+  }
+  return new Proxy(given, {
+    get: (target, name) => {
+      made(target, name)
+      return Reflect.get(target, name)
+    },
+    // As `vi.spyOn` looks.
+    getOwnPropertyDescriptor: (target, name) => {
+      made(target, name)
+      return Reflect.getOwnPropertyDescriptor(target, name)
+    },
+  }) as Client
+}
+
+/**
+ * A client whose calls resolve with the fixtures, or with nothing where there are none, and whose watch the test
+ * drives with `emit`.
+ */
 export const fakeClient = (overrides: Partial<Client> = {}) => {
   const listeners = new Set<(event: WatchEvent) => void>()
-  const watching: Array<number | undefined> = []
+  const watching: Array<number | import('@althar/contracts').FeedPosition | undefined> = []
   const starts = new Set<() => void>()
-  const client: Client = {
+  const client: Client = callsOnDemand({
+    listProjectWorkers: vi.fn(async () => []),
     status: vi.fn(async () => status),
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     openProject: vi.fn(async () => project),
-    readFolder: vi.fn(async () => ({ kind: 'repository' as const, name: 'meridian', repositories: [], project: null })),
+    readFolder: vi.fn(async () => ({ kind: 'repository' as const, name: 'kestrel', repositories: [], project: null })),
+    lookElsewhere: vi.fn(async () => ({ worktrees: [], setups: [], conversations: [] })),
+    findHomeFolders: vi.fn(async () => homeFolders),
+    getMachine: vi.fn(async () => ({
+      system: 'Ubuntu 24.04.1 LTS',
+      cores: 8,
+      memory: 32 * 1024 ** 3,
+      disk: { free: 212 * 1000 ** 3, size: 512 * 1000 ** 3 },
+      git: '2.43.0',
+    })),
+    bringIn: vi.fn(async () => ({ tasks: [], asides: [], setups: 0, histories: 0, failed: [] })),
+    placeRepository: vi.fn(async ({ name }: { name: string }) => ({
+      name: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      path: `/Users/ada/code/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    })),
+    makeRepository: vi.fn(async ({ name }: { name: string }) => ({
+      grant: 'grant_made',
+      path: `/Users/ada/code/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    })),
+    prepareFolder: vi.fn(async ({ grant, path }: { grant: string; path?: string }) => ({
+      did: 'started' as const,
+      path: path ?? `/Users/ada/code/${grant.replace(/^grant_/, '')}`,
+      branch: 'main',
+      files: 1,
+    })),
+    listHostRepositories: vi.fn(async (): Promise<ReadonlyArray<HostRepository>> => []),
+    readHostReach: vi.fn(async (): Promise<HostReach> => ({ limited: null })),
+    listRepositoryOwners: vi.fn(async (): Promise<ReadonlyArray<RepositoryOwner>> => [{ id: 'ada', name: 'ada', kind: 'user' as const }]),
+    cloneRepository: vi.fn(
+      async ({ from, folder }: { from: { readonly path: ReadonlyArray<string> } | { readonly url: string }; folder?: string }) => {
+        const name = folder ?? ('url' in from ? (from.url.split('/').at(-1) ?? 'repo') : (from.path.at(-1) ?? 'repo')).replace(/\.git$/, '')
+        return { grant: `grant_${name}`, path: `/Users/ada/code/${name}` }
+      },
+    ),
+    publishRepository: vi.fn(async (input: { readonly owner: RepositoryOwner; readonly name: string }) => ({
+      remote: `${input.owner.id}/${input.name}`,
+      webUrl: `https://github.com/${input.owner.id}/${input.name}`,
+      branch: 'main',
+    })),
     listTasks: vi.fn(async () => ({ cursor: 4, tasks: [task] })),
+    getSearchDocuments: vi.fn(async () => ({ documents: [], next: null })),
+    getSearchFiles: vi.fn(async () => ({ files: [] })),
     searchTasks: vi.fn(async () => ({ tasks: [] })),
     createTask: vi.fn(async () => task),
     getThread: vi.fn(async () => snapshot()),
-    getThreadItem: vi.fn(async (_threadId: string, itemId: string) => ({ ...items.says('Read again'), id: itemId })),
+    getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => ({ ...items.says('Read again'), id: itemId })),
+    // Each as `getThreadItem` reads it, whatever a test makes that do.
+    getThreadItems: vi.fn(async (threadId: string, itemIds: Iterable<string>) => {
+      const ids = [...itemIds]
+      const read = await Promise.all(ids.map((id) => client.getThreadItem({ threadId, itemId: id })))
+      return new Map(ids.map((id, at) => [id, read[at] ?? null]))
+    }),
+    behind: (start) => start(),
     readOutput: vi.fn(async () => ({ text: ' ✓ charges/limit (14)\n ✓ refunds/router (38)\n', dropped: 0 })),
-    readDocument: vi.fn(async (_threadId: string, path: string) => ({
+    readBackgroundOutput: vi.fn(async () => ({ text: 'VITE ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n', dropped: 0 })),
+    readLaunchOutput: vi.fn(async () => ({ text: 'VITE ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n', dropped: 0 })),
+    readDocument: vi.fn(async ({ path }: { path: string }) => ({
       path,
       body: '# Notes\n\nRefunds share the partner budget.\n',
       bytes: 42,
       lines: 3,
     })),
+    // A small table, read whole in its first page.
+    readTable: vi.fn(async ({ path }: { path: string }) => ({
+      path,
+      bytes: 2048,
+      head: ['day', 'refunds'],
+      rows: [
+        ['2026-11-02', '14'],
+        ['2026-11-03', '9'],
+      ],
+      next: null,
+    })),
+    countTableRows: vi.fn(async () => ({ rows: 2 })),
+    listCanvases: vi.fn(async () => []),
+    listArtifactsDrawing: vi.fn(async () => []),
+    seeCanvas: vi.fn(async () => {}),
+    deleteCanvas: vi.fn(async () => {}),
+    getCanvas: vi.fn(async () => {
+      throw new Error('No canvas')
+    }),
+    readCanvasText: vi.fn(async () => ({ path: 'README.md', text: '# Canvas', bytes: 8 })),
+    getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
+    listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
     getOlderSettled: vi.fn(async () => []),
     getHome: vi.fn(async () => home()),
-    leftHome: vi.fn(async () => {}),
-    seeTask: vi.fn(async () => {}),
-    merge: vi.fn(async () => {}),
-    push: vi.fn(async () => {}),
-    replacePullRequest: vi.fn(async () => {}),
     mergeNote: vi.fn(async () => 'Merge them.'),
-    mergeHere: vi.fn(async () => {}),
-    pushHere: vi.fn(async () => {}),
-    pushBranch: vi.fn(async () => {}),
     listEditors: vi.fn(async () => [
       { id: 'zed', name: 'Zed' },
       { id: 'finder', name: 'Finder' },
     ]),
     getLoad: vi.fn(async () => load),
+    getPlaces: vi.fn(async () => ({ busy: 2, configured: 4, atOnce: 4, why: null, waiting: 0 })),
+    getWorkers: vi.fn(async () => ({ enabled: false, workers: [] })),
+    addWorker: vi.fn(async () => {
+      throw new Error('No worker to add here.')
+    }),
+    createWorkerCode: vi.fn(async () => ({ code: 'althar-worker1.e30', expiresAt: Date.now() + 600_000 })),
+    getPlanUsage: vi.fn(async () => ({ accounts: [] })),
+    getModelRooms: vi.fn(async () => []),
+    getMissedReports: vi.fn(async () => []),
     openInEditor: vi.fn(async () => true),
     openCode: vi.fn(async () => true),
+    placeInTask: vi.fn(async () => null),
+    placeOfCode: vi.fn(async () => null),
     // Names no code, unless a test says what they name.
-    findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
-      place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/retry-the-checkout' }] },
+    findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
+      place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/retry-the-checkout' }] },
       messages: messages.map(() => ({ found: [] })),
     })),
-    readCode: vi.fn(async (_threadId: string, path: string) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
-    installAgent: vi.fn(async () => {}),
-    getFileDiff: vi.fn(async (_taskId: string, path: string) => ({
+    readCode: vi.fn(async ({ path }: { path: string }) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
+    getAgentCatalog: vi.fn(async () => ({ revision: 0, items: [], connections: [], problem: null, refreshing: false })),
+    saveAcpConnection: vi.fn(async () => 1),
+    checkAcpConnection: vi.fn(async () => 1),
+    removeAcpConnection: vi.fn(async () => 1),
+    getFileDiff: vi.fn(async ({ path }: { path: string }) => ({
       file: { path, from: null, status: 'modified' as const, add: 1, del: 1, binary: false, uncommitted: false },
       lines: [
         { kind: 'hunk' as const, text: '@@ -1 +1 @@' },
@@ -881,57 +1258,76 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       ],
       truncated: false,
     })),
+    getTaskFindings: vi.fn(async (): Promise<TaskFindings> => ({ findings: [], review: null })),
+    getLineComments: vi.fn(async (): Promise<TaskLineComments> => ({ comments: [] })),
     startSession: vi.fn(async () => 's1'),
     switchAgent: vi.fn(async () => 's2'),
-    setModel: vi.fn(async () => {}),
-    setEffort: vi.fn(async () => {}),
     getModels: vi.fn(async () => models),
-    setDefaultEffort: vi.fn(async () => {}),
-    setModelBlocked: vi.fn(async () => {}),
+    getAgentTools: vi.fn(async () => agentTools),
+    getServerDetail: vi.fn(async ({ name }: { name: string }) => ({ name, runs: '', files: [], tools: null, toolsWhy: null })),
     getSettings: vi.fn(async () => ({
       coAuthor: { on: true, line: 'Co-authored-by: Althar <337922799+AltharAi@users.noreply.github.com>' },
+      reviewSeal: { on: true, style: 'ring' as const },
       agentsAtOnce: { count: 4, own: null, machine: { count: 4, cores: 10, memory: 16 } },
       postTeamReviews: false,
+      automationsPaused: false,
       folderWait: 'smart' as const,
+      plansAndReviews: { countdown: 25, rounds: 3, roundsOut: 'settled' } as const,
+      newProjects: {
+        usageLimit: 'move',
+        rotateAccounts: true,
+        accountStrategy: 'most_room',
+        end: 'draft',
+        pushCommits: true,
+        postScreenshots: false,
+        resolveConflicts: true,
+        moveIssues: true,
+        afterMergeReview: 'major',
+      } as const,
     })),
-    setCoAuthor: vi.fn(async () => {}),
-    setPostTeamReviews: vi.fn(async () => {}),
-    setAgentsAtOnce: vi.fn(async () => {}),
-    setFolderWait: vi.fn(async () => {}),
+    listPresets: vi.fn(async () => []),
+    savePreset: vi.fn(async () => ({ name: 'Preset' })),
+    runIt: vi.fn(async () => ({ kind: 'ran' as const, trust: 'safe' as const, said: '' })),
+    stopRunning: vi.fn(async () => ''),
+    applyPreset: vi.fn(async () => ''),
+    getAutomations: vi.fn(async () => automationsSnapshot({ automations: [] })),
+    getAutomation: vi.fn(async () => ({ cursor: 6, automation: automationView() })),
+    makeAutomation: vi.fn(async () => 'auto2'),
+    getSettingChanges: vi.fn(async () => []),
+    listSkills: vi.fn(async () => ({ enabled: true, skills: [installedSkill] })),
+    findSkills: vi.fn(async ({ source }) => ({ repo: source, ref: 'HEAD', sha: 'a'.repeat(40), paths: ['skills/release-notes'] })),
+    stageSkill: vi.fn(async () => skillCard),
+    approveSkill: vi.fn(async () => ({ ...installedSkill, id: skillCard.id, source: 'github' as const, repo: skillCard.source.repo })),
+    checkSkillUpdates: vi.fn(async () => []),
+    rollBackSkill: vi.fn(async () => installedSkill),
+    getPhoneAccess: vi.fn(async () => ({ origin: null, switchable: true, on: false })),
+    setPhoneAccess: vi.fn(async ({ on }: { on: boolean }) => ({
+      origin: on ? 'https://studio-mac.local:6769' : null,
+      switchable: true,
+      on,
+    })),
+    createPairingCode: vi.fn(async () => ({
+      code: 'althar-pairing1.e30',
+      link: 'https://althar.ai/pair#1.e30',
+      tokenHash: 'a'.repeat(64),
+      expiresAt: Date.now() + 5 * 60_000,
+      left: 5 * 60_000,
+    })),
+    getPairingStatus: vi.fn(async () => ({ state: 'waiting' as const, expiresAt: Date.now() + 5 * 60_000 })),
+    listClientDevices: vi.fn(async () => ({ clients: [], next: null })),
+    getStorageSize: vi.fn(async () => ({ state: 'done' as const, bytes: 3 * 1024 ** 3, approximate: false, unreadable: 0 })),
     getTaskFolders: vi.fn(async () => ({ disk: null, folders: [], measuring: false })),
     cleanUpFolders: vi.fn(async () => ({ freed: 0, failed: 0 })),
     removeTaskFolder: vi.fn(async () => ({ freed: 0, failed: 0 })),
-    moveInLine: vi.fn(async () => {}),
-    lineOldestFirst: vi.fn(async () => {}),
-    interrupt: vi.fn(async () => {}),
-    compact: vi.fn(async () => {}),
-    stopTask: vi.fn(async () => {}),
-    setTaskResolveConflicts: vi.fn(async () => {}),
-    setTaskAllowEverything: vi.fn(async () => {}),
-    resumeTask: vi.fn(async () => {}),
-    leaveOutCommits: vi.fn(async () => {}),
-    abandonTask: vi.fn(async () => {}),
-    reopenTask: vi.fn(async () => {}),
-    markTaskDone: vi.fn(async () => {}),
-    keepTaskForLater: vi.fn(async () => {}),
-    renameTask: vi.fn(async () => {}),
-    send: vi.fn(async () => {}),
-    takeBack: vi.fn(async () => {}),
-    answer: vi.fn(async () => {}),
-    answerQuestion: vi.fn(async () => {}),
+    startAnyway: vi.fn(async () => true),
+    setThreadGoal: async () => null,
+    undoTurn: vi.fn(async () => ({ prompt: '', messages: [], restored: 0 })),
     getCoordinator: vi.fn(async () => coordinatorSnapshot()),
     startTask: vi.fn(async () => task),
-    startPlan: vi.fn(async () => {}),
-    holdPlan: vi.fn(async () => {}),
-    changePlan: vi.fn(async () => {}),
-    changeIssueDraft: vi.fn(async () => {}),
-    fileIssueDraft: vi.fn(async () => {}),
-    discardIssueDraft: vi.fn(async () => {}),
-    changeReviewDraft: vi.fn(async () => {}),
-    postReviewDraft: vi.fn(async () => {}),
-    discardReviewDraft: vi.fn(async () => {}),
-    answerStuck: vi.fn(async () => {}),
-    handOverHeld: vi.fn(async () => {}),
+    holdPlan: vi.fn(async () => true),
+    moveTask: vi.fn(async () => ({ kind: 'moved' as const })),
+    moveTaskTo: vi.fn(async () => ({ kind: 'placed' as const, said: 'Moved.' })),
+    workToward: vi.fn(async () => []),
     listConnections: vi.fn(async () => connectionList),
     startSignIn: vi.fn(async () => ({
       flowId: 'flow1',
@@ -941,24 +1337,22 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       expiresAt: NOW,
     })),
     getSignIn: vi.fn(async () => ({ state: 'waiting' as const })),
-    cancelSignIn: vi.fn(async () => {}),
     connectToken: vi.fn(async () => connectionList.connections[0] ?? githubConnection),
     getConnectGuide: vi.fn(async () => githubGuide),
-    findServer: vi.fn(async (_service, webUrl: string) => ({ product: null, webUrl, reason: 'unreachable' as const, tokenPage: null })),
+    findServer: vi.fn(async ({ webUrl }: { webUrl: string }) => ({
+      product: null,
+      webUrl,
+      reason: 'unreachable' as const,
+      tokenPage: null,
+    })),
     connectCli: vi.fn(async () => githubConnection),
     checkConnection: vi.fn(async () => githubCheck),
-    disconnect: vi.fn(async () => {}),
-    renameProject: vi.fn(async () => {}),
-    setProjectInk: vi.fn(async () => {}),
-    removeProject: vi.fn(async () => {}),
+    getProjectTracker: vi.fn(async (): Promise<ProjectTracker | null> => null),
+    listContainers: vi.fn(async (): Promise<ReadonlyArray<TrackerContainer>> => []),
     getRepositories: vi.fn(async () => repositories),
-    addRepositories: vi.fn(async () => {}),
-    leaveOutRepository: vi.fn(async () => {}),
-    setRepository: vi.fn(async () => {}),
-    getProjectRules: vi.fn(async (projectId: string) => ({ ...projectRules, projectId })),
+    createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
+    getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
-    dropProjectNote: vi.fn(async () => {}),
-    editProjectNote: vi.fn(async () => {}),
     getVocabulary: vi.fn(async () => ['RefundLedger', 'useEffect']),
     setProjectRules: vi.fn(async ({ projectId, ...change }: ProjectRulesChange) => ({
       ...withChange(projectRules, change),
@@ -969,21 +1363,11 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       name: input.name,
       home: '/Users/me/Library/Application Support/Althar/accounts/acc_added',
     })),
-    renameAccount: vi.fn(async () => {}),
-    removeAccount: vi.fn(async () => {}),
-    orderAccounts: vi.fn(async () => {}),
     findAccounts: vi.fn(async () => [{ grant: 'grant_work', name: 'work', path: '/Users/me/.codex-work', tool: 'codex-profiles' }]),
     signInAccount: vi.fn(async () => ({ line: 'codex login', opened: true })),
     startAccountSignIn: vi.fn(async () => ({ flowId: 'flow_account', state: { state: 'starting' as const } })),
     getAccountSignIn: vi.fn(async (): Promise<AccountSignInState> => ({ state: 'starting' })),
-    pasteAccountSignInCode: vi.fn(async () => {}),
-    cancelAccountSignIn: vi.fn(async () => {}),
     listIssues: vi.fn(async () => ({ issues: [] })),
-    markReady: vi.fn(async () => {}),
-    openChange: vi.fn(async () => {}),
-    skipReview: vi.fn(async () => {}),
-    refreshTask: vi.fn(async () => {}),
-    stopListening: vi.fn(async () => {}),
     attachPullRequest: vi.fn(async () => ({
       kind: 'attached' as const,
       name: 'PR #1',
@@ -993,9 +1377,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       own: 0,
     })),
     closePullRequest: vi.fn(async () => ({ branch: null })),
-    stopBackground: vi.fn(async () => {}),
-    clearBackground: vi.fn(async () => {}),
-    runProject: vi.fn(async (_projectId: string, taskId: string | null, _threadId: string | null, runnableId?: string) => ({
+    runProject: vi.fn(async ({ taskId, runnableId }: { taskId: string | null; runnableId?: string }) => ({
       id: 'proc_run',
       taskId,
       runnableId: runnableId ?? 'rnbl_dev',
@@ -1005,12 +1387,24 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       startedAt: NOW,
       ended: null,
     })),
-    stopLaunch: vi.fn(async () => {}),
-    clearLaunch: vi.fn(async () => {}),
+    listLaunches: vi.fn(async () => []),
+    openTerminal: vi.fn(async (input: { id: string; projectId: string; taskId: string | null; launchId?: string }) => ({
+      id: input.id,
+      projectId: input.projectId,
+      taskId: input.taskId,
+      launchId: input.launchId ?? null,
+      folder: '/repo',
+      where: 'althar',
+      title: 'zsh',
+      busy: false,
+      startedAt: '2026-11-18T23:00:00.000Z',
+      exited: null,
+    })),
+    listTerminals: vi.fn(async () => []),
+    attachTerminal: vi.fn(() => () => {}),
     keepRunnable: vi.fn(async () => ({ id: 'rnbl_kept' })),
-    dropRunnable: vi.fn(async () => {}),
-    orderRunnables: vi.fn(async () => {}),
     getRepositoryScripts: vi.fn(async () => scripts),
+    getRunnableRefs: vi.fn(async () => []),
     watch: (listener, since, onWatching) => {
       watching.push(since)
       listeners.add(listener)
@@ -1024,9 +1418,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
         if (onWatching !== undefined) starts.delete(onWatching)
       }
     },
-    close: vi.fn(async () => {}),
     ...overrides,
-  }
+  })
   return {
     client,
     emit: (event: WatchEvent) => listeners.forEach((listener) => listener(event)),
@@ -1049,6 +1442,31 @@ const keptPreferences = (): Pick<Host, 'preferences' | 'setPreference'> => {
   }
 }
 
+/** The main process's pages beside the conversations, doing nothing: a test sets what it looks at. */
+export const fakePagesHost = (overrides: Partial<PagesHost> = {}): PagesHost => ({
+  open: vi.fn(async () => null),
+  states: vi.fn(async () => []),
+  show: vi.fn(),
+  move: vi.fn(async () => {}),
+  viewport: vi.fn(async () => {}),
+  point: vi.fn(async () => null),
+  stopPointing: vi.fn(async () => {}),
+  pins: vi.fn(async () => null),
+  find: vi.fn(async () => null),
+  still: vi.fn(async () => null),
+  cover: vi.fn(async () => {}),
+  outside: vi.fn(async () => {}),
+  dismiss: vi.fn(async () => {}),
+  close: vi.fn(async () => {}),
+  clear: vi.fn(async () => {}),
+  clearAll: vi.fn(async () => {}),
+  onState: () => () => {},
+  onKey: () => () => {},
+  onOpened: () => () => {},
+  onClosed: () => () => {},
+  ...overrides,
+})
+
 export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   ...keptPreferences(),
   platform: 'darwin',
@@ -1060,12 +1478,33 @@ export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   playSound: vi.fn(async () => {}),
   pickFolder: vi.fn(async () => 'grant_picked'),
   pickFolders: vi.fn(async (): Promise<ReadonlyArray<string>> => ['grant_picked']),
+  pickPlace: vi.fn(async (): Promise<string | null> => 'grant_place'),
   grantDropped: vi.fn(async () => 'grant_dropped'),
+  attach: vi.fn(async (file: File) => ({
+    ok: true as const,
+    grant: `grant_${file.name}`,
+    name: file.name,
+    kind: file.type === '' && !file.name.includes('.') ? ('folder' as const) : ('file' as const),
+    bytes: file.size,
+    entries: file.type === '' && !file.name.includes('.') ? 3 : null,
+  })),
+  attachPasted: vi.fn(async () => []),
   findRepositories: vi.fn(async () => ({ lookedIn: [], repositories: [] })),
   grantFound: vi.fn(async (id: string) => `grant_${id}`),
+  clonePlace: vi.fn(async () => ({ grant: 'grant_code', where: '~/code' })),
+  openFolderAccess: vi.fn(async () => true),
+  pickClonePlace: vi.fn(async () => ({ grant: 'grant_elsewhere', where: '~/elsewhere' })),
   onOpen: vi.fn(() => () => {}),
   onStoreFailed: vi.fn(() => () => {}),
   showBackup: vi.fn(async () => {}),
+  storage: {
+    places: vi.fn(async () => ({
+      profile: '/home/me/.local/share/althar',
+      logs: '/home/me/.local/share/althar/logs',
+      worktrees: '/home/me/Althar',
+    })),
+    show: vi.fn(async () => {}),
+  },
   tryAgain: vi.fn(async () => {}),
   appIcon: vi.fn(async () => 'cobalt'),
   setAppIcon: vi.fn(async () => {}),
@@ -1078,6 +1517,27 @@ export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   clipboardToken: vi.fn(async () => null),
   ...overrides,
 })
+
+/** An account's plan usage as the runtime reads it: a Codex account on its plan, its 5-hour window 60% used. */
+export const usageAccount = (over: Partial<PlanUsage['accounts'][number]> = {}): PlanUsage['accounts'][number] => ({
+  agentId: 'codex',
+  agentName: 'Codex',
+  accountId: 'acc_codex_work',
+  accountName: 'work',
+  paidBy: 'plan',
+  source: 'agent',
+  observedAt: '2026-10-15T10:00:00.000Z',
+  plan: 'pro',
+  windows: [{ kind: 'five_hour', label: null, usedPercent: 60, resetsAt: '2026-10-15T15:00:00.000Z' }],
+  resetWindows: [],
+  fault: null,
+  noReading: null,
+  resetSince: false,
+  ...over,
+})
+
+/** The usage feed carries, whole. */
+export const planUsage = (accounts: PlanUsage['accounts'] = [usageAccount()]): PlanUsage => ({ accounts })
 
 /** A change the runtime's feed reports. */
 export const changed = (
@@ -1101,11 +1561,110 @@ export const streamed = (
   threadId = 'th1',
   kind: 'agent_message' | 'agent_thought' = 'agent_message',
   agentId = 'claude-code',
+  sequence = 1,
 ): WatchEvent => ({
   _tag: 'Streaming',
   threadId,
   itemId,
+  sequence,
   kind,
   agentId,
   text,
 })
+
+/**
+ * A window on a Linux home of its own, reached over SSH (studio): main's word for the window's home, and the
+ * connection the window has to it, with the calls a home says it may make today, which don't take workers out.
+ */
+export const onLinuxHome = (name = 'studio') => {
+  const home = { id: `remote_${'5'.repeat(32)}`, name, homeId: `home_${'6'.repeat(32)}`, ssh: { target: name } }
+  const identity = { homeId: home.homeId, actorId: `act_${'7'.repeat(32)}`, deviceId: `dev_${'8'.repeat(32)}`, role: 'socket' as const }
+  const state: HomeState = { current: { kind: 'ssh', home }, connection: 'connected', identity }
+  const off = () => () => undefined
+  const homes: HomesHost = {
+    state: vi.fn(async () => state),
+    list: vi.fn(async () => [home]),
+    overview: vi.fn(async () => ({ homes: [home], windows: { [home.homeId]: 'connected' as const }, projects: {}, opened: {} })),
+    inspect: vi.fn(async () => Promise.reject(new Error('Not in this test'))),
+    connect: vi.fn(async () => undefined),
+    save: vi.fn(async () => undefined),
+    open: vi.fn(async () => undefined),
+    openNew: vi.fn(async () => undefined),
+    rename: vi.fn(async () => undefined),
+    change: vi.fn(async () => undefined),
+    forget: vi.fn(async () => undefined),
+    restore: vi.fn(async () => undefined),
+    cancelCheck: vi.fn(async () => undefined),
+    reconnect: vi.fn(async () => undefined),
+    report: vi.fn(),
+    onState: vi.fn(off),
+    onOverview: vi.fn(off),
+    onOpen: vi.fn(off),
+    onProject: vi.fn(off),
+    onNewProject: vi.fn(off),
+    editors: vi.fn(async () => [
+      { id: 'cursor', name: 'Cursor' },
+      { id: 'zed', name: 'Zed' },
+    ]),
+    openInEditor: vi.fn(async () => true),
+  }
+  return {
+    homes,
+    connection: {
+      identity,
+      hostDeviceId: identity.deviceId,
+      apiVersion: 1,
+      appVersion: 'test',
+      position: { homeId: home.homeId, cursor: 0, checkpoint: null },
+      calls: SOCKET_CALLS,
+    },
+  }
+}
+
+/**
+ * A window's connection to a home on another computer, with the calls the
+ * home says it may make: today's, by default; none said, as a home from
+ * before it said, where `calls` is null. `has` is every call the home has,
+ * where it says: fewer than the window knows, for a home of an older release.
+ */
+export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CALLS, has?: ReadonlyArray<string>): ConnectionInfo => {
+  const homeId = `home_${'1'.repeat(32)}`
+  return {
+    identity: { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' },
+    hostDeviceId: `dev_${'3'.repeat(32)}`,
+    apiVersion: 1,
+    appVersion: 'fixture',
+    position: { homeId, cursor: 0, checkpoint: null },
+    ...(calls === null ? {} : { calls }),
+    ...(has === undefined ? {} : { has }),
+  }
+}
+
+/** Every call the API has, by its tag. */
+const API_TAGS: ReadonlySet<string> = new Set(Api.requests.keys())
+
+/**
+ * A fake client as a window on another computer's home has it: each call the home doesn't list for this connection is
+ * refused, as the real client refuses it (`refusedHere`, or `homeLacks` for one a home of an older release doesn't have),
+ * so a screen meets what that window meets. Every call the API has, as the fake makes a call only when it is first read.
+ */
+export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArray<string> = SOCKET_CALLS, has?: ReadonlyArray<string>) => {
+  const fake = fakeClient({ ...overrides, connection: remoteConnection(calls, has) })
+  const client = fake.client as unknown as Record<string, unknown>
+  for (const tag of API_TAGS) {
+    const lacks = has !== undefined && !has.includes(tag) && socketCanCall(tag)
+    if (calls.includes(tag) && !lacks) continue
+    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(lacks ? homeLacks(tag) : refusedHere(tag)))
+  }
+  return fake
+}
+
+/** What a home on another computer finds where its person keeps code, and where new code goes there. */
+export const homeFolders: HomeFolders = {
+  lookedIn: ['~/code'],
+  repositories: [
+    { grant: 'grant_site', name: 'site', where: '~/code/site', branch: 'main', worked: 1_700_000_000_000 },
+    { grant: 'grant_api', name: 'api', where: '~/code/api', branch: 'main', worked: 1_690_000_000_000 },
+  ],
+  place: { grant: 'grant_code', where: '~/code' },
+}

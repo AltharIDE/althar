@@ -2,10 +2,10 @@ import { Collapsible as C } from 'radix-ui'
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import type { Rhythm } from '../../lib/rhythm'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import type { Rhythm } from '../../lib/dom/rhythm'
 import s from './Fold.module.css'
 
 /*
@@ -79,6 +79,21 @@ export function Fold({ className, bleed = true, eager = false, children }: FoldP
     <C.Content forceMount className={cx(s.fold, className)} inert={!open}>
       <div className={cx(s.inner, bleed && s.bleed)}>{shown || eager ? children : null}</div>
     </C.Content>
+  )
+}
+
+/**
+ * What shows while `open`, opening and folding away as a Fold does, with no
+ * trigger of its own: as it folds, what it last showed stays until it is
+ * gone, so it never empties first.
+ */
+export function Unfold({ open, children, className }: { open: boolean; children?: ReactNode; className?: string }) {
+  const [kept, setKept] = useState(children)
+  if (open && children !== kept) setKept(children)
+  return (
+    <div className={cx(s.fold, className)} data-state={open ? 'open' : 'closed'} inert={!open}>
+      <div className={s.inner}>{open ? children : kept}</div>
+    </div>
   )
 }
 

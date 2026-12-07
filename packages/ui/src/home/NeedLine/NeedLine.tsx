@@ -1,15 +1,15 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { commandGlance } from '../../lib/commandGlance'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { commandGlance } from '../../lib/code/commandGlance'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Code } from '../../primitives/Code/Code'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type ProjectRef, ProjectWord } from '../ProjectWord/ProjectWord'
 import s from './NeedLine.module.css'
-import { focusQuietly } from '../../lib/focusQuietly'
+import { focusQuietly } from '../../lib/dom/focusQuietly'
 
 /** The command a permission asks for, once and short: its first command or two, and what they leave out. */
 function Glance({ command }: { command: string }) {
@@ -147,7 +147,7 @@ export function NeedLine({
             title
           )}
         </Heading>
-        {command !== undefined ? <Glance command={command} /> : brief !== undefined && <p className={s.brief}>{brief}</p>}
+        {command !== undefined ? <Glance command={command} /> : brief !== undefined && <p className={cx(s.brief, s.body)}>{brief}</p>}
       </div>
       <span className={s.whose}>
         {lines.whose && <ProjectWord project={project} />}

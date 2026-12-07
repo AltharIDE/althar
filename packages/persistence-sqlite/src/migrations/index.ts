@@ -1,46 +1,10 @@
+/// <reference types="vite/client" />
+import { readdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+
 import { SqliteMigrator } from '@effect/sql-sqlite-node'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
-
-import { statements as initial } from './0001_initial'
-import { statements as permissionScopeTurn } from './0002_permission_scope_turn'
-import { statements as threadItems } from './0003_thread_items'
-import { statements as coordinator } from './0004_coordinator'
-import { statements as runPerPlan } from './0005_run_per_plan'
-import { statements as connectors } from './0006_connectors'
-import { statements as models } from './0007_models'
-import { statements as usageLimits } from './0008_usage_limits'
-import { statements as accounts } from './0009_accounts'
-import { statements as projectFolders } from './0010_project_folders'
-import { statements as home } from './0011_home'
-import { statements as withdrawnInput } from './0012_withdrawn_input'
-import { statements as projectChanges } from './0013_project_changes'
-import { statements as modelBlocks } from './0014_model_blocks'
-import { statements as taskRequests } from './0015_task_requests'
-import { statements as settings } from './0016_settings'
-import { statements as artifactImages } from './0017_artifact_images'
-import { statements as questions } from './0018_questions'
-import { statements as runCommands } from './0019_run_commands'
-import { statements as issueDrafts } from './0020_issue_drafts'
-import { statements as inputImages } from './0021_input_images'
-import { statements as connectionCli } from './0022_connection_cli'
-import { statements as worktreeSetup } from './0023_worktree_setup'
-import { statements as conflictResolutions } from './0024_conflict_resolutions'
-import { statements as pushRequests } from './0025_push_requests'
-import { statements as projectNotes } from './0026_project_notes'
-import { statements as agentsAtOnce } from './0027_agents_at_once'
-import { statements as taskSeen } from './0028_task_seen'
-import { statements as reviewDrafts } from './0029_review_drafts'
-import { statements as taskSearch } from './0030_task_search'
-import { statements as branchOnFirstWrite } from './0031_branch_on_first_write'
-import { statements as taskAllowEverything } from './0032_task_allow_everything'
-import { statements as runnables } from './0033_runnables'
-import { statements as dictatedInput } from './0034_dictated_input'
-import { statements as line } from './0035_line'
-import { statements as taskKept } from './0036_task_kept'
-import { statements as attachedChangeSets } from './0037_attached_change_sets'
-import { statements as roundOpeners } from './0038_round_openers'
-import { statements as taskOpened } from './0039_task_opened'
 
 export interface Migration {
   /** `<number>_<name>`, the order they run in. */
@@ -54,52 +18,40 @@ export const MIGRATIONS_TABLE = 'schema_migrations'
 /** A migration's number, as the migrator records it: 18 for `0018_questions`. */
 export const idOf = (migration: Migration) => Number.parseInt(migration.key, 10)
 
-/**
- * Every migration, in order. Migrations are append-only: once released, a
- * migration never changes. `checksums.ts` records each one, and a test fails
- * if a released migration is edited.
+interface File {
+  readonly statements: ReadonlyArray<string>
+}
+
+/** A migration's file: `0018_questions.ts`. A migration in parts keeps them in a folder of its name, as `0001_initial` does. */
+const NAMED = /^\d{4}_[a-z0-9_]+\.ts$/
+
+/*
+ * Every migration is a file here, found by its name: nothing lists them, so two pull requests that each add one change
+ * different files. Vite reads the folder as it builds the app's runtime, the host and the CLI, and Vitest as it runs.
+ * Code run as it is, without Vite, as Playwright runs the end-to-end specs' helpers, has no `import.meta.glob`: it
+ * reads the folder on the disk instead.
  */
-export const migrations: ReadonlyArray<Migration> = [
-  { key: '0001_initial', statements: initial },
-  { key: '0002_permission_scope_turn', statements: permissionScopeTurn },
-  { key: '0003_thread_items', statements: threadItems },
-  { key: '0004_coordinator', statements: coordinator },
-  { key: '0005_run_per_plan', statements: runPerPlan },
-  { key: '0006_connectors', statements: connectors },
-  { key: '0007_models', statements: models },
-  { key: '0008_usage_limits', statements: usageLimits },
-  { key: '0009_accounts', statements: accounts },
-  { key: '0010_project_folders', statements: projectFolders },
-  { key: '0011_home', statements: home },
-  { key: '0012_withdrawn_input', statements: withdrawnInput },
-  { key: '0013_project_changes', statements: projectChanges },
-  { key: '0014_model_blocks', statements: modelBlocks },
-  { key: '0015_task_requests', statements: taskRequests },
-  { key: '0016_settings', statements: settings },
-  { key: '0017_artifact_images', statements: artifactImages },
-  { key: '0018_questions', statements: questions },
-  { key: '0019_run_commands', statements: runCommands },
-  { key: '0020_issue_drafts', statements: issueDrafts },
-  { key: '0021_input_images', statements: inputImages },
-  { key: '0022_connection_cli', statements: connectionCli },
-  { key: '0023_worktree_setup', statements: worktreeSetup },
-  { key: '0024_conflict_resolutions', statements: conflictResolutions },
-  { key: '0025_push_requests', statements: pushRequests },
-  { key: '0026_project_notes', statements: projectNotes },
-  { key: '0027_agents_at_once', statements: agentsAtOnce },
-  { key: '0028_task_seen', statements: taskSeen },
-  { key: '0029_review_drafts', statements: reviewDrafts },
-  { key: '0030_task_search', statements: taskSearch },
-  { key: '0031_branch_on_first_write', statements: branchOnFirstWrite },
-  { key: '0032_task_allow_everything', statements: taskAllowEverything },
-  { key: '0033_runnables', statements: runnables },
-  { key: '0034_dictated_input', statements: dictatedInput },
-  { key: '0035_line', statements: line },
-  { key: '0036_task_kept', statements: taskKept },
-  { key: '0037_attached_change_sets', statements: attachedChangeSets },
-  { key: '0038_round_openers', statements: roundOpeners },
-  { key: '0039_task_opened', statements: taskOpened },
-]
+const files = (): Record<string, File> => {
+  try {
+    return import.meta.glob<File>('./[0-9][0-9][0-9][0-9]_*.ts', { eager: true })
+  } catch {
+    const here = new URL('./', import.meta.url)
+    const load = createRequire(here)
+    const names = readdirSync(here).filter((name) => NAMED.test(name))
+    // Bundled by something other than Vite, the folder is gone: say so, rather than open a store with no schema.
+    if (names.length === 0) throw new Error(`No migrations in ${here.pathname}: build what runs the store with Vite.`)
+    return Object.fromEntries(names.map((name) => [`./${name}`, load(`./${name}`) as File]))
+  }
+}
+
+/**
+ * Every migration, in the order of its number. Migrations are append-only: once
+ * main has one, it never changes, and CI's `numbers` check refuses a change to
+ * it (.github/scripts/numbers.py).
+ */
+export const migrations: ReadonlyArray<Migration> = Object.entries(files())
+  .map(([path, file]) => ({ key: path.slice('./'.length, -'.ts'.length), statements: file.statements }))
+  .toSorted((a, b) => idOf(a) - idOf(b))
 
 const run = (statements: ReadonlyArray<string>) =>
   Effect.gen(function* () {

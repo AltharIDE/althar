@@ -1,7 +1,7 @@
-import type { Room } from '@althar/ui'
+import type { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../../data/client'
-import type { Section } from '../settings/sections'
+import type { Section } from '../settings/setting/sections'
 import { type Kept, keptFrom, type Place } from './tabs'
 
 /*
@@ -76,19 +76,23 @@ const make = (): TabsStore => {
       if (kept === null) return keep(Object.keys(pending).length === 0 ? { open, places: {} } : { open, places: {}, rooms: pending })
       const left = kept.open.filter((id) => known.has(id))
       if (left.length === kept.open.length) return
+      const { rooms: _rooms, ...rest } = kept
       const still = Object.entries(kept.rooms ?? {}).filter(([id]) => known.has(id))
       const rooms = still.length === 0 ? {} : { rooms: Object.fromEntries(still) }
       keep(
         left.length === 0
-          ? { open, places: {}, ...rooms }
-          : { open: left, places: Object.fromEntries(Object.entries(kept.places).filter(([id]) => known.has(id))), ...rooms },
+          ? { ...rest, open, places: {}, ...rooms }
+          : { ...rest, open: left, places: Object.fromEntries(Object.entries(kept.places).filter(([id]) => known.has(id))), ...rooms },
       )
     },
     change: (next) => {
       if (state.kept !== null) keep(next(state.kept))
     },
     visit: (threadId, projectId) => {
-      if (state.threads[threadId] !== projectId) set({ ...state, threads: { ...state.threads, [threadId]: projectId } })
+      if (state.threads[threadId] === projectId) return
+      // The threads visited last: one for every thread ever opened would grow for as long as the window is open.
+      const before = Object.entries(state.threads).filter(([id]) => id !== threadId)
+      set({ ...state, threads: { ...Object.fromEntries(before.slice(1 - THREADS_KEPT)), [threadId]: projectId } })
     },
     view: (projectId, room) => {
       if (state.kept === null) return set({ ...state, pending: { ...state.pending, [projectId]: room } })
@@ -96,6 +100,9 @@ const make = (): TabsStore => {
     },
   }
 }
+
+/** How many visited threads' projects are kept. */
+const THREADS_KEPT = 200
 
 const stores = new WeakMap<Client, TabsStore>()
 

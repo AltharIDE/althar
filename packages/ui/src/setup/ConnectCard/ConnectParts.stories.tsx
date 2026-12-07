@@ -36,7 +36,7 @@ const SCOPES = [
 
 const LINES = [
   { id: 'account', text: 'Your GitHub account', state: CanState.Can, fact: 'balazs' },
-  { id: 'reach', text: 'Reaches meridian-api and meridian-web', state: CanState.Checking },
+  { id: 'reach', text: 'Reaches kestrel-api and kestrel-web', state: CanState.Checking },
   { id: 'push', text: 'Push a task’s branch', state: CanState.Waiting },
   { id: 'changes', text: 'Open, update and merge pull requests', state: CanState.Cannot, why: 'Pull requests is Read-only on this token.' },
   { id: 'issues', text: 'Read issues and comment on them', state: CanState.Unknown, why: 'GitHub doesn’t show what it may change.' },
@@ -152,7 +152,7 @@ export const TheRest: Story = {
   render: () => (
     <>
       <ConnectText>
-        Signed in as <b>balazs</b>. Meridian’s repositories belong to <b>northwind</b>.
+        Signed in as <b>balazs</b>. Kestrel’s repositories belong to <b>northwind</b>.
       </ConnectText>
       <ConnectText tone="note">It opens with the name Althar and the api scope ticked.</ConnectText>
       <ConnectCode code="LNBY-V0Q5" />

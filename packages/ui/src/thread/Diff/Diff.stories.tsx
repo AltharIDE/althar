@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { DiffLineKind } from '../../foundations/vocabulary'
-import { ROUTER_DIFF } from '../../fixtures/meridian'
+import { COMMENT_DIFF, CSS_DIFF, JSON_DIFF, LONG_DIFF, MARKDOWN_DIFF, TSX_DIFF } from '../../fixtures/thread/diffs'
+import { ROUTER_DIFF } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Diff } from './Diff'
 import { States } from '../../storybook/States'
@@ -10,13 +11,31 @@ const meta = {
   title: 'Thread/Diff',
   component: Diff,
   decorators: [threadDecorator],
-  args: { lines: ROUTER_DIFF, label: 'src/refunds/router.ts' },
+  args: { lines: ROUTER_DIFF, label: 'src/refunds/router.ts', path: 'src/refunds/router.ts' },
 } satisfies Meta<typeof Diff>
 export default meta
 type Story = StoryObj<typeof meta>
 
 export const Changes: Story = {}
-export const OnlyAdded: Story = { args: { lines: ROUTER_DIFF.filter((l) => l.kind !== DiffLineKind.Removed) } }
+/* Each in its file's colours, the changed words marked over them. */
+export const TypeScriptReact: Story = {
+  args: { lines: TSX_DIFF, label: 'src/refunds/RefundForm.tsx', path: 'src/refunds/RefundForm.tsx', fold: 3, oldNumbers: true },
+}
+export const Css: Story = {
+  args: { lines: CSS_DIFF, label: 'src/refunds/RefundForm.module.css', path: 'src/refunds/RefundForm.module.css' },
+}
+export const Json: Story = { args: { lines: JSON_DIFF, label: 'package.json', path: 'package.json' } }
+export const Markdown: Story = { args: { lines: MARKDOWN_DIFF, label: 'README.md', path: 'README.md' } }
+/* A comment and a template string that span the change: the lines inside stay comment and string on both sides. */
+export const CommentAcrossTheChange: Story = { args: { lines: COMMENT_DIFF, label: 'src/charges/limit.ts', path: 'src/charges/limit.ts' } }
+/* A file whose name says no language: plain, as before. */
+export const Plain: Story = { args: { lines: ROUTER_DIFF, label: 'NOTES', path: 'NOTES' } }
+/* A long file's whole diff, folded as the Outputs show it: colouring it takes a while, a slice at a time, and the diff scrolls meanwhile. */
+export const Long: Story = {
+  args: { lines: LONG_DIFF, label: 'src/refunds/RefundForms.tsx', path: 'src/refunds/RefundForms.tsx', fold: 3, oldNumbers: true },
+}
+/* The same, plain, as before diffs were coloured: what Long is measured against. */
+export const LongPlain: Story = { args: { ...Long.args, path: undefined } }
 
 export const AllStates: Story = {
   render: (args) => (

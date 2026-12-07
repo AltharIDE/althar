@@ -3,14 +3,15 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { QueryClient } from '@tanstack/react-query'
 
-import type { HomeCall, HomeSnapshot, ProjectSummary } from '@althar/contracts'
-import type { IslandSaying } from '@althar/ui'
+import { type HomeCall, type HomeSnapshot, issuesWordOf, readyWordOf } from '@althar/contracts'
+import type { IslandSaying } from '@althar/ui/home'
 
 import { type Client, messageOf } from '../../data/client'
 import { type Feed, HOME, HOME_SHOWN } from '../../data/feed'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { callKindOf, readyKindOf, readyOf, standingCalls } from '../../shared/calls'
+import { useServices } from '../../data/Services'
+import { callKindOf } from '../../shared/calls/calls'
+import { waitsOf } from '../home/glance'
 import { refOf } from '../home/HomeView'
 import type { AnsweredCall } from '../home/needs'
 
@@ -25,26 +26,36 @@ import type { AnsweredCall } from '../home/needs'
 
 /** How long a call that just came in is said beside the notch. */
 export const SAY_FOR = 4_200
-/** How long changes are gathered before the edge reads again. */
-const GATHER = 120
+/**
+ * How long changes are gathered before the edge reads again. It reads the
+ * whole home, on the runtime's one thread, as the window does: an agent at
+ * work moves cards many times a second, so the edge reads at most once a
+ * second, and a call that comes in is said within one.
+ */
+export const EDGE_GATHER = 1_000
 
 export const edgeKey = ['edge'] as const
-export const edgeRead = (client: Client) => queryOptions({ queryKey: edgeKey, queryFn: () => client.getHome() })
+export const edgeRead = (client: Client) => queryOptions({ queryKey: edgeKey, queryFn: () => client.getHome({ cached: true }) })
+
+/** Whether the edge is seen: the menu bar's sheet is kept hidden between clicks. */
+const seen = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 
 /**
  * Reads the edge again when what it shows changes, a burst of changes once:
  * not a permission the rules answered, which comes with every edit an agent
  * makes and changes nothing here. Listened from the moment the feed starts,
- * before anything is drawn, so a change heard on the way isn't missed.
+ * before anything is drawn, so a change heard on the way isn't missed. While
+ * it is hidden it is only marked, and read as it shows (`edge.tsx`); it is
+ * read behind (`behind`, the client's), as nobody waits on it.
  */
-export const followEdge = (feed: Feed, cache: QueryClient) => {
+export const followEdge = (feed: Feed, cache: QueryClient, behind: <A>(start: () => A) => A = (start) => start()) => {
   let gathering: ReturnType<typeof setTimeout> | undefined
   return feed.listen((event) => {
     if (event._tag !== 'Changed' || !HOME.has(event.aggregateType) || HOME_SHOWN.has(event.aggregateType)) return
     gathering ??= setTimeout(() => {
       gathering = undefined
-      void cache.invalidateQueries({ queryKey: edgeKey })
-    }, GATHER)
+      behind(() => void cache.invalidateQueries(seen() ? { queryKey: edgeKey } : { queryKey: edgeKey, refetchType: 'none' }))
+    }, EDGE_GATHER)
   })
 }
 
@@ -64,21 +75,18 @@ export interface EdgeModel {
   readonly error: string | null
 }
 
-/** What waits on the person, by id: the calls, and the tasks ready to accept. */
-const needIds = (home: HomeSnapshot) => [
-  ...standingCalls(home.tasks, home.calls).map((call) => call.id),
-  ...readyOf(home.tasks).map((task) => task.taskId),
-]
-
-/** A need, as the island says it: whose, by its project's mark, and what kind. */
-const sayingOf = (home: HomeSnapshot, id: string, projects: ReadonlyMap<string, ProjectSummary>): IslandSaying | null => {
-  const call = home.calls.find((one) => one.id === id)
-  const task = home.tasks.find((one) => one.taskId === id)
-  const projectId = call?.projectId ?? task?.projectId
-  const project = projectId === undefined ? undefined : projects.get(projectId)
-  if (project === undefined) return null
-  const kind = call === undefined ? readyKindOf(task ?? {}) : callKindOf(call)
-  return { project: refOf(project), kind }
+/**
+ * What the island says as it comes, by id, with its project and its kind: each call, each task that waits on issues to
+ * file, and each task ready, as the home lists them (`waitsOf`). Not a task that stopped: it waits, counted, but the person
+ * stopped it, or saw it stop, so it isn't news.
+ */
+const sayable = (home: HomeSnapshot) => {
+  const waits = waitsOf(home)
+  return [
+    ...waits.calls.map((call) => ({ id: call.id, projectId: call.projectId, kind: callKindOf(call) })),
+    ...waits.issues.map((task) => ({ id: task.taskId, projectId: task.projectId, kind: issuesWordOf(task.issues) })),
+    ...waits.ready.map((task) => ({ id: task.taskId, projectId: task.projectId, kind: readyWordOf(task) })),
+  ]
 }
 
 export const useEdge = (): EdgeModel => {
@@ -95,12 +103,13 @@ export const useEdge = (): EdgeModel => {
   const said = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => {
     if (home === null) return
-    const ids = needIds(home)
+    const now = sayable(home)
     const before = seen.current
-    seen.current = new Set(ids)
-    const came = before === null ? undefined : ids.find((id) => !before.has(id))
-    if (came === undefined) return
-    setSaying(sayingOf(home, came, new Map(home.projects.map((project) => [project.id, project]))))
+    seen.current = new Set(now.map((one) => one.id))
+    const came = before === null ? undefined : now.find((one) => !before.has(one.id))
+    const project = came === undefined ? undefined : home.projects.find((one) => one.id === came.projectId)
+    if (came === undefined || project === undefined) return
+    setSaying({ project: refOf(project), kind: came.kind })
     clearTimeout(said.current)
     said.current = setTimeout(() => setSaying(null), SAY_FOR)
   }, [home])

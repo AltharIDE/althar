@@ -2,7 +2,7 @@
 
 > **Temporary.** The plan for building code hosts and trackers, not
 > architecture: that is [06](../architecture/06-integrations-and-skills.md)
-> and [ADR-011](../decisions/011-own-connectors-for-hosts-and-trackers.md).
+> and [ADR-011](../decisions/code-hosts.md#connectors).
 > Delete this file when the last step ships, and move anything that lasted
 > into the architecture docs.
 
@@ -12,7 +12,7 @@ Decided with the user on 1 October 2026.
 
 From the desktop app:
 
-1. Connect GitHub and Linear (later GitLab, Jira, Bitbucket and Trello).
+1. Connect GitHub and Linear (later GitLab, Jira, Bitbucket, Trello and ClickUp).
 2. Paste an issue's link to the coordinator: it unfurls, and the task the
    coordinator drafts comes from it. Or start a task from one of your issues.
 3. The plan ends with a draft pull request. Althar pushes the branch and
@@ -24,7 +24,7 @@ From the desktop app:
    ready and merging stay with you.
 
 Built to the product standard
-([ADR-008](../decisions/008-shortcuts-in-behaviour-not-in-records.md)).
+([ADR-008](../decisions/foundations.md#recorded-facts-are-complete-behaviour-may-start-simple)).
 
 ## Order
 
@@ -75,20 +75,32 @@ One pull request each:
      bitbucket.org; Data Center has no public instance, so its answers follow
      its reference.
 
+5. **ClickUp.**
+   - The tracker over ClickUp's v2 API, with a personal token pasted: its
+     OAuth needs a client secret, which a desktop app can't keep. A task by
+     its id or its workspace's custom id; a list is where a task is filed,
+     its statuses read by type, then name. A pull request is linked by a
+     comment on the task, which the project's "Link pull requests on their
+     issues" turns off. Its task types, sprint points (as the estimate) and
+     subtasks are read and set; a subtask is never taken out of its parent.
+   - Not yet run against a real account: its answers follow ClickUp's API
+     reference, and `bun run test:real` takes `ALTHAR_CLICKUP_TOKEN` and
+     `ALTHAR_CLICKUP_TASK`.
+
 ## For now
 
 - **One status move.** The key goes in the branch and the pull request's
   title; the issue moves to In Progress as its task's first step starts, on
-  Linear, Jira and Trello, unless the project's rules say not to. In review
+  Linear, Jira, Trello and ClickUp, unless the project's rules say not to. In review
   and done are left alone ([open question](../open-questions.md)).
 - **Polling** every 30 seconds while a task listens, and on demand; no
   webhooks.
 - **Marking ready and merging** are the person's.
 - **The apps Althar signs in with** (its GitHub App, its Linear OAuth app,
-  its GitLab application and its Trello Power-Up) are registered by the
-  maintainers. Their public ids are build configuration. Until one is
-  registered, its service takes a pasted token; Trello's goes with the API
-  key of a Power-Up the person makes.
+  its GitLab application and its Trello app's OAuth 2.0 client) are
+  registered by the maintainers. Their public ids are build configuration.
+  Until one is registered, its service takes a pasted token; Trello's goes
+  with the API key of a Power-Up the person makes.
 
 ## Done when
 

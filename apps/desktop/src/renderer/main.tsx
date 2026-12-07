@@ -7,17 +7,26 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { ApiError, errorWords, refusedAs } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
-import { receivePort } from './data/client'
-import { openWindow } from './data/open'
-import { ServicesProvider, type StoreFailure } from './data/services'
+import { hostForHome, receiveHomeConnection } from './data/homeConnection'
+import { HomeConnections } from './features/homes/HomeConnections'
+import { HomeOpening } from './features/homes/HomeOpening'
+import { HomeReport } from './features/homes/HomeReport'
+import { useHomeState } from './features/homes/useHomes'
+import { failedOpenWords, openWindow } from './data/open'
+import { ServicesProvider, type StoreFailure } from './data/Services'
+import { QuitDialog } from './features/quit/QuitDialog'
 import { ReportDialog } from './features/report/ReportDialog'
+import { ApiVersionMismatchView } from './features/update/ApiVersionMismatchView'
 import { ProfileInUseView } from './features/update/ProfileInUseView'
 import { UpdateStoppedView } from './features/update/UpdateStoppedView'
-import { followScheme } from './shared/scheme'
-import { useMaximized } from './shared/useWindowChrome'
-import { keepWindowErrors } from './shared/windowErrors'
+import { watchFrames } from './shared/window/frames'
+import { followScheme } from './shared/window/scheme'
+import { SystemAccent } from './shared/window/SystemAccent'
+import { useHostChrome } from './shared/window/useWindowChrome'
+import { keepWindowErrors } from './shared/window/windowErrors'
 
 /*
  * The window's entry. The launch plays at once, while the window waits for
@@ -30,27 +39,21 @@ import { keepWindowErrors } from './shared/windowErrors'
  * whatever it was showing.
  */
 
-/** How long the window waits for the runtime's port before it says it couldn't open. */
-const WAIT_PORT = 15_000
-
-const text = {
-  noRuntime: 'The runtime didn’t start.',
-}
-
 // Light or dark, before anything draws.
 followScheme()
 
-// What the page doesn't handle goes to the app's log.
+// What the page doesn't handle goes to the app's log, and so does what made it slow.
 keepWindowErrors(window.althar)
+watchFrames(window.althar)
 
 // Listen before anything else: the port arrives once the page has loaded.
-const port = Promise.race([
-  receivePort(),
-  new Promise<never>((_, reject) => setTimeout(() => reject(new Error(text.noRuntime)), WAIT_PORT)),
-])
-const opening = port.then((given) => openWindow(given, window.althar))
+window.althar.startup?.('renderer-entry')
+const opening = receiveHomeConnection(window.althar).then(({ port, home }) => {
+  window.althar.startup?.('port-received')
+  return openWindow(port, hostForHome(window.althar, home), home)
+})
 
-/** The launch plays in full once a window; a reload, as after the runtime restarted, opens at once. */
+/** The first-run welcome plays the full launch; returning profiles and reloads take its quick opening. */
 const OPENED = 'althar.opened'
 const openedBefore = (() => {
   try {
@@ -64,54 +67,83 @@ const openedBefore = (() => {
 
 /** The launch's place when the window couldn't open: its own bar carries the window's buttons, so its third says maximize or restore. */
 function FailedOpen({ reason }: { reason: string }) {
-  // Subscribed only while this screen is the one shown, not for the window's whole life.
-  const maximized = useMaximized(window.althar)
-  const darwin = window.althar.platform === 'darwin'
-  return (
-    <OpenFailed
-      reason={reason}
-      onRetry={() => window.location.reload()}
-      // Off a Mac the window's own buttons sit in this bar too, so the window can still be closed here.
-      lights={darwin ? 'space' : 'drawn'}
-      {...(darwin
-        ? {}
-        : {
-            window: {
-              onClose: () => window.althar.window('close'),
-              onMinimize: () => window.althar.window('minimize'),
-              onToggleMaximize: () => window.althar.window('toggle-maximize'),
-              maximized,
-            },
-          })}
-    />
-  )
+  // Subscribed only while this screen is the one shown, not for the window's whole life. Off a Mac the window's own buttons sit
+  // in this bar too, as the desktop has them, so the window can still be closed here.
+  const chrome = useHostChrome(window.althar)
+  return <OpenFailed reason={reason} onRetry={() => window.location.reload()} {...chrome} />
 }
 
 function Window() {
+  return (
+    <>
+      <HomeConnections host={window.althar} />
+      <WindowContent />
+    </>
+  )
+}
+
+function WindowContent() {
   const [opened, setOpened] = useState<Awaited<typeof opening> | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [mismatch, setMismatch] = useState<ApiError | null>(null)
   const [storeFailure, setStoreFailure] = useState<StoreFailure | null>(null)
+  const home = useHomeState(window.althar.homes)
   useEffect(() => window.althar.onStoreFailed(setStoreFailure), [])
   useEffect(
     () =>
       // Drawn as a transition, a little at a time, so the launch playing over it keeps every frame.
       void opening.then(
         (given) => startTransition(() => setOpened(given)),
-        (failure: unknown) => setFailed(failure instanceof Error && failure.message !== '' ? failure.message : String(failure)),
+        (failure: unknown) =>
+          failure instanceof ApiError && refusedAs(failure, 'ApiVersionMismatch')
+            ? setMismatch(failure)
+            : setFailed(failedOpenWords(failure)),
       ),
     [],
   )
   if (storeFailure?.stopped === 'held') return <ProfileInUseView failure={storeFailure} host={window.althar} />
   if (storeFailure !== null) return <UpdateStoppedView failure={storeFailure} host={window.althar} />
+  // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
+  // A home of another major version says so there, and which to update, rather than as this computer's own runtime.
+  if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
+    return (
+      <HomeOpening
+        host={window.althar}
+        homes={window.althar.homes}
+        home={home.current.home}
+        problem={mismatch === null ? failed : errorWords(mismatch)}
+      />
+    )
+  if (mismatch?.runtimeVersion !== undefined)
+    return (
+      <ApiVersionMismatchView
+        windowVersion={mismatch.clientVersion ?? null}
+        runtimeVersion={mismatch.runtimeVersion}
+        host={window.althar}
+      />
+    )
   if (failed !== null) return <FailedOpen reason={failed} />
   return (
-    <Launch ready={opened !== null} quick={openedBefore}>
-      {opened !== null && (
-        <ServicesProvider value={opened.services}>
-          <RouterProvider router={opened.router} />
-        </ServicesProvider>
-      )}
-    </Launch>
+    <>
+      <Launch
+        ready={opened !== null}
+        quick={openedBefore || opened?.hasProjects === true}
+        onDone={() =>
+          requestAnimationFrame(() => {
+            window.althar.startup?.('first-screen-drawn')
+            opened?.afterOpen()
+          })
+        }
+      >
+        {opened !== null && (
+          <ServicesProvider value={opened.services}>
+            <SystemAccent />
+            <HomeReport />
+            <RouterProvider router={opened.router} />
+          </ServicesProvider>
+        )}
+      </Launch>
+    </>
   )
 }
 
@@ -122,5 +154,7 @@ createRoot(element).render(
     <Window />
     {/* Report a problem opens over whatever the window shows, with or without the runtime. */}
     <ReportDialog host={window.althar} />
+    {/* So does Quit with work under way, which asks first. */}
+    <QuitDialog host={window.althar} />
   </StrictMode>,
 )

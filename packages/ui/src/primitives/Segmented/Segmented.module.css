@@ -1,4 +1,5 @@
 .group {
+  position: relative;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -14,6 +15,7 @@
   min-width: 0;
   height: 26px;
   padding: 0 9px;
+  position: relative; /* above the indicator */
   border-radius: 6px;
   font-size: 11.5px;
   color: var(--t-3);
@@ -23,6 +25,40 @@
     background var(--fast) var(--ease),
     color var(--fast) var(--ease);
 }
+/* moving: the text changes colour in time with the slide */
+.sliding .option {
+  transition-duration: var(--slide);
+  transition-timing-function: var(--ease-out);
+}
+/* an option drawn as its icon: square, so a pair of them reads as a switch */
+.iconOption {
+  flex: none;
+  width: 30px;
+  padding: 0;
+}
+/* the selection: one element behind the options, moved by transform */
+.indicator {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--segment-on);
+  box-shadow: var(--lift);
+  pointer-events: none;
+  will-change: transform;
+}
+.sliding .indicator {
+  transition:
+    transform var(--slide) var(--ease-slide),
+    width var(--slide) var(--ease-slide);
+}
+@media (prefers-reduced-motion: reduce) {
+  .group .indicator,
+  .group .option {
+    transition: none;
+  }
+}
 .option:hover:not(:disabled) {
   color: var(--t-1);
 }
@@ -30,25 +66,73 @@
   background: var(--pressed-paper);
 }
 .option[aria-checked='true'] {
-  background: var(--segment-on);
   color: var(--t-1);
   font-weight: 550;
-  box-shadow: var(--lift);
 }
 .option:disabled {
   color: var(--t-4);
   cursor: default;
 }
-/* something new there, or something there waits on you */
-.dot {
+/*
+ * something new there, something there waits on you, or work there in motion. Its slot holds its room beside the
+ * label, the option's gap with it, so coming and going the label and the selection move with it and never jump.
+ */
+.dotSlot {
   flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 5px;
+  height: 5px;
+  margin-left: 0;
+  transition:
+    width var(--slide) var(--ease-out),
+    margin-left var(--slide) var(--ease-out);
+}
+.dot {
   width: 5px;
   height: 5px;
   border-radius: 99px;
   background: var(--t-3);
+  transition:
+    transform var(--slide) var(--ease-out),
+    opacity var(--slide) var(--ease-out),
+    background-color var(--enter) var(--ease-out);
 }
 .yours {
   background: var(--signal);
+}
+.live {
+  background: var(--live);
+}
+/* going: its room closes, the gap before it too, as the dot shrinks into nothing */
+.dotLeaving {
+  width: 0;
+  margin-left: -7px;
+}
+.dotLeaving .dot {
+  transform: scale(0);
+  opacity: 0;
+}
+/* coming: from nothing, its room opening; drawn with the switch, it is simply there */
+@starting-style {
+  .dotSlot {
+    width: 0;
+    margin-left: -7px;
+  }
+  .dot {
+    transform: scale(0);
+    opacity: 0;
+  }
+}
+.dotStill,
+.dotStill .dot {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dotSlot,
+  .dot {
+    transition-property: opacity, background-color;
+  }
 }
 .kbd {
   margin-right: -3px;

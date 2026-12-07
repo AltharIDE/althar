@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ACCOUNTS } from '../../fixtures/setup'
+import { ACCOUNTS } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { AccountSignIn } from './AccountSignIn'
 import { Accounts, type AccountEntry, type AccountsProps } from './Accounts'
@@ -41,6 +41,93 @@ export const EveryState: Story = {
   },
 }
 
+/** An agent that reaches several providers, each with a sign-in of its own: each says how it is paid for, in place of the account's one word. */
+export const Providers: Story = {
+  args: {
+    agent: 'OpenCode',
+    accounts: [
+      {
+        id: 'acc_usual',
+        name: 'Personal',
+        place: { kind: 'usual' },
+        state: { kind: 'ready', paid: 'key' },
+        providers: [
+          { name: 'OpenCode Go', paid: 'plan' },
+          { name: 'OpenCode Zen', paid: 'key' },
+        ],
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('OpenCode Go')).toBeInTheDocument()
+    await expect(c.getByText('on a plan')).toBeInTheDocument()
+    await expect(c.getByText('per use')).toBeInTheDocument()
+  },
+}
+
+/** One provider refused work lately, though the account is signed in: it is the button that signs it in, the other as it is. */
+export const AProviderRefused: Story = {
+  args: {
+    agent: 'OpenCode',
+    accounts: [
+      {
+        id: 'acc_usual',
+        name: 'Personal',
+        place: { kind: 'usual' },
+        state: { kind: 'ready', paid: 'key' },
+        providers: [
+          { name: 'OpenCode Go', paid: 'plan', refused: true },
+          { name: 'OpenCode Zen', paid: 'key' },
+        ],
+      },
+    ],
+  },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('OpenCode Zen')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'OpenCode Go: sign in again' }))
+    await expect(args.onSignIn).toHaveBeenCalledWith('acc_usual')
+  },
+}
+
+/**
+ * Claude Code says when a claude.ai sign-in ends; the row says it only within its last days, in the signal's colour before
+ * the plan's word. An end further off isn't said: all is well there.
+ */
+export const SignInEnds: Story = {
+  args: {
+    agent: 'Claude Code',
+    accounts: [
+      {
+        id: 'acc_usual',
+        name: 'Personal',
+        place: { kind: 'usual' },
+        state: { kind: 'ready', paid: 'plan' },
+        who: 'you@kestrel.dev',
+        plan: 'Claude Max',
+      },
+      {
+        id: 'acc_work',
+        name: 'Work',
+        place: { kind: 'own' },
+        state: { kind: 'ready', paid: 'plan' },
+        who: 'you@halyard.co',
+        plan: 'Claude Team',
+        ends: { at: 'Mon 09:30' },
+      },
+      { id: 'acc_key', name: 'API', place: { kind: 'own' }, state: { kind: 'ready', paid: 'key' } },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('sign-in ends by Mon 09:30')).toBeInTheDocument()
+    await expect(c.getByText('Claude Max')).toBeInTheDocument()
+    // Only the one that ends soon says so: Personal's far-off end, and a key, which has none, say nothing.
+    await expect(c.getAllByText(/sign-in ends/)).toHaveLength(1)
+  },
+}
+
 /** The agent's usual sign-in alone: no word on the order, which only matters with two. */
 export const OnlyTheUsual: Story = {
   args: { accounts: ACCOUNTS.slice(0, 1) },
@@ -48,6 +135,49 @@ export const OnlyTheUsual: Story = {
     const c = within(canvasElement)
     await expect(c.queryByText('Work starts at the top')).toBeNull()
     await expect(c.getAllByRole('listitem')).toHaveLength(1)
+  },
+}
+
+/** The agent's usual sign-in, as OpenCode's “main”: it is removed like any, and its menu says the agent's own sign-in stays. */
+export const TheUsualOneRemoved: Story = {
+  args: {
+    agent: 'OpenCode',
+    accounts: [{ id: 'acc_main', name: 'main', place: { kind: 'usual' }, state: { kind: 'ready', paid: 'plan' } }],
+  },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'More for main' }))
+    const page = within(canvasElement.ownerDocument.body)
+    await expect(await page.findByRole('menuitem', { name: /Remove/ })).toHaveTextContent("OpenCode's own sign-in stays")
+    await userEvent.click(page.getByRole('menuitem', { name: /Remove/ }))
+    await expect(args.onRemove).toHaveBeenCalledWith('acc_main')
+    // Its menu open again, for a picture of it.
+    await userEvent.click(c.getByRole('button', { name: 'More for main' }))
+    await page.findByRole('menuitem', { name: /Remove/ })
+  },
+}
+
+/** One just removed, in its place for a moment: which, and Undo, which takes it back. */
+export const JustRemoved: Story = {
+  args: {
+    accounts: ACCOUNTS.filter((account) => account.id !== 'acc_work'),
+    removed: { name: 'Northwind', at: 1, onUndo: fn() },
+  },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Removed Northwind')).toBeVisible()
+    await userEvent.click(c.getByRole('button', { name: 'Undo' }))
+    await expect(args.removed?.onUndo).toHaveBeenCalled()
+  },
+}
+
+/** The last one removed: its Undo stands in the list, rather than the empty state, until the moment passes. */
+export const TheLastRemoved: Story = {
+  args: { agent: 'OpenCode', accounts: [], removed: { name: 'main', at: 0, onUndo: fn() } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Removed main')).toBeVisible()
+    await expect(c.queryByText('No accounts yet')).toBeNull()
   },
 }
 
@@ -89,6 +219,33 @@ export const JustTheList: Story = {
     const c = within(canvasElement)
     await expect(c.queryByRole('button')).toBeNull()
     await expect(c.getByText('Signed out')).toBeInTheDocument()
+  },
+}
+
+/** None yet: what will be here, how one gets here, and Sign in, which starts the first, in place of the list and its Add an account. */
+export const NoneYet: Story = {
+  args: { accounts: [] },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('heading', { level: 3, name: 'No accounts yet' })).toBeVisible()
+    await expect(c.getByText('Sign in to Codex, and its work runs on that account.')).toBeVisible()
+    await expect(c.queryByRole('list')).toBeNull()
+    await expect(c.queryByRole('button', { name: 'Add an account' })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Sign in' }))
+    await expect(args.onAdd).toHaveBeenCalled()
+  },
+}
+
+/** The same at night. */
+export const NoneYetDark: Story = { ...NoneYet, globals: { theme: 'dark' } }
+
+/** None yet, where no sign-in starts from here: what and how, and nothing to press. */
+export const NoneYetNoWayIn: Story = {
+  args: { accounts: [], onAdd: undefined },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('heading', { name: 'No accounts yet' })).toBeVisible()
+    await expect(c.queryByRole('button')).toBeNull()
   },
 }
 
@@ -192,7 +349,7 @@ function Editable(args: AccountsProps) {
   )
 }
 
-/** Rename in its line from its menu, then move it up; the usual folder's account can't be removed, and what removing does depends on whose folder it is. */
+/** Rename in its line from its menu, then move it up; what removing does depends on whose folder it is, the usual one's staying the agent's. */
 export const Editing: Story = {
   render: (args) => <Editable {...args} />,
   play: async ({ args, canvasElement }) => {
@@ -217,17 +374,51 @@ export const Editing: Story = {
     await userEvent.click(await page.findByRole('menuitem', { name: 'Move up' }))
     await expect(args.onMove).toHaveBeenCalledWith('acc_work', 'up')
     await userEvent.click(c.getByRole('button', { name: 'More for Personal' }))
-    await expect(page.queryByRole('menuitem', { name: /Remove/ })).toBeNull()
+    await expect(await page.findByRole('menuitem', { name: /Remove/ })).toHaveTextContent("Codex's own sign-in stays")
     await userEvent.click(page.getByRole('menuitem', { name: 'Sign in again' }))
     await expect(args.onSignIn).toHaveBeenCalledWith('acc_usual')
     // One in a folder of its own is signed out and its folder deleted; one a switcher made stays as it is.
     await userEvent.click(c.getByRole('button', { name: 'More for side' }))
-    await expect(await page.findByRole('menuitem', { name: /Remove/ })).toHaveTextContent('Signs it out and deletes its folder.')
+    await expect(await page.findByRole('menuitem', { name: /Remove/ })).toHaveTextContent('Signs out and deletes its folder')
     await userEvent.keyboard('{Escape}')
     await userEvent.click(c.getByRole('button', { name: 'More for Client' }))
     await userEvent.click(await page.findByRole('menuitem', { name: /Remove/ }))
     await expect(args.onRemove).toHaveBeenCalledWith('acc_client')
     await expect(c.queryByText('Client')).toBeNull()
+  },
+}
+
+/** The usual folder's account signed out, or signed in as someone else, each saying the agent's own command follows; or removed, its sign-in staying the agent's. */
+export const UsualSignOut: Story = {
+  args: { onSignOut: fn() },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    const page = within(canvasElement.ownerDocument.body)
+    await userEvent.click(c.getByRole('button', { name: 'More for Personal' }))
+    await expect(await page.findByRole('menuitem', { name: 'Remove' })).toHaveAccessibleDescription("Codex's own sign-in stays")
+    await expect(await page.findByRole('menuitem', { name: 'Sign in again' })).toHaveAccessibleDescription(
+      "Codex's own command switches too",
+    )
+    const signOut = await page.findByRole('menuitem', { name: 'Sign out' })
+    await expect(signOut).toHaveAccessibleDescription("Signs out Codex's own command too")
+    await userEvent.click(signOut)
+    await expect(args.onSignOut).toHaveBeenCalledWith('acc_usual')
+    // Any other account is removed, as before: no sign-out of its own.
+    await userEvent.click(c.getByRole('button', { name: 'More for Northwind' }))
+    await expect(await page.findByRole('menuitem', { name: /Remove/ })).toBeInTheDocument()
+    await expect(page.queryByRole('menuitem', { name: 'Sign out' })).toBeNull()
+    await expect(page.getByRole('menuitem', { name: 'Sign in again' })).not.toHaveAccessibleDescription()
+  },
+}
+
+/** The usual folder's account's menu, open: sign in again or sign out, each saying the agent's own command follows. */
+export const UsualMenu: Story = {
+  args: { onSignOut: fn() },
+  decorators: [(Story) => <div style={{ minHeight: 420 }}>{Story()}</div>],
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for Personal' }))
+    await expect(await page.findByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument()
   },
 }
 

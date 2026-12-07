@@ -1,204 +1,205 @@
-<img src="brand/export/banner/readme-header.png" width="100%" alt="Althar. The project should persist. The agents should not have to." />
-
-<h1 align="center">Every coding agent. One crew. Become your 10x self.</h1>
+<p>
+  <a href="https://althar.ai">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="brand/export/banner/readme-header-ink.png" />
+      <img src="brand/export/banner/readme-header.png" width="100%" alt="Althar. Building software has never felt so fast. Open source, with the agents you already pay for." />
+    </picture>
+  </a>
+</p>
 
 <p align="center">
-  Althar runs Claude Code, Codex, GitHub Copilot, OpenCode and more as one team, on the plans you already pay for.<br />
-  A coordinator plans the work, one agent builds it, another reviews it, and when one runs out the next takes over.<br />
-  <b>Never has software engineering felt so good.</b>
+  <b>Building software has never felt so fast</b><br />
+  Tell Althar's coordinator what you want. It puts agents to work, can have a model from another lab review them, and brings you back finished work, with the proof.
 </p>
 
 <p align="center">
   <a href="https://github.com/AltharIDE/althar/releases/latest"><b>Download</b></a> ·
   <a href="https://althar.ai"><b>Website</b></a> ·
   <a href="#get-started"><b>Get started</b></a> ·
-  <a href="#how-it-works"><b>How it works</b></a> ·
   <a href="CONTRIBUTING.md"><b>Contributing</b></a>
 </p>
 
 <p align="center">
-  Free and open source · Apache 2.0 · macOS, Windows and Linux
+  <sub>Open source · Your own agents and plans · Runs on your computer · macOS, Windows and Linux</sub>
 </p>
 
 <br />
 
-<h3 align="center">The most beautiful IDE ever built, at your fingertips.</h3>
+<img src="brand/export/screenshots/framed/project-home.jpg" width="100%" alt="A project's home: you ask for a fix to the VAT rate on EU invoices and the coordinator answers with a plan, one agent implementing and another reviewing, starting on its own. Beside it, the board: what's up next, what's running, and what needs you." />
 
-<img src="brand/export/screenshots/framed/home.jpg" width="100%" alt="Althar's home: two things that need you, five tasks in progress across three projects, and what happened since you last looked." />
-
-## Why Althar
-
-The best coding agent right now is Claude Code. Or Codex. Or an open model. Ask again next month. New models ship most weeks, open models keep closing the gap, and prices and limits move with all of it. And when you swap, all your chats, your context, your integrations, lost.
-
-The industry pace rewards optionality. The tools we use punish it.
-
-Meet Althar:
-
-- **Everything stays on your computer.** Projects, threads and history live in a local database on your machine. No Althar account, no Althar cloud, nothing of ours between you and the model.
-- **Open source, for real.** Apache 2.0. Read every line, fork it, run it. If we disappear, your setup doesn't.
-- **Every plan, every account.** Claude, ChatGPT and your API keys, side by side, with as many accounts on each as you have. Yes, we know, the second account is worth it. Althar uses them all.
-- **Runs out? It swaps.** When an account hits its limit, the work moves to the next account or agent with room: same thread, same plan, same branch. No more waiting for a reset.
-- **Reviews, baked in.** Ever felt like a meat proxy, pasting one agent's answer into another and typing "review this"? Every task is reviewed by another model, and the lead fixes what it finds before you see it.
-- **Works with your tools.** GitHub, GitLab, Bitbucket, Linear, Jira and Trello. Issues in, pull requests out, named the way your team names them.
-
-Subscriptions come and go. Your projects stay. Althar, stays.
-
-## What it does
+## Features
 
 <table>
   <tr>
-    <td width="44%" valign="top">
-      <h3>No new account. No new bill.</h3>
-      <p>Althar uses the sign-ins already on your machine: your Claude plan, your ChatGPT plan, your keys. No token reselling, no proxy, nothing of ours between you and the model.</p>
-      <p>Add several accounts per agent, and pick any agent's model and effort from one picker. New agents join through the <a href="https://agentclientprotocol.com">Agent Client Protocol</a>: an adapter, not a rewrite.</p>
-    </td>
-    <td width="56%" valign="top">
-      <img src="brand/export/screenshots/framed/first-run.jpg" width="100%" alt="The first screen: the agents found on this computer, which are signed in, and the repositories a first project could work in." />
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>Tell it what. It picks the team.</h3>
-      <p>Each project has a coordinator. Ask it about the code, or say what you want changed. It reads the repositories and your rules, turns the ask into a task, and proposes who does each step.</p>
-      <p>Change anyone, or hold it. Leave it alone and it starts. Tasks run side by side, each in a worktree of its own.</p>
-    </td>
-    <td valign="top">
-      <img src="brand/export/screenshots/framed/plan.jpg" width="100%" alt="You ask for a backfill; the coordinator answers with one task: Opus 5 implements, Codex reviews, then a draft pull request. It starts in 29 seconds unless changed or held." />
+    <td width="36%" valign="middle">
+
+### Coordinator
+
+Tell it what you want, as you would a project manager. It knows your repositories, rules and past decisions, splits the work into tasks, picks an agent and a model to lead each, and starts them unless you change or hold it.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/coordinator-dark.gif" />
+        <img src="brand/export/reels/coordinator.gif" width="100%" alt="A plan the coordinator drew for a fix to the VAT rate on EU invoices: Opus 5 leads, Codex reviews, and it ends as a draft pull request. Opening the reviewer's menu shows the other models to pick, before it starts on its own in 23 seconds." />
+      </picture>
     </td>
   </tr>
   <tr>
-    <td valign="top">
-      <h3>Implement. Review. Fix. Review again.</h3>
-      <p>Tasks don't stop at a first draft. By default a model from another maker reviews the lead's work. The lead fixes each finding or sets it aside with its reason, and review goes round again until it's clean.</p>
-      <p>Then the task opens a pull request with your team's branch name, title and template, or merges locally. You only step in to merge.</p>
-    </td>
-    <td valign="top">
-      <img src="brand/export/screenshots/framed/review.jpg" width="100%" alt="A settled review: three findings, two fixed by the lead in the second round and one set aside with its reason." />
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>It keeps going while you're away.</h3>
-      <p>An agent hits its limit: the work moves to the next one with room, or waits for the reset. A turn goes quiet: it's carried on, then started afresh, then brought to you.</p>
-      <p>Every task sits on a board by lane, and you hear about it only when something needs a person.</p>
-    </td>
-    <td valign="top">
-      <img src="brand/export/screenshots/framed/board.jpg" width="100%" alt="A project's board: up next, running, needs you, and settled, with each running task's steps and its lead." />
+    <td width="36%" valign="middle">
+
+### Review by another lab
+
+A model from another lab checks each task's work: Claude's by GPT, or GPT's by Claude. The lead fixes each finding or sets it aside with its reason, and you decide what merges. Review is optional.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/review-dark.gif" />
+        <img src="brand/export/reels/review.gif" width="100%" alt="A review settled: its findings, by severity and file, from two reviewers, each fixed by the lead in the second round or set aside with its reason, folding away and opening again." />
+      </picture>
     </td>
   </tr>
   <tr>
-    <td valign="top">
-      <h3>Stays with you. Out of the way.</h3>
-      <p>On a Mac, Althar hangs round the notch, or sits in the menu bar. At rest it's a sliver with a count of what needs you. Point at it and it drops open: allow a command or open a change without leaving what you're in.</p>
-      <p>It never pings you for progress. Only for a call that's yours.</p>
-    </td>
-    <td valign="top">
-      <img src="brand/export/reels/island.gif" width="100%" alt="The island round the notch: two calls wait, and pointing at it drops it open to answer them." />
+    <td width="36%" valign="middle">
+
+### One board
+
+Up next, running, needs you, settled: every task in the project, whichever lab's agent has it. Finished work waits in Needs you with its diff, its checks and screenshots of it working.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/board-dark.gif" />
+        <img src="brand/export/reels/board.gif" width="100%" alt="A project's board with its four lanes: up next, running, needs you and settled. Collapsing up next gives the settled lane its room." />
+      </picture>
     </td>
   </tr>
   <tr>
-    <td valign="top">
-      <h3>Made with care.</h3>
-      <p>The window opens in its own light. Every agent and every account sits in one place. You pick the icon your Dock wears. And when nothing needs you, it says so and gets out of the way.</p>
-      <p>Small things, done properly, because you'll spend your day in it.</p>
+    <td width="36%" valign="middle">
+
+### Switch plans mid-task
+
+Althar runs the agents under your own sign-ins. When one plan runs out of usage, another account you're signed in to carries on, on the same thread and the same branch, unless the project keeps to its first.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/usage-dark.gif" />
+        <img src="brand/export/reels/usage.gif" width="100%" alt="A task out of usage: Claude Code reached its limit, and the menu offers to continue the step with Codex, on either of its accounts, or with Gemini, which is then moved to." />
+      </picture>
     </td>
-    <td valign="top">
-      <img src="brand/export/reels/details.gif" width="100%" alt="Details: the launch rising out of its own light, the agents and their accounts, choosing the app icon, and the home at rest." />
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Workers <sup><kbd>new</kbd></sup>
+
+Add a Linux machine of yours as a worker, and your tasks' agents run there instead of on your Mac, with their setup, tests and dev servers. Their work comes back as commits. In early access.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/workers-dark.gif" />
+        <img src="brand/export/reels/workers.gif" width="100%" alt="Settings, Computers: this Mac and four Linux workers, at work, free, full and offline. The one at work opens to its task and what it has free." />
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Automations
+
+Work that starts itself, at set times or every hour, such as a review of each new pull request. It runs on your computer while Althar is open, once you turn it on.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/automations-dark.gif" />
+        <img src="brand/export/reels/automations.gif" width="100%" alt="An automation, Morning review, with its schedule and what each run ends in: a review of each new pull request." />
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Skills, set up once
+
+Add a skill once, and Claude Code, Codex and OpenCode all get it, in the roles and projects you pick. MCP servers work the same way.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/skills-dark.gif" />
+        <img src="brand/export/reels/skills.gif" width="100%" alt="A skill opened in place: where it comes from, who gets it (leads, reviewers, the coordinator), its projects and the agents that have it." />
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Canvases
+
+Leads draw pages, mockups and diagrams. Comment on a version, and the next one answers it.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/canvas-dark.gif" />
+        <img src="brand/export/reels/canvas.gif" width="100%" alt="A diagram a lead drew on the canvas, with a comment typed on it and added to the message." />
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Voice
+
+Dictate to the coordinator or any task, transcribed on your computer.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/dictation-dark.gif" />
+        <img src="brand/export/reels/dictation.gif" width="100%" alt="Dictating to a lead: the voice as bars, and the words arriving in the field as they're said." />
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Always in reach
+
+Round the notch or in the menu bar on a Mac, in the tray on Windows and Linux: answer a permission or open a pull request without leaving what you're in.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/island-dark.gif" />
+        <img src="brand/export/reels/island.gif" width="100%" alt="The island round the notch: two calls wait, and pointing at it drops it open to answer one." />
+      </picture>
     </td>
   </tr>
 </table>
 
-### And the rest
+**Also in the box:**
 
-- **Projects** of one repository, several, or a folder inside one, in tabs across the top, with a home across all of them.
-- **Talk to any lead, any time.** Interrupt it, queue a message for its next turn, change its model, or hand the task to another agent.
-- **Changes file by file** before you accept them. Push stays yours.
-- **Code hosts and trackers:** GitHub, GitLab and Bitbucket for pull requests; Linear, Jira, Trello and GitHub issues for work coming in.
-- **Never miss a call.** A notification when something needs you, and a count on the Dock.
-- **Dictation that stays on your computer.** After a one-time model download, nothing you say leaves it.
+- **Ten at once.** Each task gets a worktree of its own, so no two agents work in the same files. Each lead settles its own conflicts; only the odd one needs you.
+- **See it running.** Run the project from the window, with no agent. The page a task builds opens beside it, in a browser session of its own, and the lead tries its work there.
+- **A task as a graph.** A lane for each agent and a card for each step, round after round until the review passes.
+- **Review pull requests.** Paste a pull request's link and ask: a lead reads a copy of it, runs nothing of it, and drafts a review you post in one press.
+- **Presets.** Start work as a chat, a prototype, a small change, a full change or a pull request review, and change any part of it later, such as its reviewer or how it ends, by saying so.
+- **Your tracker.** Issues come in from Linear, Jira, Trello or GitHub; pull requests go out to GitHub, GitLab or Bitbucket.
+- **Merge line.** Pull requests merge one at a time, in the order you asked, or through the host's own merge queue.
+- **Asks only before what can't be undone.** Agents work without asking about each command; a force push or a push to the default branch waits for you. Your project's rules can ask about more.
 
-## How it works
+## Bring the agents you already pay for.
 
-<table>
-  <tr>
-    <td width="150" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="brand/export/crew/project-dark.svg" />
-        <img src="brand/export/crew/project.svg" width="140" alt="The project: a paper cabinet with drawers of tasks, a clock of its history, a ruler of its rules, and its repositories stacked on its head." />
-      </picture>
-    </td>
-    <td>
-      <b>Project</b><br />
-      One or more repositories you open in Althar, with their own rules, tasks and history. It's the thing that lasts.
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="brand/export/crew/coordinator-dark.svg" />
-        <img src="brand/export/crew/coordinator.svg" width="140" alt="The coordinator: a cobalt block with a screen for a face, handing out a task from its stack." />
-      </picture>
-    </td>
-    <td>
-      <b>Coordinator</b><br />
-      The project's agent that you talk to. It answers questions, plans tasks and hands them out. It never writes code itself.
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="brand/export/crew/task-dark.svg" />
-        <img src="brand/export/crew/task.svg" width="140" alt="A task: a card on its own feet, its first step ticked, carrying the sapling of its worktree." />
-      </picture>
-    </td>
-    <td>
-      <b>Task</b><br />
-      One piece of work with an outcome, usually one change, growing in a worktree of its own.
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="brand/export/crew/lead-dark.svg" />
-        <img src="brand/export/crew/lead.svg" width="140" alt="The lead: an ink cylinder in a cobalt headband, a coffee in one hand and a pencil in the other." />
-      </picture>
-    </td>
-    <td>
-      <b>Lead</b><br />
-      The agent that owns a task. It implements, then settles what review finds: fixes it, or sets it aside with a reason.
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="brand/export/crew/step-dark.svg" />
-        <img src="brand/export/crew/step.svg" width="140" alt="A step, here the reviewer: a paper cylinder with a monocle, a moustache and a bow tie, reading the change." />
-      </picture>
-    </td>
-    <td>
-      <b>Step</b><br />
-      Part of a task, today implement and review. Each step can run on a different agent and model, and reports back to the lead.
-    </td>
-  </tr>
-</table>
+Althar runs each one under your own sign-in: your Claude plan, your ChatGPT plan, your keys. No new account, no new bill, nothing of ours between you and the model.
 
-Everything runs on your machine. The project's tasks, threads and history are kept in a local database you can read.
+Switch labs whenever you like: your projects, their history and their decisions stay with you, on your computer.
 
-## What agents may do on your computer
-
-Each task works in a git worktree of its own, under `~/Althar`, never in your checkout. What an agent asks to do beyond its sandbox comes to Althar, which answers by the project's rules (Rules, in each project):
-
-- **By default,** what stays in the task goes ahead. These wait for you: pushing to the default branch, force pushes, pushing every branch or tags, deleting branches that aren't the task's, deploying and publishing, and writing outside the task's worktree, installing software for the whole computer among it.
-- **If the coordinator decides,** it answers the rest for you, never what waits for you or what could lose work.
-- **Allow everything,** for a project or one task, lets everything go ahead but what's under Never and what could lose work. These still wait for you: a force push, pushing to or deleting the default branch, deleting or moving by force a branch that isn't the task's, dropping or clearing git's stash, git throwing away work in another checkout or replacing a file there, deleting anything outside the task's worktree, a delete whose target Althar can't read until it runs (`xargs rm`, `rm -rf $DIR`), and reading a `.env` file outside it. Always allowing writes outside the worktree doesn't let these through either.
-- **On Windows,** the same holds for cmd's and PowerShell's commands, such as `rd /s`, `del` and `Remove-Item -Recurse`, and for paths with drive letters.
-- **Never, in any project:** reading your keys and sign-ins (`~/.ssh`, `~/.aws`, `~/.npmrc`, the keychain and the like), or changing anything on GitHub or GitLab except through Althar. Agents run without your SSH agent, git's credential helpers and `gh`'s sign-in.
-
-Althar's own git never force pushes unless you press Push on rewritten commits, merges into your checkout only as a fast-forward with nothing uncommitted there, and never deletes your branches or worktrees.
-
-The rules see what reaches Althar. A command an agent's sandbox runs without asking (Claude Code and Codex run what stays in the worktree), and what a script does beyond its words, they don't. Keep work you care about committed and pushed.
-
-## Your agents
+The agents below are built in. Soon, other agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) will join from Settings too.
 
 <table>
   <tr>
@@ -286,47 +287,94 @@ The rules see what reaches Althar. A command an agent's sandbox runs without ask
     </td>
   </tr>
   <tr>
-    <td width="20%" align="center" valign="top">
+    <td colspan="5" align="center" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/readme/agents/on-the-way-dark.svg" />
         <img src=".github/readme/agents/on-the-way.svg" width="72" alt="Cursor and Gemini CLI" />
       </picture><br />
       <b>More on the way</b><br />
-      Any agent that speaks the <a href="https://agentclientprotocol.com">Agent Client Protocol</a> and can be held to asking can join (<a href="docs/decisions/050-an-agent-joins-where-althar-can-hold-it-to-asking.md">which, and why</a>)
+      Other ACP agents, from the ACP registry, such as Cursor, Gemini CLI or Goose, or your own command, once each passes a check that it asks before it acts (<a href="docs/decisions/agents.md#which-agents-join">which, and why</a>)
     </td>
   </tr>
 </table>
 
-Althar runs Claude Code and Codex through the ACP adapters it ships, and the others as you installed them. It starts each in a mode where it asks, and answers from your project's rules; what each still does without asking is in [its registry entry](packages/provider-adapters/src/registry.ts).
+## How it compares
+
+<table>
+  <tr>
+    <th align="left" width="26%">If you use</th>
+    <th align="left" width="30%">Such as</th>
+    <th align="left" width="44%">Althar is</th>
+  </tr>
+  <tr>
+    <td valign="top">A terminal manager</td>
+    <td valign="top">
+      <img src=".github/readme/compare/cmux.png" width="20" height="20" alt="" /> cmux<br />
+      <img src=".github/readme/compare/claude-squad.png" width="20" height="20" alt="" /> Claude Squad
+    </td>
+    <td valign="top">A project you talk to, not a grid of terminals to watch.</td>
+  </tr>
+  <tr>
+    <td valign="top">A chat app for agents</td>
+    <td valign="top">
+      <img src=".github/readme/compare/t3code.png" width="20" height="20" alt="" /> T3 Code<br />
+      <img src=".github/readme/compare/conductor.png" width="20" height="20" alt="" /> Conductor
+    </td>
+    <td valign="top">A coordinator that splits the work into tasks and hands them out, not chats you start and keep up with yourself.</td>
+  </tr>
+  <tr>
+    <td valign="top">An agent harness or workflow engine</td>
+    <td valign="top">
+      <img src=".github/readme/compare/archon.png" width="20" height="20" alt="" /> Archon<br />
+      Ruflo
+    </td>
+    <td valign="top">An app you tell what you want, not workflows or swarms to set up and run yourself.</td>
+  </tr>
+  <tr>
+    <td valign="top">An agent platform in its maker's cloud</td>
+    <td valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/amp-dark.svg" /><img src=".github/readme/compare/amp.svg" width="20" height="20" alt="" /></picture> Amp<br />
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/devin-dark.svg" /><img src=".github/readme/compare/devin.svg" width="20" height="20" alt="" /></picture> Devin
+    </td>
+    <td valign="top">On your computer: your projects and their history stay there, and there's no Althar account.</td>
+  </tr>
+  <tr>
+    <td valign="top">A lab's own app, or one a lab owns</td>
+    <td valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/claude-dark.svg" /><img src=".github/readme/compare/claude.svg" width="20" height="20" alt="" /></picture> Claude app<br />
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/openai-dark.svg" /><img src=".github/readme/compare/openai.svg" width="20" height="20" alt="" /></picture> ChatGPT app (Codex)<br />
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/cursor-dark.svg" /><img src=".github/readme/compare/cursor.svg" width="20" height="20" alt="" /></picture> Cursor (SpaceX)
+    </td>
+    <td valign="top">Every lab's agents, on the plans you already pay for, one able to review another's work.</td>
+  </tr>
+  <tr>
+    <td valign="top">An AI editor</td>
+    <td valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/zed-dark.svg" /><img src=".github/readme/compare/zed.svg" width="20" height="20" alt="" /></picture> Zed<br />
+      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/copilot-dark.svg" /><img src=".github/readme/compare/copilot.svg" width="20" height="20" alt="" /></picture> VS Code with Copilot
+    </td>
+    <td valign="top">Where you manage the work, not an editor with an agent beside your code.</td>
+  </tr>
+</table>
 
 ## Get started
 
 > [!NOTE]
-> **Early.** Althar runs on macOS, Windows and Linux, and is tested most on macOS. Things will change, and some will break. [Tell us when they do](https://github.com/AltharIDE/althar/issues), or, in the app, Report a problem (in Help on a Mac, or at the foot of the quick settings), which sends what happened with the app's logs, paths and repository names hidden. Crash reports go on their own, masked the same way and never with your code, until you turn them off on the first screen or in Settings.
+> **Early-ish.** Althar runs on macOS, Windows and Linux, and is tested most on macOS and Linux. Things will change, and some will break. [Tell us when they do](https://github.com/AltharIDE/althar/issues), or, in the app, Report a problem (in Help on a Mac, or at the foot of the quick settings), which sends what happened with the app's logs, paths and repository names hidden. Crash reports go on their own, masked the same way and never with your code, until you turn them off on the first screen or in Settings.
 
-Sign in each agent you want to use with its own tool first:
-
-```bash
-claude auth login
-```
+[Download it](https://github.com/AltharIDE/althar/releases/latest) for your system: a `.dmg` for macOS, the installer for Windows, or an AppImage, `.deb` or `.rpm` for Linux. On a Mac you can use Homebrew instead:
 
 ```bash
-codex login
+brew install --cask altharide/tap/althar
 ```
 
-```bash
-opencode auth login
-```
+Open it. The first screen finds the agents on your computer and signs in the ones that aren't yet, each with its own sign-in. Then you pick the repositories your first project works in.
 
-The others sign in with their own tools too: `copilot login`, `junie`, `grok login`, `kimi login`, `vibe --setup`, and `qwen` then `/auth`.
+<img src="brand/export/screenshots/framed/first-run.jpg" width="100%" alt="The first screen: Your agents. Claude Code, Codex, GitHub Copilot and OpenCode are signed in, each on its own plan, and Kimi Code and Junie aren't on this computer yet." />
 
-Then [download Althar](https://github.com/AltharIDE/althar/releases/latest) for your system, open it, and pick the repositories your first project works in. The first screen shows which agents are ready.
+Copilot signs in inside Althar, for personal and work accounts, with no Copilot CLI to install; your organization's application and model policies still apply.
 
-To build it from source instead, see [DEVELOPMENT.md](DEVELOPMENT.md).
-
-## The thesis
-
-Althar comes out of a broader hypothesis: what happens to software engineering once coding agents are abundant, and the project, not the agent session, is the thing that lasts. The argument, the questions it raises and the evidence we hope to collect are in **[THESIS.md](THESIS.md)**.
+Want a hand getting set up? Book 20 minutes with me: [althar.ai/office-hours](https://althar.ai/office-hours). To build it from source instead, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Learn more
 
@@ -337,9 +385,10 @@ Althar comes out of a broader hypothesis: what happens to software engineering o
 | [Architecture](docs/architecture/README.md) | How Althar is built: a local-first desktop app, with seams for a later cloud |
 | [Decisions](docs/decisions) | What has been decided, and why |
 | [Open questions](docs/open-questions.md) | What hasn't been decided yet |
-| [Glossary](docs/glossary.md) | The words the interface uses |
+| [Glossary](docs/glossary.md) | The words the interface uses: project, coordinator, task, lead, step |
+| [Thesis](THESIS.md) | What happens to software engineering once coding agents are abundant |
 | [Components](packages/ui) | The interface, piece by piece, with every state as a story |
-| [Brand](brand) | The mark, lockups, banners, screenshots and the crew |
+| [Brand](brand) | The mark, lockups, banners, screenshots and the characters |
 
 ## Contributing
 
@@ -349,4 +398,4 @@ The most useful thing you can do right now is use Althar on real work and tell u
 
 Althar is open source under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
 
-Claude, Codex, Gemini, OpenCode, GitHub, Copilot, JetBrains, Junie, Grok, Kimi, Mistral, Qwen, Cursor, GitLab, Bitbucket, Linear, Jira and Trello are trademarks of their owners. Althar isn't affiliated with or endorsed by them.
+Claude, ChatGPT, Codex, Gemini, Google, Antigravity, Goose, OpenCode, GitHub, Copilot, JetBrains, Junie, Grok, Kimi, Mistral, Qwen, Cursor, SpaceX, Zed, Visual Studio Code, cmux, Claude Squad, T3 Code, Conductor, Archon, Ruflo, Amp, Devin, GitLab, Bitbucket, Linear, Jira and Trello are trademarks of their owners. Althar isn't affiliated with or endorsed by them.

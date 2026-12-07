@@ -26,13 +26,46 @@
   display: flex;
   flex-direction: column;
 }
+/* under the conversation bar: its edge, once the thread has scrolled beneath it (--lift-pop's shadow, neutral and short) */
+.edge {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  z-index: 2;
+  box-shadow:
+    0 0 0 0.5px var(--line),
+    0 2px 8px -1px var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast) var(--ease);
+}
+[data-scrolled] > .edge {
+  opacity: 1;
+}
+/* under a bar: the thread fades out over its first 24px, where it passes beneath, rather than ending in a cut */
+.fades {
+  mask-image: linear-gradient(to bottom, transparent, #000 24px);
+}
 .scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-  padding: 30px 0 72px;
+  padding: 30px 0 0;
   scroll-padding-top: 30px;
+}
+/* The end of the thread: with the composer's 12px, the 30px a turn is from the next, above the composer; and clear of whatever floats on its edge, as tall as it is (the composer says: --composer-floats). What the last turn offers on hover sits in this room, as below. */
+.clear {
+  height: max(18px, calc(var(--composer-floats, 0px) + 16px));
+}
+/*
+ * The last turn's actions (Copy), unseen until it is hovered, keep their room
+ * out of the room left at the end, so it doesn't add to the gap above the
+ * composer; 4px of that room stays under them, for Copy's focus ring. A thread
+ * drawn in part has an empty gap after its last turn.
+ */
+.scroll :global([data-thread-column] > :is(:last-child, :has(+ [data-virtual-gap]:last-child)) > [data-turn-actions]:last-child) {
+  margin-bottom: -14px;
 }
 .composer {
   flex: none;
@@ -40,9 +73,10 @@
   background: var(--face-surface, var(--n-2));
   scrollbar-gutter: stable both-edges;
 }
+/* Rests above whatever floats on the composer's edge: --composer-floats (set by Composer on the face) is that row's height, 0 with none. Where the row ends is the composer's to say: it floats 8px over the composer's wrapper (.floats in Composer.module.css), which this pill's 12px is measured from too, so change those together; tests/composer/Composer/jumpClearsFloats.test.tsx keeps the two joined. */
 .jump {
   position: absolute;
-  bottom: 12px;
+  bottom: calc(var(--composer-floats, 0px) + 12px);
   left: 50%;
   translate: -50% 0;
 }

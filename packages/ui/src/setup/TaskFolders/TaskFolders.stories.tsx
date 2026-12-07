@@ -79,11 +79,11 @@ export const Smart: Story = {
   render: () => <Row />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText(/Reviews right away, merged after 3 days/)).toBeVisible()
+    await expect(c.getByText(/As each task finishes, unless something still needs it/)).toBeVisible()
     await expect(c.getByRole('button', { name: /Can go now 9\.5 GB.*Held back 7\.0 GB/ })).toBeVisible()
     await userEvent.click(c.getByRole('combobox', { name: 'Remove finished tasks’ folders' }))
     await userEvent.click(within(document.body).getByRole('option', { name: 'After a week' }))
-    await expect(c.getByText('A week after a task settles. Their branches stay.')).toBeVisible()
+    await expect(c.getByText('Sooner when space runs low. Their branches stay.')).toBeVisible()
   },
 }
 
@@ -134,6 +134,23 @@ export const CleanUp: Story = {
   },
 }
 
+/** Sent here from About's Free up space: the row lights for a moment, and Clean up takes focus. */
+export const Lit: Story = {
+  render: () => <Row lit />,
+  play: async ({ canvasElement }) => {
+    const clean = within(canvasElement).getByRole('button', { name: 'Clean up' })
+    await waitFor(() => expect(clean).toHaveFocus())
+  },
+}
+
+/** Sent here with nothing to clean up: the list of what's held takes focus. */
+export const LitHeldOnly: Story = {
+  render: () => <Row lit goes={[]} />,
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.ownerDocument.activeElement?.textContent).toMatch(/Held back/))
+  },
+}
+
 /** Just cleaned up: what it freed, measured after; nothing left to clean up but what is held back. */
 export const Freed: Story = {
   render: () => <Row goes={[]} freed={8.7 * GB} />,
@@ -152,11 +169,59 @@ export const Measuring: Story = {
   },
 }
 
+/** Some measured, some not: a group's figure waits, in its place, until each of its folders is measured, and its part of the bar with it. */
+export const MeasuringSome: Story = {
+  render: () => <Row goes={GOES.map((one, i) => (i === 0 ? { ...one, bytes: 0.4 * 1024 ** 2 } : { ...one, bytes: null }))} measuring />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('button', { name: /^Can go now Measuring…\s*Held back 7\.0 GB/ })).toBeVisible()
+    await expect(c.queryByText(/MB/)).toBeNull()
+  },
+}
+
+/** Measured, but one folder couldn't be read: what the rest take, as no more than that. */
+export const SomeUnknown: Story = {
+  render: () => <Row goes={GOES.map((one, i) => (i === 0 ? { ...one, bytes: null } : one))} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: /^Can go now at least [\d.]+ [MG]B\s*Held back/ })).toBeVisible()
+    await expect(within(canvasElement).queryByText('Measuring…')).toBeNull()
+  },
+}
+
+/** Just removed a folder whose own files are small: what it freed, under a megabyte, never rounded up to one. */
+export const FreedLittle: Story = {
+  render: () => <Row freed={0.3 * 1024 ** 2} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Freed under 1 MB just now')).toBeVisible()
+  },
+}
+
 /** Only when the person cleans up: nothing goes by itself, and Clean up takes every finished task's folder. */
 export const OnlyWhenICleanUp: Story = {
   render: () => <Row wait="never" />,
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByText('Nothing goes by itself.')).toBeVisible()
+    await expect(within(canvasElement).getByText('Their branches stay.')).toBeVisible()
+  },
+}
+
+/** None finished yet: the disk as it is, and the legend saying what the bar will show and how a folder gets there; nothing to open or clean up. */
+export const NoneYet: Story = {
+  render: () => <Row goes={[]} held={[]} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/No finished tasks’ folders yet/)).toBeVisible()
+    await expect(c.queryByRole('button', { name: /Can go now|Clean up/ })).toBeNull()
+  },
+}
+
+/** The same at night. */
+export const NoneYetDark: Story = { ...NoneYet, globals: { theme: 'dark' } }
+
+/** None, before the disk is read: the legend alone, so the row still says what will be here. */
+export const NoneYetNoDisk: Story = {
+  render: () => <Row goes={[]} held={[]} disk={null} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/No finished tasks’ folders yet/)).toBeVisible()
   },
 }
 

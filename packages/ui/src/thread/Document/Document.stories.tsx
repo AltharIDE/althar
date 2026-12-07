@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { summaryDoc } from '../../fixtures/meridian'
+import { summaryDoc } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { ThreadShellProvider } from '../Shell/Shell'
 import { Document } from './Document'
@@ -15,8 +15,6 @@ const SHORT = '# Rate limits on refunds\n\nRefunds draw on the same per-partner 
 type Story = StoryObj<typeof meta>
 
 export const Long: Story = {}
-/** Short enough to show whole. */
-export const Short: Story = { args: { title: 'Next', body: SHORT } }
 
 export const AllStates: Story = {
   parameters: statesOn({ hover: 'button:last-of-type', focus: 'button:last-of-type', pressed: 'button:last-of-type' }),

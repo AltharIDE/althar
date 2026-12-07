@@ -1,10 +1,10 @@
-import { Brand, BrandMark, Logo } from '@althar/ui'
+import { Brand, BrandMark, Logo } from '@althar/ui/foundations'
 import type { ReactNode } from 'react'
 
 import { EARLY, JOIN, LINKS, STATUS, WHAT } from '../content/facts'
 import { cx } from '../lib/cx'
 import { DATE } from '../content/sheet'
-import { Define, Revisions, Stamp, StoryKeys } from '../shared/sheet'
+import { Define, Revisions, Stamp, StoryKeys } from '../shared/Sheet'
 import s from './Body.module.css'
 import { Crew, Roster } from './Crew'
 import { Knowledge } from './Knowledge'
@@ -114,8 +114,8 @@ export function Body() {
             One lab writes it. Another checks it, until it passes.
           </h2>
           <p className={cx(s.lede, s.wideOnly)}>
-            Task 418, a stale-permissions bug in Meridian, from ticket to note. The lead runs each step and settles what it finds. Review
-            and repair go round until the review passes, and only the one call that needs a person comes to you.
+            Task 418, a stale-permissions bug in Tally, from ticket to note. The lead runs each step and settles what it finds. Review and
+            repair go round until the review passes, and only the one call that needs a person comes to you.
           </p>
         </div>
         <figure className={s.sheet}>

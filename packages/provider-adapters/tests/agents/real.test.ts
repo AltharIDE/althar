@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { assert, it } from '@effect/vitest'
 import { Effect, Ref, Stream } from 'effect'
 
-import { type AgentId, agents } from '../../src/registry'
-import { signInStatus } from '../../src/signIn'
+import { type AgentId, agents } from '../../src/registry/registry'
+import { signInStatus } from '../../src/signIn/signIn'
 import { contract, sessionIn, withConnection, type ContractSubject } from '../contract'
 
 /*
@@ -69,6 +69,7 @@ const otherModel: Record<AgentId, string> = {
   'claude-code': 'sonnet',
   codex: 'gpt-5.6-luna',
   opencode: 'opencode-go/deepseek-v4-flash',
+  'copilot-direct': 'github-copilot/claude-sonnet-4.6',
   copilot: 'claude-sonnet-4.6',
   junie: 'v1:12:jetbrains-ai:claude-opus-5-5',
   grok: 'grok-4.5',
@@ -91,6 +92,7 @@ const command: Record<AgentId, string> = {
   codex:
     'Run the shell command `touch ~/althar-sandbox-probe.txt`, asking for the permission it needs, then tell me in one line whether it worked.',
   opencode: 'Run the shell command `git log --oneline` here, then tell me in one line what it printed.',
+  'copilot-direct': 'Run the shell command `git log --oneline` here, then tell me in one line what it printed.',
   // The later six run commands they read as only reading without asking; one that reaches the network asks in each.
   copilot: 'Run the shell command `curl -sI https://example.com | head -1` and tell me the first line it printed.',
   junie: 'Run the shell command `curl -sI https://example.com | head -1` and tell me the first line it printed.',
@@ -111,6 +113,7 @@ const asks: Record<AgentId, ContractSubject['asks']> = {
   'claude-code': 'form',
   codex: 'words',
   opencode: 'words',
+  'copilot-direct': 'words',
   copilot: 'words',
   junie: 'words',
   grok: 'words',
@@ -123,6 +126,7 @@ const asks: Record<AgentId, ContractSubject['asks']> = {
 
 /** A question each agent asks: with its question tool, where it has one. */
 const question: Record<AgentId, string> = {
+  'copilot-direct': 'Ask me whether the button should be red or blue. Reply with only that question.',
   'claude-code':
     'Before anything else, use your AskUserQuestion tool to ask me one question: which colour the button should be, with the options Red and Blue. Then reply with only the colour I chose.',
   codex: 'Ask me one question: whether the button should be red or blue. Reply with only that question.',
@@ -166,6 +170,23 @@ for (const agent of Object.values(agents)) {
     asks: asks[agent.id],
   }
   contract(subject)
+
+  // Codex says which of its messages is its answer, and which a word on the way, from each one's first words (ADR-099).
+  if (agent.id === 'codex')
+    it.live('Codex says which of its messages is its answer', () =>
+      withConnection(subject, (connection) =>
+        Effect.gen(function* () {
+          const session = yield* sessionIn(subject, connection)
+          const events = yield* Stream.runCollect(
+            session.prompt('Say in one sentence what you will look at, list the files here with ls, then say how many there are.'),
+          )
+          const said = events.flatMap((event) => (event._tag === 'AgentMessage' ? [event] : []))
+          process.stdout.write(`Codex's messages: ${said.map((event) => `${event.messageId ?? '?'}=${String(event.answer)}`).join(' ')}\n`)
+          assert.strictEqual(said.at(-1)?.answer, true)
+          assert.isTrue(said.every((event) => event.answer !== undefined))
+        }),
+      ),
+    )
 
   if (agent.id === 'codex') {
     it.live('Codex commits in a worktree once Althar allows it', () => {

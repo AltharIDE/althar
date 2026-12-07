@@ -15,6 +15,7 @@ export enum SourceKind {
   Jira = 'jira',
   Confluence = 'confluence',
   Trello = 'trello',
+  ClickUp = 'clickup',
   Opsgenie = 'opsgenie',
   Statuspage = 'statuspage',
   Loom = 'loom',
@@ -86,6 +87,7 @@ export enum ToolKind {
   PullRequest = 'pr',
   Comment = 'comment',
   Push = 'push',
+  Skill = 'skill',
   Other = 'other',
 }
 
@@ -227,14 +229,19 @@ export enum TaskStatus {
   Stopped = 'stopped',
 }
 
-/** What a task has going, for what stops when it is abandoned. */
-export enum TaskActivity {
-  /** Agents are on it, or its run waits on a step. */
-  Working = 'working',
-  /** Its plan waits to start. */
+/**
+ * How a task another waits for stands (tasks wait for their blockers): not
+ * started yet, at work, stuck on you or stopped, in review, merged (its work
+ * in, so it holds nothing up), or abandoned, when what waits for it waits on
+ * you instead.
+ */
+export enum BlockerStands {
   Planned = 'planned',
-  /** Nothing runs or waits to start. */
-  Still = 'still',
+  Working = 'working',
+  Stuck = 'stuck',
+  Review = 'review',
+  Merged = 'merged',
+  Abandoned = 'abandoned',
 }
 
 /**
@@ -249,11 +256,23 @@ export enum TaskKind {
 }
 
 /** What a task does with its work when it is done. */
+/**
+ * Where a task works (ADR-091): Local, in each of its repositories' own
+ * checkouts, where the person works, one task at a time; or a worktree of
+ * its own, side by side with other tasks.
+ */
+export enum WorksIn {
+  Local = 'checkout',
+  Worktree = 'worktree',
+}
+
 export enum TaskEnd {
   DraftPr = 'draft',
   ReadyPr = 'ready',
   /** Push the branch; no PR. */
   PushOnly = 'none',
+  /** Keep it on this computer: nothing pushed until the person ships it. */
+  KeepHere = 'here',
 }
 
 /** Who answers a step's permission requests in a project. */
@@ -270,7 +289,7 @@ export enum PermissionPolicy {
 
 /** What happens to a task when its runtime's account runs out. */
 export enum LimitPolicy {
-  /** Move the work to the next agent free. */
+  /** Move to the strongest model with usage left. */
   Move = 'move',
   /** Keep its place and resume after the reset. */
   Wait = 'wait',
@@ -288,6 +307,8 @@ export enum RuleKind {
   Deploy = 'deploy',
   /** Writing outside the task's worktree. */
   Outside = 'outside',
+  /** Posting for the person on a pull request, an issue or another service (ADR-097). */
+  Speak = 'speak',
 }
 
 /** Where a project's rules put a kind of request or a command, in the order a request meets them. */
@@ -329,11 +350,23 @@ export enum IssuePriority {
 /** Where an issue the coordinator drafted stands. */
 export enum IssueDraftState {
   Pending = 'pending',
+  /** Filed by the person, waiting before its tracker is asked: its turn on the account, or the time the tracker said. */
+  Waiting = 'waiting',
   Filing = 'filing',
   Filed = 'filed',
   Failed = 'failed',
   /** Perhaps filed: the tracker's answer was lost, so it is looked at before filing it again. */
   Uncertain = 'uncertain',
+  Discarded = 'discarded',
+}
+
+/** Where changes to issues stand: waiting on you, being applied, applied, not all applied, or discarded. */
+export enum IssueChangesState {
+  Pending = 'pending',
+  Applying = 'applying',
+  Applied = 'applied',
+  /** Not all of it applied: each issue says why, and applying it again tries what didn't. */
+  Failed = 'failed',
   Discarded = 'discarded',
 }
 
@@ -372,6 +405,7 @@ export enum PlanState {
 export enum AttachmentKind {
   Image = 'image',
   File = 'file',
+  Folder = 'folder',
   Paste = 'paste',
 }
 
@@ -383,6 +417,10 @@ export enum Delivery {
   Queued = 'queued',
   /** Sent now, while the agent works: it is stopping at a safe point to read it. */
   Interrupting = 'interrupting',
+  /** No agent is on its way to read it: the one started for it couldn't start. It waits for you to send it again. */
+  NotSent = 'not-sent',
+  /** Its turn failed with the agent's service out of reach: it goes only when you try again, or say something more. */
+  Held = 'held',
 }
 
 /** How far a permission reaches when you allow it always. */
@@ -507,6 +545,8 @@ export enum ChangeState {
   /** Every check passed; waiting for you to accept it. */
   Ready = 'ready',
   Merged = 'merged',
+  /** Accepted, and in its branch's merge queue: its host merges it once the queue's checks pass. */
+  Queued = 'queued',
   /** Ended on its branch, with no pull request: it merges on this Mac when you accept it. */
   Branch = 'branch',
 }
@@ -519,6 +559,8 @@ export enum CheckState {
   Held = 'held',
   Queued = 'queued',
   Failed = 'failed',
+  /** Never ran; the host counts it as met. */
+  Skipped = 'skipped',
 }
 
 /** The project window's views of its work. */
@@ -528,8 +570,29 @@ export enum Room {
   Board = 'board',
   /** The conversation and the board side by side. */
   Both = 'both',
+  /** The work that starts by itself, on a schedule: the project's automations, each opening as its own page. */
+  Automations = 'automations',
+  /** What the project's agents made to keep (ADR-104), every lead's and the coordinator's: its canvases today, more kinds later. */
+  Artifacts = 'artifacts',
   /** The project's settings, in place of its work. */
   Settings = 'settings',
+}
+
+/**
+ * One time an automation ran, or didn't, as its mark says it: starting (its
+ * task being made), running, made something, nothing to do, failed, missed
+ * (the Mac slept past its window), or skipped (paused, busy, its last run
+ * still going, too many of its pull requests open).
+ */
+export enum AutomationRunState {
+  Starting = 'starting',
+  Running = 'running',
+  NeedsYou = 'needs-you',
+  Made = 'made',
+  Nothing = 'nothing',
+  Failed = 'failed',
+  Missed = 'missed',
+  Skipped = 'skipped',
 }
 
 /** Where an agent runtime on this machine stands, as Althar last found it. */
@@ -552,16 +615,6 @@ export enum RuntimeState {
   Unchecked = 'unchecked',
 }
 
-/** How this device gets at a project's source. */
-export enum SourceOrigin {
-  /** A folder already on this device, used as it is. */
-  Existing = 'existing',
-  /** Cloned into Althar's own folder on this device. */
-  Clone = 'clone',
-  /** Part of the project, not yet on this device. */
-  Later = 'later',
-}
-
 /** What a repository is to its project. Tasks and the coordinator are told it. */
 export enum RepositoryRole {
   Service = 'service',
@@ -572,12 +625,14 @@ export enum RepositoryRole {
   Other = 'other',
 }
 
-/** Where a fork's tasks open their pull requests. */
+/** Where a fork's tasks' work goes. */
 export enum ChangeTarget {
-  /** On the repository it was forked from. */
+  /** Pull requests on the repository it was forked from, from the fork's branches. */
   Upstream = 'upstream',
-  /** On the fork itself. */
+  /** Branches and pull requests on the fork itself. */
   Fork = 'fork',
+  /** Branches and pull requests on the repository it was forked from, where the person can push there. */
+  UpstreamBranch = 'upstream_branch',
 }
 
 /** Whether Althar reaches the code host a repository's work goes to, as the person's sign-in there stands. */
@@ -665,4 +720,38 @@ export enum MemoryPressure {
   Warning = 'warning',
   /** It moves memory to disk, and everything runs slower. */
   Critical = 'critical',
+}
+
+/** A stop on a Ship's route, in the order it takes them. */
+export enum ShipStop {
+  /** Its reviewer reads what waits, and the lead settles what it finds. */
+  Review = 'review',
+  /** What waits goes up to its pull request, or opens one. */
+  Push = 'push',
+  /** Its pull request is marked ready for review. */
+  Ready = 'ready',
+  /** Its pull request merges, once the checks main requires pass. */
+  Merge = 'merge',
+}
+
+/** How far a Ship goes: the last stop it takes. */
+export enum ShipFar {
+  /** As far as a push: a draft stays one. */
+  Push = 'push',
+  /** Ready for review. */
+  Ready = 'ready',
+  /** Merged. */
+  Merge = 'merge',
+}
+
+/** Where a task's use of this computer stands. */
+export enum ComputerPhase {
+  /** It asks the person for apps, windows or the desktop, and waits. */
+  Asking = 'asking',
+  /** It uses what it was allowed. */
+  Active = 'active',
+  /** The person took over: it waits until they hand it back. */
+  Paused = 'paused',
+  /** It ended: released, stopped, declined or expired. */
+  Stopped = 'stopped',
 }

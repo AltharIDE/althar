@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PRS_418 } from '../../fixtures/outputs'
+import { PRS_418 } from '../../fixtures/work/outputs'
 import { States, statesOn } from '../../storybook/States'
 import { Delta, DiffStat, FileChanges } from './FileChanges'
 
@@ -15,13 +15,6 @@ const meta = {
 } satisfies Meta<typeof FileChanges>
 export default meta
 type Story = StoryObj<typeof meta>
-
-/** Each file's size against the largest, split by addition and deletion. */
-export const Default: Story = {}
-/** Not links: nothing to open them into. */
-export const Plain: Story = { args: { onOpen: undefined } }
-/** On a larger scale, shared with another list, so the bars compare across both. */
-export const OnAScale: Story = { args: { most: 200 } }
 
 export const Opening: Story = {
   play: async ({ args, canvasElement }) => {
