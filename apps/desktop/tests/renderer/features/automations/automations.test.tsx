@@ -8,6 +8,7 @@ import { ApiError } from '@althar/contracts'
 import { keys } from '../../../../src/renderer/data/reads'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { AutomationsView } from '../../../../src/renderer/features/automations/AutomationsView'
+import { text as words } from '../../../../src/renderer/features/automations/words'
 import { DEFAULT_PREFERENCES } from '../../../../src/main/preferences/appPreferences'
 import {
   agents,
@@ -190,6 +191,20 @@ describe('the Automations tab', () => {
     )
   })
 
+  it('says a schedule of a kind a newer home has as a newer kind, and the rest of its card as it is', async () => {
+    const { client } = fakeClient({
+      getAutomations: vi.fn(async () =>
+        automationsSnapshot({ automations: [automationSummary({ schedule: { every: 'unknown' }, nextAt: local(30, 9) })] }),
+      ),
+    })
+    withServices(<Room />, client)
+    const group = await screen.findByRole('region', { name: 'On a schedule' })
+    expect(within(group).getByText('A newer kind of schedule')).toBeTruthy()
+    expect(within(group).getByText('Next tomorrow 9:00')).toBeTruthy()
+    await userEvent.click(within(group).getByRole('button', { name: 'Morning review' }))
+    expect(opened()).toBe('auto1')
+  })
+
   it('says so where they can’t be read', async () => {
     const { client } = fakeClient({
       getAutomations: vi.fn(async () => {
@@ -305,6 +320,42 @@ describe('an automation’s page', () => {
     expect(screen.getByText(/Pauses after three in a row/)).toBeTruthy()
     // A review ends in no pull request of its own: no limit on them.
     expect(screen.queryByText('Open pull requests')).toBeNull()
+  })
+
+  it('on a schedule of a kind a newer home has: says so, changes nothing of what it does, and still runs, pauses and posts', async () => {
+    const unknown = { every: 'unknown' } as const
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({ schedule: unknown, definition: { ...definition(), schedule: unknown }, nextAt: local(30, 9) }),
+      })),
+    })
+    withServices(<Room opening="auto1" />, client)
+    expect(await screen.findByRole('heading', { name: 'Morning review' })).toBeTruthy()
+    expect(screen.getByText('Runs next tomorrow at 9:00')).toBeTruthy()
+    // When it runs, in words and no menu, with the way to change it.
+    expect(screen.getByText('A newer kind of schedule')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /A newer kind of schedule/ })).toBeNull()
+    expect(screen.getByText('Update this Althar to change it.')).toBeTruthy()
+    expect(screen.queryByText('Changes apply to future runs.')).toBeNull()
+    // Nothing of its definition changes here: no Edit, no Rename, its limits in words.
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Ends in|Review each new pull request/ })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Allow everything' })).toBeNull()
+    expect(screen.getByText(`On. ${words.allowEverythingNote}`)).toBeTruthy()
+    expect(screen.getByText('45 minutes')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(await screen.findByRole('menuitem', { name: 'Delete…' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    // What isn't its definition still works.
+    await userEvent.click(screen.getByRole('switch', { name: 'Post its reviews without asking' }))
+    expect(client.setAutomationPostsReviews).toHaveBeenCalledWith({ automationId: 'auto1', on: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1' })
+    await userEvent.click(screen.getByRole('switch', { name: 'On' }))
+    expect(client.pauseAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
+    expect(client.changeAutomation).not.toHaveBeenCalled()
   })
 
   it('shows the review scope at once and holds it across an older read', async () => {

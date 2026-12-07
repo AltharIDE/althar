@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations/automations'
+import { FromAutomation, HeardAutomationCard } from '../automations/automations'
 import { CanvasKind } from '../canvases/canvases'
 import { HeardCode } from '../versions/errorCodes'
 import { MESSAGE_FILES } from '../messages/files'
@@ -2188,7 +2188,7 @@ export const SetupItem = Schema.Struct({
 export const AutomationItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('automation'),
-  content: AutomationCard,
+  content: HeardAutomationCard,
 })
 
 /**
