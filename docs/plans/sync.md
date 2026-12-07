@@ -22,7 +22,8 @@ listed with the plan's weak points in [Review](#review).
 1. **Every client keeps a store of the objects it may see.** The home keeps
    it current by pushing the objects themselves, in one order, over the one
    socket each client already has. Screens read the store, and never wait on
-   the network to show what is known. This is Linear's read path.
+   the network to show what is known. This is Linear's read path. The store
+   is our own, built on TanStack DB's design, and doesn't use MobX.
 2. **Lists are collections.** A thread's items, a project's cards, its
    settled tasks: each knows how much of itself the client holds. So a screen
    tells empty from not yet read, loads the rest a page at a time, and catches
@@ -612,20 +613,48 @@ sequenceDiagram
   - **No React Compiler.** The compiler can't compile `observer` components.
     React's docs tell them to opt out with `"use no memo"`. That would matter
     if the window ever took the compiler.
-- **Built on TanStack DB's design, not on its package.** TanStack DB is
-  MIT-licensed and close to this store. Read at `1.0.0-rc.1.7`, it is about
-  53,000 lines. More than half of that is a query engine: a builder, a
-  compiler and optimizer, joins, grouping, and incremental views
-  (`@tanstack/db-ivm`). A client that works out its own views needs that
-  engine. Here the home works the views out, and a screen is a filter over
-  the objects it was sent. What this store needs is the collection core,
-  about 10,000 lines (`src/collection`). We take its design, and copy code
-  where it fits, keeping its licence notice:
+- **The store is our own, built on TanStack DB's design. The package isn't
+  used.** TanStack DB is MIT-licensed and close to this store. Read at
+  `1.0.0-rc.1.7`, the package is about 53,000 lines. What this store needs
+  is its collection core, about 10,000 lines (`src/collection`). The package
+  doesn't fit, for five reasons:
+  - **It would hide other people's changes behind a pending edit.** Its
+    pending layer keeps the whole row as the editor changed it
+    (`mutation.modified`, in `src/collection/state.ts`). So while an edit
+    waits, someone else's change to another field of the same record
+    doesn't show. Here an edit is kept as the fields it changes, and applied
+    again over each object as it arrives (Field edits). Edits wait on disk
+    through a drop or a restart, so that wait can be long. The pending layer
+    is the heart of its state, so changing this would mean a fork.
+  - **More than half of it is a query engine we wouldn't use.** That means a
+    builder, a compiler and optimizer, joins, grouping, and incremental
+    views (`@tanstack/db-ivm`). A client that works out its own views needs
+    them. Here the home works the views out, and a screen filters the
+    objects it was sent. Bundled with esbuild, minified, with React left
+    out, `createCollection` alone is 118 KB (36 KB gzipped). With
+    `useLiveQuery` it is 235 KB (73 KB gzipped).
+  - **We wouldn't use its persistence either.** On React Native it goes
+    through op-sqlite, and it marks the protocol between collections and
+    their persistence internal and unstable. The phone's data stays in its
+    encrypted database.
+  - **It was a release candidate when read.** The store is what every screen
+    reads, and its base shouldn't shift under it.
+  - **It is neither Effect nor the contract.** Its writes are its own
+    transactions. `usePress` would have to wrap them, and
+    `althar/press-at-once` would have to learn them.
+
+  **What would change this:** screens that need joins or grouping worked out
+  on the client, such as a web client querying a cloud home freely. Then
+  its query engine would earn its place, and it would sit behind the store's
+  own API.
+
+  We take its design, and copy its code where it fits, keeping its licence
+  notice:
 
   | What we take | In TanStack DB | Here |
   |---|---|---|
   | A sync transaction | `begin`, `write` and `commit`, with `truncate` and `markReady`. A snapshot replaces every row | A batch from the feed is applied whole at its position. `SnapshotRequired` is a truncate |
-  | Synced rows under pending ones | `syncedData` under `optimisticUpserts` and `optimisticDeletes`, worked out again from the open transactions | Objects under pending edits, applied again as each object arrives |
+  | Synced rows under pending ones | `syncedData` under `optimisticUpserts` and `optimisticDeletes`, worked out again from the open transactions | Objects under pending edits, worked out again as each object arrives. Each edit is kept as its fields, not as the row it made |
   | A write's life | `pending`, `persisting`, then `completed` or `failed`. A failure rolls back | `usePress`: shown at once, sent, then confirmed or taken back with a line |
   | Letting go in one step | A confirmed row is held until the sync that carries it, and both show together | A pending edit lets go in the same update as the object that names it as its cause, so the old value never flashes |
   | Ordered prefixes | A load with an order serves every row from its start to a boundary, ties included, and all count as loaded | A collection's range |
@@ -634,10 +663,9 @@ sequenceDiagram
 
   What we leave out:
   - **The query engine.**
-  - **Its stores and persistence protocol.** It has localStorage and
-    IndexedDB stores, and it marks its persistence protocol internal and
-    unstable. The phone keeps its own encrypted database: expo-sqlite under
-    SQLCipher, keyed from the keychain (`src/data/disk.ts`).
+  - **Its stores and its persistence.** The phone keeps its own encrypted
+    database: expo-sqlite under SQLCipher, keyed from the keychain
+    (`src/data/disk.ts`).
   - **Editing through drafts.** In TanStack DB that is
     `collection.update(key, (draft) => …)`. Here a field edit is a call that
     names its fields and the revision its editor saw (Field edits).
@@ -646,7 +674,8 @@ sequenceDiagram
   files are kebab-case classes that don't use Effect. `althar/file-names`
   and a package's structure table hold `@althar/client-store` to this
   repo's names. So most of what we copy is the design, and the cases its
-  tests cover.
+  tests cover. Its fixes won't reach us through updates, so 2.0 reads its
+  tests as well as its code.
 - **The command line's attachment** (`apps/cli/src/attachment/attachment.ts`)
   can hold one in memory, where it shows more than a thread.
 
@@ -739,16 +768,16 @@ time per extra watching client stays flat.
 
 ### Phase 2: a store on every client
 
-- **2.0 The store's core, from TanStack DB's (S).** Read its collection
-  core and its oracle tests. Write ours from them for a thread's items and a
-  board, on the phone and in the window. Measure renders while an agent
-  streams, and the size on Hermes. If ours heads toward the size of the core
-  it copies, depend on the package instead, behind the store's own API, as
-  2.1 has it. MobX isn't an option ([The client store](#the-client-store)).
+- **2.0 The store's core, from TanStack DB's design (S).** Read its
+  collection core and its oracle tests. Write ours from them for a thread's
+  items and a board, on the phone and in the window. Port the cases its tests
+  cover that the store shares: sync batches, truncates, pending writes
+  settling and failing, ordered prefixes, and subsets let go. Measure renders
+  while an agent streams. Neither the package nor MobX is used
+  ([The client store](#the-client-store)).
 - **2.1 `@althar/client-store` (M):** objects and collections, with memory
   and SQLite, tested against a fake home (the phone's `tests/fakeHome.ts`).
-  If 2.0 turns to TanStack DB's package, this one wraps it. Screens and the
-  phone then see the same API whichever store is underneath.
+  Screens read it only through its own API.
 - **2.2 `GetCollections` (M).** Several collections in one call, each by
   range or since a position, with the position it read at. Its `since` needs
   an index on `change_log_of` by thread and cursor, in a migration.
@@ -847,6 +876,7 @@ looked at again. It is its own decision, not this plan's.
 | A client and a home of other releases | Objects are additive; open union of kinds; reading again is the fallback |
 | Two ways to keep a screen current, for ever | Reading again is today's way, kept small; per kind, it goes once every supported client takes objects |
 | The home's thread under many watchers | Objects made on the readers, encoded once, sent off the writer (3.5) |
+| Our store meets bugs TanStack DB has already fixed | 2.0 ports the cases its oracle tests cover, and the random test above holds every whole collection to a fresh read |
 | Pending edits replayed after a re-pair, under another identity | Pending edits are bound to their home and device. After a re-pair they are shown for the person to send again, never sent by themselves (the phone's plan) |
 
 ## Review
@@ -894,12 +924,17 @@ Raised after the plan was pushed:
   `althar/press-at-once`, and React Compiler can't compile `observer`
   components. MobX did raise a real question: build the store, or take
   TanStack DB. See the next point.
-- **Copy TanStack DB, or take ideas from it?** Its design, and its code where
-  it fits. More than half of it is a query engine this plan doesn't need,
-  because the home works out the views. The collection core is what Phase 2
-  builds. Taking it means owning it: upstream fixes no longer come with
-  updates, so 2.0 reads its tests as well as its code. 2.0 can still turn to
-  the package if ours grows ([The client store](#the-client-store)).
+- **TanStack DB: the package, or its design?** Its design, with its code
+  copied where it fits; the package isn't used. Two findings decided it.
+  First, its pending layer keeps an edited row whole, so while your edit
+  waits, a change someone else made to another field stays hidden. Many
+  people editing the same records is the premise of this plan, so that
+  difference rules the package out unless we fork its state core. Second,
+  more than half of it is a query engine that the home's views make
+  unnecessary: 118 KB minified for collections alone, 235 KB with live
+  queries. What we lose is fixes arriving with updates, so 2.0 ports the
+  cases its tests cover. It is worth asking again if clients ever need
+  joins worked out on their side ([The client store](#the-client-store)).
 
 Choices it weighed, and kept:
 
@@ -964,8 +999,6 @@ Left open:
   card's calls as their own collection. Linear nests up to three; one is
   enough for every screen named here.
 - The phone's bounds, set from 0.1.
-- Whether our store's core stays well under the size of TanStack DB's.
-  2.0 checks; if it doesn't, the package goes behind the store's API.
 - How presence says agents. Their cards say who leads already, so presence
   may need nothing for them.
 
@@ -987,5 +1020,5 @@ they say is taken from Linear's own posts and Tuomas Artman's comments.
 - wzhudev, [Reverse engineering Linear's sync engine](https://github.com/wzhudev/reverse-linear-sync-engine): the object pool, bootstrap kinds, load strategies, the transaction queue and rebasing. Tuomas Artman called it correct.
 - [localfirst.fm #15](https://www.localfirst.fm/15/transcript), with Tuomas Artman: the half year spent on sync before the product, and where the approach fits.
 - React, [incompatible-library](https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library): MobX's `observer` and React Compiler.
-- TanStack DB, read at `1.0.0-rc.1.7` (MIT), [overview](https://tanstack.com/db/latest/docs/overview.md), [SQLite persistence](https://tanstack.com/db/latest/docs/guides/sqlite-persistence) and [a collection's options](https://tanstack.com/db/latest/docs/guides/collection-options-creator): collections, live queries, a sync of one's own, op-sqlite on React Native.
+- TanStack DB, read at `1.0.0-rc.1.7` (MIT), in its source and its [overview](https://tanstack.com/db/latest/docs/overview.md), [SQLite persistence](https://tanstack.com/db/latest/docs/guides/sqlite-persistence) and [a collection's options](https://tanstack.com/db/latest/docs/guides/collection-options-creator): collections, live queries, a sync of one's own, op-sqlite on React Native.
 - Rocicorp, [Zero: when to use](https://zero.rocicorp.dev/docs/when-to-use) and [mutators](https://zero.rocicorp.dev/docs/mutators).
