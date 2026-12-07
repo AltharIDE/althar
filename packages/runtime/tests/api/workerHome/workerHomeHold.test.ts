@@ -10,7 +10,7 @@ import { assert, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Scope } from 'effect'
 
 import { homeCopyFile } from '../../../src/kit/files/homeCopyFile'
-import { workerExecution } from '../../../src/api/workerHome/execution'
+import { workerExecution, type WorkerLedger } from '../../../src/api/workerHome/execution'
 import { prepareWorkerWorkspace } from '../../../src/api/workerHome/workerWorkspace'
 import type { WorkerOpening } from '../../../src/store/plans/workerExecution'
 import { repository, until } from '../../support/support'
@@ -584,6 +584,104 @@ it.live('keeps a folder open, the worker’s copy with it, while its last checkp
     )
     assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
     assert.isUndefined(service.behind?.(worktree))
+  }),
+)
+
+/**
+ * The fake worker's update, as the pool decides it (agentRuns.ts): asked, it waits while any run of the worker's is open,
+ * and is told once none is, as a run's end tells it. The home's ledger enrolls the worker, as asking needs.
+ */
+const askable = (worker: ReturnType<typeof fakeWorker>) => {
+  let state: 'asked' | 'started' | undefined
+  const tell = () => {
+    if (state === 'asked' && worker.asked.runs.length === worker.asked.stopped) state = 'started'
+  }
+  const pool: AgentWorkerPool = {
+    ...worker.pool,
+    update: () => {
+      state ??= 'asked'
+      tell()
+      return true
+    },
+    updateOf: () => (state === undefined ? undefined : { state: state === 'asked' ? 'waiting' : 'started' }),
+    retryUpdate: tell,
+    start: async (id, placement, start) => {
+      const agent = await worker.pool.start(id, placement, start)
+      return {
+        ...agent,
+        stop: async () => {
+          const exit = await agent.stop()
+          tell()
+          return exit
+        },
+      }
+    },
+  }
+  const ledger: WorkerLedger = { workers: () => [{ workerId, projectIds: [projectId], name: 'hermes-box' }], revoke: () => undefined }
+  return { pool, ledger, told: () => state === 'started' }
+}
+
+it.live('never holds an update on a folder whose last work can’t come home: asked, it closes from its last checkpoint', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const update = askable(worker)
+    const service = workerExecution(
+      () => update.pool,
+      () => update.ledger,
+      undefined,
+      Duration.millis(20),
+    )
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    // What ran there ends, and its last work can't land: the folder stays open, the worker's copy with it, and nothing of
+    // the task is at work there.
+    worker.refuse(true)
+    yield* Scope.close(run, Exit.void)
+    yield* until(
+      Effect.sync(() => service.behind?.(worktree)),
+      (said) => said !== undefined,
+    )
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+
+    // Asked to update, it waits for nothing idle: the folder closes, its run stopped, and the worker is told. Kept, it would
+    // wait for good on work that may only come home once the worker has updated.
+    yield* service.update!(workerId)
+    yield* until(Effect.sync(update.told), (told) => told)
+    assert.strictEqual(worker.asked.stopped, 1)
+    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+    assert.include(service.behind?.(worktree), 'hermes-box was asked to update before the task’s last changes there could come home')
+  }),
+)
+
+it.live('holds an update only while something runs in a folder, then closes it though its last work can’t come home', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const update = askable(worker)
+    const service = workerExecution(
+      () => update.pool,
+      () => update.ledger,
+      undefined,
+      Duration.millis(20),
+    )
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    worker.refuse(true)
+    // A command the person runs there: the update waits for it, and says so.
+    yield* service.update!(workerId)
+    assert.isFalse(update.told())
+    assert.deepInclude(service.enrolled?.()?.[0], {
+      update: { state: 'waiting' },
+      updateWaitsFor: [{ worktree, why: 'commands' }],
+    })
+    assert.strictEqual(worker.asked.stopped, 0)
+    // It stops, and the folder's last work can't come home: it closes all the same, and the worker is told.
+    yield* Scope.close(run, Exit.void)
+    yield* until(Effect.sync(update.told), (told) => told)
+    assert.strictEqual(worker.asked.stopped, 1)
+    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+    assert.include(service.behind?.(worktree), 'was asked to update before the task’s last changes there could come home')
   }),
 )
 
