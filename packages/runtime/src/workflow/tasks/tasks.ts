@@ -713,7 +713,9 @@ export class Tasks extends Context.Service<
             Effect.gen(function* () {
               const [task] = yield* sql<{ projectId: ProjectId; state: string; shelf: string | null }>`
                 SELECT project_id, state, shelf FROM tasks WHERE id = ${input.taskId}`
-              if (task === undefined || task.state !== 'open' || task.shelf !== 'scratch') return undefined
+              if (task === undefined || !['draft', 'open'].includes(task.state) || task.shelf !== 'scratch') return undefined
+              // Cleared as it is made, before its run opens it: it opens to settle, and its run, finding it settled, never starts.
+              if (task.state === 'draft') yield* moveTask(input.taskId, { to: 'open', by: 'Tasks.clear' })
               yield* letGo(input.taskId, task.projectId, input.envelope, 'stopped')
               const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.clear' })
               yield* fact({

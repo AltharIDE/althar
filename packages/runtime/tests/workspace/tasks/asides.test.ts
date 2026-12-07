@@ -22,12 +22,13 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Secrets } from '../../../src/connections/secrets'
 import { Setups } from '../../../src/workspace/launches/setups'
 import { Plans } from '../../../src/workflow/plans/plans'
+import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { addItem } from '../../../src/store/threads/threads'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 
-import { callTool, fakeAgents, fakeConnectors, repository, ROOMY } from '../../support/support'
+import { callTool, fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../support/support'
 
 /*
  * An aside the person opens with + (docs/decisions/tasks.md, "Asides"), through the API as the window starts one: made on
@@ -604,6 +605,55 @@ describe('an aside opened with +', () => {
         assert.isTrue((yield* asks()).every((row) => row.state === 'withdrawn'))
         const card = (yield* client.GetBoard({ projectId: project.id })).tasks.find((one) => one.taskId === aside.id)
         assert.strictEqual(card?.phase, 'settled')
+      }),
+    ),
+  )
+
+  it.live('clears one as it is made, before its run opens it, and it never runs', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, store, project } = yield* connected
+        const state = (taskId: string) =>
+          Effect.map(store(sqlOf((sql) => sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`)), ([task]) => task?.state)
+        const runs = (taskId: string) => store(sqlOf((sql) => sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${taskId}`))
+        // Made as an aside is, a draft on Scratch, whose run hasn't opened it yet.
+        const draft = yield* store(
+          Effect.gen(function* () {
+            const instance = yield* Instance
+            const envelope = yield* Runtime.envelope('task.create', {}, undefined, instance.personId)
+            const projects = yield* Projects
+            return yield* projects.createTask({
+              envelope,
+              projectId: project.id,
+              title: 'Which retry?',
+              draft: true,
+              plain: true,
+              shelf: 'scratch',
+            })
+          }),
+        )
+        assert.strictEqual(yield* state(draft.taskId), 'draft')
+        yield* client.MarkTaskDone({ commandId: commandId(), taskId: draft.taskId })
+        assert.strictEqual(yield* state(draft.taskId), 'done')
+        assert.strictEqual(
+          (yield* client.GetBoard({ projectId: project.id })).tasks.find((one) => one.taskId === draft.taskId)?.phase,
+          'settled',
+        )
+
+        // Started and cleared at once, as the person's × may land: settled, and nothing of it runs after.
+        const aside = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          title: 'Which file holds the retry?',
+          description: 'Answer it. [lead:finish] [lead:answered]',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          chat: true,
+        })
+        yield* client.MarkTaskDone({ commandId: commandId(), taskId: aside.id })
+        assert.strictEqual(yield* state(aside.id), 'done')
+        yield* store(settle())
+        assert.strictEqual(yield* state(aside.id), 'done')
+        assert.isTrue((yield* runs(aside.id)).every((run) => run.state !== 'running'))
       }),
     ),
   )
