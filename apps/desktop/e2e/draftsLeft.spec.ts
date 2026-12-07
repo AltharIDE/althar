@@ -37,14 +37,14 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
   const repo = repository(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   const branch = 'althar/approval-center-and-action-ledger'
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 800))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     // Its lead drafts two issues as it works, and the person files neither.
@@ -71,7 +71,7 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
     git(clone, 'merge', '-q', '--squash', `origin/${branch}`)
     git(clone, 'commit', '-q', '-m', `Merge ${branch}`)
     git(clone, 'push', '-q', 'origin', 'main')
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
 
     // The board: settled, nothing in Needs you.
     await showPanes(page, { conversation: false, board: true })
