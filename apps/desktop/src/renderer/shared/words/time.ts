@@ -17,12 +17,29 @@ const known = (...isos: ReadonlyArray<string>) => isos.every((iso) => !Number.is
  * name, until the app is reloaded, where `toLocaleDateString` would follow either change.
  */
 let dayMonth: Intl.DateTimeFormat | undefined
-const dayAndMonth = (at: Date) => (dayMonth ??= new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })).format(at)
+/**
+ * What each day was said as, by the day: a long thread says the same few days for each of its thousands of messages, each
+ * time its rounds are made again, and saying one takes a microsecond or two. Days are few, but a window open for years
+ * would keep them all: past `DAYS_KEPT`, it starts again.
+ */
+const daysSaid = new Map<number, string>()
+const DAYS_KEPT = 1_000
+const dayAndMonth = (at: Date) => {
+  const day = at.getFullYear() * 512 + at.getMonth() * 32 + at.getDate()
+  const said = daysSaid.get(day)
+  if (said !== undefined) return said
+  if (daysSaid.size >= DAYS_KEPT) daysSaid.clear()
+  const saying = (dayMonth ??= new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })).format(at)
+  daysSaid.set(day, saying)
+  return saying
+}
 
 export const ago = (iso: string, now: Date = new Date()): string => {
-  if (!known(iso)) return ''
-  const then = new Date(iso)
-  const seconds = Math.max(0, Math.round((now.getTime() - then.getTime()) / 1000))
+  // Read once: a thread asks this of each of its messages.
+  const at = Date.parse(iso)
+  if (Number.isNaN(at)) return ''
+  const then = new Date(at)
+  const seconds = Math.max(0, Math.round((now.getTime() - at) / 1000))
   if (seconds < 45) return 'just now'
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `${minutes}m ago`
@@ -62,9 +79,12 @@ export const timeLeft = (iso: string, now: Date = new Date()): string | null => 
 }
 
 /** How long something took, from two instants: "12s", "3m 5s", "1h 4m". */
-export const took = (from: string, to: string): string => {
-  if (!known(from, to)) return ''
-  const seconds = Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 1000))
+export const took = (from: string, to: string): string => tookBetween(Date.parse(from), Date.parse(to))
+
+/** As `took`, from two instants already read, in milliseconds: nothing where either isn't one. */
+export const tookBetween = (from: number, to: number): string => {
+  if (Number.isNaN(from) || Number.isNaN(to)) return ''
+  const seconds = Math.max(0, Math.round((to - from) / 1000))
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`

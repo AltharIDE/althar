@@ -1,6 +1,6 @@
 import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstack/react-query'
 
-import type { CoordinatorSnapshot, ThreadSnapshot } from '@althar/contracts'
+import type { CoordinatorSnapshot, TablePlace, ThreadSnapshot } from '@althar/contracts'
 
 import { mergeItems, settled } from '../shared/items/items'
 import { canCall, type Client } from './client'
@@ -52,6 +52,10 @@ export const keys = {
   planUsage: ['planUsage'] as const,
   /** This computer's Althar account: who is signed in, read once a window, and set as a sign-in ends or the person signs out. */
   cloudAccount: ['cloudAccount'] as const,
+  /** The ways the person signs in to their Althar account, read from the cloud as Settings › Your account opens. */
+  cloudSignInWays: ['cloudSignInWays'] as const,
+  /** Where the person is signed in to their Althar account, read from the cloud as Settings › Your account opens. */
+  cloudPlaces: ['cloudPlaces'] as const,
   /** A project's automations, for its Automations tab and the dot on it. */
   automations: (projectId: string) => ['automations', projectId] as const,
   /** One automation, for its own page. */
@@ -70,6 +74,11 @@ export const keys = {
   output: (threadId: string, itemId: string) => ['output', threadId, itemId] as const,
   /** A document an agent wrote, as it was after the thread's last call that touched it (`version`). */
   document: (threadId: string, path: string, version: string) => ['document', threadId, path, version] as const,
+  /** A page of a CSV or TSV an agent handed back, from where its rows go on (null for its first), as it was at `version`. */
+  table: (threadId: string, path: string, version: string, after: TablePlace | null) =>
+    ['table', threadId, path, version, after?.byte ?? 0] as const,
+  /** How many rows that table has, read to its end for them, as it was at `version`. */
+  tableRows: (threadId: string, path: string, version: string) => ['tableRows', threadId, path, version] as const,
   /** A project's canvases (ADR-104), each with its latest version. */
   canvases: (projectId: string) => ['canvases', projectId] as const,
   /** A project's artifacts still drawing their first version, in their own chats. */
@@ -205,6 +214,8 @@ export const reads = (client: Client) => ({
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
   cloudAccount: () => queryOptions({ queryKey: keys.cloudAccount, queryFn: () => client.getCloudAccount() }),
+  cloudSignInWays: () => queryOptions({ queryKey: keys.cloudSignInWays, queryFn: () => client.getCloudSignInWays() }),
+  cloudPlaces: () => queryOptions({ queryKey: keys.cloudPlaces, queryFn: () => client.getCloudPlaces() }),
   automations: (projectId: string) =>
     queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations({ projectId }) }),
   automation: (automationId: string) =>
@@ -241,6 +252,18 @@ export const reads = (client: Client) => ({
     queryOptions({
       queryKey: keys.document(threadId, path, version),
       queryFn: () => client.readDocument({ threadId, path }),
+      gcTime: 5 * 60_000,
+    }),
+  table: (threadId: string, path: string, version: string, after: TablePlace | null = null) =>
+    queryOptions({
+      queryKey: keys.table(threadId, path, version, after),
+      queryFn: () => client.readTable({ threadId, path, ...(after === null ? {} : { after }) }),
+      gcTime: 5 * 60_000,
+    }),
+  tableRows: (threadId: string, path: string, version: string) =>
+    queryOptions({
+      queryKey: keys.tableRows(threadId, path, version),
+      queryFn: () => client.countTableRows({ threadId, path }),
       gcTime: 5 * 60_000,
     }),
   canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases({ projectId }) }),

@@ -14,6 +14,7 @@ import {
   CODEX_NEARLY,
   CODEX_PLENTY,
   CODEX_SIGNED_OUT,
+  COPILOT_MONTH,
   OPENCODE_GO,
   OPENCODE_GO_CONNECTED,
   OPENCODE_GO_SIGN_IN,
@@ -217,6 +218,20 @@ export const OpenCodeGo: Story = {
     const page = within(document.body)
     await expect(page.getByText('Weekly limit · until Mon 01:00')).toBeInTheDocument()
     await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
+    await expect(page.getByText('Month')).toBeInTheDocument()
+  },
+}
+
+/** Copilot CLI's premium requests, read from its SDK's server: its month, as any plan's window, least room first. */
+export const Copilot: Story = {
+  args: { agents: [COPILOT_MONTH, CLAUDE_PLENTY, CODEX_PLENTY], defaultOpen: true },
+  play: async ({ canvasElement }) => {
+    const page = within(document.body)
+    await expect(
+      within(canvasElement).getByRole('button', { name: 'Plan usage: GitHub Copilot CLI has 60% left, until 1 Dec' }),
+    ).toBeInTheDocument()
+    await expect(page.getByText('Monthly limit · until 1 Dec')).toBeInTheDocument()
+    await userEvent.click(page.getByRole('button', { name: /^GitHub Copilot CLI/ }))
     await expect(page.getByText('Month')).toBeInTheDocument()
   },
 }

@@ -172,6 +172,7 @@ Written by `tests/agents/tools/toolListing.test.ts`; `bunx vitest run tests/agen
 - comment_on_issue
 - draft_review
 - run_it
+- ask_helper
 - read_pull_request (2)
 - read_checks (2)
 - read_check_log (2)
@@ -634,6 +635,30 @@ Approves what a run on a tag waits on, on the person's word: GitHub's environmen
   },
   "required": [
     "tag"
+  ]
+}
+```
+
+### ask_helper
+
+Asks one of your helpers that has ended more, by its name: why it did something, or more of the same ("now the other table"). It goes on from what it read and did, where it worked (its change’s worktree, or its copy as it left it), so say only what is new. Its answer comes to you as a new turn, as its result did; don’t wait or poll for it. A helper that ended is kept until this task settles or stop_helper lets it go, even one that couldn’t answer what you asked; one stopped, or that couldn’t go on, can’t be asked: start another. Each ask is at work as a helper is, among the four at once and the ten at work or waiting, for an hour.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "helper": {
+      "type": "string",
+      "description": "Its name, as you started it."
+    },
+    "message": {
+      "type": "string",
+      "description": "What to ask or tell it, whole."
+    }
+  },
+  "required": [
+    "helper",
+    "message"
   ]
 }
 ```
@@ -5549,7 +5574,7 @@ The settings the Settings screens show, as the person sees them: this project's 
 
 ### read_task
 
-A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; and what its review found. It only reads.
+A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what it waits for before it starts, as the person's answer about their checkout for a task that works Local; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; what its review found; and, while it waits in Up next, where it stands there, what it waits for and what holds that place. It only reads.
 
 ```json
 {
@@ -6938,7 +6963,7 @@ Stops a task following one of its pull requests, by its link, as its card does: 
 
 ### stop_helper
 
-Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again.
+Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again. One that ended, kept to be asked more, is let go: its agent and its copy go, and it can’t be asked any more.
 
 ```json
 {

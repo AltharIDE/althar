@@ -29,6 +29,7 @@ import { startReports } from './report/reports'
 import { runtimeProcess } from './runtimeProcess/runtimeProcess'
 import { answerSeals } from './system/sealing'
 import { answerSystem } from './system/system'
+import { holdLinks } from './windows/appLinks'
 import { holdUpdates } from './updates/updater'
 import type { UpdateGlance } from './updates/updates'
 import { startUsage } from './diagnostics/usage'
@@ -147,6 +148,19 @@ if (!primary) app.quit()
 const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 
 /*
+ * Links that open Althar (windows/appLinks.ts), heard before the app is
+ * ready, as macOS hands one over as Althar starts, and held until the first
+ * window is open; a second launch, on a link or not, brings the window
+ * forward through them.
+ */
+const links = holdLinks(
+  app,
+  { argv: primary ? process.argv : [], platform: process.platform },
+  (link) => windows.openDraft(link),
+  () => void windows.bringForward(),
+)
+
+/*
  * The app's logs (diagnostics/logs.ts, DEV-61): where the system keeps an app's logs, or
  * in a profile of its own where one was given, so a test's stay with it.
  */
@@ -190,6 +204,7 @@ const preferences = holdPreferences({
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
     if (key === 'showLoad') runtime.meter()
+    if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
   },
 })
@@ -239,8 +254,13 @@ const windows = startWindows({
   readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
   connect: (window) => runtime.connect(window),
   hidePages: (window) => browser.hideIn(window),
-  // Off a Mac, closing Althar's last window quits, as it did before the edge kept pages of its own open, unless the person chose to keep working in the background.
-  lastClosed: () => quit.lastClosed(),
+  // Off a Mac, closing Althar's last window leaves it in the system tray where there is one, and otherwise quits, as it did
+  // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
+  // Computer use stops with it: the tray's hidden sheet keeps window-all-closed from coming.
+  lastClosed: () => {
+    if (process.platform !== 'darwin') computers.stop('The Althar window closed.')
+    quit.lastClosed()
+  },
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
 })
@@ -383,6 +403,8 @@ void ready.then(() => {
     .then(() => Promise.all([appearance.first(), look.first(FIRST_CHROME_WAIT)]))
     .then(() => {
       if (!background && windows.count() === 0) windows.open()
+      // A link Althar was started on, and any that came as it started, go to the window now it is open.
+      links.windowsOpen()
     })
   startReports({
     profile: () => locations().profile,
@@ -411,10 +433,7 @@ void ready.then(() => {
   })
 })
 
-// A second launch of Althar on this profile: the first one comes forward.
-app.on('second-instance', () => void ready.then(windows.bringForward))
-
-// Closing the last window isn't quitting on macOS: the runtime and its work carry on.
+// Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {
   computers.stop('The Althar window closed.')
   // With no window left to draw, macOS still carries on with its background work.
@@ -431,6 +450,7 @@ const quit = askingToQuit({
   preferences,
   profile: () => locations().profile,
   logs,
+  quitting: () => quitting,
 })
 
 // Quitting asks the runtime to stop every session and record it, then waits for it, within a limit.

@@ -167,6 +167,40 @@ mod tests {
     }
 
     #[test]
+    fn goes_to_the_stream_it_was_last_taken_up_on_until_it_ends() {
+        let (first, _first_frames) = mpsc::channel(1);
+        let link = HelperLink::new(first.clone());
+        let stream = link.subscribe();
+        assert!(
+            stream
+                .borrow()
+                .as_ref()
+                .is_some_and(|to| to.same_channel(&first))
+        );
+        link.said().take(b"hello");
+        assert_eq!(link.said().unsent(), 5);
+        // What the home sent it is counted, all of it.
+        link.took(3);
+        link.took(4);
+        assert_eq!(link.input_received(), 7);
+        // Its stream ended: it holds what it says until another takes it up.
+        link.detach();
+        assert!(stream.borrow().is_none());
+        let (second, _second_frames) = mpsc::channel(1);
+        link.attach(second.clone());
+        assert!(
+            stream
+                .borrow()
+                .as_ref()
+                .is_some_and(|to| to.same_channel(&second))
+        );
+        assert!(!link.ended());
+        link.end();
+        assert!(link.ended());
+        assert!(stream.borrow().is_none());
+    }
+
+    #[test]
     fn keeps_only_so_much_of_what_went() {
         let mut said = Said::default();
         said.take(&vec![1; RESENDABLE + 10]);

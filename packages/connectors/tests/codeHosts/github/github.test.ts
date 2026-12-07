@@ -402,6 +402,30 @@ describe('GitHub as a code host', () => {
     }),
   )
 
+  it.effect('reads a queue’s refusal as GitHub sends it, its field null beside its errors, as refused in GitHub’s words', () =>
+    Effect.gen(function* () {
+      const { host } = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        [
+          'POST',
+          `${API}/graphql`,
+          (request) =>
+            JSON.stringify(request.body).includes('enqueuePullRequest')
+              ? {
+                  json: {
+                    data: { enqueuePullRequest: null },
+                    errors: [{ type: 'UNPROCESSABLE', message: 'Pull request Required status check "test" is expected.' }],
+                  },
+                }
+              : queueAnswer({ isMergeQueueEnabled: true }),
+        ],
+      ])
+      const refused = yield* Effect.flip(host.merge(repository, yield* host.change(repository, 12)))
+      assert.strictEqual(refused.reason, 'rejected')
+      assert.strictEqual(refused.message, 'Pull request Required status check "test" is expected.')
+    }),
+  )
+
   it.effect('still merges on an older Enterprise Server without merge-queue fields', () =>
     Effect.gen(function* () {
       const api = 'https://git.meridian.test/api/v3'
@@ -872,6 +896,30 @@ describe('GitHub as a code host', () => {
       assert.strictEqual((yield* host.openChange(repository, change)).number, 12)
       assert.strictEqual((sent[0]?.body as { head: string } | undefined)?.head, 'you:althar/mer-231')
       assert.strictEqual((yield* host.findChange(repository, 'althar/mer-231', fork))?.number, 12)
+    }),
+  )
+
+  it.effect('finds every pull request open from a fork’s branch, one into each branch it goes to', () =>
+    Effect.gen(function* () {
+      const fork: Repository = { ...repository, id: '9', path: ['you', 'api'], webUrl: 'https://github.com/you/api' }
+      const { host } = github([
+        [
+          'GET',
+          /\/repos\/meridian\/api\/pulls\?state=open&head=you%3Aalthar%2Fmer-231$/,
+          { json: [pull(), pull({ number: 13, base: { ref: 'release/0.8' } })] },
+        ],
+        ['GET', /\/repos\/meridian\/api\/pulls\?state=open&head=you%3Aother$/, { json: [] }],
+      ])
+      const found = yield* host.findChanges(repository, 'althar/mer-231', fork)
+      assert.deepStrictEqual(
+        found.map((change) => [change.number, change.target]),
+        [
+          [12, 'main'],
+          [13, 'release/0.8'],
+        ],
+      )
+      assert.strictEqual((yield* host.findChange(repository, 'althar/mer-231', fork))?.number, 12)
+      assert.lengthOf(yield* host.findChanges(repository, 'other', fork), 0)
     }),
   )
 

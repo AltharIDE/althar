@@ -1,8 +1,8 @@
-import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
-import type { HostReleaseNews, OwnSkill, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
+import type { HostReleaseNews, OwnSkill, PairingInfo, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
 import type { Rect, Viewport } from '../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
@@ -50,7 +50,7 @@ export interface Asks {
   // Homes, and the window's own (homes/main.ts).
   'althar:homes-state': () => HomeState
   'althar:homes-list': () => ReadonlyArray<RemoteHome>
-  'althar:homes-pairing-info': (code: string) => { readonly origin: string; readonly homeId: string; readonly expiresAt: number }
+  'althar:homes-pairing-info': (code: string) => PairingInfo
   'althar:homes-pair': (code: string, name: string) => void
   'althar:homes-answer-permission': (answer: PermissionApproval) => void
   'althar:homes-enroll-approval-key': () => void
@@ -61,6 +61,8 @@ export interface Asks {
   /** A home's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
   'althar:homes-open': (id: string, projectId?: string, fresh?: boolean) => void
   'althar:homes-rename': (id: string, name: string) => void
+  // The window's home's relay names, as it said them connecting: kept with it, to reach it from anywhere.
+  'althar:homes-relays': (names: ReadonlyArray<string>) => void
   'althar:homes-change': (id: string, checkId: string) => void
   'althar:homes-forget': (id: string) => void
   'althar:homes-restore': (id: string) => void
@@ -225,6 +227,8 @@ export interface Tells {
   'althar:store-failed': (failure: StoreFailure) => void
   /** A thread to open: a notification clicked, or a prompt it raised itself (`asked`). */
   'althar:open': (threadId: string, asked: boolean) => void
+  /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
+  'althar:draft-link': (link: DraftLink) => void
   'althar:maximized': (maximized: boolean) => void
   /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */
   'althar:chrome': (chrome: DesktopChrome | undefined) => void

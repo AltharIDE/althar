@@ -790,7 +790,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
     name: user.name ?? null,
   }))
 
-  const findChange = (repository: Repository, source: string, from?: Repository) =>
+  const findChanges = (repository: Repository, source: string, from?: Repository) =>
     Effect.map(
       http.json(
         Schema.Array(MergeAnswer),
@@ -800,10 +800,14 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       (requests) => {
         // A fork's branch of the same name isn't this one: the project it is on says whose it is.
         const on = (from ?? repository).id
-        const found = requests.find((request) => request.source_project_id === undefined || String(request.source_project_id) === on)
-        return found === undefined ? null : changeOf(found)
+        return requests
+          .filter((request) => request.source_project_id === undefined || String(request.source_project_id) === on)
+          .map((request) => changeOf(request))
       },
     )
+
+  const findChange = (repository: Repository, source: string, from?: Repository) =>
+    Effect.map(findChanges(repository, source, from), (found) => found[0] ?? null)
 
   const read = (repository: Repository, number: number) => http.json(MergeAnswer, 'GET', `${project(repository)}/merge_requests/${number}`)
   /**
@@ -1152,6 +1156,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
     account,
     repository: (path) => Effect.map(http.json(ProjectAnswer, 'GET', project(path)), repositoryOf),
     findChange,
+    findChanges,
     openChange: (repository, change) =>
       http
         // From a fork, the merge request is made on the fork, into the project it was forked from.

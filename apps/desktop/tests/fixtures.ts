@@ -7,18 +7,18 @@ import type {
   AgentModels,
   AgentStatus,
   AgentTools,
-  AutomationCard,
   AutomationDefinition,
   AutomationRun,
   AutomationsSnapshot,
-  AutomationSummary,
-  AutomationView,
   ChangeSummary,
   ConnectGuide,
   ConnectionCheck,
   ConnectionList,
   ConnectionSummary,
   CoordinatorSnapshot,
+  HeardAutomationCard,
+  HeardAutomationSummary,
+  HeardAutomationView,
   HomeSnapshot,
   InstalledSkill,
   Load,
@@ -693,7 +693,7 @@ export const items = {
     },
   }),
   /** An automation's card in the coordinator's thread: proposed, as the coordinator made it, by default. */
-  automation: (content: Partial<AutomationCard> = {}, id?: string): ThreadItem => ({
+  automation: (content: Partial<HeardAutomationCard> = {}, id?: string): ThreadItem => ({
     ...next(),
     ...(id === undefined ? {} : { id }),
     agentId: null,
@@ -777,7 +777,7 @@ export const automationRun = (overrides: Partial<AutomationRun> = {}): Automatio
 })
 
 /** The morning review as the Automations tab lists it: on, next tomorrow at 9:00. */
-export const automationSummary = (overrides: Partial<AutomationSummary> = {}): AutomationSummary => ({
+export const automationSummary = (overrides: Partial<HeardAutomationSummary> = {}): HeardAutomationSummary => ({
   id: 'auto1',
   projectId: 'p1',
   name: 'Morning review',
@@ -801,7 +801,7 @@ export const automationsSnapshot = (overrides: Partial<AutomationsSnapshot> = {}
 })
 
 /** The morning review as its page shows it. */
-export const automationView = (overrides: Partial<AutomationView> = {}): AutomationView => ({
+export const automationView = (overrides: Partial<HeardAutomationView> = {}): HeardAutomationView => ({
   ...automationSummary(),
   definition: definition(),
   postsReviews: false,
@@ -1195,6 +1195,18 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       bytes: 42,
       lines: 3,
     })),
+    // A small table, read whole in its first page.
+    readTable: vi.fn(async ({ path }: { path: string }) => ({
+      path,
+      bytes: 2048,
+      head: ['day', 'refunds'],
+      rows: [
+        ['2026-11-02', '14'],
+        ['2026-11-03', '9'],
+      ],
+      next: null,
+    })),
+    countTableRows: vi.fn(async () => ({ rows: 2 })),
     listCanvases: vi.fn(async () => []),
     listArtifactsDrawing: vi.fn(async () => []),
     seeCanvas: vi.fn(async () => {}),

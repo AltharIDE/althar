@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { AutomationCard, AutomationDefinition } from '@althar/contracts'
+import type { AutomationCard, AutomationDefinition, HeardAutomationCard } from '@althar/contracts'
 import { ConnectorFailed } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
@@ -399,7 +399,7 @@ describe('automations', () => {
         const threadId = yield* (yield* Coordinator).thread(projectId)
         const coordinator: ToolAccess = { role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null }
         const cards = Effect.map(queries.coordinator(projectId), (snapshot) =>
-          snapshot.items.flatMap((item): ReadonlyArray<AutomationCard & { readonly itemId: string }> =>
+          snapshot.items.flatMap((item): ReadonlyArray<HeardAutomationCard & { readonly itemId: string }> =>
             item.kind === 'automation' ? [{ ...item.content, itemId: item.id }] : [],
           ),
         )
@@ -430,7 +430,7 @@ describe('automations', () => {
         )
 
         // Changed by the person on its card before it is on, the card shows it as changed.
-        yield* automations.change(automationId, { ...(card?.definition ?? NOTES), minutes: 30 }, instance.personId)
+        yield* automations.change(automationId, { ...(yield* automations.read(automationId)).definition, minutes: 30 }, instance.personId)
         assert.strictEqual((yield* cards)[0]?.definition.minutes, 30)
         yield* automations.turnOn(automationId, instance.personId)
         assert.deepInclude((yield* cards)[0], { state: 'on', nextAt: '2026-10-23T15:00:00.000Z' })

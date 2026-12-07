@@ -44,8 +44,9 @@ test('shows an artifact in the coordinator’s thread and a lead’s, drawing an
     await expect(published.getByText(/^v1/)).toBeVisible()
     await page.screenshot({ path: 'test-results/artifact-coordinator-published.png', scale: 'css' })
 
-    // From a task's lead: the same picture in its thread, under what it said.
-    await startTask(page, 'Sell gift cards', '[lead:artifact]')
+    // From a task's lead: the same picture in its thread, under what it said. Its lead finishes its step once it has started
+    // the artifact: one that never did would be handed on to another agent, which would start it again from its brief.
+    await startTask(page, 'Sell gift cards', '[lead:artifact] [lead:finish]')
     await page
       .getByRole('button', { name: /Open task/ })
       .last()

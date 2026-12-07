@@ -1,4 +1,5 @@
 import { DevicePairings } from './api/clients/devicePairings'
+import { RelayReaches } from './api/clients/relayReach'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
 import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
@@ -7,6 +8,8 @@ import { startupLayer } from './kit/background/startup'
 
 import { Accounts } from './agents/accounts/accounts'
 import { AgentCatalog } from './agents/installs/agentCatalog'
+import { setupTalk } from './agents/tools/agentTools'
+import { SetupHealth } from './agents/tools/setupHealth'
 import { Artifacts } from './store/artifacts/artifacts'
 import { backgroundLayer } from './kit/background/background'
 import { Automations } from './workflow/tasks/automations'
@@ -163,7 +166,7 @@ export const layer = (options: RuntimeLayerOptions) => {
       Layer.provideMerge(
         Errands.layer.pipe(
           Layer.provideMerge(
-            DevicePairings.layer.pipe(
+            Layer.mergeAll(DevicePairings.layer, RelayReaches.layer).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),
               Layer.provideMerge(startupLayer('instance', Instance.layer)),
             ),
@@ -196,7 +199,8 @@ export const layer = (options: RuntimeLayerOptions) => {
   // Each project's rules; each agent's accounts, whether each is signed in, and which are out of usage until their reset (ADR-012).
   // The models each agent offers, read from its sessions, or asked of it once: sessions name them to the coordinator.
   // Whether the computer is online, as the app says, and whether an agent's service answers (ADR-060).
-  const catalog = AgentCatalog.layer.pipe(Layer.provideMerge(base))
+  // What of the person's own setup their agents load, read as Settings opens (agents/tools/setupHealth.ts).
+  const catalog = Layer.mergeAll(AgentCatalog.layer, SetupHealth.layer(setupTalk)).pipe(Layer.provideMerge(base))
   const connected = startupLayer('connectivity', Connectivity.layer).pipe(Layer.provideMerge(catalog))
   const able = Layer.mergeAll(
     startupLayer('limits', Limits.layer),

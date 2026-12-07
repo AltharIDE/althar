@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let written = match &name {
         Name::Link { region } => names.link(region),
-        Name::Home { home, region } => names.home(home, region),
+        Name::Home { home, door, region } => names.home(home, *door, region),
     };
     let mut expected = data.to_ascii_lowercase();
     if expected.last() == Some(&b'.') {

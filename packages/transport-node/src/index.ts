@@ -20,6 +20,7 @@ export {
 
 export { httpsOrigin, tlsPublicKeyPin, homeHttpsAgent, httpsJson, type HomeDial } from './https/https'
 export {
+  openHomeConnection,
   openHttpsConnection,
   prepareApprovalKeyEnrollment,
   preparePermissionApproval,

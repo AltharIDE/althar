@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
-import { type CommentFact, type ComposerComment } from '@althar/ui/composer'
+import { type CommentFact, type ComposerComment, putBack } from '@althar/ui/composer'
 import { lineCommentsText } from '@althar/ui/outputs'
 
 import { DEVICES, isViewport, type Viewport } from '../../../main/browser/devices'
@@ -10,6 +10,7 @@ import { shownAddress } from '../../../main/browser/addresses'
 import { elementLine, onLine, selectorLine, sized, sizeLine } from '../../../main/browser/elementWords'
 import { CanvasAnchor, LINE_COMMENTS, LineComment, type Picture, type SentCanvasComment, type SentImage } from '@althar/contracts'
 import { draftCrop } from './draftCrops'
+import { draftHistory } from './drafts'
 import { pictureOf, type ReadImage, readImage, remember, type Shrink, sentOf, shrinkInWindow } from '../items/images'
 
 /*
@@ -123,7 +124,17 @@ const restore = (value: unknown): GatheredComment | null => {
         typeof on.version !== 'number'
       )
         return null
-      spot = { kind: 'canvas', canvasId: on.canvasId, name: on.name, title: on.title, version: on.version, anchor: anchor.value }
+      // What the board drew of a part of it, where it said; the comment stands without it.
+      const picked = pickedOf(on.picked)
+      spot = {
+        kind: 'canvas',
+        canvasId: on.canvasId,
+        name: on.name,
+        title: on.title,
+        version: on.version,
+        anchor: anchor.value,
+        ...(picked === null ? {} : { picked }),
+      }
       break
     }
     case 'diff': {
@@ -238,6 +249,52 @@ export const drop = (key: string, id: string) => {
   removeCrop(one.cropId)
 }
 
+/*
+ * Of comments taken off while their crop was still read, by the crop: how the step that took one off hears what it came
+ * to (`takeOff`), so Undo brings it back with it. Each goes as its crop's reading ends (`loadCrop`).
+ */
+const takenWhileRead = new Map<string, (crop: ReadImage | null) => void>()
+
+/**
+ * Takes a comment off its composer, as a step Undo puts back where it was, its crop with it (`draftHistory`). The step
+ * holds it, so it goes once the history does: as its message is sent, or the step falls past those kept.
+ */
+export const takeOff = (key: string, id: string) => {
+  const thread = threadOf(key)
+  const one = thread.shown.find((comment) => comment.id === id)
+  if (one === undefined) return
+  // Those before it, for it to come back after, whatever else comes and goes meanwhile.
+  const before = thread.all.slice(0, thread.all.indexOf(one)).map((comment) => comment.id)
+  let gone = one
+  const off = (comment: GatheredComment) => {
+    gone = comment
+    const { cropId } = comment
+    if (cropId !== undefined && threadOf(key).reading.has(cropId))
+      takenWhileRead.set(cropId, (crop) => {
+        gone = { ...gone, crop, cropLost: crop === null }
+      })
+    drop(key, comment.id)
+  }
+  off(one)
+  draftHistory(key).push({
+    undo: () => {
+      const now = threadOf(key)
+      const back = gone
+      // Back before its crop was read: it is read in place.
+      if (back.cropId !== undefined) takenWhileRead.delete(back.cropId)
+      change(key, now, putBack(now.all, back, before))
+      // Its crop is kept again where it was, so the comment outlives a restart as it did before it went.
+      if (back.crop !== null && back.cropId !== undefined) void draftCrop.write(back.cropId, back.crop).catch(() => undefined)
+    },
+    redo: () => {
+      const there = threadOf(key).shown.find((comment) => comment.id === id)
+      if (there === undefined) return false
+      off(there)
+      return true
+    },
+  })
+}
+
 /** The chips go at once. Their saved copies go when the runtime accepts them. */
 export const takeComments = (key: string, onlyDiff = false) => {
   const thread = threadOf(key)
@@ -293,6 +350,7 @@ export const forgetComments = (saved = true) => {
     }
   }
   threads.clear()
+  takenWhileRead.clear()
 }
 
 export const useComments = (key: string): ReadonlyArray<GatheredComment> => {
@@ -338,6 +396,9 @@ const loadCrop = async (key: string, thread: ThreadComments, one: GatheredCommen
   if (captured !== undefined && crop !== null && thread.all.some((comment) => comment.cropId === id))
     await draftCrop.write(id, crop).catch(() => undefined)
   thread.reading.delete(id)
+  // Taken off while it was read: it comes back read, with Undo.
+  takenWhileRead.get(id)?.(crop)
+  takenWhileRead.delete(id)
   if (threads.get(key) !== thread || !thread.all.some((comment) => comment.cropId === id)) return
   // Crop availability is checked anew at launch, separately from the saved comment.
   thread.all = thread.all.map((comment) => (comment.cropId === id ? { ...comment, crop, cropLost: crop === null } : comment))

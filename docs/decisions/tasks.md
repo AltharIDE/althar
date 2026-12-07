@@ -208,7 +208,11 @@ leaves its conversation as it was.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
   work, stuck, or waiting on the person, whose question is withdrawn. Those
-  left a week fold into one "N older" pill, which clears them together.
+  left a week fold into one "N older" pill, which clears them together. One
+  the coordinator started Local that hasn't begun, waiting before it starts
+  for the person's checkout, is held instead: it leaves the pills for the
+  board, Up next, and starts when the person starts it
+  ([Local](workspaces-and-runs.md#local), DEV-322).
 - **Both moves show at once:** the pill goes, and a card made a task is on
   the board, in the frame the press is painted in. The window keeps the
   move over the board's reads until they say so, and one the runtime
@@ -734,6 +738,24 @@ optionally a model, an agent, an effort and the change.
   kept on its thread and in the lead's scratch folder, then queued to the
   lead as quiet news, never the person's word, which starts a lead that
   stopped.
+- **One done is kept until its task settles, and its lead can ask it more**
+  (`ask_helper`): why it did something, or more of the same. It is at work
+  again, in its own conversation where its agent is still there, where it
+  worked before (its change's worktree, or its copy as it left it), taking
+  a place and an hour as a helper does; its answer comes back as its result
+  did. What it left running stops as it is done, and its agent, idle for
+  30 minutes, as an idle coordinator's, goes; so does it when its task
+  moves to or from a worker. Where its agent went, it starts again from its
+  thread so far, where the task runs now, and the lead is told so. An ask
+  it couldn't answer, as its service failed or it ran past its hour, leaves
+  it done, as it was, and the lead hears why and can ask again. Once the
+  task settles, or its project is removed, it is let go, its session and
+  its copy with it, and can't be asked, even if the task opens again;
+  `stop_helper` lets one go sooner. Nor can one stopped, or that couldn't
+  go on in its first run, be asked. A lead started afresh finds the ones
+  kept in its brief, with where each one's last answer is. The person asks
+  it nothing: the thread shows each ask as a row of the work, as it shows
+  a start.
 - **What goes wrong is its lead's to hear:** a turn that fails on its
   service is tried again after each of a step's pauses (15 s, 1 min, 4 min),
   said on its thread, then the lead hears it couldn't go on, with the models
@@ -780,3 +802,4 @@ optionally a model, an agent, an effort and the change.
 - 26 Nov 2026: a home's pictures reach a window paired with it, and a phone, through the home's own connection (`ReadPicture`), for every picture a thread shows.
 - 1 Dec 2026: a goal is set from a window on another computer too; a socket's is kept as the socket's and drives its lead as the socket's messages do, never as the person's word ([Goals](#goals)).
 - 2 Dec 2026: a goal a socket set says so on its line above the composer, Set from another connection ([Goals](#goals)).
+- 7 Dec 2026: a lead asks a helper that has ended more (`ask_helper`, DEV-225): one done is kept, its copy and its idle agent for up to 30 minutes, until its task settles or its lead lets it go, then let go ([Helpers](#helpers)).
