@@ -303,8 +303,9 @@ describe('a task working Local', () => {
     }).pipe(Effect.provide(byHand()))
   })
 
-  it.live('holds a removed project’s checkout until its task has stopped, then gives it back, for the folder added again', () => {
+  it.live('holds a removed project’s checkout until its task has stopped, then gives it back, for its folder in another project', () => {
     const root = repository()
+    const other = repository()
     return Effect.gen(function* () {
       const removed = yield* opened(root)
       const first = yield* drafted(removed, 'Dark mode')
@@ -312,10 +313,11 @@ describe('a task working Local', () => {
       const held = (yield* spotOf(first.taskId)).branch
       yield* (yield* Projects).remove(removed)
 
-      // The same folder, added again: what the removed project's task still runs there keeps it.
-      const again = yield* opened(root)
-      assert.notStrictEqual(again, removed)
-      const second = yield* drafted(again, 'Fix the login')
+      // Its folder, added to another project: what the removed project's task still runs there keeps it. (Opened as a
+      // project of its own, the folder brings the removed one back, and the task is its own again.)
+      const again = yield* opened(other)
+      yield* (yield* Projects).addRepositories(again, root)
+      const second = yield* drafted(again, 'Fix the login', 'checkout', [basename(root)])
       const working = new Set([first.taskId])
       const atWork = Effect.sync(() => working)
       const by = { taskId: first.taskId, title: 'Dark mode' }
