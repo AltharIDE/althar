@@ -137,6 +137,8 @@ const EVERYTHING =
 const PACKAGE_WIDE = /^(?:package\.json|[^/]*\.config\.[cm]?ts|tsconfig[^/]*\.json|tests\/setup\.tsx?|(?:.*\/)?fixtures(?:\/|\.tsx?$))/
 /** Read by no tool that checks or tests, unless a test reads it by its path. */
 const INERT = /\.md$/
+/** Code of no package's that @althar/testing's tests read, and its coverage measures: the lint rules and the root's scripts. */
+const MEASURED_BY_TESTING = /^(?:lint|scripts)\//
 
 const TEST = /^(?:(?:packages|apps)\/[^/]+|brand)\/(?:tests|src)\/.+\.test\.tsx?$/
 /* Tests that drive real agents or real accounts, which CI doesn't have (as in stress.ts). */
@@ -616,7 +618,8 @@ export const repository = (root = '.'): Repository => ({
  * The packages a plan reaches that gate on their coverage, with a `test:coverage` of their own, and that the change
  * itself touches: on a ready pull request, each runs its whole suite with coverage in a job of its own (harness.yml), as
  * post-merge.yml does. A package only reached, through what it imports or the lockfile, measures as it did: its own code
- * and tests didn't change. Not the runtime, whose coverage runs in parts of its own.
+ * and tests didn't change. Not the runtime, whose coverage runs in parts of its own. A lint rule or a root script is
+ * @althar/testing's to measure, where its tests are.
  */
 export const gated = (jobs: ReadonlyArray<Job>, repo: Repository, changed: ReadonlyArray<string>): ReadonlyArray<string> =>
   [
@@ -629,7 +632,7 @@ export const gated = (jobs: ReadonlyArray<Job>, repo: Repository, changed: Reado
   ].filter(
     (dir) =>
       dir !== 'packages/runtime' &&
-      changed.some((path) => path.startsWith(`${dir}/`)) &&
+      changed.some((path) => path.startsWith(`${dir}/`) || (dir === 'packages/testing' && MEASURED_BY_TESTING.test(path))) &&
       manifest(repo, `${dir}/package.json`).scripts?.['test:coverage'] !== undefined,
   )
 

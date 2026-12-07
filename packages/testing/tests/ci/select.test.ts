@@ -268,6 +268,11 @@ describe('the selection', () => {
     // A change to how tests run runs everything, and gates the coverage of @althar/testing alone.
     const harness = ['packages/testing/src/setup/files.ts']
     expect(gated(plan(harness, at, 'harness').jobs, at, harness)).toEqual(['packages/testing'])
+    // So does a change to a lint rule or a root script, whose coverage @althar/testing measures where their tests are.
+    const rule = ['lint/press.js']
+    expect(gated(plan(rule, at, 'harness').jobs, at, rule)).toEqual(['packages/testing'])
+    const script = ['scripts/structure/references.ts', 'packages/domain/src/ids.ts']
+    expect(gated(plan(script, at, 'harness').jobs, at, script)).toEqual(['packages/domain', 'packages/testing'])
   })
   it('runs a UI copy change in the tests that reach it and the app’s end-to-end run, but not Windows’ smoke test', () => {
     const changed = ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx']
