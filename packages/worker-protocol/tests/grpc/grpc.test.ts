@@ -174,6 +174,8 @@ const claimed = async (given: Partial<Diagnostics> = {}, project = false) => {
 afterEach(() => {
   vi.useRealTimers()
   grpc.bind = undefined
+  grpc.shutdowns = 0
+  grpc.injectorsGone = 0
   for (const socket of grpc.injected.splice(0)) socket.destroy()
   grpc.onInject = undefined
 })
