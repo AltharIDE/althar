@@ -29,6 +29,7 @@ import { homesUi, useHomesUi } from '../../homes/useHomes'
 import { useWindowHome } from '../../homes/windowHome'
 import { PhonesDialog } from '../../phones/PhonesDialog'
 import { phoneOf, usePairedPhones } from '../../phones/usePairing'
+import { ComputersRelay, RelayOfferHere } from '../../../shared/relay/RelayPlaces'
 import type { StartModel } from '../../start/useStart'
 import { EVERY, glanceOf, SLOTS } from '../../tabs/useLoad'
 import s from '../setting/Settings.module.css'
@@ -147,6 +148,8 @@ export function ComputersSection({
   const reachWords = { home: here.name, addresses: workers?.addresses }
   return (
     <>
+      {/* Reach this computer from anywhere, in this computer's own window: at the head of Computers, slim once it's on. */}
+      {!here.standalone && <ComputersRelay />}
       <Computers
         home={{ name: here.name, load: reading.data === undefined ? null : glanceOf(reading.data), agents: places }}
         workers={
@@ -332,6 +335,7 @@ export function ComputersSection({
           onCheck={adder.check}
           checking={adder.checking}
           onClose={adder.close}
+          {...(here.standalone ? {} : { relay: <RelayOfferHere at="worker" /> })}
         />
       )}
       {adding && workers !== null && (workers.adds !== true || !here.canManageWorkers) && (

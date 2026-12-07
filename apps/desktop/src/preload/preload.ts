@@ -251,6 +251,7 @@ contextBridge.exposeInMainWorld('althar', {
     open: (id: string, projectId?: string) => ask('althar:homes-open', id, projectId),
     openNew: (id: string) => ask('althar:homes-open', id, undefined, true),
     rename: (id: string, name: string) => ask('althar:homes-rename', id, name),
+    relays: (names: ReadonlyArray<string>) => ask('althar:homes-relays', names),
     change: (id: string, checkId: string) => ask('althar:homes-change', id, checkId),
     forget: (id: string) => ask('althar:homes-forget', id),
     restore: (id: string) => ask('althar:homes-restore', id),

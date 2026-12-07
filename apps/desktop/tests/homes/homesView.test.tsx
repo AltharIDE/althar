@@ -125,6 +125,27 @@ it('previews a pairing destination, keeps the code private and pairs without SSH
   expect(at.homes.inspect).not.toHaveBeenCalled()
 })
 
+it('says a home whose code came with relay names is reached away from its network too, and says nothing of one without', async () => {
+  const at = fixture()
+  const info = { origin: 'https://my-vps.test:6769', homeId: home.homeId, expiresAt: Number.MAX_SAFE_INTEGER }
+  const relayed = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => ({ ...info, relayed: true })) }
+  const { unmount } = render(<ConnectHome homes={relayed} onClose={() => {}} accounts />)
+  await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText(/Away from its network, it’s reached through Althar’s relay\./)).not.toBeNull()
+  unmount()
+  const direct = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => info) }
+  const again = render(<ConnectHome homes={direct} onClose={() => {}} accounts />)
+  await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  again.unmount()
+  // Accounts off, as a release has them (their feature flag): the relay isn't said, even of a home that came with its names.
+  render(<ConnectHome homes={relayed} onClose={() => {}} />)
+  await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+})
+
 it('discards an obsolete pairing preview and cancels pairing when its form is left', async () => {
   const at = fixture()
   const old = later<{ origin: string; homeId: string; expiresAt: number }>()

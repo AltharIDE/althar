@@ -20,12 +20,17 @@ Althar's own ACME account.
 | --- | --- | --- |
 | `<region>.<domain>` | The region's nodes (one A/AAAA record each, TTL 30 s, health-checked) | Phones and homes |
 | `link.<region>.<domain>` | The name a home's link uses in TLS (SNI); the relay holds a public certificate for it | Never resolved: SNI only |
-| `h-<home>.<region>.<domain>` | One home's name, in TLS (SNI) only | Never resolved: SNI only |
+| `h-<home>.<region>.<domain>` | One home's name, in TLS (SNI) only: its API, for phones and windows | Never resolved: SNI only |
+| `w-<home>.<region>.<domain>` | The same home's name for its workers, in TLS (SNI) only | Never resolved: SNI only |
 
 - `<region>` is `eu` or `na` (lower-case letters, 2 to 8).
 - `<home>` is the home id's 32 lower-case hex digits: home `home_0f3a…` is
-  `h-0f3a…`. The home's own id is the one used everywhere; Althar Cloud adopts
-  it when the home registers.
+  `h-0f3a…`, and `w-0f3a…` for its workers. The home's own id is the one used
+  everywhere; Althar Cloud adopts it when the home registers.
+- The two names are two doors on the same home, behind the same link and the
+  same pass: `h-` for its API (section 9), `w-` for its workers, which reach
+  it over gRPC with mutual TLS. The relay treats them alike but for the name it
+  passes on (section 3.5); the home decides which door a stream is for.
 - A client MUST connect to `<region>.<domain>` and put the home's name only in
   the TLS server name. Per-home names never appear in DNS, so a resolver or a
   network learns no home id from a lookup.
@@ -49,8 +54,8 @@ A node listens on TCP 443 for both clients and links.
 3. **Routing by name.**
    - `link.<region>.<domain>`, with this node's region: the node terminates TLS
      (section 3).
-   - `h-<home>.<region>.<domain>`, with this node's region: passthrough
-     (section 4).
+   - `h-<home>.<region>.<domain>` or `w-<home>.<region>.<domain>`, with this
+     node's region: passthrough (section 4).
    - Anything else, or a name in another region: the node answers with a fatal
      TLS alert `unrecognized_name` (112) and closes.
 4. **ALPN on passthrough.** A client MAY offer no ALPN, or any of `http/1.1`
@@ -169,7 +174,8 @@ its control stream ends its link.
 ### 3.5 Client streams
 
 For each client connection, the relay opens `CONNECT` with `:authority`
-`h-<home>.<region>.<domain>:443`, the home's name in the link's region, and
+`h-<home>.<region>.<domain>:443` or `w-<home>.<region>.<domain>:443`, the name
+the client asked for (its door), in the link's region, and
 these headers, both required:
 
 - `althar-client`: the client's address, IPv4 dotted or IPv6, as the relay
@@ -232,7 +238,7 @@ link at once can't hold its homes in a tight loop.
 
 ## 4. Passthrough
 
-A client's connection to `h-<home>…` is joined to a stream on that home's
+A client's connection to `h-<home>…` or `w-<home>…` is joined to a stream on that home's
 link: the node opens the stream on its own link if it holds one, or forwards
 the connection to the node that does (section 7). If no node holds a link for
 the home, the node answers `unrecognized_name`, like an unknown name, so an
@@ -346,7 +352,7 @@ authority. Over HTTP/2:
 | --- | --- |
 | `POST /v1/links` `{home, link, node, epoch}` | A link authenticated here; displace older ones |
 | `GET /v1/homes/<hex>` → `200 {node, link, epoch}` or `404` | Who holds this home |
-| `CONNECT h-<home>.<region>.<domain>:443` with `althar-client` | Carry a client connection to the node that holds the home; the first DATA is the ClientHello |
+| `CONNECT h-<home>.<region>.<domain>:443` (or `w-<home>…`) with `althar-client` | Carry a client connection to the node that holds the home, for the door it asked for; the first DATA is the ClientHello |
 
 A node looks a home up in its own links first, then in what peers announced,
 then asks every peer at once and caches the answer for 10 seconds. Peers come
@@ -405,6 +411,22 @@ authentication as its own listener, but they are not the same door:
 A connection costs a client two TLS connections through the relay (the
 challenge, then the WebSocket), each a TCP and TLS 1.3 handshake through it:
 about six round trips, each over phone → node → home.
+
+A stream for a `w-` name goes to the home's door for its workers instead, which
+is its worker listener's own, unchanged:
+
+- TLS is mutual, as on the home's worker port: the home presents its worker
+  certificate, from its worker authority, and admits only a worker's
+  certificate that authority issued. The TLS server name routes the stream and
+  nothing more: a worker checks the home's certificate against the home's
+  authority by the name it was enrolled with, not the relay name. ALPN is `h2`.
+- Limits are keyed by `althar-client`, as for the API door, and count
+  together with it against the home.
+- A home that takes no workers answers a `w-` stream `404`.
+- The home tells its connected workers its `w-` names, in order, so a worker
+  away from the home's network tries them after the home's own addresses. A
+  worker reached through the relay keeps its previews to a fraction of the
+  stream's throughput, so a dev server's traffic can't crowd out its run.
 
 ## 10. What the relay keeps
 

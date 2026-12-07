@@ -626,6 +626,13 @@ const HOME: ReadonlyArray<PinnedSentence> = [
     },
     (why) => ({ _tag: 'PhonesRefused', why }),
   ),
+  ...byWhy(
+    {
+      unsaved: 'Althar couldn’t save whether this computer is reached from anywhere. Check the profile’s folder and try again.',
+      key: 'Althar couldn’t keep this computer’s relay key. Check the profile’s folder and try again.',
+    },
+    (why) => ({ _tag: 'RelayRefused', why }),
+  ),
 ]
 
 /** A pull request attached to a task, refused: PR #12, on northwind/web. */

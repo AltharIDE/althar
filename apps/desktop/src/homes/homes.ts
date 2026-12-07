@@ -22,6 +22,14 @@ export interface HomeState {
   readonly identity?: ClientIdentity
   readonly problem?: string
 }
+/** What a pairing code says before it's used: where its home is, and whether it's reached away from there too. */
+export interface PairingInfo {
+  readonly origin: string
+  readonly homeId: string
+  readonly expiresAt: number
+  /** It came with the home's relay names: away from its network, it's reached through Althar's relay. Older windows' mains don't say. */
+  readonly relayed?: boolean
+}
 export interface CheckedHome {
   readonly checkId: string
   readonly homeId: string
@@ -234,7 +242,7 @@ export interface HomesHost {
   readonly onSetup?: (listener: (setup: HomeSetup | null) => void) => () => void
   readonly state: () => Promise<HomeState>
   readonly list: () => Promise<ReadonlyArray<RemoteHome>>
-  readonly pairingInfo?: (code: string) => Promise<{ origin: string; homeId: string; expiresAt: number }>
+  readonly pairingInfo?: (code: string) => Promise<PairingInfo>
   readonly pair?: (code: string, name: string) => Promise<void>
   readonly answerPermission?: (answer: PermissionApproval) => Promise<void>
   readonly enrollApprovalKey?: () => Promise<void>
@@ -248,6 +256,8 @@ export interface HomesHost {
   /** Its window, opened or brought forward, on New project. */
   readonly openNew: (id: string) => Promise<void>
   readonly rename: (id: string, name: string) => Promise<void>
+  /** The window's home's relay names, as it said them connecting: kept with it, so it's reached from anywhere next time. */
+  readonly relays?: (names: ReadonlyArray<string>) => Promise<void>
   /** A saved home's connection, from a check that found the same home there. */
   readonly change: (id: string, checkId: string) => Promise<void>
   readonly forget: (id: string) => Promise<void>

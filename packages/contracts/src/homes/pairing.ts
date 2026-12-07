@@ -24,6 +24,8 @@ export const HttpsHomeTarget = Schema.Struct({
   tlsKeyPin: tlsTrust.tlsKeyPin,
   // Retain saved preview targets so people can still select, forget or re-pair them.
   tlsCertificate: Schema.optional(tlsTrust.tlsCertificate),
+  /** Where it's reached away from its network, through Althar's relay: its relay names, in order, as it last said them. */
+  relays: Schema.optional(RelayNames),
 })
 export type HttpsHomeTarget = typeof HttpsHomeTarget.Type
 export const PairingInvitation = Schema.Struct({

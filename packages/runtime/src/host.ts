@@ -5,9 +5,10 @@ import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
 import { listenLocalApi } from './api/clients/apiSocket'
-import { CloudAccount } from './connections/cloudAccount'
 import { Connectivity } from './connections/connectivity'
+import { CloudAccount, type CloudAnswer } from './connections/cloudAccount'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
+import { type RelayControl, RelayReaches, type RelayStanding } from './api/clients/relayReach'
 import { envelope } from './store/records/envelope'
 import { type Failure, Failures } from './store/instance/failures'
 import { Folders } from './workspace/projects/folders'
@@ -67,6 +68,24 @@ export interface Host {
   readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError | RelayRefused, Scope.Scope>
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
+  /**
+   * Reach this computer from anywhere, where the host runs the relay itself (the desktop's own home): lets a window
+   * switch it with `control`, standing as given; `relayStands` says how it stands as that changes.
+   */
+  readonly relay: (control: RelayControl, standing: RelayStanding) => Effect.Effect<void>
+  readonly relayStands: (standing: RelayStanding) => Effect.Effect<void>
+  /**
+   * This computer's Althar account, as the relay asks it for its key's registration and its pass: who is signed in, by
+   * their account's id (their address where the cloud gave none), or null; a call on their session
+   * (`CloudAccount.authorized`); a word each time the account changes (`CloudAccount.changes`), profile edits too; and
+   * which session is kept, a number that moves only with a new sign-in or a sign-out (`CloudAccount.session`).
+   */
+  readonly cloud: {
+    readonly who: Effect.Effect<string | null>
+    readonly authorized: (path: string, init?: { readonly method?: string; readonly body?: unknown }) => Effect.Effect<CloudAnswer>
+    readonly changes: Stream.Stream<void>
+    readonly session: Effect.Effect<number>
+  }
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
   readonly openProject: (path: string) => Effect.Effect<OpenedProject, Effect.Error<ReturnType<Projects['Service']['open']>>>
   /** A folder the person chose on the host, allowed: its grant, which a window opens it by. */
@@ -143,6 +162,14 @@ export const startHost = (options: HostOptions) =>
       listenNetwork: (given) => listenNetworkApi(given).pipe(Effect.provideContext(context)),
       serveRelay: (given) => serveRelay(given).pipe(Effect.provideContext(context)),
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
+      relay: (control, standing) => Context.get(context, RelayReaches).switchable(control, standing),
+      relayStands: (standing) => Context.get(context, RelayReaches).stands(standing),
+      cloud: {
+        who: Effect.map(Context.get(context, CloudAccount).account, ({ person }) => (person === null ? null : (person.id ?? person.email))),
+        authorized: (path, init) => Context.get(context, CloudAccount).authorized(path, init),
+        changes: Context.get(context, CloudAccount).changes,
+        session: Context.get(context, CloudAccount).session,
+      },
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(
           Effect.provideContext(context),

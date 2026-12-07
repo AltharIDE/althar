@@ -46,6 +46,7 @@ use crate::{
     agent_tools::forward_tools,
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet},
+    althar_relay::{PreviewPace, RelayNames, relayed_channel},
     cleanup::forget_run,
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
@@ -67,6 +68,9 @@ pub(crate) const CHUNK_BYTES: usize = 2048;
 const MAX_CAPABILITIES: usize = 32;
 const MAX_MCP_COMMANDS: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Through Althar's relay a stream's connection is a TCP and a TLS handshake to the home by way of its region's nodes,
+/// and its hello the home's answer from there: twice the time.
+const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(4);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(1);
 pub(crate) const MAX_LEASE: Duration = Duration::from_secs(8);
@@ -605,6 +609,10 @@ struct Slot {
     /// Where it keeps which agents are signed in, and the agents it has: said again with its capacity.
     sign_ins: Option<(PathBuf, Vec<String>)>,
     provisioning: Option<Provisioning>,
+    /// Where the worker keeps the home's names at Althar's relay, which each heartbeat's reply says again.
+    relays: Option<RelayNames>,
+    /// Through Althar's relay: what its previews take of the stream, shared by all the worker's previews there.
+    previews: Option<Arc<PreviewPace>>,
 }
 
 impl Slot {
@@ -634,6 +642,7 @@ impl Slot {
                         _ => Vec::new(),
                     },
                     wanted_agents: Vec::new(),
+                    relay_names: Vec::new(),
                     readiness: match &self.sign_ins {
                         Some((path, providers)) if self.sequence.is_multiple_of(4) => {
                             readiness_from(&path.with_file_name("readiness"), providers)
@@ -655,6 +664,9 @@ impl Slot {
             return Err(invalid("The home sent an invalid agent heartbeat"));
         }
         self.until = sent + self.lease;
+        if let Some(relays) = &self.relays {
+            relays.hear(&heartbeat.relay_names);
+        }
         if let Some(provisioning) = &self.provisioning {
             provisioning.request(heartbeat.wanted_agents);
         }
@@ -1080,7 +1092,7 @@ async fn serve_agent(
                 Some(HomeMessage::HelperSkillsChunk(frame)) => managed.receive_upload(frame, true).await?,
                 Some(HomeMessage::HelperCheckoutChunk(frame)) => managed.receive_upload(frame, false).await?,
                 Some(HomeMessage::ManagedStop(request)) => managed.stop(request).await?,
-                Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone()),
+                Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone(), slot.previews.clone()),
                 _ => return Err(invalid("The home sent an invalid agent run message").into()),
             },
             count = unit.output.read(&mut buffer) => {
@@ -1288,25 +1300,86 @@ pub enum SlotEnd {
     Removed,
 }
 
+/// How a stream reaches its home.
+#[derive(Clone, Copy)]
+pub enum Route<'a> {
+    /// At one of its addresses (`https://host:port`): straight there, or through its operator's own worker relay
+    /// (relay.rs).
+    Address(&'a str, Option<&'a WorkerRelay<'a>>),
+    /// Through Althar's relay, by one of the home's names for its workers there (`w-…`, althar_relay.rs).
+    Relayed(&'a str),
+}
+
+/// Whether the home answers at `address` now, in the time a stream has to: a TLS handshake, both sides' certificates, and
+/// HTTP/2's, with no call made, so the home sees no stream come and go.
+pub async fn answers_at(address: &str, enrollment: &WorkerEnrollment<'_>) -> bool {
+    matches!(
+        timeout(REPLY_TIMEOUT, async {
+            Ok::<_, Failure>(endpoint(address, enrollment)?.connect().await?)
+        })
+        .await,
+        Ok(Ok(_))
+    )
+}
+
 /// One stream to the home: it waits for work, says so once it takes some (`took`, for another to open beside it), and
 /// serves it.
 pub async fn watch_agent_slot(
-    address: &str,
+    route: Route<'_>,
     enrollment: &WorkerEnrollment<'_>,
-    relay: Option<&WorkerRelay<'_>>,
     config: &AgentConfig,
     journal: &DiagnosticJournal,
     slots: &AgentSlots,
     took: &Cell<bool>,
 ) -> Result<SlotEnd, Failure> {
+    let dialled = Cell::new(None);
+    let result = watch_slot(route, enrollment, config, journal, slots, took, &dialled).await;
+    // Through the relay, an error may be the connection its streams share gone, closed or stalled (its heartbeats
+    // unanswered, its lease run out): the next stream there dials a new one. The others on it end with it, or go on
+    // where it still carries them.
+    if result.is_err()
+        && let Some(dialled) = dialled.get()
+    {
+        slots.forget_relayed(dialled);
+    }
+    result
+}
+
+/// A stream as `watch_agent_slot` says, through the relay on the connection `dialled` names.
+async fn watch_slot(
+    route: Route<'_>,
+    enrollment: &WorkerEnrollment<'_>,
+    config: &AgentConfig,
+    journal: &DiagnosticJournal,
+    slots: &AgentSlots,
+    took: &Cell<bool>,
+    dialled: &Cell<Option<u64>>,
+) -> Result<SlotEnd, Failure> {
     let journal_id = journal.agent_identity()?;
     // What its hello names of the runs kept: one kept after it, it says again.
     let named = slots.kept_so_far();
-    let Some(mut slot) = timeout(REPLY_TIMEOUT, async {
-        let endpoint = endpoint(address, enrollment)?;
-        let channel = match relay {
-            Some(relay) => relay_channel(endpoint, relay).await?,
-            None => endpoint.connect().await?,
+    let relayed = matches!(route, Route::Relayed(_));
+    // Through the relay, until its home answers at one of its addresses again.
+    let direct = slots.direct_so_far();
+    let within = if relayed {
+        RELAYED_REPLY_TIMEOUT
+    } else {
+        REPLY_TIMEOUT
+    };
+    let Some(mut slot) = timeout(within, async {
+        let channel = match route {
+            Route::Address(address, None) => endpoint(address, enrollment)?.connect().await?,
+            Route::Address(address, Some(relay)) => {
+                relay_channel(endpoint(address, enrollment)?, relay).await?
+            }
+            // One connection for all its streams there, each its calls on it.
+            Route::Relayed(name) => {
+                let (channel, shared) = slots
+                    .relayed(name, || relayed_channel(name, enrollment))
+                    .await?;
+                dialled.set(Some(shared));
+                channel
+            }
         };
         let (outgoing, receiver) = mpsc::channel(4);
         let mut hello = AgentWorkerHello {
@@ -1385,6 +1458,8 @@ pub async fn watch_agent_slot(
                 .signed_in
                 .as_ref()
                 .map(|_| slots.provisioning.clone()),
+            relays: slots.relays.clone(),
+            previews: relayed.then(|| slots.relayed_previews.clone()),
             reserve_before_transfer: hello.reserve_before_transfer,
             checkpoint_limits: CheckpointLimits::of(hello.takes_large_checkpoints),
             problem: None,
@@ -1401,6 +1476,8 @@ pub async fn watch_agent_slot(
             message = slot.message() => message?,
             // A run kept since its hello, as when another stream of it ended: it says its hello again, naming that one.
             () = slots.kept_since(named) => return Ok(SlotEnd::Served),
+            // Waiting through the relay, its home answers at one of its addresses again: the next stream opens there.
+            () = slots.direct_since(direct), if relayed => return Ok(SlotEnd::Served),
         };
         break match message {
             // Only ever sent between runs, to a worker whose hello says it can: then the next instruction, on this stream.

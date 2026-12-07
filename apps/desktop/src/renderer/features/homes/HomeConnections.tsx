@@ -271,7 +271,15 @@ export function HomeConnections({ host }: { host: Host; ready?: boolean }) {
   if (host.homes === undefined) return null
   const close = () => homesUi.set({ dialog: null })
   if (dialog === 'connect')
-    return <ConnectHome homes={host.homes} first={overview !== null && overview.homes.length === 0} onClose={close} said={host} />
+    return (
+      <ConnectHome
+        homes={host.homes}
+        first={overview !== null && overview.homes.length === 0}
+        onClose={close}
+        said={host}
+        accounts={host.features?.now().accounts === true}
+      />
+    )
   if (dialog === 'manage')
     return (
       <ManageHomes
