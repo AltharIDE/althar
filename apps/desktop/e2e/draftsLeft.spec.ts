@@ -86,8 +86,8 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
     // The coordinator's conversation ends with its drafts, each under the task it came from.
     await theme(electronApp, page, 'light')
     await showPanes(page, { conversation: true, board: false })
-    const list = page.locator('section', { has: page.getByRole('heading', { name: '2 issue drafts from finished tasks' }) })
-    await expect(list).toBeVisible()
+    const list = page.getByRole('region', { name: /issue drafts? from (a )?finished tasks?/ })
+    await expect(list.getByRole('heading', { name: '2 issue drafts from finished tasks' })).toBeVisible()
     await list.scrollIntoViewIfNeeded()
     for (const scheme of ['light', 'dark'] as const) {
       await theme(electronApp, page, scheme)
