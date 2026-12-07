@@ -1823,7 +1823,7 @@ describe('the Settings tab', () => {
     const page = screen.getByRole('main')
     const line = await within(page).findByRole('switch', { name: 'Let the command line reach Althar' })
     expect(line.getAttribute('aria-checked')).toBe('true')
-    expect(within(page).getByText('So can anything else running as you, agents too. None of it can speak for you.')).toBeTruthy()
+    expect(within(page).getByText('So can anything else running as you, agents too. None of it can speak for you or let a device in.')).toBeTruthy()
     await userEvent.click(line)
     expect(host.setPreference).toHaveBeenLastCalledWith('commandLine', false)
     await waitFor(() => expect(line.getAttribute('aria-checked')).toBe('false'))

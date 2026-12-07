@@ -37,6 +37,17 @@ export const messageOf = (cause: Cause.Cause<unknown>) => {
   return String(error)
 }
 
+/**
+ * Why the command line's own task stopped, in a line. Where Althar already has the profile open, its store is held,
+ * so it says how to join its work over the socket instead (`inspect`, `attach`), or to use a profile of its own.
+ */
+export const startFailure = (cause: Cause.Cause<unknown>, profile: string) => {
+  const error = Cause.squash(cause)
+  return typeof error === 'object' && error !== null && '_tag' in error && error._tag === 'DatabaseInUse'
+    ? `Althar is open on this profile. Join its work instead: althar inspect --profile "${profile}" lists its projects, and althar attach --profile "${profile}" joins one. Or use another --profile for a session of its own.`
+    : messageOf(cause)
+}
+
 /** The runtime started for this process, and the API served to it over a port, as a window has it. */
 export const startLocal = (options: HostOptions) =>
   Effect.gen(function* () {

@@ -28,10 +28,12 @@ const fakeHost = () => {
   let opened = 0
   let shut = 0
   let failing = false
+  let admin: boolean | undefined
   let held: { readonly entered: Deferred.Deferred<void>; readonly gate: Deferred.Deferred<void> } | undefined
   const host: Pick<Host, 'listenLocal'> = {
-    listenLocal: (given) =>
+    listenLocal: (given, options) =>
       Effect.gen(function* () {
+        admin = options?.admin
         if (held !== undefined) {
           yield* Deferred.succeed(held.entered, undefined)
           yield* Deferred.await(held.gate)
@@ -59,6 +61,8 @@ const fakeHost = () => {
     host,
     opened: () => opened,
     shut: () => shut,
+    /** Whether the last opening let the person's own clients make the calls whose rules say `admin`. */
+    admin: () => admin,
     fail: (now: boolean) => {
       failing = now
     },
@@ -85,6 +89,8 @@ describe('the command line’s socket', () => {
             yield* change(true)
             assert.strictEqual(fake.opened(), 1)
             assert.isTrue(existsSync(descriptor(profile)))
+            // Anything running as the person reaches it, so it takes no call whose rules say `admin`: pairing a device is the window's.
+            assert.isFalse(fake.admin())
             yield* change(false)
             assert.strictEqual(fake.shut(), 1)
             // Let in again, it opens afresh: a socket and secret of its own.
@@ -120,9 +126,10 @@ describe('the command line’s socket', () => {
     }),
   )
 
-  it.live('stays shut where it couldn’t open, and opens at the next switch', () =>
+  it.live('stays shut where it couldn’t open, with no descriptor a crashed launch left, and opens at the next switch', () =>
     Effect.gen(function* () {
       const profile = profileWithApi()
+      writeFileSync(descriptor(profile), '{"protocol":1}', { mode: 0o600 })
       const fake = fakeHost()
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -130,6 +137,7 @@ describe('the command line’s socket', () => {
           fake.fail(true)
           yield* change(true)
           assert.strictEqual(fake.opened(), 0)
+          assert.isFalse(existsSync(descriptor(profile)))
           fake.fail(false)
           yield* change(true)
           assert.strictEqual(fake.opened(), 1)
@@ -161,6 +169,18 @@ describe('the command line’s socket', () => {
         }),
       )
       assert.strictEqual(fake.shut(), 1)
+    }),
+  )
+
+  it.live('stays shut once the runtime stops, whatever is said after', () =>
+    Effect.gen(function* () {
+      const profile = profileWithApi()
+      const fake = fakeHost()
+      const change = yield* Effect.scoped(localSocket(profile, fake.host))
+      // Said as the runtime quits, after the socket shut: it doesn't open again, to leave a descriptor nothing is behind.
+      yield* change(true)
+      assert.strictEqual(fake.opened(), 0)
+      assert.isFalse(existsSync(descriptor(profile)))
     }),
   )
 })

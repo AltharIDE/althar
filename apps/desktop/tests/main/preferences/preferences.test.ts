@@ -96,13 +96,13 @@ describe('the app’s preferences kept in the profile', () => {
     expect(holds('keepWorkingOnClose', 'true')).toBe(false)
   })
 
-  it('keep usage data and crash reports off, and say so in the file, when the file is there but can’t be read', async () => {
+  it('keep usage data, crash reports and the command line off, and say so in the file, when the file is there but can’t be read', async () => {
     const at = profile()
-    writeFileSync(join(at, 'desktop.json'), '{"usageData": false, "keepAwa')
-    expect(await readAppPreferences(at)).toEqual({ ...DEFAULT_PREFERENCES, usageData: false, crashReports: false })
-    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({ usageData: false, crashReports: false })
+    writeFileSync(join(at, 'desktop.json'), '{"usageData": false, "commandLine": false, "keepAwa')
+    expect(await readAppPreferences(at)).toEqual({ ...DEFAULT_PREFERENCES, usageData: false, crashReports: false, commandLine: false })
+    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({ usageData: false, crashReports: false, commandLine: false })
     writeFileSync(join(at, 'desktop.json'), '[1, 2]')
-    expect(await readAppPreferences(at)).toMatchObject({ usageData: false, crashReports: false })
+    expect(await readAppPreferences(at)).toMatchObject({ usageData: false, crashReports: false, commandLine: false })
     // None at all is a new profile: everything where it starts.
     expect(await readAppPreferences(join(at, 'none'))).toEqual(DEFAULT_PREFERENCES)
   })

@@ -6,7 +6,7 @@ import { Effect } from 'effect'
 import { afterEach, describe, expect, it } from 'vitest'
 import { removeTreeSync } from '@althar/testing'
 
-import { readLocalEndpoint } from '../../src/client/endpoint'
+import { notListeningWords, readLocalEndpoint } from '../../src/client/endpoint'
 
 const roots: string[] = []
 afterEach(() => {
@@ -60,16 +60,26 @@ describe('private endpoint discovery', () => {
   it('says nothing listens, and how to let the command line in, where there is no descriptor', async () => {
     const at = fixture()
     rmSync(at.file)
-    const listening =
-      'Althar isn’t listening on this profile. Open Althar and turn on Let the command line reach Althar in Settings › Work on this computer, or start the home’s service.'
-    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({ reason: 'UnsafeEndpoint', message: listening })
+    const listening = notListeningWords(process.platform)
+    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({
+      reason: 'UnsafeEndpoint',
+      message: listening,
+      why: 'not_listening',
+    })
     rmSync(join(at.root, 'api'), { recursive: true })
     expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({ message: listening })
-    // One that is there but can't be trusted still says so.
+    // One that is there but can't be trusted still says so, as does a profile that isn't there, which was mistyped.
+    const unsafe = 'The private API descriptor is missing or unsafe. Check the profile and host service.'
     mkdirSync(join(at.root, 'api'), { mode: 0o700 })
     writeFileSync(at.file, 'not JSON', { mode: 0o600 })
-    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({
-      message: 'The private API descriptor is missing or unsafe. Check the profile and host service.',
-    })
+    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({ message: unsafe })
+    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(join(at.root, 'mistyped'))))).toMatchObject({ message: unsafe })
+  })
+  it('names this computer’s section of Settings as the desktop does on each system', () => {
+    expect(notListeningWords('linux')).toBe(
+      'Althar isn’t open on this profile, or doesn’t let the command line in. Open Althar, and if it’s open, turn on Let the command line reach Althar in Settings › Work on this computer. On a server, start the home’s service.',
+    )
+    expect(notListeningWords('darwin')).toContain('Settings › Work on this Mac.')
+    expect(notListeningWords('win32')).toContain('Settings › Work on this PC.')
   })
 })

@@ -12,10 +12,10 @@ import { launch, openFirstProject, still } from './support'
 /*
  * The command line reaches the desktop's home while Althar is open, as nothing has to be set for it (ADR-048): on a
  * fresh profile its private socket listens from the start, a client on it lists the projects as `althar inspect
- * --profile` does, and one without this launch's secret is refused, as is a call only the person may make. Turned off
- * in Settings › Work on this computer, the socket shuts and its descriptor goes, and the command line says how to let
- * it in again; the choice holds after a restart, and turned on again it listens afresh. The shots of the switch are
- * kept in test-results/commandLine.
+ * --profile` does, and one without this launch's secret is refused, as is a call only the person may make, and one
+ * only their own clients may, as letting a phone in. Turned off in Settings › Work on this computer, the socket shuts
+ * and its descriptor goes, and the command line says how to let it in again; the choice holds after a restart, and
+ * turned on again it listens afresh. The shots of the switch are kept in test-results/commandLine.
  */
 
 const SWITCH = 'Let the command line reach Althar'
@@ -85,6 +85,20 @@ test('the command line reaches Althar from the start, until the person turns it 
       ),
     )
     expect(posting.reason).toBe('PersonRequired')
+    // Nor let a device in: turning on phone access and making a pairing code stay with the person, in the window.
+    const letting = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { api, info } = yield* apiClient(yield* openLocalConnection(profile))
+          expect(info.calls ?? []).not.toContain('CreatePairingCode')
+          return [
+            yield* Effect.flip(api.SetPhoneAccess({ commandId: `cmd_${'8'.repeat(32)}`, on: true })),
+            yield* Effect.flip(api.CreatePairingCode({})),
+          ]
+        }),
+      ),
+    )
+    expect(letting.map((refused) => refused.reason)).toEqual(['Forbidden', 'Forbidden'])
 
     // On in Settings, with what else reaches it, light and dark.
     const line = await thisComputer(page)
@@ -102,9 +116,8 @@ test('the command line reaches Althar from the start, until the person turns it 
     await expect(line).toHaveAttribute('aria-checked', 'false')
     await expect.poll(() => existsSync(descriptor)).toBe(false)
     const shut = await Effect.runPromise(Effect.flip(Effect.scoped(openLocalConnection(profile))))
-    expect(shut.message).toBe(
-      'Althar isn’t listening on this profile. Open Althar and turn on Let the command line reach Althar in Settings › Work on this computer, or start the home’s service.',
-    )
+    expect(shut.why).toBe('not_listening')
+    expect(shut.message).toContain('turn on Let the command line reach Althar in Settings › Work on this')
     await still(page)
     await rowOf(page).screenshot({ path: 'test-results/commandLine/off-light.png', scale: 'css' })
     expect(JSON.parse(readFileSync(join(profile, 'desktop.json'), 'utf8'))).toMatchObject({ commandLine: false })
