@@ -1682,6 +1682,37 @@
       "enum": ["exact", "prefix", "kind"],
       "type": "string"
     },
+    "AnsweredFrom": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["window", "paired_device", "socket", "command_line"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["window", "paired_device", "socket", "command_line"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "deviceId", "device"],
+      "type": "object"
+    },
     "ApiErrorEncoded": {
       "additionalProperties": true,
       "properties": {
@@ -20671,6 +20702,16 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -28157,6 +28198,16 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/AllowedBy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
                 },
                 {
                   "type": "null"
