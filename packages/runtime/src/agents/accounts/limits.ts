@@ -3,6 +3,7 @@ import {
   type AgentDefinition,
   type ConfigOption,
   leftOf,
+  stopsWork,
   tightestWindow,
   type UsageWindow,
   type WindowKind,
@@ -492,7 +493,7 @@ export class Limits extends Context.Service<
               ? yield* sql<{ windows: string }>`SELECT windows FROM plan_usage_readings WHERE account_id = ${account.id}`
               : []
           const resets = (reading === undefined ? [] : (JSON.parse(reading.windows) as ReadonlyArray<UsageWindow>))
-            .filter((window) => window.model === undefined && window.spend !== true && leftOf(window) <= 0)
+            .filter((window) => window.model === undefined && stopsWork(window) && leftOf(window) <= 0)
             .flatMap((window) =>
               window.resetsAt !== undefined && Date.parse(window.resetsAt) > Date.parse(latest.observedAt) ? [window.resetsAt] : [],
             )
@@ -523,9 +524,10 @@ export class Limits extends Context.Service<
           const now = yield* Clock.currentTimeMillis
           const after = Date.parse(since)
           // Every window that limits anything counts, a model's own (Opus's week) too: one still full keeps the account out,
-          // as the model it limits can't be offered. Money spent past the plan and a window past its reset count for nothing.
+          // as the model it limits can't be offered. One work doesn't stop at (money spent past the plan, Copilot's premium
+          // requests) and a window past its reset count for nothing.
           const counted = (JSON.parse(reading.windows) as ReadonlyArray<UsageWindow & { observedAt?: string }>)
-            .filter((window) => window.spend !== true)
+            .filter(stopsWork)
             .filter((window) => window.resetsAt === undefined || Date.parse(window.resetsAt) > now)
             .map((window) => ({ window, readAt: Date.parse(window.observedAt ?? reading.observedAt) }))
           // A window read before the limit says nothing of whether it still holds; none read since says nothing at all.
