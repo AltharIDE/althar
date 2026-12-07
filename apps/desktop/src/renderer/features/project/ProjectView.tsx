@@ -25,6 +25,7 @@ import {
   interruptCommandOf,
   modelCommandOf,
   pressOf,
+  asking,
 } from '../../shared/composer/composerCommands'
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
@@ -729,9 +730,9 @@ export function ProjectView({
     startAside(words)
   })
   const send = (body: string, now: boolean) => {
-    // Asking to clear the chat is not said to the coordinator.
+    // Asking to clear the chat is not said to the coordinator. Only asked, Undo keeps what came before it.
     if (clearing.command(body)) {
-      draftSent(draftOf)
+      setDraft('')
       return
     }
     // A new aside: the coordinator's composer starts it, with what it quotes, and it opens.
@@ -780,15 +781,24 @@ export function ProjectView({
   const commands =
     talkingTo.kind === 'new'
       ? []
-      : commandsOf(
-          asideCommandOf((words) => startAsideFrom(words)),
-          setsGoals && coordinatorGoalOf((body) => send(body, false)),
+      : // An aside started, a goal said and /clear take what was written only as it goes (startAside, takeMessage) or not at
+        // all (/clear asks first): false, so the composer's Undo keeps what came before until then.
+        commandsOf(
+          asideCommandOf((words) => {
+            startAsideFrom(words)
+            return false
+          }),
+          setsGoals &&
+            coordinatorGoalOf((body) => {
+              send(body, false)
+              return false
+            }),
           model.agents.length > 0 &&
             picking !== null &&
             modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),
           compactCommandOf(session, () => void model.compact()),
           interruptCommandOf(busy, text.coordinator.toLowerCase(), () => void model.interrupt()),
-          clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', clearing.ask),
+          clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', asking(clearing.ask)),
         )
 
   // What the coordinator's thread has on its way in, on its composer's edge; a new aside's composer has none.

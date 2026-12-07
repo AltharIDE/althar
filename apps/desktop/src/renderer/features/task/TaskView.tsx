@@ -1474,7 +1474,12 @@ export function TaskView({
     (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
   const reviewed = snapshot.task.steps.some((step) => step.key === 'review' && !step.skipped)
   const commands = commandsOf(
-    setsGoals && goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
+    // A goal forgets what Undo would put back as it is done (runGoal), and keeps it where it is refused: false either way.
+    setsGoals &&
+      goalCommandOf(snapshot.task.goal ?? null, (body) => {
+        runGoal(body)
+        return false
+      }),
     model.agents.length > 0 && choice !== null && modelCommandOf(models, text.lead.toLowerCase(), model.agents, choice, who.choose),
     compactCommandOf(session, () => void model.compact()),
     interruptCommandOf(busy, text.lead.toLowerCase(), () => void model.interrupt()),

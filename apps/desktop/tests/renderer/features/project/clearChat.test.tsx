@@ -86,9 +86,9 @@ describe('/clear in the composer', () => {
     await userEvent.keyboard('{Escape}')
     expect(client.clearView).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(composer)
-    // Done as a command, as a message sent: Undo doesn't bring it back to be done twice.
+    // Only asked, and called off: nothing was done, so Undo brings back what was written.
     await userEvent.keyboard(isMac ? '{Meta>}z{/Meta}' : '{Control>}z{/Control}')
-    expect((composer as HTMLTextAreaElement).value).toBe('')
+    expect((composer as HTMLTextAreaElement).value).toBe('/clear')
   })
 
   it('clears only the view once that is pressed', async () => {

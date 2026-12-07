@@ -110,14 +110,18 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
       redoing.length = 0
       const top = undoing.at(-1)
       const at = now()
-      // Typing on, in the same run: one step, as the field has it. A pause or a new line starts another; a composition goes on until it ends.
+      // Typing on, in the same run: one step, as the field has it. A pause, a new line or the caret moved elsewhere starts another; a composition goes on until it ends.
       const joins =
         joinable &&
         typing !== null &&
         top?.kind === 'words' &&
         top.typing === typing &&
         top.after.text === before.text &&
-        (typing === 'compose' || (at - top.at < PAUSE && !after.text.slice(before.start, after.start).includes('\n')))
+        (typing === 'compose' ||
+          (at - top.at < PAUSE &&
+            before.start === top.after.start &&
+            before.end === top.after.end &&
+            !after.text.slice(before.start, after.start).includes('\n')))
       joinable = typing !== null
       if (joins) {
         top.after = after

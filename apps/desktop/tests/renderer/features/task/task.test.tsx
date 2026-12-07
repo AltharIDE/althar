@@ -16,7 +16,7 @@ import {
   nextGoal,
   socketCallsOf,
 } from '@althar/contracts'
-import { TaskStatus, TrackStep } from '@althar/ui/foundations'
+import { isMac, TaskStatus, TrackStep } from '@althar/ui/foundations'
 
 import { text as stuckWords } from '../../../../src/renderer/features/task/calls/StuckCall'
 import { lookedOf, noOutputsOf, readsOf } from '../../../../src/renderer/features/task/outputs/NoOutputsView'
@@ -1914,6 +1914,26 @@ describe('a task', () => {
     expect(composer.value).toBe('/goal Verify the fix')
     expect(screen.getByRole('img', { name: 'shot.png' })).toBeTruthy()
     expect(client.setThreadGoal).toHaveBeenCalledTimes(1)
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it('keeps an image taken off before a goal it refused, for Undo to bring back', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread()) })
+    withServices(<Task />, client)
+    const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement
+    const files = ['one.png', 'two.png'].map((name) => new File([PNG], name, { type: 'image/png' }))
+    fireEvent.drop(composer, { dataTransfer: { types: ['Files'], files } })
+    expect(await screen.findByRole('img', { name: 'two.png' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove one.png' }))
+    await userEvent.type(composer, '/goal Verify the fix{Enter}')
+    expect(await screen.findByText('Send attachments in a message alongside the goal.')).toBeTruthy()
+    expect(composer.value).toBe('/goal Verify the fix')
+    // Nothing went: the words typed, and then the image, come back with Undo.
+    const undo = isMac ? '{Meta>}z{/Meta}' : '{Control>}z{/Control}'
+    await userEvent.keyboard(undo)
+    expect(composer.value).toBe('')
+    await userEvent.keyboard(undo)
+    expect(screen.getAllByRole('img').map((one) => one.getAttribute('alt'))).toEqual(['one.png', 'two.png'])
     expect(client.send).not.toHaveBeenCalled()
   })
 

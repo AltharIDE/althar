@@ -482,13 +482,13 @@ export function Composer({
   }
   /*
    * What is done is not sent: the field empties as it is done, and the screen puts the words back where it couldn't be.
-   * Done, it is as a message sent: Undo brings back nothing from before it, for it to be done twice.
+   * Done, it is as a message sent: Undo brings back nothing from before it, for it to be done twice. Refused, or only
+   * asked, Undo keeps it all, an attachment taken off before it included.
    */
-  const run = (does: () => void) => {
+  const run = (does: () => void | false) => {
     setDismissed(null)
-    history?.clear()
     onChange('')
-    does()
+    if (does() !== false) history?.clear()
   }
   /* A row taken, by Enter or a press: a command is picked, or done where it takes nothing; one of what it takes is done or goes in the field. */
   const take = (row: CommandRow | undefined) => {
