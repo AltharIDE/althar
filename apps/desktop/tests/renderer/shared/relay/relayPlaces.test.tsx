@@ -84,6 +84,17 @@ describe('the relay on Your account', () => {
     expect(await screen.findByText(/reach it from anywhere, through Althar’s relay/)).toBeTruthy()
   })
 
+  it('says a press the runtime never answered in the window’s words, not what broke inside it', async () => {
+    const home = relayHome(reach({ on: true, state: 'copied' }))
+    withServices(<AccountRelay />, fakeClient(home.calls).client)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a new key' }))
+    home.refuse(new Error('port closed'))
+    expect(await screen.findByText(/Althar's runtime didn't answer/)).toBeTruthy()
+    expect(screen.queryByText(/port closed/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Make a new key' })).toBeTruthy()
+  })
+
   it('reads a relay stopped without its words as refused', async () => {
     withServices(<AccountRelay />, fakeClient(relayHome(reach({ on: true, state: 'stopped' })).calls).client)
     expect(await screen.findByText('Althar’s relay refused this computer.')).toBeTruthy()
