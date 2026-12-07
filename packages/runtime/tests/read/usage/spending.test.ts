@@ -265,6 +265,48 @@ describe('a task’s usage', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('says why it has no share where its plan was read with a month and no week, as Copilot’s premium requests are', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const queries = yield* Queries
+      const { task: created } = yield* task()
+      yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
+      yield* ended(created.threadId, 1)
+      yield* (yield* PlanUsage).now(true)
+      const [line] = (yield* Effect.orDie(queries.thread(created.threadId))).usage ?? []
+      assert.deepInclude(line, {
+        paidBy: 'plan',
+        took: null,
+        why: 'This plan counts by the month, and Althar shows a task’s share of a week.',
+      })
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            runtime(
+              ':memory:',
+              {},
+              {
+                usage: {
+                  every: Duration.zero,
+                  kept: Duration.zero,
+                  readAgent: async () => ({
+                    kind: 'usage',
+                    usage: {
+                      windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: '2026-12-01T00:00:00.000Z' }],
+                      source: 'agent',
+                      observedAt: new Date().toISOString(),
+                    },
+                  }),
+                },
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+
   it.live('says a share of its week no more than the week rose, where the reset time read wavers by milliseconds', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions

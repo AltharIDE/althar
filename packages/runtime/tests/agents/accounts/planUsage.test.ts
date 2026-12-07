@@ -1368,11 +1368,11 @@ describe('the agents run over ACP', () => {
 
   it.effect('say calmly why one reports no usage anyone can read, rather than that it has not been read', () =>
     Effect.gen(function* () {
-      const view = accountOf(yield* (yield* PlanUsage).now(true), 'copilot')
+      const view = accountOf(yield* (yield* PlanUsage).now(true), 'junie')
       assert.strictEqual(view.paidBy, 'plan')
       assert.isNull(view.fault)
-      assert.include(view.noReading ?? '', 'premium requests')
-    }).pipe(Effect.provide(only('copilot', [], async () => assert.fail('Copilot has no endpoint to read')))),
+      assert.include(view.noReading ?? '', 'JetBrains AI credits')
+    }).pipe(Effect.provide(only('junie', [], async () => assert.fail('Junie has no endpoint to read')))),
   )
 
   it.effect('show a key with no fault', () =>
@@ -1381,6 +1381,87 @@ describe('the agents run over ACP', () => {
       assert.strictEqual(view.paidBy, 'key')
       assert.isNull(view.fault)
     }).pipe(Effect.provide(only('grok', ['grok']))),
+  )
+})
+
+describe('Copilot’s premium requests, asked of the server its SDK drives', () => {
+  const MONTH_END = '2026-11-01T00:00:00.000Z'
+  const month: UsageRead = {
+    kind: 'usage',
+    usage: { windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: MONTH_END }], source: 'agent', observedAt: NOW },
+  }
+  /* Copilot CLI alone, a fake under its id, its SDK's server answering as the test says; it has no endpoint to read. */
+  const copilotOnly = (readAgent: () => Promise<UsageRead>) =>
+    runtime(
+      ':memory:',
+      {},
+      {
+        agents: Layer.effect(
+          Agents,
+          Effect.gen(function* () {
+            const all = yield* Agents
+            return Agents.of({ list: [yield* all.get('copilot')], get: (id) => all.get(id) })
+          }).pipe(Effect.orDie),
+        ).pipe(Layer.provide(fakeAgents())),
+        usage: {
+          every: Duration.zero,
+          kept: Duration.zero,
+          readAgent,
+          readEndpoint: async () => assert.fail('Copilot has no endpoint to read'),
+        },
+      },
+    )
+
+  it.effect('shows the month its premium requests reset after, on its plan', () =>
+    Effect.gen(function* () {
+      const view = accountOf(yield* (yield* PlanUsage).now(true), 'copilot')
+      assert.deepInclude(view, { paidBy: 'plan', source: 'agent', fault: null, noReading: null })
+      assert.deepStrictEqual(view.windows, [{ kind: 'monthly', label: null, usedPercent: 40, resetsAt: MONTH_END }])
+    }).pipe(Effect.provide(copilotOnly(async () => month))),
+  )
+
+  it.effect('says calmly why it has no reading, as before it was asked, whatever else its server says: never a fault', () =>
+    Effect.gen(function* () {
+      const answers: ReadonlyArray<UsageRead> = [
+        // Signed out, in its own words, which for Codex would ask to sign in again.
+        { kind: 'failed', message: 'Not signed in – run “copilot login”.' },
+        { kind: 'failed', message: 'GitHub Copilot CLI didn’t answer in time.' },
+        { kind: 'failed', message: 'spawn copilot ENOENT' },
+        { kind: 'failed', message: 'Copilot answered with something Althar does not know (a quota without a use).' },
+        // An answer with no premium quota, or none limited.
+        { kind: 'none' },
+      ]
+      let answer = answers[0]!
+      yield* Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        for (const each of answers) {
+          answer = each
+          const view = accountOf(yield* usage.now(true), 'copilot')
+          assert.deepInclude(view, { paidBy: 'plan', source: null, fault: null, windows: [] }, JSON.stringify(each))
+          assert.include(view.noReading ?? '', 'premium requests')
+        }
+      }).pipe(Effect.provide(copilotOnly(async () => answer)))
+    }),
+  )
+
+  it.effect('forgets the month it read once its server can’t say, so no stale room steers work', () =>
+    Effect.gen(function* () {
+      let answer: UsageRead = month
+      yield* Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        const limits = yield* Limits
+        const sql = yield* SqlClient.SqlClient
+        const [account] = yield* (yield* Accounts).of('copilot')
+        assert.strictEqual(accountOf(yield* usage.now(true), 'copilot').windows.length, 1)
+        assert.strictEqual(Option.getOrUndefined(yield* limits.room(account!.id))?.leftPercent, 60)
+        answer = { kind: 'failed', message: 'GitHub Copilot CLI stopped before it answered.' }
+        const view = accountOf(yield* usage.now(true), 'copilot')
+        assert.deepInclude(view, { fault: null, windows: [] })
+        assert.include(view.noReading ?? '', 'premium requests')
+        assert.isTrue(Option.isNone(yield* limits.room(account!.id)))
+        assert.deepStrictEqual(yield* sql`SELECT 1 FROM plan_usage_readings WHERE account_id = ${account!.id}`, [])
+      }).pipe(Effect.provide(copilotOnly(async () => answer)))
+    }),
   )
 })
 

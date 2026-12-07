@@ -56,6 +56,10 @@ import { type Stage, type Warned, warnedKey, warnedOf, warning } from './signInE
  *   endpoint answers never replaces what a session said since.
  * - Codex: its app-server, asked in the account's home; ChatGPT's usage
  *   endpoint where that can't answer.
+ * - Copilot CLI: the server its SDK drives, asked in the account's home for
+ *   its premium requests. Built from the SDK's types and not yet seen against
+ *   a real account, so where it can't answer, as for anything else it says,
+ *   the account says calmly why it has no reading, as before it was asked.
  * - Kimi Code and Grok Build: their providers' usage endpoints, with the
  *   account's own sign-in.
  * - OpenCode: its own listing of the account's sign-ins tells plan from key
@@ -86,7 +90,7 @@ const HEARD_LATELY = Duration.minutes(15)
 
 /** What the service is built with in a test: how each source is read, and how often accounts are read on their own. */
 export interface PlanUsageOptions {
-  /** How Codex's app-server is asked; as it is, unless a test says. */
+  /** How an agent's own channel is asked (Codex's app-server, Copilot's SDK server); as it is, unless a test says. */
   readonly readAgent?: (agent: AgentDefinition, home: Readonly<Record<string, string>>) => Promise<UsageRead>
   /** An agent's version as its CLI says it; as it is, unless a test says. OpenCode is listed only on a version known to list its sign-ins. */
   readonly readVersion?: (agent: AgentDefinition) => Promise<string | null>
@@ -196,6 +200,8 @@ export class PlanUsage extends Context.Service<
         readonly plan: string | null
         readonly providers?: Readonly<Record<string, 'plan' | 'key' | 'unknown'>>
         readonly noReading?: string
+        /** Its plan was read, and has no week among its windows (Copilot's month alone): no share of a week is said of it. */
+        readonly noWeek?: true
       } | null,
       Failure
     >
@@ -348,8 +354,10 @@ export class PlanUsage extends Context.Service<
             held.set(accountId, next)
             if (next.fault === null) failures.delete(accountId)
             if (next.paidBy !== 'key') yield* keepWeek(accountId, next.windows)
-            // A key has no windows: one read while it was on a plan no longer steers work, nor says it is on one (SignIns).
-            if (next.paidBy === 'key') return yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
+            // A key has no windows, nor a plan nothing reads now (Copilot's, where its SDK's server can't answer): one read
+            // before no longer steers work, nor says it is on one (SignIns).
+            if (next.paidBy === 'key' || (next.noReading !== undefined && next.windows.length === 0))
+              return yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
             if (next.source === null || next.observedAt === null || next.windows.length === 0) return
             yield* sql`
             INSERT INTO plan_usage_readings ${sql.insert({
@@ -434,13 +442,16 @@ export class PlanUsage extends Context.Service<
                   Effect.annotateLogs({ agent: definition.id, account: account.id, error: raw }),
                 )
               })
-            /* What a source read, kept. */
-            const read = (usage: {
-              readonly source: UsageSource
-              readonly plan?: string
-              readonly windows: ReadonlyArray<UsageWindow>
-              readonly observedAt: string
-            }) =>
+            /* What a source read, kept; on a plan, where that is known by the reading alone (an agent whose status can't say). */
+            const read = (
+              usage: {
+                readonly source: UsageSource
+                readonly plan?: string
+                readonly windows: ReadonlyArray<UsageWindow>
+                readonly observedAt: string
+              },
+              paidBy?: 'plan',
+            ) =>
               keep(account.id, {
                 agentId: definition.id,
                 source: usage.source,
@@ -448,6 +459,7 @@ export class PlanUsage extends Context.Service<
                 windows: dated(usage.windows, usage.observedAt),
                 observedAt: usage.observedAt,
                 fault: null,
+                ...(paidBy === undefined ? {} : { paidBy }),
               })
             /*
              * A provider's usage endpoint, read with the account's own sign-in
@@ -526,10 +538,16 @@ export class PlanUsage extends Context.Service<
             if (way === 'channel') {
               if (check.paidBy === 'key') return yield* keep(account.id, key)
               const asked = yield* Effect.promise(() => readAgent(definition, env))
-              if (asked.kind === 'usage') return yield* read(asked.usage)
+              // Its own channel read the plan's windows: it is on that plan, whether or not its status can say (Copilot's can't).
+              if (asked.kind === 'usage') return yield* read(asked.usage, 'plan')
+              if (asked.kind === 'failed') yield* logFailure(asked.message)
+              // Where its plan says why it has no reading beside its channel (Copilot's, whose answer is built from its SDK's
+              // types and not yet seen against a real account), anything else it says is that, calmly, as before it was
+              // asked: never a fault, whatever failed. Why it failed goes to the log.
+              const why = pair === undefined ? null : noReadingOf(pair)
+              if (why !== null) return yield* keep(account.id, { ...key, paidBy: 'plan', noReading: why })
               if (asked.kind === 'none')
                 return yield* keep(account.id, fault('no_data_yet', `${definition.name} reported no plan window for this account.`))
-              yield* logFailure(asked.message)
               const failure = usageFailureOf(asked.message)
               const failed = fault(failure.signedOut ? 'sign_in_again' : 'unreachable', failure.said)
               // Its own channel couldn't answer, for another reason than its sign-in: its plan's endpoint instead (for Codex,
@@ -821,11 +839,13 @@ export class PlanUsage extends Context.Service<
               const one = held.get(accountId)
               const paidBy = one?.paidBy ?? (one?.source != null ? 'plan' : null)
               if (one === undefined || paidBy === null) return null
+              const noWeek = paidBy === 'plan' && one.windows.length > 0 && !one.windows.some((window) => window.kind === 'weekly')
               return {
                 paidBy,
                 plan: paidBy === 'plan' ? one.plan : null,
                 ...(one.providers === undefined ? {} : { providers: one.providers }),
                 ...(one.noReading === undefined ? {} : { noReading: one.noReading }),
+                ...(noWeek ? { noWeek: true as const } : {}),
               }
             }),
           // Asked again, it waits for the reading, and tells it, as what waits for an account's reset reads it (workflow/runs/runs.ts); opened, it

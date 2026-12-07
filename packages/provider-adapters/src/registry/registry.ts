@@ -14,6 +14,7 @@ import { SECRET_PLACES, secretReadRules } from './secrets'
 import { codexHome, codexLogSaid } from '../failures/localCause'
 import { claudeShellFolder } from './shellFolder'
 import { openCodeProviderName, openCodeProviders } from '../usage/usageSources'
+import type { UsageChannel } from '../usage/usage'
 
 /*
  * Each agent is an entry here, not a code path (docs/architecture/03). The
@@ -235,9 +236,10 @@ export interface AgentDefinition<Id extends string = string> {
   }
   /**
    * The agent's own control channel for plan usage, run in an account's home
-   * (`usage/usage.ts`). Without one, its usage comes from ACP or not at all.
+   * (`usage/usage.ts`), and what it speaks: Codex's app-server, or the server
+   * Copilot's SDK drives. Without one, its usage comes from ACP or not at all.
    */
-  readonly usage?: { readonly run: (node: string) => LaunchSpec }
+  readonly usage?: { readonly kind: UsageChannel; readonly run: (node: string) => LaunchSpec }
   /**
    * A command that prints a plan's limits as JSON, run in an account's home
    * (OpenCode's own server asked for OpenCode Go's: `usage/usageSources.ts`'s
@@ -443,11 +445,12 @@ export interface AgentStrategy {
   readonly compacts: boolean
   /**
    * How its plan's usage is read (the runtime's `PlanUsage`), with the sources its plan lists (`usage/usageSources.ts`):
-   * `channel`, its own channel in the account's home (`usage.run`, Codex's app-server), then its plan's endpoint where
-   * that can't answer; `sessions`, what its sessions say as they work, then its plan's endpoint for an account none has
-   * spoken for lately (Claude Code); `listing`, its listing of the account's sign-ins, one a provider, each paid its own
-   * way, which starts a server of its own, so it is read only when asked or while the account works (OpenCode); `plan`,
-   * its plan's endpoint, or why it has none.
+   * `channel`, its own channel in the account's home (`usage.run`, Codex's app-server, Copilot's SDK server), then its
+   * plan's endpoint where that can't answer, or, where its plan has none, why it has no reading; `sessions`, what its
+   * sessions say as they work, then its plan's endpoint for an account none has spoken for lately (Claude Code);
+   * `listing`, its listing of the account's sign-ins, one a provider, each paid its own way, which starts a server of its
+   * own, so it is read only when asked or while the account works (OpenCode); `plan`, its plan's endpoint, or why it has
+   * none.
    */
   readonly usage: 'channel' | 'sessions' | 'listing' | 'plan'
   /**
@@ -1413,7 +1416,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       logout: { run: () => ({ command: 'codex', args: ['logout'] }), line: 'codex logout' },
     },
     // Its app-server answers `account/rateLimits/read` about the account it is run for; nothing is read from the sign-in.
-    usage: { run: () => ({ command: 'codex', args: ['app-server'] }) },
+    usage: { kind: 'codex-app-server', run: () => ({ command: 'codex', args: ['app-server'] }) },
     home: {
       variable: 'CODEX_HOME',
       usual: (env, homeDir) => env.CODEX_HOME || join(homeDir, '.codex'),
@@ -1717,6 +1720,21 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      */
     signIn: { read: () => undefined, login: 'copilot login' },
     /*
+     * The server its SDK drives (`@github/copilot-sdk` 1.0.34 starts it so) answers `account.getQuota` about the account
+     * it is signed in as: the premium requests its plan has left this month. Nothing is read from its sign-in. Built from
+     * the SDK's types and not yet seen against a real account, so where it can't answer the plan says why it has no
+     * reading, as before (`usage/usageSources.ts`).
+     */
+    usage: {
+      kind: 'copilot-sdk-server',
+      run: () => ({
+        command: 'copilot',
+        args: ['--headless', '--stdio', '--no-auto-update'],
+        env: { COPILOT_AUTO_UPDATE: 'false', COPILOT_DISABLE_LOGIN_SHELL_ENV: '1' },
+        inheritEnv: ['COPILOT_HOME', 'GH_HOST', 'COPILOT_GH_HOST'],
+      }),
+    },
+    /*
      * Its sign-in is a keychain item (service `copilot-cli`), not known to be
      * the folder's own, so it has one account until two are seen apart. Its
      * settings, hooks, MCP servers and saved approvals stay its usual folder's.
@@ -1762,10 +1780,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       "Loads the person's own MCP servers from its folder's `mcp-config.json`.",
       "A signed-in `gh` alone doesn't sign its sessions in: Althar gives agents none of the person's code-host sign-ins, so it needs `copilot login`.",
       'No status command, so its sign-in shows only when a session starts; and one account, until its keychain item is seen to be each folder’s own.',
-      'Usage limits come only as errors.',
+      'Its premium requests are read from the server its SDK drives, which is not yet seen against a real account; where that can’t answer, its limits come only as errors.',
     ],
-    // A GHE.com tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
-    strategy: { compacts: false, usage: 'plan', signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
+    // Its usage from its SDK's server, as Codex's from its app-server; a GHE.com tenant (`yourorg.ghe.com`), as
+    // `copilot login --host` takes it and its launch inherits.
+    strategy: { compacts: false, usage: 'channel', signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
   },
   /*
    * JetBrains' own ACP server. With its brave mode off, commands, edits to

@@ -57,7 +57,7 @@ Per agent and provider, today:
 | Codex, plan | (3) `codex app-server` with the account's `CODEX_HOME`: `account/rateLimits/read` and `…/updated`. (4) `chatgpt.com/backend-api/wham/usage` only if (3) fails | 5 hours, 1 week, a model's bucket, a spend limit | `codex-acp` ships #524 or `quota` |
 | Kimi Code, plan | (4) `api.kimi.com/coding/v1/usages` with `credentials/kimi-code.json` | 1 week, 5 hours | Kimi reports it over ACP |
 | Grok Build, plan | (4) `cli-chat-proxy.grok.com/v1/billing?format=credits` with xAI's entry in `auth.json` | a week of credits, a month of spend | Grok reports it over ACP |
-| Copilot | none: its sign-in is a keychain item another app reading would ask about; its SDK's `account.getQuota` (`copilot --headless --stdio`) wasn't confirmed | premium requests, monthly | `account.getQuota` is tried for real |
+| Copilot CLI | (3) the server its SDK drives, `copilot --headless --stdio` with the account's `COPILOT_HOME`: `account.getQuota`, built from the SDK's types (`@github/copilot-sdk` 1.0.34) and not yet seen against a real account; where it can't answer, none, said calmly as before. Its sign-in is a keychain item another app reading would ask about, so it is never read | premium requests, monthly | n/a |
 | Junie | none: its credits only in its own `/stats` | AI credits | an endpoint is confirmed |
 | Mistral Vibe | none: usage only in Mistral's console, behind a browser session | % of the month | Mistral gives keys a usage read |
 | Qwen Code | none: its quota said only when it runs out (Qwen OAuth's free tier ended 15 April 2026) | n/a | Qwen gives a usage read |
