@@ -23,7 +23,8 @@ const KESTREL: ReadonlyArray<SetupRepository> = [
     setup: {
       by: 'agent',
       copy: ['.env', '.env.local', 'config/local.yml'],
-      commands: ['pnpm install --frozen-lockfile', 'pnpm prisma generate'],
+      commands: ['pnpm install --frozen-lockfile', 'docker compose up --detach --wait', 'pnpm prisma migrate deploy'],
+      teardown: ['docker compose down --volumes'],
     },
   },
   { id: 'm2', name: 'kestrel-web', checkout: '~/code/kestrel-web', setup: null },
@@ -102,11 +103,35 @@ export const Changed: Story = {
     await expect(args.onChange).toHaveBeenCalledWith('r1', {
       copy: ALTHAR.setup?.copy,
       commands: [...(ALTHAR.setup?.commands ?? []), 'make deps'],
+      teardown: [],
     })
     // Left as it was, nothing is kept.
     await userEvent.click(commands)
     await userEvent.tab()
     await expect(args.onChange).toHaveBeenCalledOnce()
+  },
+}
+
+/**
+ * What undoes what the commands started outside the folder, as a Compose stack: run in each task's folder just before it
+ * goes, as its lead or the person recorded it; none where there is nothing to undo.
+ */
+export const Teardown: Story = {
+  args: { repositories: KESTREL },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement)
+    const teardown = canvas.getByRole('textbox', { name: 'kestrel-api: teardown' })
+    await expect(teardown).toHaveValue('docker compose down --volumes')
+    await userEvent.click(teardown)
+    await userEvent.type(teardown, '{End}\ndocker network prune --force')
+    await userEvent.tab()
+    await expect(args.onChange).toHaveBeenCalledWith('m1', {
+      copy: KESTREL[0]?.setup?.copy,
+      commands: KESTREL[0]?.setup?.commands,
+      teardown: ['docker compose down --volumes', 'docker network prune --force'],
+    })
+    await userEvent.click(canvas.getByRole('tab', { name: 'kestrel-web' }))
+    await expect(canvas.getByRole('textbox', { name: 'kestrel-web: teardown' })).toHaveAttribute('placeholder', 'Nothing to undo.')
   },
 }
 

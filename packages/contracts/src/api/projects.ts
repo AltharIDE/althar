@@ -89,10 +89,16 @@ export const RepositoryHost = Schema.Struct({
 export type RepositoryHost = typeof RepositoryHost.Type
 
 /** One of a project's repositories, as this Mac has it. */
-/** A repository's setup (ADR-080): the ignored files to copy from the person's checkout, from its root, and the commands that get a task's folder ready, in order. */
+/**
+ * A repository's setup (ADR-080): the ignored files to copy from the person's checkout, from its root, and the commands
+ * that get a task's folder ready, in order; and its teardown, the commands that undo what those started outside the
+ * folder, run in it just before it goes. Absent from an older home's, which keeps none, and from an older window's,
+ * which leaves the kept one as it is.
+ */
 export const RepositorySetup = Schema.Struct({
   copy: Schema.Array(Schema.String),
   commands: Schema.Array(Schema.String),
+  teardown: Schema.optional(Schema.Array(Schema.String)),
 })
 export type RepositorySetup = typeof RepositorySetup.Type
 

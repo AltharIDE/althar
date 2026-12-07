@@ -1,0 +1,242 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+
+import { assert, describe, it } from '@effect/vitest'
+import { Duration, Effect, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
+import { Queries } from '../../../src/read/queries/queries'
+import * as Runtime from '../../../src/runtime'
+import { recordedOf } from '../../../src/workspace/launches/recordedSetup'
+import type { SetUp } from '../../../src/workspace/launches/setups'
+import { Projects } from '../../../src/workspace/projects/projects'
+import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
+import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { callTool, items, repository, runtime, until } from '../../support/support'
+
+/*
+ * A teardown beside a repository's setup (ADR-023): what undoes what the
+ * setup started outside the task's folder, as a Compose stack, recorded by a
+ * lead or by the person and run in each task's folder just before it goes,
+ * with the stack name that folder gives everything started in it. Althar
+ * offers none of its own; one that fails or runs out of time is said in the
+ * task's thread, and the folder goes all the same.
+ */
+
+const git = (cwd: string, ...args: Array<string>) =>
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd, encoding: 'utf8' })
+
+/** A command that writes, to `file` outside the task's folder, the folder it runs in and the stack it is given. */
+const noted = (file: string) =>
+  `node -e "require('fs').writeFileSync(${JSON.stringify(file).replaceAll('"', "'")}, process.cwd() + '\\n' + (process.env.${COMPOSE} ?? ''))"`
+
+/** Where a test's commands leave what they saw, outside every task's folder. */
+const outside = () => realpathSync(mkdtempSync(join(tmpdir(), 'althar-teardown-')))
+
+/** Opens a repository as a project, keeps the setup given as the person's where there is one, and makes a task in it. */
+const taskWith = (setup: { readonly copy: Array<string>; readonly commands: Array<string>; readonly teardown?: Array<string> } | null) =>
+  Effect.gen(function* () {
+    const projects = yield* Projects
+    const path = repository()
+    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path })
+    const [bound] = yield* projects.repositories(project.projectId)
+    if (setup !== null) yield* projects.setRepository({ projectId: project.projectId, repositoryId: bound?.id ?? '', setup })
+    const task = yield* projects.createTask({
+      envelope: yield* Runtime.envelope('task.create', { title: 'Retry checkout' }),
+      projectId: project.projectId,
+      title: 'Retry checkout',
+    })
+    yield* setUpOf(task.taskId)
+    const lead: ToolAccess = { role: 'lead', projectId: project.projectId, threadId: task.threadId, sessionId: 'none', taskId: task.taskId }
+    return { path, project, task, lead, repositoryId: bound?.id ?? '' }
+  })
+
+/** How the task's worktree was set up, once it has been. */
+const setUpOf = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* until(
+      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+    )
+    return JSON.parse(row?.setup ?? 'null') as SetUp
+  })
+
+/** The task finished: merged, a week ago, so its folder goes as the next sweep runs. */
+const finish = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const at = new Date(Date.now() - 7 * 86_400_000).toISOString()
+    yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${taskId}`
+    yield* sql`UPDATE tasks SET state = 'done', settled_at = ${at} WHERE id = ${taskId}`
+    yield* (yield* FolderCleanup).sweep
+  })
+
+const recordedIn = (projectId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{
+      recordedSetup: string | null
+    }>`SELECT recorded_setup FROM repository_bindings WHERE project_id = ${projectId}`
+    return recordedOf(row?.recordedSetup ?? null)
+  })
+
+const warnings = (threadId: string) =>
+  Effect.map(items(threadId), (rows) =>
+    rows.flatMap((item) =>
+      item.kind === 'notice' && item.content.severity === 'warning'
+        ? [{ title: String(item.content.title), details: String(item.content.details ?? '') }]
+        : [],
+    ),
+  )
+
+const withCleanup = (more: Parameters<typeof runtime>[2] = {}) =>
+  Queries.layer.pipe(Layer.provideMerge(runtime(undefined, undefined, more)))
+
+describe('a task’s folder going', () => {
+  it.live('runs the recorded teardown in it first, with the stack its setup was given, and says nothing where it went through', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const { task } = yield* taskWith({ copy: [], commands: [noted(join(notes, 'setup'))], teardown: [noted(join(notes, 'teardown'))] })
+      const stack = composeOf(dirname(task.worktree))
+      assert.match(stack, /^[a-z0-9][a-z0-9_-]*-retry-checkout$/)
+      // Its setup and its teardown start in the repository's folder, given the stack its task's folder names.
+      const seen = `${realpathSync(task.worktree)}\n${stack}`
+      assert.strictEqual(readFileSync(join(notes, 'setup'), 'utf8'), seen)
+      assert.isFalse(existsSync(join(notes, 'teardown')))
+
+      yield* finish(task.taskId)
+      assert.strictEqual(readFileSync(join(notes, 'teardown'), 'utf8'), seen)
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(yield* warnings(task.threadId), [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('that has no teardown recorded runs none: Althar offers none of its own', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const { task } = yield* taskWith({ copy: [], commands: [noted(join(notes, 'setup'))] })
+      // A Compose file it has, committed, says nothing of what undoes it.
+      writeFileSync(join(task.worktree, 'compose.yaml'), 'services: {}\n')
+      git(task.worktree, 'add', 'compose.yaml')
+      git(task.worktree, 'commit', '-q', '-m', 'Add a Compose file')
+      yield* finish(task.taskId)
+      assert.isFalse(existsSync(task.worktree))
+      // Its setup ran, and nothing else of Althar's as it went.
+      const sql = yield* SqlClient.SqlClient
+      const started = yield* sql<{ id: string }>`SELECT id FROM processes WHERE purpose = 'setup'`
+      assert.lengthOf(started, 1)
+      assert.deepStrictEqual(yield* warnings(task.threadId), [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('goes all the same where the teardown fails, and its thread says so, with what it printed', () =>
+    Effect.gen(function* () {
+      const failing = `node -e "console.error('network in use');process.exit(3)"`
+      const { path, task } = yield* taskWith({ copy: [], commands: [], teardown: [failing] })
+      yield* finish(task.taskId)
+      assert.isFalse(existsSync(task.worktree))
+      const [said] = yield* warnings(task.threadId)
+      assert.strictEqual(
+        said?.title,
+        `${basename(path)}’s teardown failed with exit code 3, so what its setup started may still be running.`,
+      )
+      assert.include(said?.details ?? '', failing)
+      assert.include(said?.details ?? '', 'network in use')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('goes all the same where the teardown runs out of time, which is stopped', () =>
+    Effect.gen(function* () {
+      const { path, task } = yield* taskWith({ copy: [], commands: [], teardown: [`node -e "setInterval(() => {}, 1000)"`] })
+      yield* finish(task.taskId)
+      assert.isFalse(existsSync(task.worktree))
+      const [said] = yield* warnings(task.threadId)
+      assert.strictEqual(
+        said?.title,
+        `${basename(path)}’s teardown ran out of time and was stopped, so what its setup started may still be running.`,
+      )
+    }).pipe(Effect.provide(withCleanup({ setups: { teardownWithin: Duration.millis(500) } }))),
+  )
+})
+
+describe('a teardown a lead records', () => {
+  it.live('is kept beside the setup, and the lead is told it runs as each task’s folder goes, its own too', () =>
+    Effect.gen(function* () {
+      const { path, project, lead } = yield* taskWith(null)
+      const told = yield* callTool(lead, 'record_setup', {
+        commands: ['docker compose up -d --wait'],
+        teardown: [' docker compose down --volumes ', ''],
+      })
+      assert.strictEqual(
+        told,
+        `Recorded ${basename(path)}'s setup: Althar gets every later task's folder ready with it before its lead starts. Its teardown runs in each task's folder, this one's too, just before the folder goes.`,
+      )
+      assert.deepInclude((yield* recordedIn(project.projectId)) ?? {}, {
+        commands: ['docker compose up -d --wait'],
+        teardown: ['docker compose down --volumes'],
+      })
+      const [shown] = yield* (yield* Projects).repositories(project.projectId)
+      assert.deepStrictEqual(shown?.setup?.teardown, ['docker compose down --volumes'])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('is refused where it reaches past this computer, which always asks, and nothing is recorded', () =>
+    Effect.gen(function* () {
+      const { project, lead, repositoryId } = yield* taskWith(null)
+      const before = yield* recordedIn(project.projectId)
+      const refused = yield* callTool(lead, 'record_setup', {
+        commands: ['make up'],
+        teardown: ['cd infra && terraform destroy -auto-approve'],
+      })
+      assert.match(refused, /^A teardown undoes only what the setup made on this computer/)
+      assert.include(refused, 'terraform destroy')
+      assert.deepStrictEqual(yield* recordedIn(project.projectId), before)
+      // Nor kept from the project's settings.
+      const kept = yield* Effect.flip(
+        (yield* Projects).setRepository({
+          projectId: project.projectId,
+          repositoryId,
+          setup: { copy: [], commands: [], teardown: ['npm publish'] },
+        }),
+      )
+      assert.deepInclude(kept, { _tag: 'ProjectRefused', reason: 'bad_setup' })
+    }).pipe(Effect.provide(withCleanup())),
+  )
+})
+
+describe('a teardown the person keeps in the project’s settings', () => {
+  it.live('is tidied and kept, and stays where a window that doesn’t show it saves the setup', () =>
+    Effect.gen(function* () {
+      const { project, repositoryId } = yield* taskWith({ copy: [], commands: ['make up'], teardown: ['  make down  ', ' '] })
+      const projects = yield* Projects
+      assert.deepStrictEqual((yield* projects.repositories(project.projectId))[0]?.setup, {
+        copy: [],
+        commands: ['make up'],
+        teardown: ['make down'],
+        by: 'person',
+      })
+      // An older window sends the files and commands alone.
+      yield* projects.setRepository({ projectId: project.projectId, repositoryId, setup: { copy: [], commands: ['make start'] } })
+      assert.deepInclude((yield* recordedIn(project.projectId)) ?? {}, { commands: ['make start'], teardown: ['make down'] })
+      // And one that shows it may empty it.
+      yield* projects.setRepository({
+        projectId: project.projectId,
+        repositoryId,
+        setup: { copy: [], commands: ['make start'], teardown: [] },
+      })
+      assert.deepStrictEqual((yield* projects.repositories(project.projectId))[0]?.setup?.teardown, [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+})
+
+describe('the stack a task’s folder names', () => {
+  it('is its project’s and its task’s, as Compose takes a name', () => {
+    assert.strictEqual(composeOf('/Users/ada/Althar/kestrel-api/retry-checkout'), 'kestrel-api-retry-checkout')
+    assert.strictEqual(composeOf('C:\\Users\\Ada\\Althar\\Kestrel.API\\retry-checkout\\'), 'kestrel-api-retry-checkout')
+    assert.strictEqual(composeOf('/tmp/_scratch/one'), 'scratch-one')
+  })
+})

@@ -118,12 +118,17 @@ export interface Reading {
  * repository's root: on Windows by the native call, the one that expands a
  * short name (`RUNNER~1`) to the whole one git gives.
  */
-/** A repository's recorded setup as its settings show it: its files and commands; null for none. */
+/** A repository's recorded setup as its settings show it: its files, its commands and its teardown; null for none. */
 const setupShown = (json: string | null) => {
   const recorded = recordedOf(json)
   return recorded === null
     ? null
-    : { copy: recorded.copy, commands: recorded.commands, by: recorded.taskId === null ? ('person' as const) : ('agent' as const) }
+    : {
+        copy: recorded.copy,
+        commands: recorded.commands,
+        teardown: recorded.teardown ?? [],
+        by: recorded.taskId === null ? ('person' as const) : ('agent' as const),
+      }
 }
 
 const real = (path: string) => {
@@ -263,6 +268,8 @@ export interface ProjectRepository {
   readonly setup: {
     readonly copy: ReadonlyArray<string>
     readonly commands: ReadonlyArray<string>
+    /** What undoes what it started, run in a task's folder just before it goes; none for nothing to undo. */
+    readonly teardown: ReadonlyArray<string>
     /** Who has it as it is: the lead that recorded it, or the person who edited it. */
     readonly by: 'agent' | 'person'
   } | null
@@ -579,7 +586,11 @@ export class Projects extends Context.Service<
       readonly role?: string
       readonly changeTarget?: string
       readonly notNow?: boolean
-      readonly setup?: { readonly copy: ReadonlyArray<string>; readonly commands: ReadonlyArray<string> } | null
+      readonly setup?: {
+        readonly copy: ReadonlyArray<string>
+        readonly commands: ReadonlyArray<string>
+        readonly teardown?: ReadonlyArray<string> | undefined
+      } | null
       readonly workToward?: string | null
       readonly commandId?: CommandId
     }): Effect.Effect<void, NotFound | ProjectRefused | BranchNotFound | GitFailed | Failure>
@@ -1492,7 +1503,12 @@ export class Projects extends Context.Service<
         readonly changeTarget?: string
         readonly notNow?: boolean
         /** Its setup as the person changed it in the project's settings (ADR-080). */
-        readonly setup?: { readonly copy: ReadonlyArray<string>; readonly commands: ReadonlyArray<string> } | null
+        readonly setup?: {
+          readonly copy: ReadonlyArray<string>
+          readonly commands: ReadonlyArray<string>
+          /** Absent from a window that doesn't show it: the teardown kept stays. */
+          readonly teardown?: ReadonlyArray<string> | undefined
+        } | null
         readonly workToward?: string | null
         readonly commandId?: CommandId
       }) =>
@@ -1535,7 +1551,15 @@ export class Projects extends Context.Service<
               }),
             )
           } else if (input.setup !== undefined) {
-            const tidy = setupOf(input.setup)
+            // A window too old to show the teardown sends none: the one kept stays as it is.
+            const [bound] =
+              input.setup.teardown === undefined
+                ? yield* sql<{
+                    recorded: string | null
+                  }>`SELECT recorded_setup AS recorded FROM repository_bindings WHERE id = ${binding.id}`
+                : []
+            const teardown = input.setup.teardown ?? recordedOf(bound?.recorded ?? null)?.teardown ?? []
+            const tidy = setupOf({ ...input.setup, teardown })
             if ('refused' in tidy) return yield* new ProjectRefused({ reason: 'bad_setup' })
             // The person's: no task's lead recorded it (taskId null), so a lead asks before replacing it.
             const recorded = JSON.stringify({ ...tidy, at: yield* timestamp, taskId: null })

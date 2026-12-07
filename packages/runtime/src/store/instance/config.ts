@@ -443,6 +443,8 @@ export interface BusyOptions {
 export interface SetupOptions {
   /** How long a setup may run before it is stopped and counts as failed: ten minutes unless a test says otherwise. */
   readonly within?: Duration.Duration
+  /** How long a task's folder's teardown may run before it is stopped and the folder goes all the same (`teardowns.ts`): two minutes unless a test says otherwise. */
+  readonly teardownWithin?: Duration.Duration
   /** The shell it runs in, as a login shell: the person's own (`SHELL`) unless a test says otherwise. */
   readonly shell?: string
 }

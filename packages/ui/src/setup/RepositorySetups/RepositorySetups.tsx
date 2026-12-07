@@ -9,8 +9,10 @@ import s from './RepositorySetups.module.css'
  * How each new task's folder of a project's repositories gets ready
  * (ADR-080): a tab for each repository, its checkout at the tabs' end; in
  * it, the commands Althar runs, one a line, then the ignored files it copies
- * from the checkout, each as code to change in place: numbered lines,
- * coloured shell, and what is typed laid letter for letter over the colours.
+ * from the checkout, then its teardown, what undoes what the commands started
+ * outside the folder, run in each task's folder just before it goes; each as
+ * code to change in place: numbered lines, coloured shell, and what is typed
+ * laid letter for letter over the colours.
  * A change is kept as the person leaves the lines, and only where it changed;
  * Escape puts them back. Until a lead records a repository's setup, its lines
  * are empty and say so. Under them: who has it as it is, an agent or the
@@ -31,14 +33,19 @@ export const repositorySetupsText = {
   cancel: 'Cancel',
   nothing: 'Needs nothing.',
   noFiles: 'No files.',
+  teardown: 'Teardown, as each task’s folder goes',
+  noTeardown: 'Nothing to undo.',
   noCheckout: 'No checkout on this computer',
   commandsOf: (repository: string) => `${repository}: commands`,
   copyOf: (repository: string) => `${repository}: files copied from your checkout`,
+  teardownOf: (repository: string) => `${repository}: teardown`,
 }
 
 export interface FolderSetup {
   readonly copy: ReadonlyArray<string>
   readonly commands: ReadonlyArray<string>
+  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older home. */
+  readonly teardown?: ReadonlyArray<string> | undefined
   /** Who has it as it is; absent for one the person is typing. */
   readonly by?: 'agent' | 'person'
 }
@@ -209,7 +216,7 @@ export function RepositorySetups({ repositories, onChange, onClear, error }: Rep
   }
   const setup = repository.setup
   const save = (change: Partial<FolderSetup>) =>
-    onChange(repository.id, { copy: setup?.copy ?? [], commands: setup?.commands ?? [], ...change })
+    onChange(repository.id, { copy: setup?.copy ?? [], commands: setup?.commands ?? [], teardown: setup?.teardown ?? [], ...change })
   const who =
     setup === null
       ? null
@@ -258,6 +265,14 @@ export function RepositorySetups({ repositories, onChange, onClear, error }: Rep
             placeholder={repositorySetupsText.noFiles}
             colour={pathLine}
             onSave={(copy) => save({ copy })}
+          />
+          <div className={s.part}>{repositorySetupsText.teardown}</div>
+          <SetupLines
+            lines={setup?.teardown ?? []}
+            label={repositorySetupsText.teardownOf(repository.name)}
+            placeholder={repositorySetupsText.noTeardown}
+            colour={shellColours}
+            onSave={(teardown) => save({ teardown })}
           />
         </div>
         {setup !== null && (

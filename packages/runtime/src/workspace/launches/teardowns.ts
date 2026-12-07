@@ -1,0 +1,101 @@
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import type { ProjectId } from '@althar/domain'
+import { Duration, Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { composeEnvOf } from '../../kit/machine/machine'
+import { RuntimeConfig } from '../../store/instance/config'
+import { Instance } from '../../store/instance/instance'
+import { taskWorker } from '../../store/plans/workerExecution'
+import { addItem } from '../../store/threads/threads'
+import { recordedOf } from './recordedSetup'
+import { lineOf, runLine } from './setups'
+
+/*
+ * A task's folder torn down the way it was set up, just before it goes
+ * (ADR-023): the teardown recorded beside its repository's setup, by a lead
+ * with record_setup or by the person under Running, undoes what the setup
+ * started outside the folder that would outlive it, such as a Compose stack
+ * and its volumes. Althar offers none of its own: a teardown is only what
+ * was recorded.
+ *
+ * It runs wherever a task's worktree goes: its finished folder removed
+ * (folderCleanup.ts), a change of it joined to another or dropped
+ * (changePublishing.ts), or the task moved to the person's checkout
+ * (local.ts). As its setup does: in the repository's folder in the
+ * worktree, outside any sandbox, in the person's login shell, as Althar's
+ * own process, with the stack name the task's folder gives everything that
+ * starts in it (`composeOf`), so it acts on that task's stack alone. It
+ * carries no task's mark, as settling stops what does. It runs the teardown
+ * recorded now, whatever the folder was set up with: what undoes a setup is
+ * best known last. Never where nothing set the folder up (an aside's), in
+ * another tool's folder, nor in the person's own checkout, Local; nor yet on
+ * a worker, which keeps one with its setup (`worker_setup`) but whose
+ * folders, a run's own there, close without one.
+ *
+ * A teardown never holds the folder up: it has two minutes, and one that
+ * fails, runs out of time or can't start is logged and said in the task's
+ * thread, with the end of what it printed, and the folder goes all the same.
+ */
+
+/** How long a teardown may run before it is stopped, unless a test says otherwise. */
+const WITHIN = Duration.minutes(2)
+
+/** What the thread says of a teardown that didn't go through: the folder goes all the same. */
+export const tornWords = (name: string, ran: { readonly code: number | null; readonly timedOut: boolean }) =>
+  `${name}’s teardown ${ran.timedOut ? 'ran out of time and was stopped' : ran.code === null ? 'didn’t finish' : `failed with exit code ${ran.code}`}, so what its setup started may still be running.`
+
+/**
+ * Runs the teardown recorded for a worktree's repository in it, before it goes; nothing where there is none, or it
+ * isn't one to tear down. Never fails.
+ */
+export const tearDown = (workspaceId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const instance = yield* Instance
+    const options = (yield* RuntimeConfig).setups ?? {}
+    // A worktree of Althar's, set up as it was made (an aside's never is), on this computer.
+    const [one] = yield* sql<{
+      projectId: ProjectId
+      taskId: string
+      worktree: string
+      within: string | null
+      name: string
+      recorded: string | null
+      threadId: string | null
+    }>`
+      SELECT w.project_id, w.task_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
+        (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
+      FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+      WHERE w.id = ${workspaceId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
+        AND (w.access = 'write' OR w.trust = 'full') AND w.setup IS NOT NULL`
+    const teardown = recordedOf(one?.recorded ?? null)?.teardown ?? []
+    if (one === undefined || teardown.length === 0) return
+    // On a worker, its setup ran there, and nothing of it is in the home's copy to undo.
+    if ((yield* taskWorker(one.taskId)) !== null) return
+    const folder = one.within === null ? one.worktree : join(one.worktree, one.within)
+    // Gone already, as one deleted by hand: there is nowhere to run it.
+    if (!existsSync(folder)) return
+    const shown = teardown.join('\n')
+    const ran = yield* runLine({
+      projectId: one.projectId,
+      folder,
+      line: lineOf(teardown, process.platform),
+      within: options.teardownWithin ?? WITHIN,
+      shell: options.shell ?? process.env.SHELL,
+      env: composeEnvOf(dirname(one.worktree)),
+    })
+    if (ran.code === 0) return yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { workspaceId })
+    const words = tornWords(one.name, ran)
+    yield* Effect.logWarning(words, { workspaceId, code: ran.code, timedOut: ran.timedOut })
+    if (one.threadId !== null)
+      yield* addItem({ projectId: one.projectId, threadId: one.threadId }, 'notice', {
+        source: 'runtime',
+        severity: 'warning',
+        title: words,
+        description: null,
+        details: ran.printed === '' ? shown : `${shown}\n\n${ran.printed}`,
+      })
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tear down a task’s folder before it went', cause)))
