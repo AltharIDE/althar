@@ -656,6 +656,43 @@ describe('a comment on a canvas', () => {
     )
   })
 
+  it('on a part of a board, is read the same after a restart, with what the board drew of it', () => {
+    const key = 'thread:board-restart'
+    const anchor: CanvasAnchor = {
+      kind: 'element',
+      selector: 'main > button',
+      label: 'button',
+      text: 'Go',
+      page: 'Sign in',
+      board: 'Desktop',
+    }
+    gather(key, {
+      id: 'e',
+      note: 'Bigger',
+      crop: null,
+      on: { kind: 'canvas', canvasId: 'cnv_1', name: 'sign-in-flow', title: 'Sign-in flow', version: 2, anchor, picked },
+    })
+    const before = commentsText(commentsOf(key), 0, true)
+    expect(before).toContain('Board: Desktop on the page Sign in, 639 × 702')
+    forgetComments(false)
+    expect(commentsText(commentsOf(key), 0, true)).toBe(before)
+    expect(commentsOf(key)[0]?.on).toMatchObject({ picked })
+
+    // What the board drew, unreadable as it was kept: the comment stays, without it.
+    window.localStorage.setItem(
+      'althar.drafts.comments:thread:board-torn',
+      JSON.stringify([{ id: 'e', note: 'Bigger', on: { ...commentsOf(key)[0]?.on, picked: { label: 'button' } } }]),
+    )
+    expect(commentsOf('thread:board-torn')).toEqual([
+      {
+        id: 'e',
+        note: 'Bigger',
+        crop: null,
+        on: { kind: 'canvas', canvasId: 'cnv_1', name: 'sign-in-flow', title: 'Sign-in flow', version: 2, anchor },
+      },
+    ])
+  })
+
   it('is read by the agent with the canvas, its version and where it points, among those on pages', () => {
     expect(commentsText([passage], 0, true)).toBe(
       ['A comment on a canvas:', '1. Say Sign in\n   - On canvas sign-in-flow v2: “Continue”'].join('\n\n'),
