@@ -19,7 +19,7 @@ import type { WelcomeMilestone, WindowAction, WindowError } from '../renderer/da
 import type { Attached } from '../renderer/shared/items/files'
 import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { StartupStage } from '../startup/startup'
-import type { WorkerAgent, WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
 import type { WorkerSignInEvent } from '../homes/workers'
 
 /*
@@ -41,7 +41,7 @@ export interface Asks {
   'althar:workers-setup': () => WorkerSetup | null
   'althar:workers-set-up': (target: SshHomeTarget, here: boolean) => void
   'althar:workers-setup-act': (action: WorkerSetupAction) => void
-  'althar:workers-agents': (ssh: string) => ReadonlyArray<WorkerAgent>
+  'althar:workers-agents': (ssh: string) => WorkerCheck['agents']
   'althar:workers-check': (ssh: string) => WorkerCheck['sandbox'] | null
   'althar:workers-reach': (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => WorkerReachFound
   'althar:workers-sign-in': (ssh: string, agent: string, way: 'browser' | 'device') => void

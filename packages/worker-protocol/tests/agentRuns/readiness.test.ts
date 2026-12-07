@@ -84,7 +84,13 @@ describe('the slot that receives a run, by its own check', () => {
     expect(unreadyOf({ ...ready, sandbox: { starts: false, problem: 'NoUserNamespaces' } }, 'codex')).toBe(
       'The worker’s agents’ sandbox can’t start there.',
     )
-    expect(unreadyOf(ready, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
-    expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'x' }] }, 'codex')).toBeDefined()
+    expect(unreadyOf(ready, 'claude-code')).toBe('The worker hasn’t started this agent once yet.')
+    // Why, in the agent's own words, where its check said.
+    expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'Not logged in.' }] }, 'codex')).toBe(
+      'This agent couldn’t start on the worker: Not logged in.',
+    )
+    expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false }] }, 'codex')).toBe(
+      'This agent couldn’t start on the worker.',
+    )
   })
 })

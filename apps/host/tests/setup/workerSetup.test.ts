@@ -1275,6 +1275,33 @@ describe('its agents, every one Althar runs', () => {
     }
   })
 
+  it('fails the home’s check where an agent signed in here couldn’t start, but not for one that can’t say it is', async () => {
+    let signedIn: boolean | 'unknown' = true
+    const back = withWorkerSystem({
+      agents: () => [{ id: 'codex' as const, definition: agents.codex, program: '/opt/codex', installed: true, downloadable: true }],
+      signedIn: async () => signedIn,
+      check: { ...checking, startAgent: async () => Promise.reject(new Error('Not logged in.')) },
+    })
+    try {
+      await install(release(), out)
+      // Signed in, yet it couldn't start: the worker checks again before long, with its words said meanwhile.
+      expect(await workerMain(['check', '--agents', 'codex'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({
+        step: 'check',
+        agents: [{ id: 'codex', signedIn: true, started: false, message: 'Not logged in.' }],
+      })
+      expect(readFileSync(join(data, 'althar-worker', 'readiness'), 'utf8')).toContain('agent\tcodex\tfails\tNot logged in.')
+      // One that can't say whether it's signed in isn't, where it doesn't start: nothing to check again for.
+      signedIn = 'unknown'
+      expect(await workerMain(['check', '--agents', 'codex'], out)).toBe(0)
+      // Asked by no home, the check says what it found, and succeeds.
+      signedIn = true
+      expect(await workerMain(['check'], out)).toBe(0)
+    } finally {
+      back()
+    }
+  })
+
   it('readies the programs of the agents signed in here, and says one it couldn’t', async () => {
     const codex = { installed: false }
     let fails = false

@@ -12,7 +12,14 @@ import {
   sshTargetOf,
   unavailableOf,
 } from '../../../../../src/renderer/features/settings/computer/useAddWorker'
-import { computerWorkerOf, loadWorkerOf, mibOf, workerKindOf, workerStateOf } from '../../../../../src/renderer/shared/computers/useWorkers'
+import {
+  computerWorkerOf,
+  failedStartsOf,
+  loadWorkerOf,
+  mibOf,
+  workerKindOf,
+  workerStateOf,
+} from '../../../../../src/renderer/shared/computers/useWorkers'
 
 describe('adding a worker, in words', () => {
   it('reads an address as it would be typed after ssh, with a port', () => {
@@ -191,6 +198,78 @@ describe('a worker, as the window lists it', () => {
     expect(loadWorkerOf({ ...two, tasks: [], task: null }).detail).toBe('2 GB memory free')
     expect(loadWorkerOf(worker).detail).toBe('Ready for a task')
     expect(loadWorkerOf({ ...worker, capacity }).detail).toBe('2 GB memory free')
+  })
+
+  describe('one that can’t take a task yet', () => {
+    const readiness = { sandbox: { starts: true as const }, tools: [], models: [] }
+    const said = (agents: ReadonlyArray<{ providerId: string; starts: boolean; problem?: string }>): HomeWorker['readiness'] => ({
+      ...readiness,
+      agents,
+    })
+    const added: HomeWorker = { ...worker, capacity, anyProject: true, providers: ['claude-code', 'codex'], signedIn: ['claude-code'] }
+    const names = (id: string) => (id === 'claude-code' ? 'Claude Code' : 'Codex')
+
+    it('is not ready where none of the agents signed in there could start, with why, and free where any did', () => {
+      const failing = {
+        ...added,
+        readiness: said([{ providerId: 'claude-code', starts: false, problem: 'Invalid API key · Please run /login' }]),
+      }
+      expect(workerStateOf(failing)).toBe('unready')
+      expect(failedStartsOf(failing)).toEqual([{ providerId: 'claude-code', problem: 'Invalid API key · Please run /login' }])
+      expect(loadWorkerOf(failing, names)).toMatchObject({ state: 'unready', detail: 'Claude Code couldn’t start' })
+      // Each named, where several are signed in and none started.
+      const both = {
+        ...added,
+        signedIn: ['claude-code', 'codex'],
+        readiness: said([
+          { providerId: 'claude-code', starts: false },
+          { providerId: 'codex', starts: false, problem: 'Not logged in.' },
+        ]),
+      }
+      expect(loadWorkerOf(both, names).detail).toBe('Claude Code and Codex couldn’t start')
+      // One that starts is enough: a task there runs on it.
+      const one = {
+        ...both,
+        readiness: said([
+          { providerId: 'claude-code', starts: false },
+          { providerId: 'codex', starts: true },
+        ]),
+      }
+      expect(workerStateOf(one)).toBe('free')
+      expect(loadWorkerOf(one, names).detail).toBe('2 GB memory free')
+      // Its check hasn't said of one signed in yet, none is signed in, or at work, full or offline: as those say.
+      expect(workerStateOf({ ...both, readiness: said([{ providerId: 'claude-code', starts: false }]) })).toBe('free')
+      expect(workerStateOf({ ...failing, signedIn: [] })).toBe('free')
+      expect(workerStateOf({ ...failing, readiness: readiness })).toBe('free')
+      expect(workerStateOf({ ...failing, busy: true })).toBe('working')
+      expect(workerStateOf({ ...failing, connected: false })).toBe('offline')
+      // One its home didn't set up says nothing of sign-ins: each agent its check started counts.
+      const { signedIn: _none, ...enrolled } = failing
+      expect(workerStateOf(enrolled)).toBe('unready')
+    })
+
+    it('is not ready where its sandbox can’t start, as its sheet says', () => {
+      const blocked = { ...added, readiness: { ...readiness, sandbox: { starts: false as const, problem: 'NoUserNamespaces' } } }
+      expect(workerStateOf(blocked)).toBe('unready')
+      expect(loadWorkerOf(blocked, names).detail).toBe('Its agents’ sandbox can’t start')
+      expect(computerWorkerOf(blocked, names).state).toBe('unready')
+    })
+
+    it('shows each agent that couldn’t start with why, in its own words', () => {
+      const shown = computerWorkerOf(
+        { ...added, readiness: said([{ providerId: 'claude-code', starts: false, problem: 'Invalid API key · Please run /login' }]) },
+        names,
+        true,
+      )
+      expect(shown.state).toBe('unready')
+      expect(shown.agents).toEqual([
+        expect.objectContaining({ id: 'claude-code', signedIn: true, started: false, problem: 'Invalid API key · Please run /login' }),
+        expect.objectContaining({ id: 'codex', signedIn: false }),
+      ])
+      const started = computerWorkerOf({ ...added, readiness: said([{ providerId: 'claude-code', starts: true }]) }, names)
+      expect(started.agents[0]).toMatchObject({ started: true })
+      expect(started.agents[0]).not.toHaveProperty('problem')
+    })
   })
 
   it('lists it for Settings › Computers, with who is signed in where it says, and whether its agents sign in from here', () => {

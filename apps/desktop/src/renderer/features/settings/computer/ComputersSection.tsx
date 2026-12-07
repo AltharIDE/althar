@@ -11,6 +11,7 @@ import { useServices } from '../../../data/Services'
 import { useNow } from '../../../shared/words/time'
 import { usePlaces } from '../../../shared/computers/usePlaces'
 import {
+  checkedAgents,
   checkedUnready,
   checkedWorker,
   computerWorkerOf,
@@ -175,6 +176,7 @@ export function ComputersSection({
                   const line = one.connected ? undefined : awayLineOf(here.name, facts)
                   return {
                     ...shown,
+                    agents: checkedAgents(shown.agents, check, shown.name),
                     ...(one.connected
                       ? {}
                       : {

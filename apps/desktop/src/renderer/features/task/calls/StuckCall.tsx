@@ -175,13 +175,14 @@ export const text = {
     over_budget: { again: (agent: string) => `Let ${agent} carry on`, tryingAgain: (agent: string) => `${agent} carries on` },
     restarted: { again: (agent: string) => `Start ${agent} again`, tryingAgain: (agent: string) => `Starting ${agent} again` },
   },
-  /** What puts it right elsewhere: the agent's sign-in, or the repository's host, in Settings. */
+  /** What puts it right elsewhere: the agent's sign-in, or the repository's host, in Settings; on a worker, its sheet. */
   fix: {
     signIn: 'Sign in again',
     install: 'Install',
     provider: (provider: string) => `Sign in to ${provider}`,
     connect: 'Connect',
     hosts: 'Open code hosts',
+    worker: (name: string) => `Open ${name}`,
   },
   /** For the pull request, which Althar opens itself: what went wrong. */
   publishing: (stuck: StuckStep): string =>
@@ -229,7 +230,15 @@ interface StuckCallProps {
   onConnect?: () => void
   /** Asks the coordinator to fix what stops its agent on this computer: Let the coordinator fix it. */
   onFixWithCoordinator?: (attentionId: string) => void | Promise<boolean>
+  /**
+   * The worker the task runs on, by its name, and opening its sheet in Settings › Computers: where its lead's agent
+   * couldn't start there, signed out or isn't there, what puts it right is on that sheet, not this computer's Settings.
+   */
+  worker?: { readonly name: string; readonly onOpen: () => void } | undefined
 }
+
+/** What stops a lead's agent on the computer it runs on: on a worker, put right on that worker's sheet. */
+const onTheComputer: ReadonlyArray<Why> = ['failed_to_start', 'signed_out', 'sign_in_ended', 'not_installed']
 
 /**
  * A stuck step's card, started afresh when an answer doesn't go through: the
@@ -319,13 +328,17 @@ function StuckCard({
   onInstall,
   onConnect,
   onFixWithCoordinator,
+  worker,
 }: Omit<StuckCallProps, 'onAnswer'> & { onAnswer: (attentionId: string, answer: StuckAnswer) => void }) {
   const named = useModelNames()
   // Asked at once on the press, the card saying so before the runtime does (DEV-285).
   const [asking, setAsking] = useState(false)
   const asked = asking || stuck.cause?.askedAt !== undefined
   const providerName = useProviderNames()
-  const { name: where } = useHomeName()
+  const { name: homeName } = useHomeName()
+  // A lead runs on its worker; a review and the pull request, always on the home.
+  const onAWorker = worker !== undefined && stuck.step !== 'review' && stuck.step !== 'publish'
+  const where = onAWorker ? worker.name : homeName
   const agent = agentName(stuck.agentId) || 'The agent'
   // A provider within the agent refused it: said by its name and the model's, and signed in to by its name.
   const provider =
@@ -368,34 +381,36 @@ function StuckCard({
   const offers = (way: StuckWay) => ways.includes(way)
   const out = stuck.why === 'usage_limit'
   const fixing =
-    fix === 'signIn' && stuck.agentId !== null && onSignIn !== undefined
-      ? {
-          fix: {
-            label: provider === undefined ? text.fix.signIn : text.fix.provider(provider),
-            onFix: () => onSignIn(stuck.agentId ?? ''),
-          },
-        }
-      : fix === 'install' && stuck.agentId !== null && onInstall !== undefined
-        ? { fix: { label: text.fix.install, onFix: () => onInstall(stuck.agentId ?? '') } }
-        : fix === 'connect' && onConnect !== undefined
-          ? { fix: { label: text.fix.connect, onFix: onConnect } }
-          : fix === 'coordinator' && onFixWithCoordinator !== undefined && !asked
-            ? {
-                fix: {
-                  label: text.coordinator.fix,
-                  onFix: () => {
-                    setAsking(true)
-                    // Offered again where it didn't go through: the coordinator wasn't asked.
-                    void Promise.resolve(onFixWithCoordinator(request.id)).then(
-                      (through) => through === false && setAsking(false),
-                      () => setAsking(false),
-                    )
+    onAWorker && onTheComputer.includes(stuck.why)
+      ? { fix: { label: text.fix.worker(worker.name), onFix: worker.onOpen } }
+      : fix === 'signIn' && stuck.agentId !== null && onSignIn !== undefined
+        ? {
+            fix: {
+              label: provider === undefined ? text.fix.signIn : text.fix.provider(provider),
+              onFix: () => onSignIn(stuck.agentId ?? ''),
+            },
+          }
+        : fix === 'install' && stuck.agentId !== null && onInstall !== undefined
+          ? { fix: { label: text.fix.install, onFix: () => onInstall(stuck.agentId ?? '') } }
+          : fix === 'connect' && onConnect !== undefined
+            ? { fix: { label: text.fix.connect, onFix: onConnect } }
+            : fix === 'coordinator' && onFixWithCoordinator !== undefined && !asked
+              ? {
+                  fix: {
+                    label: text.coordinator.fix,
+                    onFix: () => {
+                      setAsking(true)
+                      // Offered again where it didn't go through: the coordinator wasn't asked.
+                      void Promise.resolve(onFixWithCoordinator(request.id)).then(
+                        (through) => through === false && setAsking(false),
+                        () => setAsking(false),
+                      )
+                    },
                   },
-                },
-              }
-            : fix === 'hosts' && onConnect !== undefined
-              ? { fix: { label: text.fix.hosts, onFix: onConnect } }
-              : {}
+                }
+              : fix === 'hosts' && onConnect !== undefined
+                ? { fix: { label: text.fix.hosts, onFix: onConnect } }
+                : {}
   const reporting = (step: string) => (onReport === undefined ? {} : { onReport: () => onReport(step) })
   // Opening the pull request is Althar's own step: tried again as it was, or gone on without.
   if (stuck.step === 'publish')
