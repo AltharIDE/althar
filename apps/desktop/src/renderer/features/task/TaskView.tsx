@@ -1034,7 +1034,6 @@ export function TaskView({
     return now ? model.sendNow(body, outgoing) : model.send(body, undefined, outgoing)
   }
   const send = (body: string, now: boolean) => {
-    draftSent(kept)
     setDraft('')
     if (waiting !== null) who.keep()
     return deliver(body, now)
@@ -1064,12 +1063,10 @@ export function TaskView({
       if (snapshot.task.goal != null) {
         setGoalExpanded(true)
         draftSent(kept)
-        setDraft('')
       } else setDraft('/goal ')
       return true
     }
     draftSent(kept)
-    setDraft('')
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
     if (starts && waiting !== null) who.keep()

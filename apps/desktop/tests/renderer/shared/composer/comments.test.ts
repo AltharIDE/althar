@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CanvasAnchor } from '@althar/contracts'
@@ -28,8 +28,10 @@ import {
   withComments,
 } from '../../../../src/renderer/shared/composer/comments'
 import { draftCrop } from '../../../../src/renderer/shared/composer/draftCrops'
-import { draftHistory, draftOf, setDraftText, whenRead } from '../../../../src/renderer/shared/composer/drafts'
-import type { ReadImage, Shrink } from '../../../../src/renderer/shared/items/images'
+import { draftHistory, draftOf, setDraftText } from '../../../../src/renderer/shared/composer/drafts'
+import { useAttachments } from '../../../../src/renderer/shared/composer/useAttachments'
+import { takeMessage } from '../../../../src/renderer/shared/conversation/useComposer'
+import type { ReadImage } from '../../../../src/renderer/shared/items/images'
 
 /*
  * Comments gathered for a conversation's agent (ADR-100): kept by the
@@ -212,47 +214,72 @@ describe('comments waiting in a draft', () => {
     expect(commentsOf(key)).toEqual([])
   })
 
+  /** A crop kept from before, read back as the test says: `give` it, or null where it is gone. */
+  const heldCrop = () => {
+    let give: (read: ReadImage | null) => void = () => undefined
+    const read = vi.spyOn(draftCrop, 'read').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          give = resolve
+        }),
+    )
+    return { read, give: (read: ReadImage | null) => give(read) }
+  }
+
   it('come back with their crop when taken off while it was read, whether Undo comes before the crop is read or after', async () => {
     const write = vi.spyOn(draftCrop, 'write').mockResolvedValue('kept')
     const on = { kind: 'page', picked, address: 'https://example.com/', viewport: 'fit' } as const
     const history = (key: string) => draftHistory(key)
-    /* A crop too large to send as it is, read once the test lets its making smaller end. */
-    const held = () => {
-      let done = () => {}
-      const read = new Promise<void>((resolve) => {
-        done = resolve
-      })
-      const shrink: Shrink = async () => {
-        await read
-        return { bytes: png(616, 80), type: 'image/png' }
-      }
-      return { shrink, done }
-    }
+    const held = heldCrop()
     try {
       // Back at once, while its crop is still read: the crop lands on it, and is kept.
-      const soon = held()
-      savePageComment('thread:soon', null, 'Soon', on, dataUrl(png(4000, 520)), soon.shrink)
+      savePageComment('thread:soon', null, 'Soon', on, dataUrl(png(616, 80)))
       takeOff('thread:soon', commentsOf('thread:soon')[0]?.id ?? '')
       expect(history('thread:soon').undo(() => undefined)).toBe(true)
-      expect(commentsOf('thread:soon')[0]?.crop).toBeNull()
-      soon.done()
       await waitFor(() => expect(commentsOf('thread:soon')[0]?.crop).toMatchObject({ width: 616, height: 80 }))
       expect(write).toHaveBeenCalled()
-      // Back once the crop was read meanwhile: it comes back with it.
+      // Back once its crop was read meanwhile: it comes back with it, kept again.
       write.mockClear()
-      const later = held()
-      savePageComment('thread:later', null, 'Later', on, dataUrl(png(4000, 520)), later.shrink)
-      const gone = commentsOf('thread:later')[0]
-      takeOff('thread:later', gone?.id ?? '')
-      const read = new Promise((resolve) => whenRead(gone?.cropId ?? '', resolve))
-      later.done()
-      await read
+      gather('thread:later', comment('later', 'Later', { crop: null, cropId: 'crop-later' }))
+      forgetComments(false)
+      const { unmount } = renderHook(() => useComments('thread:later'))
+      await waitFor(() => expect(held.read).toHaveBeenCalledWith('crop-later'))
+      takeOff('thread:later', 'later')
+      await act(async () => held.give(crop))
       expect(write).not.toHaveBeenCalled()
       expect(history('thread:later').undo(() => undefined)).toBe(true)
       expect(commentsOf('thread:later')[0]).toMatchObject({ note: 'Later', crop: { width: 616, height: 80 } })
-      expect(write).toHaveBeenCalledWith(commentsOf('thread:later')[0]?.cropId, expect.objectContaining({ width: 616 }))
+      expect(write).toHaveBeenCalledWith('crop-later', expect.objectContaining({ width: 616 }))
+      unmount()
     } finally {
       write.mockRestore()
+      held.read.mockRestore()
+    }
+  })
+
+  it('are forgotten as their message is sent: Undo brings back none, nor one whose crop was read after', async () => {
+    const key = 'thread:sent'
+    const held = heldCrop()
+    try {
+      gather(key, comment('reading', 'Still read', { crop: null, cropId: 'crop-sent' }))
+      gather(key, comment('read', 'Read'))
+      forgetComments(false)
+      const comments = renderHook(() => useComments(key))
+      await waitFor(() => expect(held.read).toHaveBeenCalledWith('crop-sent'))
+      takeOff(key, 'reading')
+      takeOff(key, 'read')
+      setDraftText(key, 'Look at these')
+      const images = renderHook(() => useAttachments(key, { attach: async () => null, attachPasted: async () => [] }))
+      act(() => {
+        expect(takeMessage(key, images.result.current, { name: 'Claude', takes: true }, 'Look at these')).not.toBeNull()
+      })
+      await act(async () => held.give(crop))
+      expect(draftHistory(key).undo(() => undefined)).toBe(false)
+      expect(commentsOf(key)).toEqual([])
+      comments.unmount()
+      images.unmount()
+    } finally {
+      held.read.mockRestore()
     }
   })
 

@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { DictationPill, type DictationPillPhase } from '@althar/ui/composer'
 
 import { useServices } from '../../data/Services'
-import { draftOf, setDraftDictated, setDraftText, useDraftOf } from '../composer/drafts'
+import { draftOf, draftSent, setDraftDictated, setDraftText, useDraftOf } from '../composer/drafts'
 import s from './Carried.module.css'
 import { changeSession, type Destination, handlesOf, sessionOf, useCarrying, useSession } from './sessions'
 import { lengthOf } from './text'
@@ -97,7 +97,7 @@ function Carried({ thread, here }: { thread: string; here: string | null }) {
     const sent = sessionOf(thread)
     if (body === '' || sent.sending !== null) return
     changeSession(thread, { sending: body })
-    setDraftText(thread, '')
+    draftSent(thread)
     setError(null)
     client.send({ threadId, body, disposition: 'after_current', ...(dictated ? { dictated } : {}) }).then(
       () => {

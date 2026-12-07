@@ -701,7 +701,6 @@ export function ProjectView({
   const startAside = (body: string) => {
     if (body.trim() === '') return
     draftSent(draftOf)
-    setDraft('')
     void asides.say(body).then(
       (went) => {
         if (!went) setDraft((current) => (current === '' ? body : current))
@@ -733,7 +732,6 @@ export function ProjectView({
     // Asking to clear the chat is not said to the coordinator.
     if (clearing.command(body)) {
       draftSent(draftOf)
-      setDraft('')
       return
     }
     // A new aside: the coordinator's composer starts it, with what it quotes, and it opens.

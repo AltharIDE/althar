@@ -32,7 +32,7 @@ import { CommentChip, type ComposerComment } from '../Comments/Comments'
 import { type CommandRow, CommandPanel, commandRows } from '../Commands/CommandPanel'
 import { type ComposerCommand, commandState, doneAsPicked } from '../Commands/commands'
 import s from './Composer.module.css'
-import type { ComposerHistory } from './history'
+import type { ComposerHistory, ComposerTyping } from './history'
 
 /* Bars at rest, for a transcriber that does not report levels. */
 const QUIET: readonly number[] = Array.from({ length: 12 }, () => 0)
@@ -405,16 +405,16 @@ export function Composer({
 
   /* Where the caret goes once words taken back or done again are in the field. */
   const caret = useRef<{ start: number; end: number } | null>(null)
-  /*
-   * Undo or Redo, of the words or an attachment, as one history: the field's own never runs beside it. None while
-   * dictating, as the read-only field had none: the words said are written where the caret was.
-   */
+  /* Undo or Redo, of the words or an attachment, as one history: the field's own never runs beside it. */
   const step = (kind: 'undo' | 'redo') => {
-    if (history === undefined || dictating) return
-    const put = (words: { text: string; start: number; end: number }) => {
-      caret.current = { start: words.start, end: words.end }
-      onChange(words.text)
-    }
+    if (history === undefined) return
+    // While dictation writes into the field, its words stay as they are, for what is said to land where it was meant to.
+    const put = dictating
+      ? undefined
+      : (words: { text: string; start: number; end: number }) => {
+          caret.current = { start: words.start, end: words.end }
+          onChange(words.text)
+        }
     if (kind === 'undo') history.undo(put)
     else history.redo(put)
   }
@@ -847,27 +847,20 @@ export function Composer({
             onScroll={(e) => {
               if (commandWords.current) commandWords.current.scrollTop = e.currentTarget.scrollTop
             }}
-            // A composition starts a step of its own, whatever was typed just before it.
-            onCompositionStart={() => history?.cut()}
             onChange={(e) => {
               setDismissed(null)
               if (history !== undefined) {
                 const kind = (e.nativeEvent as Partial<InputEvent>).inputType ?? ''
                 const at = selected.current ?? { start: value.length, end: value.length }
                 selected.current = null
-                // Letters typed, or deleted one by one, go on in a run, and a composition to its end; a paste, a cut or a drop is a step of its own.
-                const typing = composing(kind)
-                  ? 'compose'
-                  : kind === 'insertText'
-                    ? 'insert'
-                    : kind === 'deleteContentBackward' || kind === 'deleteContentForward'
-                      ? 'delete'
-                      : null
+                // Letters typed, or deleted one by one, go on in a run, and a composition's updates in one; a paste, a cut or a drop is a step of its own.
+                const typing = TYPING[kind] ?? null
                 const field = e.target
                 history.wrote({ text: value, ...at }, { text: field.value, start: field.selectionStart, end: field.selectionEnd }, typing)
               }
               onChange(e.target.value)
             }}
+            onCompositionStart={() => history?.composing()}
             onPaste={(e) => {
               // A picture or a file on the clipboard is added, not pasted as its name; one a file manager copied may say it holds files and list none, for the host to read.
               const pasted = [...e.clipboardData.files]
@@ -1022,6 +1015,16 @@ function InputMenu({ dictation, onChoose, t }: { dictation: Dictation; onChoose:
   )
 }
 
+/* How each kind of input goes on in the history (`ComposerTyping`). A composition writes by its updates, and Safari ends one by taking them off and writing what was chosen. */
+const TYPING: Readonly<Record<string, ComposerTyping>> = {
+  insertText: 'insert',
+  deleteContentBackward: 'delete',
+  deleteContentForward: 'delete',
+  insertCompositionText: 'compose',
+  deleteCompositionText: 'compose',
+  insertFromComposition: 'compose',
+}
+
 /** Which of Undo and Redo a key asks, as the system has them: ⌘Z and ⇧⌘Z on a Mac; Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y elsewhere. */
 export function historyKey(e: {
   readonly key: string
@@ -1039,9 +1042,6 @@ export function historyKey(e: {
   if (is('y') && !isMac && !e.shiftKey) return 'redo'
   return null
 }
-
-/** Whether a change to the field's words is a step of an input method's composition: Chrome's and Firefox's, and Safari's as it ends. */
-const composing = (kind: string) => kind === 'insertCompositionText' || kind === 'insertFromComposition' || kind === 'deleteCompositionText'
 
 function micLabel(d: Dictation, t: ComposerText): string {
   if (d.busy) return t.dictateBusy
