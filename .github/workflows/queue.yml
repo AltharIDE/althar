@@ -257,8 +257,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      # The queue's own scripts, on every pull request too, so one that breaks them fails where it was made.
-      - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+      # The queue's own scripts, on every pull request too, so one that breaks them fails where it was made; with their
+      # coverage, which must reach 90% of their lines and branches (.github/scripts/coverage.ini). coverage.py is the one
+      # thing they need that the runner hasn't: pipx fetches it, in a few seconds.
+      - env:
+          COVERAGE_FILE: ${{ runner.temp }}/scripts.coverage
+          COVERAGE_RCFILE: ${{ github.workspace }}/.github/scripts/coverage.ini
+        run: |
+          pipx run --spec coverage==7.18.0 coverage run -m unittest discover -s .github/scripts -p 'test_*.py'
+          pipx run --spec coverage==7.18.0 coverage combine -q
+          pipx run --spec coverage==7.18.0 coverage report
       - if: github.event_name == 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}

@@ -413,7 +413,12 @@ export const worktreeFacts = (instance: InstanceInfo) => {
       if (head === null) return nothingChanged
       const fork = yield* forkOf(root, head, base, worktree.baseCommit)
       return { files: yield* changedBetween(root, fork, head), commits: yield* commitsAhead(root, fork, head) }
-    }).pipe(Effect.orElseSucceed(() => nothingChanged))
+    }).pipe(
+      // Read as nothing changed, which the window shows until a later read: said, so a failure of git's here isn't hidden (#745).
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning('Could not read what a task whose folder was removed changed', error), nothingChanged),
+      ),
+    )
 
   /** One file's diff for a task whose folder was removed, read in its repository as `removedChanges` reads its files (ADR-056). */
   const removedDiff = (

@@ -16,19 +16,19 @@ import { MergeFeel, type MergeFeelStage } from '../../primitives/MergeFeel/Merge
 import { ModelList, type ModelInfo } from '../../primitives/Model/Model'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './ChangeSet.module.css'
-import { type MergeNeed, MergeNeeds, type MergeNeedsText } from './MergeNeeds'
+import { type ChecksWent, type MergeNeed, MergeNeeds, mergeNeedsText, type MergeNeedsText } from './MergeNeeds'
 
 /*
  * What a task changed, beside what it is, for deciding on it: each thing
  * said once. Its pull requests, each the one link to its host; work with
  * none, its branch by name, and what of it isn't pushed, if anything. Its
- * checks in a line, what failed named, opening to the list; its review in a
- * line, by whom. Then what can be done now, which the page gives: one
- * button, or two where it is a choice, beside the facts where the card is
- * wide and under them where it is narrow. Under it all, how big it is with
- * the one way into the diff, and its files: each listed with its lines,
- * under its folder where folders hold several; past twenty, by folder, the
- * most first, each opening to its files.
+ * checks in a line, what failed named, opening to the list, and once they
+ * pass, how they went; its review in a line, by whom. Then what can be done
+ * now, which the page gives: one button, or two where it is a choice, beside
+ * the facts where the card is wide and under them where it is narrow. Under
+ * it all, how big it is with the one way into the diff, and its files: each
+ * listed with its lines, under its folder where folders hold several; past
+ * twenty, by folder, the most first, each opening to its files.
  */
 
 export interface PullRequest {
@@ -77,6 +77,8 @@ export interface ChangeSetText {
   checksHeld: (name: string) => string
   /** Before any check has started, as on a pull request just opened. */
   noChecks: string
+  /** How its checks went, after the line that says they passed: on the first push, on every push, after 2 fixes. */
+  went: (went: ChecksWent) => string
   /** Opens the list of its checks, read out. */
   checks: string
   reviewed: Record<'passed' | 'failed' | 'running', string>
@@ -112,6 +114,7 @@ export const changeSetText: ChangeSetText = {
   checksRunning: (passed, total) => `${passed} of ${total} checks passed, the rest running`,
   checksHeld: (name) => `${name} waits on your call`,
   noChecks: 'No checks have run yet',
+  went: mergeNeedsText.went,
   checks: 'Its checks',
   reviewed: { passed: 'Reviewed by', failed: 'Changes asked by', running: 'Being reviewed by' },
   files: (n) => (n === 1 ? '1 file' : `${n.toLocaleString('en-US')} files`),
@@ -138,6 +141,8 @@ export interface ChangeSetProps {
   note?: ReactNode
   /** Its host's checks; without them, no line for them, and with none yet, a line saying so, unless it merged: none will run now. */
   checks?: readonly ChangeCheck[]
+  /** How its checks went (DEV-200), said on their line once it says they passed; without it, nothing. */
+  went?: ChecksWent
   /**
    * What merging it needs on its host, each ticked, crossed or waiting (DEV-204): in place of its checks' line, its checks'
    * line among them, opening to its checks. Without it, its checks' line alone.
@@ -174,6 +179,7 @@ export function ChangeSet({
   push,
   note,
   checks,
+  went,
   needs,
   target,
   needsText,
@@ -215,12 +221,13 @@ export function ChangeSet({
                 host={host?.name ?? ''}
                 {...(target === undefined ? {} : { target })}
                 {...(checks === undefined ? {} : { checks })}
+                {...(went === undefined ? {} : { went })}
                 {...(needsText === undefined ? {} : { text: needsText })}
               />
             )}
             {((checked && (needs === undefined || needs.length === 0)) || review !== undefined) && (
               <div className={s.lines}>
-                {checked && (needs === undefined || needs.length === 0) && <ChecksLine checks={checks ?? []} t={t} />}
+                {checked && (needs === undefined || needs.length === 0) && <ChecksLine checks={checks ?? []} went={went} t={t} />}
                 {review !== undefined && <ChangeReviewLine review={review} t={t} />}
               </div>
             )}
@@ -386,13 +393,18 @@ function HostPage({
   )
 }
 
-/** Its checks in a line: what failed by name, else what waits on you, else how far they are; opening to the list. */
+/**
+ * Its checks in a line: what failed by name, else what waits on you, else how far they are; once they all passed, how they
+ * went, where that is known. Opening to the list.
+ */
 export function ChecksLine({
   checks,
+  went,
   t,
 }: {
   checks: readonly ChangeCheck[]
-  t: Pick<ChangeSetText, 'noChecks' | 'checks' | 'checksPassed' | 'checksFailed' | 'checksRunning' | 'checksHeld'>
+  went?: ChecksWent | undefined
+  t: Pick<ChangeSetText, 'noChecks' | 'checks' | 'checksPassed' | 'checksFailed' | 'checksRunning' | 'checksHeld' | 'went'>
 }) {
   if (checks.length === 0) return <p className={cx(s.line, s.quiet)}>{t.noChecks}</p>
   const failed = checks.filter((check) => check.state === CheckState.Failed)
@@ -407,13 +419,17 @@ export function ChecksLine({
         : passed < checks.length
           ? [<LiveDot key="m" ping />, t.checksRunning(passed, checks.length), s.running]
           : [<Icon key="m" name="check" size={12} />, t.checksPassed(checks.length, skipped), s.good]
+  // Said only beside checks that all passed: never beside a failure, or checks still to finish.
+  const how = failed.length === 0 && held === undefined && passed === checks.length && went !== undefined ? t.went(went) : null
+  const whole = how === null ? said : `${said}, ${how}`
   return (
     <Disclosure>
       <DisclosureTrigger>
-        <button type="button" className={cx(s.line, s.opens, tone)} aria-label={`${t.checks}: ${said}`}>
+        <button type="button" className={cx(s.line, s.opens, tone)} aria-label={`${t.checks}: ${whole}`}>
           <span className={s.mark}>{mark}</span>
-          <span className={s.said} title={said}>
+          <span className={s.said} title={whole}>
             {said}
+            {how !== null && <span className={s.went}>{how}</span>}
           </span>
           <Caret />
         </button>

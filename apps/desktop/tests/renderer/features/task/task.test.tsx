@@ -3932,14 +3932,17 @@ describe('a task', () => {
   })
 
   it('reads the accounts again at the reset of one out of usage, so it can be picked then', async () => {
-    const until = new Date(Date.now() + 300).toISOString()
-    // Codex is out until a moment from now, as the runtime says each time it is asked.
-    const at = () =>
-      agents.map((agent) =>
+    const until = isoAfter(60_000)
+    // Codex is out until a minute from now, as the runtime says each time it is asked; when it was asked is kept.
+    const asked: Array<number> = []
+    const at = () => {
+      asked.push(Date.now())
+      return agents.map((agent) =>
         agent.id === 'codex'
           ? { ...agent, accounts: [{ ...usual('acc_codex', 'signed_in'), outUntil: Date.now() < Date.parse(until) ? until : null }] }
           : agent,
       )
+    }
     const call = {
       id: 'st11',
       kind: 'stuck' as const,
@@ -3961,9 +3964,19 @@ describe('a task', () => {
       status: vi.fn(async () => ({ ...status, agents: at() })),
       getThread: vi.fn(async () => thread({ attention: [call] })),
     })
-    withServices(<Task />, client)
-    expect(await screen.findByText('No other model is free now.')).toBeTruthy()
-    expect(await screen.findByRole('button', { name: /^Continue with/ })).toBeTruthy()
+    // On the test's clock, which the test moves past the reset: with the reset a moment away on the machine's own, a first
+    // read slower than that moment never saw Codex out.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      withServices(<Task />, client)
+      expect(await screen.findByText('No other model is free now.')).toBeTruthy()
+      // Past its reset, and the second after it, the accounts are read again, and Codex can be picked.
+      await act(() => vi.advanceTimersByTimeAsync(61_000))
+      expect(await screen.findByRole('button', { name: /^Continue with/ })).toBeTruthy()
+      expect(asked.some((when) => when >= Date.parse(until))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('starts the lead picked when the person says something to a task none is working on, with that as its first turn', async () => {

@@ -475,6 +475,15 @@ describe('what a task changed, card by card', () => {
     expect(within(list).getByRole('button', { name: /The required check passed/ })).toBeTruthy()
   })
 
+  it('says how its checks went after they passed, on its own card and on each repository’s stop (DEV-200)', () => {
+    show(task({ changes: [pr('api', 1, { checksWent: { pushes: 3, fixes: 2 } })] }))
+    expect(screen.getByRole('button', { name: 'Its checks: 1 check passed, after 2 fixes' })).toBeTruthy()
+    cleanup()
+    show(task({ changes: [pr('api', 1, { checksWent: { pushes: 1, fixes: 0 } }), pr('web', 2)] }))
+    expect(screen.getByRole('button', { name: 'api’s checks: 1 check passed, on the first push' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'web’s checks: 1 check passed' })).toBeTruthy()
+  })
+
   it('offers Accept and merge on a stopped task whose pull request is ready as it is, and not on one stopped without', async () => {
     const stopped = { phase: 'stopped' as const, stopped: { by: 'althar' as const, at: null } }
     const { onAccept } = show(task({ ...stopped, mergeable: true, changes: [pr('api', 1)] }))

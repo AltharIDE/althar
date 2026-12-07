@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, mainWindow, openFirstProject, pastTheTour, quitAnyway, still, workingLead } from './support'
+import { closeWindow, launch, mainWindow, openFirstProject, pastTheTour, quitAnyway, still, workingLead } from './support'
 
 /** Quit asks, as it does for a person: the other specs' apps quit without asking (support.ts). */
 const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
@@ -139,7 +139,7 @@ test('Keep working in the background closes the windows and leaves the lead work
     await expect(again.getByText('1 task moving in 1 project.')).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
     // Reopening doesn't forget the choice: close again, then return to work with no extra Quit question.
-    await again.close()
+    await closeWindow(electronApp, again)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.emit('activate'))
     const reopened = await mainWindow(electronApp)
@@ -223,13 +223,13 @@ test('remembers background closing across launch and reopening, while an explici
   try {
     await openFirstProject(electronApp, page, repository(home))
     await workingLead(page, home)
-    await page.close()
+    await closeWindow(electronApp, page)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.emit('activate'))
     const again = await mainWindow(electronApp)
     await expect(again.getByRole('navigation', { name: 'Projects' })).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
-    await again.close()
+    await closeWindow(electronApp, again)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.quit())
     const asking = await mainWindow(electronApp)

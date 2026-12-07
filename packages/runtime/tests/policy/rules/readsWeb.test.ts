@@ -30,6 +30,7 @@ describe('a plain read of the web', () => {
       'curl -q -X POST https://example.com',
       'curl -q -o page.html https://example.com',
       'curl -q --max-time soon https://example.com',
+      'curl -q https://example.com --max-time',
       'curl -q https://ada:secret@example.com',
       'curl -q https://',
       'curl -q',

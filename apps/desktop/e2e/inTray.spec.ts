@@ -7,6 +7,7 @@ import { type ElectronApplication, expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import {
+  closeWindow,
   launch,
   mainWindow,
   openFirstProject,
@@ -103,7 +104,7 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
     await again.screenshot({ path: 'test-results/in-tray-reopened.png', scale: 'css' })
 
     // Closed again: still in the tray, and nothing said a second time; the profile keeps that it was said.
-    await again.close()
+    await closeWindow(electronApp, again)
     expect(child.exitCode).toBeNull()
     expect(turns(home)).toContainEqual({ state: 'delivered', n: 1 })
     expect(await electronApp.evaluate(() => globalThis.inTraySaid?.length)).toBe(1)

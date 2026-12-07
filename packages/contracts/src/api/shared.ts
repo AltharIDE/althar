@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations/automations'
+import { FromAutomation, HeardAutomationCard } from '../automations/automations'
 import { CanvasKind } from '../canvases/canvases'
 import { HeardCode } from '../versions/errorCodes'
 import { MESSAGE_FILES } from '../messages/files'
@@ -576,6 +576,15 @@ export const ChangeSummary = Schema.Struct({
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
   /**
+   * How it went, where its checks pass on its head now (DEV-200), as Althar saw it from the push that opened it: `pushes`,
+   * its heads Althar saw; `fixes`, the pushes after a head that was sent back, as its checks failed there and never passed,
+   * a reviewer on its host asked for changes there, or its lead was asked for changes while it stood, by the person or a
+   * review step's findings. One push that answered several is one fix; a failure that passed when run again is none.
+   * Absent where its checks don't pass on its head, none finished, or it was attached to the task, so Althar didn't see
+   * its first push.
+   */
+  checksWent: Schema.optional(Schema.Struct({ pushes: Schema.Number, fixes: Schema.Number })),
+  /**
    * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
    * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
    * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
@@ -789,6 +798,18 @@ export const AgentTextItem = Schema.Struct({
 })
 
 /**
+ * Where the person gave an answer: over which kind of client (their window, a device they paired, the home's socket, as
+ * a window on another computer reaches it, or the command line's own task), and from which device, by its id and the
+ * name it was paired by. A client says where only of an answer given elsewhere than itself.
+ */
+export const AnsweredFrom = Schema.Struct({
+  kind: OpenLiterals(['window', 'paired_device', 'socket', 'command_line'], 'unknown'),
+  deviceId: Schema.String,
+  device: Schema.String,
+})
+export type AnsweredFrom = typeof AnsweredFrom.Type
+
+/**
  * A tool call: what it is, how it stands, the command it runs and the files
  * it touches, without its raw input and output; and what it handed back:
  * pictures, files it wrote whole or pointed at, and, for a command that
@@ -812,6 +833,11 @@ export const ToolCallItem = Schema.Struct({
     /** For a refused call: who refused it, and the reason they gave where they gave one. */
     declinedBy: Schema.optional(Schema.Literals(['rules', 'coordinator', 'person'])),
     declinedWhy: Schema.optional(Schema.String),
+    /**
+     * For a call that asked the person: where they answered it. Absent where Althar's rules or the lead did, and from
+     * homes before 7 Dec 2026, or for a call answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     /** The agent asking the person something: its question stands in the thread in its place. */
     asks: Schema.optional(Schema.Boolean),
     /**
@@ -927,6 +953,11 @@ export const QuestionItem = Schema.Struct({
     fields: Schema.Array(QuestionField),
     state: Schema.Literals(['open', 'answered', 'withdrawn']),
     answers: Schema.NullOr(Schema.Record(Schema.String, FieldAnswer)),
+    /**
+     * Answered: where the person answered it. Absent where Althar did, and from homes before 7 Dec 2026, or for a question
+     * answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     withdrawn: Schema.NullOr(Schema.Literals(['turn', 'task'])),
   }),
 })
@@ -2234,7 +2265,7 @@ export const SetupItem = Schema.Struct({
 export const AutomationItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('automation'),
-  content: AutomationCard,
+  content: HeardAutomationCard,
 })
 
 /**

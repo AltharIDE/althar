@@ -33,6 +33,10 @@ import { worktreeFacts } from './worktrees'
  * folder; what more than one of them reads goes here.
  */
 
+/** A decision `d`'s client and device `v`, as JSON, where the person gave it over a client of theirs; else null. */
+const ANSWERED_FROM = `CASE WHEN d.sender_kind IN ('window', 'paired_device', 'socket', 'command_line') AND v.id IS NOT NULL
+  THEN json_object('kind', d.sender_kind, 'deviceId', v.id, 'device', v.name) END`
+
 export type Store =
   | SqlClient.SqlClient
   | Database.ReadLane
@@ -312,6 +316,17 @@ export const queriesKit = Effect.gen(function* () {
             FROM permission_requests r JOIN decisions d ON d.permission_request_id = r.id
             WHERE r.provider_session_id = i.provider_session_id AND r.tool_call_id = i.tool_call_id
             ORDER BY d.decided_at DESC, d.id DESC LIMIT 1) AS decided_by,
+          -- Where the person answered a call that asked, or a question: the client it came over, and its device. None for
+          -- what Althar decided, or for an answer from before decisions kept where they came from.
+          CASE i.kind WHEN 'tool_call' THEN
+            (SELECT ${sql.unsafe(ANSWERED_FROM)} FROM permission_requests r JOIN decisions d ON d.permission_request_id = r.id
+              LEFT JOIN devices v ON v.id = d.sender_device_id
+              WHERE r.provider_session_id = i.provider_session_id AND r.tool_call_id = i.tool_call_id
+              ORDER BY d.decided_at DESC, d.id DESC LIMIT 1)
+          WHEN 'question' THEN
+            (SELECT ${sql.unsafe(ANSWERED_FROM)} FROM decisions d LEFT JOIN devices v ON v.id = d.sender_device_id
+              WHERE d.attention_request_id = q.id ORDER BY d.decided_at DESC, d.id DESC LIMIT 1)
+          END AS answered_from,
           q.state AS question_state, q.payload AS question_payload,
           -- A draft's revision, as its row has it, whatever wrote it: what Post and File send, read here rather than from the card.
           coalesce(idr.revision, rdr.revision) AS draft_revision,

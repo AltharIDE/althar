@@ -96,7 +96,7 @@ export const worktreeOf = <W extends CommentedWorktree>(
   worktrees: ReadonlyArray<W>,
   path: string,
 ): { readonly worktree: W; readonly inside: string } | null => {
-  if (worktrees.length === 1) return worktrees[0] === undefined ? null : { worktree: worktrees[0], inside: path }
+  if (worktrees.length === 1) return { worktree: worktrees[0]!, inside: path }
   const slash = path.indexOf('/')
   const worktree = slash > 0 ? worktrees.find((one) => one.slug === path.slice(0, slash)) : undefined
   return worktree === undefined ? null : { worktree, inside: path.slice(slash + 1) }
