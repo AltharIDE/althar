@@ -10,6 +10,7 @@ import {
   type EdgePlace,
   edgeIn,
   findNotch,
+  findTray,
   isEdgePlace,
   markFile,
   type Notch,
@@ -61,6 +62,9 @@ export interface EdgeHost {
   readonly headless?: boolean
 }
 
+/** The end-to-end tests' stand-in for a desktop's tray (ALTHAR_FAKE_TRAY=1): CI's virtual display has none. Packaged builds leave this out. */
+const fakeTray = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_FAKE_TRAY === '1'
+
 /** The island's window: room for it open, and for a call said beside the notch. Clicks go through what it doesn't draw. */
 const ISLAND = { width: 600, height: 640 }
 /** The menu bar's sheet, as wide as the page draws it; as tall as what it holds, up to the screen. */
@@ -93,12 +97,15 @@ export interface EdgeState {
   readonly notch: boolean
   /** The system, as Node names it: darwin, win32, linux. */
   readonly platform: NodeJS.Platform
-  /** The system has a tray, or a menu bar, to put the mark in: not every Linux desktop has. */
+  /**
+   * The system shows a tray, or a menu bar, with the mark in it: not every Linux desktop has one (edge.ts, `findTray`).
+   * Off a Mac, closing the last window leaves Althar there (quit/quit.ts).
+   */
   readonly tray: boolean
 }
 
 export interface Edge {
-  /** Where it is, once the choice is read and the notch looked for the first time. */
+  /** Where it is, once the choice is read and the notch looked for the first time, and whether the system shows a tray, asked afresh. */
   readonly state: () => Promise<EdgeState>
   readonly choose: (place: EdgePlace) => Promise<void>
   /** How many calls wait on the person: the menu bar's mark gets its dot. */
@@ -339,7 +346,7 @@ export const startEdge = (host: EdgeHost): Edge => {
         trayless = false
       } catch {
         // Where the system has no menu bar to put it in (a desktop without a tray), there is no edge, and Settings says so. A
-        // desktop may also take the mark without a tray to show it in, which Electron doesn't say; Settings mentions that too.
+        // desktop may also take the mark without a tray to show it in, which Electron doesn't say: `state` asks the bus.
         trayless = true
       }
     }
@@ -396,7 +403,9 @@ export const startEdge = (host: EdgeHost): Edge => {
   return {
     state: async () => {
       await first
-      return { place: chosen, notch: notch !== null, platform: process.platform, tray: !trayless }
+      // Asked each time: a desktop's panel may come, or go, after Althar starts.
+      const shows = fakeTray || (await findTray(process.platform))
+      return { place: chosen, notch: notch !== null, platform: process.platform, tray: !trayless && shows }
     },
     // Kept first, so a choice that can't be kept changes nothing, and Settings, going back, says what is so.
     choose: async (place) => {

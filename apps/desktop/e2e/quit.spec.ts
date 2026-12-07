@@ -1,13 +1,12 @@
-import type { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { type ElectronApplication, expect, type Page, test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, mainWindow, openFirstProject, pastTheTour, still, startTask } from './support'
+import { launch, mainWindow, openFirstProject, pastTheTour, quitAnyway, still, workingLead } from './support'
 
 /** Quit asks, as it does for a person: the other specs' apps quit without asking (support.ts). */
 const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
@@ -20,38 +19,6 @@ const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
  * it is stopped (`[lead:wait]`). The screenshots are this change's own
  * evidence (test-results/quit-*.png).
  */
-
-/** Quits with work running, as a second Quit does: it says yes to the question the first asks. */
-const quitAnyway = async (electronApp: ElectronApplication, child: ChildProcess) => {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-  // Teardown may reach an app already quitting; either Quit can close the transport before its evaluation answers.
-  await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
-  if (child.exitCode === null && child.signalCode === null) await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
-  // An evaluation failing is not enough: the process must actually exit.
-  await exited
-}
-
-/** Waits for the lead to be at work, including delivery of the turn that Quit must interrupt. */
-const workingLead = async (page: Page, home: string) => {
-  await startTask(page, 'Keep the session alive', '[lead:wait]')
-  await expect
-    .poll(() => {
-      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
-      try {
-        return (
-          store
-            .prepare(`SELECT t.id FROM turn_deliveries d
-          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
-          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
-            .get() !== undefined
-        )
-      } finally {
-        store.close()
-      }
-    })
-    .toBe(true)
-}
 
 test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway stops it and records it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))

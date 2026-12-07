@@ -239,7 +239,8 @@ const windows = startWindows({
   readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
   connect: (window) => runtime.connect(window),
   hidePages: (window) => browser.hideIn(window),
-  // Off a Mac, closing Althar's last window quits, as it did before the edge kept pages of its own open, unless the person chose to keep working in the background.
+  // Off a Mac, closing Althar's last window leaves it in the system tray where there is one, and otherwise quits, as it did
+  // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
   lastClosed: () => quit.lastClosed(),
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
@@ -414,7 +415,7 @@ void ready.then(() => {
 // A second launch of Althar on this profile: the first one comes forward.
 app.on('second-instance', () => void ready.then(windows.bringForward))
 
-// Closing the last window isn't quitting on macOS: the runtime and its work carry on.
+// Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {
   computers.stop('The Althar window closed.')
   // With no window left to draw, macOS still carries on with its background work.
@@ -431,6 +432,7 @@ const quit = askingToQuit({
   preferences,
   profile: () => locations().profile,
   logs,
+  quitting: () => quitting,
 })
 
 // Quitting asks the runtime to stop every session and record it, then waits for it, within a limit.
