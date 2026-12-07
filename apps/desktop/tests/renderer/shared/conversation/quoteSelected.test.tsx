@@ -102,6 +102,9 @@ describe('quoting what an agent said into its conversation’s composer', () => 
     withServices(<Task />, client)
     select(await screen.findByText('It retries in two places.'))
     await userEvent.click(await screen.findByRole('button', { name: 'Quote' }))
+    // The composer takes the focus a frame later, as the person sees it; taking it moves jsdom's selection into the field,
+    // so the next words are selected after it, as a person can only select them.
+    await waitFor(() => expect(document.activeElement).toBe(field(TASK)))
     select(screen.getByText('The worker gives up after three.'))
     await userEvent.click(await screen.findByRole('button', { name: 'Quote' }))
     expect(draftOf('thread:th1').text).toBe('> It retries in two places.\n\n> The worker gives up after three.\n\n')
