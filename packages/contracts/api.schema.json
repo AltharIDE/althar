@@ -1584,6 +1584,19 @@
           },
           "type": "array"
         },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SetupPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "skillSync": {
           "$ref": "#/$defs/SyncView"
         },
@@ -1668,6 +1681,37 @@
     "AlwaysScope": {
       "enum": ["exact", "prefix", "kind"],
       "type": "string"
+    },
+    "AnsweredFrom": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["window", "paired_device", "socket", "command_line"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["window", "paired_device", "socket", "command_line"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "deviceId", "device"],
+      "type": "object"
     },
     "ApiErrorEncoded": {
       "additionalProperties": true,
@@ -20658,6 +20702,16 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -22987,6 +23041,56 @@
         }
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
+      "type": "object"
+    },
+    "SetupPart": {
+      "additionalProperties": true,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/SyncedAgent"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncedAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "loads": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": ["agent", "kind", "name", "where", "why", "loads", "by"],
       "type": "object"
     },
     "ShipFar": {
@@ -28100,6 +28204,16 @@
                 }
               ]
             },
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "asks": {
               "anyOf": [
                 {
@@ -28464,6 +28578,16 @@
         },
         "at": {
           "type": "string"
+        },
+        "loads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "type": "string"
@@ -30927,6 +31051,28 @@
         "type": "null"
       }
     },
+    "CheckSetup": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "CheckSkillUpdates": {
       "admin": false,
       "error": {
@@ -32126,6 +32272,32 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeFolders"
+      }
+    },
+    "FindProjects": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "named": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": ["named"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "FindServer": {
