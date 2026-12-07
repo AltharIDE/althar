@@ -46,6 +46,9 @@ const TURN_ENDS = Duration.minutes(2)
 /** How long one task's stopping may take in all. */
 const WITHIN = Duration.minutes(4)
 
+/** How long its agent is given to stop each thing it left running, before settling says it wouldn't. */
+export const SETTLED_STOPS_WITHIN = Duration.seconds(10)
+
 /** When the sweep first looks after Althar starts, and how often after. */
 const FIRST = Duration.seconds(20)
 const EVERY = Duration.minutes(5)
@@ -195,7 +198,7 @@ export class LeftBehind extends Context.Service<
           for (const left of running.value.background)
             if (left.ended === null)
               yield* sessions.stopBackground(threadId, left.id).pipe(
-                Effect.timeout(Duration.seconds(10)),
+                Effect.timeout(SETTLED_STOPS_WITHIN),
                 Effect.catchCause((cause) =>
                   Effect.andThen(
                     Effect.logWarning('Could not stop what a settled task left running', cause),

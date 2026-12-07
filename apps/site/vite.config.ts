@@ -73,5 +73,15 @@ export default defineConfig(({ mode }) => ({
     ...testing('small'),
     include: ['tests/**/*.test.{ts,tsx}'],
     environment: 'node',
+    coverage: {
+      include: ['src/**/*.{ts,tsx}', 'worker/**/*.ts'],
+      reporter: ['text', 'html'],
+      // Checked when a test fails too, so a run that only quarantined tests fail still gates on it (@althar/testing).
+      reportOnFailure: true,
+      // Below the repository's 90%: the tests render each page as the prerender does, in Node, so what only runs in a
+      // browser (the frame loops, the canvases, the sun's WebGL, the enterprise page's 3D scene) is unmeasured. Raised
+      // as that is tested, never lowered.
+      thresholds: { lines: 50, branches: 41 },
+    },
   },
 }))

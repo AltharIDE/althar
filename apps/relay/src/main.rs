@@ -103,6 +103,8 @@ async fn run(config: Config, check: bool) -> ExitCode {
         println!("althar-relay: the configuration and every file it names are usable");
         return ExitCode::SUCCESS;
     }
+    // Heard from before the node starts: a signal that comes as it does drains it, rather than ending the process.
+    let mut signals = Signals::new();
     let listeners = match Listeners::bind(&node.config).await {
         Ok(listeners) => listeners,
         Err(problem) => {
@@ -113,36 +115,59 @@ async fn run(config: Config, check: bool) -> ExitCode {
     let running = node::start(node, listeners);
     let node = running.node().clone();
     tokio::spawn(async move {
-        signal().await;
+        signals.next().await;
         node.lifecycle.request_drain();
-        signal().await;
+        signals.next().await;
         node.stop.cancel();
     });
     running.stopped().await;
     ExitCode::SUCCESS
 }
 
-/// Resolves on the next `SIGTERM` or `SIGINT`.
+/// `SIGTERM` and `SIGINT`, each heard from when this is made.
 #[cfg(unix)]
-async fn signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let (Ok(mut terminate), Ok(mut interrupt)) = (
-        signal(SignalKind::terminate()),
-        signal(SignalKind::interrupt()),
-    ) else {
-        // Without signal handlers the node can only be stopped by its process ending; it runs on.
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = terminate.recv() => {}
-        _ = interrupt.recv() => {}
+struct Signals(Option<[tokio::signal::unix::Signal; 2]>);
+
+#[cfg(unix)]
+impl Signals {
+    fn new() -> Self {
+        use tokio::signal::unix::{SignalKind, signal};
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            (Ok(terminate), Ok(interrupt)) => Self(Some([terminate, interrupt])),
+            // Without signal handlers the node can only be stopped by its process ending; it runs on.
+            _ => Self(None),
+        }
+    }
+
+    /// Resolves on the next `SIGTERM` or `SIGINT`, or the first since it was made.
+    async fn next(&mut self) {
+        let Some([terminate, interrupt]) = &mut self.0 else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
     }
 }
 
-/// Resolves on the next Ctrl-C.
+/// Ctrl-C.
 #[cfg(not(unix))]
-async fn signal() {
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
+struct Signals;
+
+#[cfg(not(unix))]
+impl Signals {
+    fn new() -> Self {
+        Self
+    }
+
+    /// Resolves on the next Ctrl-C.
+    async fn next(&mut self) {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 }

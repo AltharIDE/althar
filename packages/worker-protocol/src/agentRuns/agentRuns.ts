@@ -30,7 +30,7 @@ import {
   type AgentWorkerReadiness,
   type AgentWorkspaceSetupResult,
 } from '../gen/althar/worker/v1/control_pb.ts'
-import { validWorkerProtocolId, WORKER_PROTOCOL_VERSION } from '../handshake/handshake.ts'
+import { olderOf, validWorkerProtocolId, WORKER_PROTOCOL_VERSION, WORKER_VERSION_REFUSED, workerVersionOf } from '../handshake/handshake.ts'
 import {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORIES,
@@ -396,6 +396,8 @@ export interface AvailableAgentWorker {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
+  readonly behind?: boolean
   /** What its own check found, where it has checked. */
   readonly readiness?: WorkerReadiness
   /** It offers its agents for any project the home grants it. */
@@ -444,7 +446,7 @@ interface Slot {
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
   readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
   /** What it said of itself; who is signed in, again with its heartbeats. */
-  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest'>
+  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
@@ -610,8 +612,18 @@ export const makeAgentWorkerPool = (
    * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
    * takes them up is given, as it starts.
    */
-  options: { readonly takesKeptRuns?: boolean } = {},
+  options: {
+    readonly takesKeptRuns?: boolean
+    /** The protocol version it speaks: its own, but in a test of a home a version ahead of its workers. */
+    readonly version?: number
+  } = {},
 ) => {
+  const protocol = options.version ?? WORKER_PROTOCOL_VERSION
+  /**
+   * The workers it refused for the protocol they speak, by which of the two to update, as each one's last hello said: the
+   * worker, too far behind; or the home, which a worker is ahead of. A hello it takes forgets it.
+   */
+  const refused = new Map<string, 'worker' | 'home'>()
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
@@ -1346,8 +1358,16 @@ export const makeAgentWorkerPool = (
           return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
         const { payload } = fromBinary(AgentWorkerFrameSchema, bytes, { readUnknownFields: false })
         if (slot === undefined) {
-          if (payload.case !== 'hello' || payload.value.workerId !== workerId || payload.value.version !== WORKER_PROTOCOL_VERSION)
-            return fail(status.PERMISSION_DENIED, 'The worker identity or protocol version did not match.')
+          if (payload.case !== 'hello' || payload.value.workerId !== workerId)
+            return fail(status.PERMISSION_DENIED, 'The worker identity did not match.')
+          // Its own version, or one behind, which it serves all the same; further apart, refused, saying which to update.
+          const speaks = workerVersionOf(payload.value.version, payload.value.version, protocol)
+          if (speaks === undefined) {
+            const older = olderOf(payload.value.version, protocol)
+            refused.set(workerId, older)
+            return fail(status.PERMISSION_DENIED, WORKER_VERSION_REFUSED[older])
+          }
+          refused.delete(workerId)
           const { capabilities } = payload.value
           const distinct = new Set(capabilities.map(({ projectId, providerId }) => `${projectId}/${providerId}`))
           if (
@@ -1400,6 +1420,7 @@ export const makeAgentWorkerPool = (
               ...(hello.anyProject ? { anyProject: true } : {}),
               ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
               ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+              ...(speaks < protocol ? { behind: true } : {}),
             },
             capabilities,
             history: {
@@ -1479,7 +1500,8 @@ export const makeAgentWorkerPool = (
             value: create(AgentHomeHelloSchema, {
               homeId,
               workerId,
-              version: WORKER_PROTOCOL_VERSION,
+              // The version they speak: a worker a version behind hears its own, and talks on.
+              version: speaks,
               leaseMs: AGENT_WORKER_LEASE_MS,
               reserveBeforeTransfer,
               // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
@@ -2001,6 +2023,8 @@ export const makeAgentWorkerPool = (
     },
     /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
     retryUpdate: (workerId: string): void => dispatch(workerId),
+    /** Of a worker it refused for the protocol it speaks and its home, the one to update; none for one it serves. */
+    refusedFor: (workerId: string): 'worker' | 'home' | undefined => refused.get(workerId),
     /** Takes back an update asked for that the worker hasn't been told of yet: whether there was one. */
     cancelUpdate: (workerId: string): boolean => {
       const state = updates.get(workerId)?.update.state

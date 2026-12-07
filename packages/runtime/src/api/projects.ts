@@ -403,8 +403,11 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
                 ),
             })
             // A project's: its host is found by its remote from now on, as any repository's is.
-            if ('projectId' in at)
+            if ('projectId' in at) {
               yield* refreshRemotes(instance.deviceId, { projectId: at.projectId }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+              // On a host now: the coordinator's copy shows its branches from its next turn (DEV-324).
+              yield* sessions.hostMoved(at.projectId)
+            }
             return published
           }),
         ),
@@ -563,11 +566,14 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
         api(
           Effect.gen(function* () {
             yield* envelope('project.create_branch', { projectId, repositoryId, branch }, commandId)
-            return yield* makeBranch({ projectId, repositoryId, branch }).pipe(
+            const made = yield* makeBranch({ projectId, repositoryId, branch }).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.provideService(Instance, instance),
               Effect.provideService(Connections, connections),
             )
+            // On the host now: the coordinator's copies list it from its next turn (DEV-324).
+            yield* sessions.hostMoved(projectId)
+            return made
           }),
         ),
       GetProjectRules: ({ projectId }) =>

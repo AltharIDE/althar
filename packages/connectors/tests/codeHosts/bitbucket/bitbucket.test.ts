@@ -255,6 +255,27 @@ describe('Bitbucket Cloud as a code host', () => {
     }),
   )
 
+  it.effect('finds every pull request open from a branch, one into each branch it goes to', () =>
+    Effect.gen(function* () {
+      const { host } = cloud([
+        [
+          'GET',
+          /source\.branch\.name%20%3D%20%22ONECLOUD-13657%2Fadd-on-settings%22/,
+          { json: { values: [pull(), pull({ id: 553, destination: { ...pull().destination, branch: { name: 'release/0.8' } } })] } },
+        ],
+        ['GET', /pullrequests\?q=/, { json: { values: [] } }],
+      ])
+      assert.deepStrictEqual(
+        (yield* host.findChanges(ace, 'ONECLOUD-13657/add-on-settings')).map((change) => [change.number, change.target]),
+        [
+          [552, 'master'],
+          [553, 'release/0.8'],
+        ],
+      )
+      assert.lengthOf(yield* host.findChanges(ace, 'other'), 0)
+    }),
+  )
+
   it.effect('opens a draft pull request, or adopts the one open from its branch without writing over it', () =>
     Effect.gen(function* () {
       let open = false
@@ -1360,6 +1381,31 @@ describe('Bitbucket Data Center as a code host', () => {
       })
       assert.isNull(yield* host.findChange(prj, 'other'))
       assert.lengthOf(sent, 2)
+    }),
+  )
+
+  it.effect('finds every pull request open from a branch into this repository, one into each branch it goes to', () =>
+    Effect.gen(function* () {
+      const { host } = center([
+        [
+          'GET',
+          `${MY}/pull-requests?at=refs%2Fheads%2Ffeature-ABC-123&direction=OUTGOING&state=OPEN`,
+          {
+            json: page([
+              pr({ id: 7, toRef: ref('master', 'deadbeef', 'UPSTREAM') }),
+              pr(),
+              pr({ id: 102, toRef: ref('release/0.8', 'deadbeef') }),
+            ]),
+          },
+        ],
+      ])
+      assert.deepStrictEqual(
+        (yield* host.findChanges(prj, 'feature-ABC-123')).map((change) => [change.number, change.target]),
+        [
+          [101, 'master'],
+          [102, 'release/0.8'],
+        ],
+      )
     }),
   )
 
