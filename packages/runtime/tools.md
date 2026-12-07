@@ -3977,6 +3977,10 @@ Passes a message to a task's lead, starting it if it stopped: after its current 
     },
     "now": {
       "type": "boolean"
+    },
+    "answers_question": {
+      "type": "boolean",
+      "description": "True where this is the person's answer, given in this turn, to what the task's lead waits on them for: its question closes, and it carries on."
     }
   },
   "required": [
@@ -6874,7 +6878,7 @@ Starts a helper (a task is a conversation plus parts, ADR-087): another agent, o
 
 ### start_task
 
-Starts something small at once, without a plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead you pick, as list_models writes it, and an effort it lists where it matters; no review, nothing published, and no wait. Give it a title (at most 60 characters) and what the lead needs to know. It starts with no branch; if its lead changes the repository, Althar puts that on a branch of its own, which stays on this computer. Should the person want what it made as a real change, reviewed and in a pull request, they ask its lead, which makes it one; pass that on with message_lead. A change worth reviewing, or that should end in a pull request from the start, is draft_task and propose_plan instead; to try what a task has built, ask its lead with message_lead. One a task's lead starts goes through the countdown, as a plan does, so the person can hold it. From a task's lead: for work the person asked for that your task shouldn't do itself, such as a review's findings into a fix, never for work your brief covers, and never to change your own task's shape or approach: prototyping or exploring designs for its work, or building what it prototyped, happens on your task itself, on its branch and pull request, with change_part (preset Prototype, or Change). It records your task as where it came from: its card says it was started by your task, and your thread has a line linking to it. You may start 3 in a turn and 10 from your task in all.
+Starts something small at once, without a plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead you pick, as list_models writes it, and an effort it lists where it matters; no review, nothing published, and no wait. Give it a title (at most 60 characters) and what the lead needs to know. It starts as an aside, with nothing installed and no branch; where its lead needs an install, a build or a run, it becomes a task by itself. If its lead changes the repository, Althar puts that on a branch of its own, which stays on this computer. Should the person want what it made as a real change, reviewed and in a pull request, they ask its lead, which makes it one; pass that on with message_lead. A change worth reviewing, or that should end in a pull request from the start, is draft_task and propose_plan instead; to try what a task has built, ask its lead with message_lead. One a task's lead starts goes through the countdown, as a plan does, so the person can hold it. From a task's lead: for work the person asked for that your task shouldn't do itself, such as a review's findings into a fix, never for work your brief covers, and never to change your own task's shape or approach: prototyping or exploring designs for its work, or building what it prototyped, happens on your task itself, on its branch and pull request, with change_part (preset Prototype, or Change). It records your task as where it came from: its card says it was started by your task, and your thread has a line linking to it. You may start 3 in a turn and 10 from your task in all.
 
 ```json
 {
@@ -7365,6 +7369,10 @@ Ends your turn waiting on the person's answer, without finishing your step: ask 
     "question": {
       "type": "string",
       "description": "The question, in one line, the decision in a few words, with the options where there are any. Put the background in what you write just before it, which stays in the thread."
+    },
+    "make_it_a_task": {
+      "type": "boolean",
+      "description": "True in an aside that waits only for the person to press Make it a task, as where the work needs an install, a build or a run: their press then starts you again, with no answer to write."
     }
   },
   "required": [

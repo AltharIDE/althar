@@ -406,6 +406,8 @@ export const toBoard = async (page: Page, title: string) => {
   if ((await asides.count()) > 0) {
     await asides.getByRole('tab', { name: title }).click()
     await page.getByRole('button', { name: 'Make it a task' }).click()
+    // It opens as the task it is now.
+    await page.getByRole('button', { name: /^Back to / }).click()
     await expect(asides.getByRole('tab', { name: title })).toHaveCount(0)
     return
   }
