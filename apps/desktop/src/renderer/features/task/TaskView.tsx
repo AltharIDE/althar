@@ -63,7 +63,7 @@ import { useModels } from '../../data/models'
 import { contextMeter } from '../../shared/models/contextMeter'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { isGenerated } from '../../shared/tasks/generated'
 import { OpenIn, text as openInText, useEditors } from '../../shared/code/OpenIn'
@@ -145,7 +145,7 @@ import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
-import { composerComment, drop, isDiffDraft, takeComments, toLineComment, useComments } from '../../shared/composer/comments'
+import { composerComment, isDiffDraft, takeComments, takeOff, toLineComment, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
 import { useLead } from '../../shared/conversation/useLead'
 import { REQUEST, taskGraphOf } from './graph/graph'
@@ -1062,11 +1062,11 @@ export function TaskView({
     if (goal.action === 'show') {
       if (snapshot.task.goal != null) {
         setGoalExpanded(true)
-        setDraft('')
+        draftSent(kept)
       } else setDraft('/goal ')
       return true
     }
-    setDraft('')
+    draftSent(kept)
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
     if (starts && waiting !== null) who.keep()
@@ -1632,7 +1632,7 @@ export function TaskView({
             pages.reopen(taskId, id)
           }
         }}
-        onRemoveComment={(id) => drop(kept, id)}
+        onRemoveComment={(id) => takeOff(kept, id)}
         {...(busy ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy}
         queued={queued}
