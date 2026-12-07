@@ -301,6 +301,45 @@ peeks at the lines; pressing it opens the whole file beside the conversation;
   a link to a file opens it (a file of the change is picked in Changes; another
   opens in the editor; in the panel it opens there). A picture off the machine is
   never fetched: its words stand in.
+- **A CSV or TSV reads as a table.** A `.csv` or `.tsv` an agent points at in
+  the task's folder (one it only wrote is the task's change, as any file is)
+  is a card of its first rows, five of its first six columns, as a small table
+  with numbers to the right, and a quiet line under them saying how many more
+  there are ("12,475 more rows · 8 more columns"), which keeps its place while
+  they are counted so nothing moves. Read in the panel opens it beside the
+  conversation as a table that fills the panel and scrolls both ways, its head
+  in sight: each column as wide as its longest value in the first hundred rows,
+  4 to 40 characters, a longer value cut short and whole on hover, and kept as
+  the rest come; a column's values to the right where every one is a number,
+  lined up by digit. A cell is read no further than its first 4,096
+  characters, which is more than a table shows; Source has it whole.
+  Its head says how many rows it has. Its switch, M going through it, is Table
+  or Source, the file as written (`ReadCode`, read only once asked for). The
+  runtime reads it, never the window (`ReadTable`): a page of 200 rows, or
+  fewer where they pass 256 KB, from the byte and line the last one ended at,
+  64 KB at a time with a wait between, or as much again as is held where a row
+  runs on past it, so a long row is scanned a few times, never once a piece,
+  and nothing holds the thread that answers the person. A task whose folder was
+  removed has its table read from the commit kept as it went, whole from git
+  for each page and each count, then a piece at a time as a file's is: a
+  folder removed is rare, and a blob kept between reads would hold up to 16 MB
+  in the runtime. A quoted cell may hold the separator, a doubled quote and line
+  ends; a BOM is skipped, and a line ends at LF, CRLF or CR. The panel reads the
+  next page as the person scrolls within a screen of the end of the rows read,
+  and holds 5,000, fewer where it is wide, so no more than 150,000 cells and
+  never fewer than a page: past them a quiet line says "The first 5,000 of
+  12,480 rows show here.", and the editor has the rest. As the agent changes
+  it, what the panel showed stands while it is read again. How many rows it has is counted
+  apart, to the file's end (`CountTableRows`), so the first rows never wait on
+  it. A file over 16 MB, or one that stops reading as a table (a quote never
+  closed, anything but a separator after a closing quote, a NUL), says so
+  plainly on its card ("This file stops reading as a table at line 1,204.")
+  and in the panel over its source, which the card still opens to; a source
+  past 8 MB can't be shown as written either, and says so. Nothing in it is
+  edited, sorted or filtered, and a spreadsheet (`.xlsx`) is a file like any
+  other. The words are the glossary's: rows, not records or lines; its first
+  row is its head; Table and Source, as a markdown file's switch says Rendered
+  and Source.
 
 ### The workbench
 
@@ -835,4 +874,5 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
 - 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
+- 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).

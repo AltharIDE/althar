@@ -8,7 +8,7 @@ import { backupsIn, databaseIn } from '@althar/runtime/locations'
 import { Cause, Effect, Exit, Logger, Queue, References } from 'effect'
 
 import { defaultProfile, parseOptions, taskFoldersFor, USAGE } from './local/options'
-import { localSession, messageOf, startLocal } from './local/local'
+import { localSession, startFailure, startLocal } from './local/local'
 import { logFile, terminalLogger } from './terminal/logs'
 import { attachmentFailure, runAttachment } from './attachment/attachment'
 import { ATTACH_USAGE, parseAttachmentOptions } from './attachment/attachmentOptions'
@@ -144,5 +144,5 @@ const exit = await Effect.runPromiseExit(
 )
 // What the session said last goes out before the process does, as a pipe may hold it yet.
 const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-if (failed) process.stderr.write(`${messageOf(exit.cause)}\n`)
+if (failed) process.stderr.write(`${startFailure(exit.cause, options.profile)}\n`)
 await exitWhenWritten(failed ? 1 : 0)
