@@ -4,7 +4,8 @@ import type { MemoryPressure, PlacesWhy } from '@althar/contracts'
 export interface PressureReading {
   readonly at: number
   readonly cores: { readonly busy: number; readonly total: number; readonly count: number }
-  readonly memory: { readonly used: number; readonly total: number }
+  /** Null where it can't be read as the system counts it, as on a Mac whose `vm_stat` doesn't answer: it counts as normal. */
+  readonly memory: { readonly used: number; readonly total: number } | null
   readonly pressure: MemoryPressure | null
   /** Runnable load per core; null on Windows, where Node does not report it. */
   readonly contention: number | null
@@ -17,7 +18,8 @@ export const PRESSURE_STALE = 30_000
 /**
  * Pace new autonomous work; CPU groups handle work already running. A transient spike changes nothing. Persistent
  * contention backs off one place, while critical memory pressure leaves one place immediately. Recovery is slower.
- * The person's configured cap is never written. Missing/stale observations restore normal admission, not a deadlock.
+ * The person's configured cap is never written. Missing/stale observations restore normal admission, not a deadlock:
+ * memory that can't be read counts as normal, never as full (DEV-326).
  * What last lowered it, memory or the CPU, is kept until it is back to the person's number, for the window to say.
  */
 export class PressureAdmission {
@@ -50,6 +52,7 @@ export class PressureAdmission {
     const before = this.capacity(configured)
     const { at, cores, memory, pressure, contention } = reading
     if (
+      memory === null ||
       ![at, cores.busy, cores.total, cores.count, memory.used, memory.total].every(Number.isFinite) ||
       cores.count < 1 ||
       memory.total <= 0 ||

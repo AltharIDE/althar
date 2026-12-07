@@ -57,6 +57,15 @@ const opened = Effect.gen(function* () {
   return { projectId: project.projectId as ProjectId, threadId: yield* coordinator.thread(project.projectId) }
 })
 
+/** The coordinator, using a tool as the window's buttons do. */
+const coordinatorOf = ({ projectId, threadId }: { projectId: string; threadId: string }): ToolAccess => ({
+  role: 'coordinator',
+  projectId,
+  threadId,
+  sessionId: 'none',
+  taskId: null,
+})
+
 const person = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const [row] = yield* sql<{ id: string }>`SELECT id FROM actors WHERE kind = 'person'`
@@ -1038,6 +1047,17 @@ const served = (projectId: ProjectId, title: string) =>
     return { ...task, serverId: running[0]?.id ?? '' }
   })
 
+/**
+ * A task whose lead is at work: what another left running counts beside it, as it doesn't while no agent is at work
+ * here (DEV-323).
+ */
+const atWork = (projectId: ProjectId, title = 'Busy') =>
+  Effect.gen(function* () {
+    const task = yield* started(projectId, title, 'Work on it. [lead:wait]')
+    yield* working(task.taskId)
+    return task
+  })
+
 describe('Agents at once, and what they left running', () => {
   it.live('take no place for a server left running that sits idle', () =>
     withCpu(1, () =>
@@ -1103,24 +1123,34 @@ describe('Agents at once, and what they left running', () => {
   )
 
   it.live('count a test run left running, and say it keeps the place, with what to stop', () =>
-    withCpu(1, (cpu) =>
+    withCpu(2, (cpu) =>
       Effect.gen(function* () {
         cpu.burning = true
-        const { projectId } = yield* opened
+        const coordinator = yield* opened
+        const { projectId } = coordinator
         const sessions = yield* Sessions
         const first = yield* served(projectId, 'First')
-        // Well past the time an idle server stops counting, it still holds its place.
+        const other = yield* atWork(projectId)
+        // Well past the time an idle server stops counting, it still holds its place, beside the agent at work.
         yield* Effect.sleep('2200 millis')
-        assert.strictEqual((yield* (yield* Busy).now).busy, 1)
+        assert.strictEqual((yield* (yield* Busy).now).busy, 2)
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'waiting')
         yield* waiting(second.taskId)
-        // The waiting task says who keeps the place: the first, by what it left running, and what to stop.
+        // The waiting task says who keeps the places: the first, by what it left running, and what to stop.
         const holders = (yield* cardOf(projectId, second.taskId))?.queued?.holders ?? []
-        assert.deepStrictEqual(
+        assert.sameDeepMembers(
           holders.map((holder) => [holder.taskId, holder.title, holder.threadId, holder.kept, holder.running.map((left) => left.id)]),
-          [[first.taskId, 'First', first.threadId, true, [first.serverId]]],
+          [
+            [first.taskId, 'First', first.threadId, true, [first.serverId]],
+            [other.taskId, 'Busy', other.threadId, false, []],
+          ],
         )
+        // The coordinator reads the same of it: where it stands, and what holds each place.
+        const read = yield* callTool(coordinatorOf(coordinator), 'read_task', { task: 'second' })
+        assert.include(read, 'It is first in Up next, waiting for a free agent: this computer runs 2 at once, and 2 places are taken: by ')
+        assert.include(read, 'first (only by what it left running')
+        assert.match(read, /busy \(its lead, (in a turn|starting)\)/)
         yield* sessions.stopBackground(first.threadId, first.serverId)
         yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
       }),
@@ -1149,28 +1179,31 @@ describe('Agents at once, and what they left running', () => {
   )
 
   it.live('keep counting a runner whose short-lived workers end between readings, though no CPU time is left in the tree', () =>
-    withCpu(1, (cpu) =>
+    withCpu(2, (cpu) =>
       Effect.gen(function* () {
         cpu.churning = true
         const { projectId } = yield* opened
         yield* served(projectId, 'First')
+        yield* atWork(projectId)
         // Far past the quiet that frees an idle server's place: each reading finds other workers than the last.
         yield* Effect.sleep('2500 millis')
-        assert.strictEqual((yield* (yield* Busy).now).busy, 1)
+        assert.strictEqual((yield* (yield* Busy).now).busy, 2)
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'waiting')
+        // The workers stop: the place frees, and what waited takes it.
         cpu.churning = false
-        yield* busyAt(0)
+        yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
       }),
     ),
   )
 
   it.live("tell the waiting task's thread, and the cards, who holds the places as they change, so an open view reads them again", () =>
-    withCpu(1, (cpu) =>
+    withCpu(2, (cpu) =>
       Effect.gen(function* () {
         cpu.burning = true
         const { projectId } = yield* opened
         const queries = yield* Queries
+        yield* atWork(projectId)
         const first = yield* served(projectId, 'First')
         const second = yield* started(projectId, 'Second', 'Work on it. [lead:wait]')
         const third = yield* started(projectId, 'Third', 'Do it. [lead:finish]')
@@ -1178,13 +1211,19 @@ describe('Agents at once, and what they left running', () => {
         yield* waiting(third.taskId)
         const holders = (taskId: string) =>
           Effect.map(cardOf(projectId, taskId), (card) => card?.queued?.holders?.map((holder) => [holder.title, holder.kept]) ?? [])
-        assert.deepStrictEqual(yield* holders(third.taskId), [['First', true]])
+        assert.sameDeepMembers(yield* holders(third.taskId), [
+          ['Busy', false],
+          ['First', true],
+        ])
         // The server goes quiet: the second takes the place, and the third, still waiting, is told, on its own thread too.
         const at = yield* queries.cursor
         cpu.burning = false
         yield* working(second.taskId)
-        yield* until(holders(third.taskId), (rows) => rows.length === 1 && rows[0]?.[0] === 'Second')
-        assert.deepStrictEqual(yield* holders(third.taskId), [['Second', false]])
+        yield* until(holders(third.taskId), (rows) => rows.length === 2 && rows.some((row) => row[0] === 'Second'))
+        assert.sameDeepMembers(yield* holders(third.taskId), [
+          ['Busy', false],
+          ['Second', false],
+        ])
         const changes = yield* queries.changesSince(at, 100)
         assert.isTrue(changes.some((change) => change.aggregateType === 'task' && change.threadId === third.threadId))
         assert.isTrue(first.serverId !== '')
@@ -1212,14 +1251,16 @@ describe('Agents at once, and what they left running', () => {
   )
 
   it.live('count a server again once it starts working', () =>
-    withCpu(1, (cpu) =>
+    withCpu(2, (cpu) =>
       Effect.gen(function* () {
         const { projectId } = yield* opened
         yield* served(projectId, 'First')
         yield* busyAt(0)
-        // A request makes it work: it holds its place again, and the next task waits.
-        cpu.burning = true
+        yield* atWork(projectId)
         yield* busyAt(1)
+        // A request makes it work: it holds its place again, beside the agent at work, and the next task waits.
+        cpu.burning = true
+        yield* busyAt(2)
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'waiting')
       }),
@@ -1227,18 +1268,19 @@ describe('Agents at once, and what they left running', () => {
   )
 
   it.live('start a waiting task as soon as the server it waits for goes idle, with nothing else happening', () =>
-    withCpu(1, (cpu) =>
+    withCpu(2, (cpu) =>
       Effect.gen(function* () {
         cpu.burning = true
         const { projectId } = yield* opened
         yield* served(projectId, 'First')
+        yield* atWork(projectId)
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         yield* waiting(second.taskId)
         // The server goes quiet: no turn ends, no one answers, nothing is stopped.
         cpu.burning = false
         yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
-        // Nothing is left holding a place once it is done and the idle server counts no more.
-        yield* busyAt(0)
+        // Only the agent at work holds a place once it is done and the idle server counts no more.
+        yield* busyAt(1)
       }),
     ),
   )
@@ -1271,13 +1313,14 @@ describe('Agents at once, and what they left running', () => {
   )
 
   it.live('count what it cannot read the CPU of', () =>
-    withCpu(1, (cpu) =>
+    withCpu(2, (cpu) =>
       Effect.gen(function* () {
         cpu.unreadable = true
         const { projectId } = yield* opened
         yield* served(projectId, 'First')
+        yield* atWork(projectId)
         yield* Effect.sleep('2200 millis')
-        assert.strictEqual((yield* (yield* Busy).now).busy, 1)
+        assert.strictEqual((yield* (yield* Busy).now).busy, 2)
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'waiting')
       }),
@@ -1838,15 +1881,6 @@ const upNextOn = (projectId: string) =>
       .toSorted((a, b) => (a.place ?? 0) - (b.place ?? 0))
       .map((task) => `${task.title}${task.continues === true ? ' (continues)' : ''}`)
   })
-
-/** The coordinator, using a tool as the window's buttons do. */
-const coordinatorOf = ({ projectId, threadId }: { projectId: string; threadId: string }): ToolAccess => ({
-  role: 'coordinator',
-  projectId,
-  threadId,
-  sessionId: 'none',
-  taskId: null,
-})
 
 describe('Up next, one order', () => {
   it.live('puts what continues anywhere in the line, and gives places in that order', () =>

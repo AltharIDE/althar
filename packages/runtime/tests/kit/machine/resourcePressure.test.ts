@@ -34,9 +34,10 @@ describe('pressure-aware admission', () => {
     Effect.gen(function* () {
       const reading = yield* readPressure()
       assert.isAbove(reading.cores.count, 0)
-      assert.isAbove(reading.memory.total, 0)
-      assert.isAtLeast(reading.memory.used, 0)
-      assert.isAtMost(reading.memory.used, reading.memory.total)
+      assert.isNotNull(reading.memory)
+      assert.isAbove(reading.memory?.total ?? 0, 0)
+      assert.isAtLeast(reading.memory?.used ?? -1, 0)
+      assert.isAtMost(reading.memory?.used ?? 0, reading.memory?.total ?? 0)
       assert.notProperty(reading, 'processes')
       if (process.platform === 'win32') assert.isNull(reading.contention)
       else assert.isAtLeast(reading.contention ?? -1, 0)
@@ -100,6 +101,19 @@ describe('pressure-aware admission', () => {
     assert.strictEqual(policy.capacity(4), 3)
     policy.observe(read(PRESSURE_BACKOFF + 1, { memory: 97 }), 4, 2)
     assert.strictEqual(policy.capacity(4), 1)
+  })
+
+  it('counts memory it cannot read as normal: a Mac whose vm_stat does not answer is never held as full (DEV-326)', () => {
+    const policy = new PressureAdmission()
+    const read = samples()
+    assert.isTrue(policy.observe(read(0, { pressure: 'critical' }), 4, 0))
+    assert.strictEqual(policy.capacity(4), 1)
+    // Free pages alone say a Mac is all but full; read so, with no pressure level said, it would hold all but one place.
+    assert.isTrue(policy.observe({ ...read(1), memory: null }, 4, 0))
+    assert.strictEqual(policy.capacity(4), 4)
+    assert.isNull(policy.why(4))
+    for (const at of [2, PRESSURE_BACKOFF + 2, 2 * PRESSURE_BACKOFF + 2]) policy.observe({ ...read(at), memory: null }, 4, 0)
+    assert.strictEqual(policy.capacity(4), 4, 'however long it stays unread')
   })
 
   it('falls back to CPU saturation among competing workers when runnable load is unavailable', () => {

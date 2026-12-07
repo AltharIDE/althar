@@ -184,6 +184,24 @@ describe('what runs, and what waits', () => {
     expect(holdersWords({ busy: 1, atOnce: 1 })).toBeUndefined()
   })
 
+  it('names what a task holding a place only by what it left running left there', () => {
+    const left = (command: string) => ({ id: command, command, url: null, startedAt: NOW, ended: null })
+    const holder = { title: 'Fix checkout', threadId: 'th-a', kept: true }
+    expect(holdersWords({ busy: 1, atOnce: 1, holders: [{ ...holder, taskId: 'a', running: [left('bun run dev')] }] })).toBe(
+      'Fix checkout: bun run dev left running',
+    )
+    expect(
+      holdersWords({
+        busy: 2,
+        atOnce: 2,
+        holders: [
+          { ...holder, taskId: 'a', running: [left('bun run dev'), left('bun test --watch')] },
+          { title: 'Add search', threadId: null, kept: false, running: [], taskId: 'b' },
+        ],
+      }),
+    ).toBe('Fix checkout: 2 left running\nAdd search')
+  })
+
   it('merges here only the repositories whose branch could be read', () => {
     expect(
       headsOf([

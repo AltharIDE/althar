@@ -28,7 +28,11 @@ import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from '../../kit
  * task's lead, reviewer or helper while it starts or is in a turn. A
  * task takes one place for background work using CPU, if no agent of its
  * already holds one. An idle session, a finished step's leftover commands
- * and an agent waiting on the person take no place. The
+ * and an agent waiting on the person take no place. What was left running
+ * counts only beside an agent at work here: with none at work, the first that
+ * waits has a place, whatever was left running and whatever memory or the CPU
+ * says (DEV-323); and while memory or the CPU lets fewer work than the number,
+ * it never takes the last place, which is an agent's (DEV-326). The
  * coordinator, its asides, the permission judge and the runs Althar makes itself take no
  * place. An aside's lead starts and takes every turn at once, including after a restart;
  * once it leaves Scratch it takes a task's place again.
@@ -447,6 +451,28 @@ export class Busy extends Context.Service<
       const here = (at: ReadonlySet<string>, placed: ReadonlyMap<string, string>) =>
         [...at].filter((key) => workerOf(agentOf(key), placed) === undefined).length
       /**
+       * How many of this computer's places count as taken for what waits for one (DEV-323, DEV-326): each agent starting or
+       * in a turn here, and each task kept only by what its agents left running (`left`); but while pressure lowers the
+       * number to `most`, what was left running takes every place but the last, which is an agent's. None while no agent is
+       * at work here, so the first that waits has a place, whatever was left running and whatever pressure says.
+       */
+      const takenHere = (
+        at: ReadonlySet<string>,
+        left: ReadonlySet<string>,
+        placed: ReadonlyMap<string, string>,
+        most: number,
+        lowered: boolean,
+      ) => {
+        const ours = [...at].filter((key) => workerOf(agentOf(key), placed) === undefined)
+        const agents = ours.filter((key) => !left.has(key)).length
+        if (agents === 0) return 0
+        const kept = ours.length - agents
+        return agents + (lowered ? Math.min(kept, Math.max(0, most - 1)) : kept)
+      }
+      /** The places held only by what a task's agents left running, by their keys (`Holder.kept`). */
+      const leftOnly = (holders: ReadonlyArray<Holder>) =>
+        new Set(holders.flatMap((holder) => (holder.kept ? [keyOf(holder.taskId, holder.review, holder.helper)] : [])))
+      /**
        * Each of the home's workers as the queue reads it (`WorkerSeat`), by id: whether it runs tasks side by side, and of an
        * older release the task whose workspace it holds, which it runs until that run ends, between turns too; and what its
        * number comes from. None where it can't be read.
@@ -645,7 +671,6 @@ export class Busy extends Context.Service<
       })
 
       const capacity = ({ count }: AtOnce) => pressure.capacity(count)
-      const admission = Effect.map(atOnce, capacity)
       /**
        * Reads the CPU of what sessions left running, and keeps whether each is at work. A server that sits idle isn't:
        * it takes no place however long it runs (ADR-032). One just started, or whose CPU can't be read, counts, until
@@ -1082,8 +1107,9 @@ export class Busy extends Context.Service<
             const mine = standing(queue)
             return !queue.some((one) => one.waiter.taskId !== agent.taskId && workerOf(one.waiter, placed) === worker && before(one, mine))
           }
-          const most = yield* admission
-          const busy = here(at, placed)
+          const settings = yield* atOnce
+          const most = capacity(settings)
+          const busy = takenHere(at, leftOnly(holders), placed, most, most < settings.count)
           // Every place of the number taken, only a small task's lead has room, in the quick lane beyond it.
           const beyond = busy >= most
           if (beyond && busy >= roomUpTo(most, agent, yield* smallOf([agent.taskId]))) return false
@@ -1144,6 +1170,9 @@ export class Busy extends Context.Service<
           // Which of what waits is planned small, read only where every place of the number may be taken: those have the quick lane.
           const small = here(busy, on) + queue.length > most ? yield* smallOf(queue.map(({ waiter }) => waiter.taskId)) : new Set<string>()
           const left: Array<string> = []
+          // The places held only by what was left running, as this look gives them on: one its task's next work takes is an agent's.
+          const leftRunning = leftOnly(holders)
+          const lowered = most < settings.count
           // The tasks whose place kept by what they left running is taken in this look: by one of their work only.
           const taken = new Set<string>()
           // Fewer may work for now than the person's number: what would have a place with it is held back, and says why.
@@ -1176,7 +1205,7 @@ export class Busy extends Context.Service<
             const worker = workerOf(waiter, on)
             const full =
               worker === undefined
-                ? here(busy, on) >= roomUpTo(most, waiter, small)
+                ? takenHere(busy, leftRunning, on, most, lowered) >= roomUpTo(most, waiter, small)
                 : workerTaken(worker, waiter.taskId, busy, on, onWorkers)
             // Its task's own place, kept or owed, is no new one: an automation's run takes it beyond how many may be at work. A new
             // place it takes only while fewer automations than it may have are at work, wherever the person put it in Up next.
@@ -1204,10 +1233,12 @@ export class Busy extends Context.Service<
             // Its task's own place: what its agents left running goes on in it, counted no more.
             if (kept !== undefined) {
               busy.delete(kept)
+              leftRunning.delete(kept)
               taken.add(waiter.taskId)
             }
             owed.delete(waiter.taskId)
             if (!chatting(waiter, scratch)) busy.add(key)
+            leftRunning.delete(key)
             hold(key)
             // Started anyway, it has its place: what of it waits next stands where it would.
             const started = anyway.delete(waiter.taskId)
