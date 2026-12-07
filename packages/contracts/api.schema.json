@@ -1682,6 +1682,37 @@
       "enum": ["exact", "prefix", "kind"],
       "type": "string"
     },
+    "AnsweredFrom": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["window", "paired_device", "socket", "command_line"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["window", "paired_device", "socket", "command_line"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "deviceId", "device"],
+      "type": "object"
+    },
     "ApiErrorEncoded": {
       "additionalProperties": true,
       "properties": {
@@ -20754,6 +20785,16 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -28246,6 +28287,16 @@
                 }
               ]
             },
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "asks": {
               "anyOf": [
                 {
@@ -32304,6 +32355,32 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeFolders"
+      }
+    },
+    "FindProjects": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "named": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": ["named"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "FindServer": {
