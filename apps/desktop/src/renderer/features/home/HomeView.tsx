@@ -18,7 +18,6 @@ import { permissionOf, type Reply, replyOf } from '../../shared/calls/permission
 import type { DoneHere } from '../../shared/tasks/standing'
 import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
 import { useNewTab } from '../tabs/TabsFrame'
-import { useOtherHomes } from '../homes/otherHomes'
 import type { StartModel } from '../start/useStart'
 import { yoursByProject } from '../board/lanes'
 import { homeGlanceOf, refOf } from './glance'
@@ -26,6 +25,7 @@ import s from './Home.module.css'
 import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
 import { useModelNames } from '../../shared/models/modelNames'
+import { useOtherHomes } from '../../shared/computers/otherHomes'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.

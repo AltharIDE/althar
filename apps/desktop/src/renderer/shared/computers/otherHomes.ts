@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 
 import type { HomeState, HomesHost, HomesOverview } from '../../../homes/homes'
-import { device } from '../../shared/words/device'
-import { homeProblem, homesUi, keyOf, livenessOf, useHomesOverview, useHomeState, useHomesUi } from './useHomes'
+import { homeProblem, homesUi, keyOf, useHomesOverview, useHomeState, useHomesUi } from '../../features/homes/useHomes'
+import { device } from '../words/device'
 
 /*
  * The window's homes as it goes between them in place (main/windows/
@@ -10,7 +10,9 @@ import { homeProblem, homesUi, keyOf, livenessOf, useHomesOverview, useHomeState
  * each and what runs there, as main counts them from the windows on them
  * (glances.ts), live while one is connected, the one it's on said apart; and
  * going to one, which shows in the window at once and lasts until the home's
- * own window has taken its place.
+ * own window has taken its place. The homes' chip and its menu
+ * (features/homes) and Home's line of what waits elsewhere (features/home)
+ * both read it.
  */
 
 export interface AHome {
@@ -48,24 +50,6 @@ export const othersOf = (here: HomeState, overview: HomesOverview | null): AHome
 /** Whether the window has another home to go to: a saved home, or this computer from a home's window. */
 export const goesElsewhere = (here: HomeState, overview: HomesOverview | null) =>
   here.current.kind !== 'local' || (overview?.homes.length ?? 0) > 0
-
-/**
- * How a home stands in the homes' menu, after its name: how many calls wait on the person there (a number), or else
- * how many tasks run there, that its connection dropped, or when it was last opened (words); nothing for this computer
- * with nothing going on.
- */
-export const standingOf = (
-  home: AHome,
-  overview: HomesOverview | null,
-  ago: (at: number | undefined) => string,
-): number | string | null => {
-  if (home.yours > 0) return home.yours
-  if (home.working > 0) return `${home.working} running`
-  if (home.local) return null
-  const saved = overview?.homes.find((one) => one.id === home.id)
-  if (saved !== undefined && livenessOf(overview, saved) === 'down') return 'Disconnected'
-  return ago(overview?.opened[home.id])
-}
 
 /**
  * The window's homes, and going to one: in this window's place, at once as far as the window can show it (the menu

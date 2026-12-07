@@ -13,8 +13,8 @@ import { ConnectHome } from './ConnectHome'
 import { ManageHomes } from './ManageHomes'
 import { PhonesDialog } from '../phones/PhonesDialog'
 import { SetupChip } from './SetUp'
-import { type AHome, goesElsewhere, standingOf, useOtherHomes } from './otherHomes'
-import { homesUi, openedAgo, useHomeSetup, useHomesOverview, useHomeState, useHomesUi } from './useHomes'
+import { type AHome, goesElsewhere, useOtherHomes } from '../../shared/computers/otherHomes'
+import { homesUi, livenessOf, openedAgo, useHomeSetup, useHomesOverview, useHomeState, useHomesUi } from './useHomes'
 import { useWindowHome } from './windowHome'
 import s from './Homes.module.css'
 
@@ -54,6 +54,24 @@ export interface MenuWorkers {
   readonly onManage: () => void
   /** It has workers already, so there are some to manage. */
   readonly any: boolean
+}
+
+/**
+ * How a home stands in the homes' menu, after its name: how many calls wait on the person there (a number), or else
+ * how many tasks run there, that its connection dropped, or when it was last opened (words); nothing for this computer
+ * with nothing going on.
+ */
+export const standingOf = (
+  home: AHome,
+  overview: HomesOverview | null,
+  ago: (at: number | undefined) => string,
+): number | string | null => {
+  if (home.yours > 0) return home.yours
+  if (home.working > 0) return `${home.working} running`
+  if (home.local) return null
+  const saved = overview?.homes.find((one) => one.id === home.id)
+  if (saved !== undefined && livenessOf(overview, saved) === 'down') return 'Disconnected'
+  return ago(overview?.opened[home.id])
 }
 
 /** What waits on the person in a home, after its name in the menu: the tabs' violet dot, and how many. */
