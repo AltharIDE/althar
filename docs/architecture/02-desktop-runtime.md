@@ -427,13 +427,21 @@ longer use a separate untyped parent message. Main assigns the connection's
 authority. Ordinary RPC payloads cannot choose their actor or device.
 
 The runtime also exports `listenLocalApi`, `openApiSocket` and
-`authenticateApiClient`. The desktop enables its listener only with
-`ALTHAR_API_SOCKET=1`. It publishes `<profile>/api/endpoint.json`: protocol,
-home, API version, launch address and launch secret. The directory is private
-and the descriptor is owner-readable/writable (0700/0600 on POSIX); the Unix
-socket lives in a fresh short private temporary directory, or a random Windows
-named pipe. Shutdown removes that launch's descriptor and socket. No TCP
-interface is opened. The launch secret grants the restricted socket role.
+`authenticateApiClient`. The desktop listens while it is open, unless the
+person turned off Let the command line reach Althar in Settings › Work on this
+computer (the `commandLine` preference): main tells the runtime once it has
+read the preferences and again as the person switches it
+(`runtime/localSocket.ts`). Each opening publishes
+`<profile>/api/endpoint.json`: protocol, home, API version, address and a
+fresh secret. The directory is private and the descriptor is
+owner-readable/writable (0700/0600 on POSIX); the Unix socket lives in a fresh
+short private temporary directory, or a random Windows named pipe. Turning it
+off, or shutdown, closes its connections and removes that opening's descriptor
+and socket; shut, the runtime removes a descriptor a crashed launch left. No
+TCP interface is opened. The secret grants the restricted socket role, and the
+desktop's listener takes no call only the person's own clients may make
+(`admin`): pairing a device, adding a worker, phone access and the relay stay
+in the window. A home's service keeps them, for its operator.
 
 `socketPort` adapts Node sockets to `PortLike`: a four-byte big-endian length
 and a versioned portable value envelope (`wire.ts`), preserving bytes and
