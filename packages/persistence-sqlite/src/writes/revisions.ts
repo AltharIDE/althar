@@ -15,6 +15,7 @@ export const revisionedTables = [
   'projects',
   'project_settings',
   'project_notes',
+  'instructions',
   'runnables',
   'tasks',
   'task_repository_requirements',

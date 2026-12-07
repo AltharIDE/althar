@@ -13,12 +13,13 @@ import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { Context, Deferred, Duration, Effect, Fiber, Layer, Logger, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../../src/api/api'
+import { logLine } from '../../src/kit/files/logFile'
 import { text } from '../../src/api/plans'
 import { type AgentEntry, Agents, type RuntimeOptions } from '../../src/store/instance/config'
 import { ClientIdentities } from '../../src/api/clients/identities'
@@ -871,8 +872,9 @@ describe('a normal task assigned to a worker', () => {
     ),
   )
 
-  it.live('sends again what wasn’t sent when the person tries again, once, after its lead couldn’t start', () =>
-    Effect.scoped(
+  it.live('sends again what wasn’t sent when the person tries again, once, after its lead couldn’t start', () => {
+    const lines: Array<string> = []
+    return Effect.scoped(
       Effect.gen(function* () {
         const { client, state, placed, read } = yield* oneAtATime()
         const task = yield* placed('Fails to start once')
@@ -898,9 +900,15 @@ describe('a normal task assigned to a worker', () => {
           after.items.filter((item) => item.kind === 'user_message' && item.content.text === 'my message not sending'),
           1,
         )
+        // The log says why each start failed, and on which worker.
+        for (const message of ['Agent could not start', 'Agent could not start again']) {
+          const line = lines.find((one) => one.includes(`message="${message}"`)) ?? ''
+          assert.include(line, 'AgentStartFailed: The worker could not start the agent.')
+          assert.include(line, 'worker=hermes-box')
+        }
       }),
-    ),
-  )
+    ).pipe(Effect.provide(Logger.layer([Logger.make((options) => void lines.push(logLine(options)))])))
+  })
 
   it.live('adds a worker as the window asks, picks its projects among the home’s, and says where the home can’t', () =>
     Effect.scoped(

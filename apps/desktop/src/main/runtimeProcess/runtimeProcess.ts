@@ -69,6 +69,8 @@ export interface RuntimeOptions {
   readonly firstScreenDrawn: () => boolean
   /** Whether it reads the computer for the meter's trace while no window asks, and lets the command line in, once they are read. */
   readonly preferences: Pick<HeldPreferences, 'read' | 'now'>
+  /** Whether the person's Althar account is on, as its feature flag says: always off in a packaged app (preferences/featureFlags.ts). */
+  readonly accounts: () => boolean
   /** What the runtime says needs the person, as it says it. */
   readonly nudged: (event: AttentionEvent) => void
   /** What it says happened, for usage data, and when. */
@@ -154,6 +156,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         // The runtime says in its log when its thread ran late, and which calls took long (`kit/background/lag.ts` in the runtime): packaged or not, so a
         // slowness a person reports has its evidence in the logs on their computer.
         ALTHAR_LAG_LOG: '1',
+        // The person's Althar account, on only where its feature flag is: said either way, so nothing inherited turns it on.
+        ALTHAR_ACCOUNTS: options.accounts() ? '1' : '0',
         // The Node the agent adapters run on (ADR-033): the packaged app's own, as its binary doesn't run as Node; in dev, Electron's.
         ...(app.isPackaged
           ? { ALTHAR_NODE: join(process.resourcesPath, 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node') }
@@ -338,6 +342,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       }),
     /** Tells the runtime whether the meter is on, as the person just switched it. */
     meter: () => meter(runtime),
+    /** Tells the runtime whether the person's Althar account is on, as its feature flag was just switched. */
+    accounts: () => runtime?.postMessage({ type: 'accounts', on: options.accounts() }),
     /** Tells the runtime whether the command line reaches it, as the person just switched it. */
     commandLine: () => commandLine(runtime),
     listening,

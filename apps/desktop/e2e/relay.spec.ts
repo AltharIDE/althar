@@ -10,7 +10,7 @@ import { Effect } from 'effect'
 
 import { repository } from '../tests/repository'
 import { fakeCloud } from './fakeCloud'
-import { launch, openFirstProject, sizeWindow, still } from './support'
+import { launch, openFirstProject, sizeWindow, still, withFeatures } from './support'
 
 /*
  * Reach this computer from anywhere, in the built app against Althar Cloud faked on this computer (fakeCloud.ts):
@@ -47,6 +47,8 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
   mkdirSync('test-results/relay', { recursive: true })
   const cloud = await fakeCloud()
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  // Accounts, and the relay with them, are behind their feature flag, off until they ship: on here.
+  withFeatures(home, { accounts: true })
   const port = await freePort()
   const { electronApp, page } = await launch(home, {
     ALTHAR_CLOUD_ORIGIN: cloud.origin,
@@ -122,6 +124,7 @@ test('unlinked by the cloud while signed in, signing in again as the same person
   const cloud = await fakeCloud()
   cloud.refusePass('home_removed')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  withFeatures(home, { accounts: true })
   const { electronApp, page } = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
   try {
     await sizeWindow(electronApp, page, 1180, 800)

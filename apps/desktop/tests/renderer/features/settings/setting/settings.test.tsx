@@ -377,6 +377,7 @@ describe('the Settings tab', () => {
         'Agents, needs you',
         'MCP servers',
         'Skills',
+        'Instructions',
         'Code hosts and trackers',
         'Tasks',
         'Pull requests',
@@ -410,12 +411,33 @@ describe('the Settings tab', () => {
     expect(screen.getByRole('heading', { name: 'Work on this Mac', level: 1 })).toBeTruthy()
   })
 
+  it('keeps the person’s instructions for every project, saved at once, and what is written outlasts a look elsewhere', async () => {
+    const { client } = fakeClient({
+      getInstructions: vi.fn(async () => [{ scope: 'everywhere' as const, body: '', changedAt: null }]),
+    })
+    withServices(<Settings at="instructions" />, client)
+    expect(screen.getByRole('heading', { name: 'Instructions', level: 1 })).toBeTruthy()
+    const field = await screen.findByRole('textbox', { name: 'Instructions' })
+    expect(screen.getByRole('heading', { name: 'For every project', level: 2 })).toBeTruthy()
+    expect(screen.getByText(/reviewers don’t/)).toBeTruthy()
+    await userEvent.type(field, 'Write in British English.')
+    await toSection('Skills')
+    await toSection('Instructions')
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveProperty('value', 'Write in British English.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.setInstructions).toHaveBeenCalledWith({ body: 'Write in British English.' })
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    // Those for a project are its own, in its settings: none here.
+    expect(screen.queryByText('For this project')).toBeNull()
+  })
+
   it('names its sections as the address does, and takes nothing else for one', () => {
     expect(SECTIONS).toEqual([
       'account',
       'agents',
       'mcp-servers',
       'skills',
+      'instructions',
       'code-hosts',
       'tasks',
       'pull-requests',
@@ -1145,7 +1167,16 @@ describe('the Settings tab', () => {
     const home = await within(nav).findByRole('list', { name: 'studio' })
     // What it runs isn't said under its name: the person knows the computer by its name.
     expect(within(nav).queryByText('Ubuntu 24.04.1 LTS')).toBeNull()
-    for (const name of ['Agents', 'MCP servers', 'Skills', 'Code hosts and trackers', 'Tasks', 'Pull requests', 'Computers'])
+    for (const name of [
+      'Agents',
+      'MCP servers',
+      'Skills',
+      'Instructions',
+      'Code hosts and trackers',
+      'Tasks',
+      'Pull requests',
+      'Computers',
+    ])
       expect(within(home).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy()
     const here = within(nav).getByRole('list', { name: 'This Mac' })
     for (const name of ['Work on this Mac', 'Notifications', 'Appearance', 'Editor and browser'])

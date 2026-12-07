@@ -49,10 +49,11 @@ import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
 import { useAppVersion } from '../../shared/window/appVersion'
-import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
-import { useHomeName } from '../homes/useHomes'
+import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { device, platform } from '../../shared/words/device'
+import { useHomeName } from '../../shared/words/homeName'
 import { choosing, edgePlaces, edgeWords } from '../../shared/window/edge'
 import { useEditorPictures, useEditorsRead } from '../../shared/code/OpenIn'
 import { usePlaces } from '../../shared/computers/usePlaces'
@@ -76,7 +77,8 @@ import { AccountDeletionBanner } from './account/AccountDeletionBanner'
 import { AccountSection } from './account/AccountSection'
 import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
 import { YourAccountCard } from './account/YourAccountCard'
-import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { FIRST_SECTION, groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { useFeature } from '../../shared/window/features'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
 import s from './setting/Settings.module.css'
@@ -98,6 +100,8 @@ import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
 import { OwnSetupSection, ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
+import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
+import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
 /*
  * Althar's settings, as a tab of the window beside the home's. Down the
@@ -110,6 +114,13 @@ import { AgentCatalogSection } from './agents/AgentCatalogSection'
  * where it was made, and what was kept comes back. Nothing here says what
  * is running: settings are calm.
  */
+
+/** The person's instructions for every project, where the window's home doesn't show them here. */
+const unshownInstructions: Unshown = {
+  icon: 'pencil',
+  title: (home: string) => `Your instructions for every project stay on ${home} for now`,
+  line: `${farText('them')} Its agents there still follow them.`,
+}
 
 export interface SettingsPageProps {
   start: StartModel
@@ -142,7 +153,7 @@ export interface SettingsPageProps {
 
 export function SettingsPage({
   start,
-  section,
+  section: addressed,
   onSection,
   focus,
   onTask,
@@ -154,6 +165,9 @@ export function SettingsPage({
   onComputer,
   onSignInTaken,
 }: SettingsPageProps) {
+  // The person's Althar account is behind its feature flag, off until accounts ship: off, its address opens the first section.
+  const accountsOn = useFeature('accounts')
+  const section = addressed === 'account' && !accountsOn ? FIRST_SECTION : addressed
   const preferences = usePreferences()
   const sounds = useSounds()
   const connections = useConnections()
@@ -165,6 +179,8 @@ export function SettingsPage({
   const accounts = useAccountSignIn(start)
   // Here too, so a choice still being kept outlasts a look at another section; where Althar shows is asked again as its section opens.
   const looks: Looks = { appIcon: useAppIcon(), edge: useEdgePlace(section === 'appearance') }
+  // And what the person is writing of their instructions, unsaved, so a look at another section loses none of it.
+  const instructions = useInstructions(null)
   const agents = start.status?.agents ?? []
   // Asked to sign an agent in again: its tab opens with its signed-out account's sign-in started, which takes focus. Once.
   const [asked, setAsked] = useState(signIn ?? shown)
@@ -204,11 +220,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
-      {...(home.remote ? {} : { banner: <AccountDeletionBanner /> })}
+      {...(home.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
           {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
-          {!home.remote && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
+          {!home.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
@@ -222,6 +238,7 @@ export function SettingsPage({
         accounts={accounts}
         connections={connections}
         looks={looks}
+        instructions={instructions}
         home={home}
         {...(asked === undefined ? {} : { asked })}
         accountAsked={signIn === CLOUD_SIGN_IN}
@@ -255,6 +272,7 @@ function SectionBody({
   accounts,
   connections,
   looks,
+  instructions,
   home,
   asked,
   accountAsked,
@@ -271,6 +289,8 @@ function SectionBody({
   accounts: AccountSignInModel
   connections: ConnectionsModel
   looks: Looks
+  /** The person's instructions for every project, as they are being written. */
+  instructions: InstructionsModel
   /** The home the window is on, whose sections are its own. */
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
@@ -306,6 +326,19 @@ function SectionBody({
         <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
         <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+      )
+    case 'instructions':
+      // A home's own, shown to a window on another computer as they stand: only its own window changes them.
+      return (
+        <HomeHolds
+          reads={['GetInstructions']}
+          changes={['SetInstructions']}
+          unshown={unshownInstructions}
+          since={LAST_WITHOUT_INSTRUCTIONS}
+          behind={behindText.instructions}
+        >
+          <InstructionsSection model={instructions} />
+        </HomeHolds>
       )
     case 'code-hosts':
       return <CodeHostsSection model={connections} />

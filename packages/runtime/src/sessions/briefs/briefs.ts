@@ -1,4 +1,4 @@
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { ProjectId, WorksIn } from '@althar/domain'
 import { Effect } from 'effect'
@@ -11,11 +11,13 @@ import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
 import type { InstanceInfo } from '../../store/instance/instance'
-import { quickIn } from '../../workspace/tasks/kinds'
+import { quickIn, startedAtOnceIn } from '../../workspace/tasks/kinds'
+import { ASIDE_BUILDS } from '../../workspace/tasks/scratch'
 import { LAST_MESSAGE_COORDINATOR, LAST_MESSAGE_LEAD, LAST_MESSAGE_REVIEWER } from '../../store/threads/lastMessage'
 import { notesOf } from '../../store/threads/notes'
 import { PAGE_VIEW_BRIEF } from '../../kit/bridges/pageBridge'
 import { type Policies, worksInOf } from '../../policy/policies'
+import { instructionsInBrief } from '../../policy/instructions'
 import {
   changeReviewInstructions,
   mergedReviewInstructions,
@@ -87,6 +89,10 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return { aside, brought: row?.brought === 1, unsaid: aside && row?.unsaid === 1 }
     })
 
+  /** The person's own instructions for a lead in a project, as its brief gives them: none where they have written none. */
+  const personsInstructions = (projectId: string) =>
+    Effect.map(instructionsInBrief({ projectId }), (section) => (section === null ? [] : [section]))
+
   /** The thread so far, for a brief, oldest first, within the prompt's budget: what waits in its queue the turn says itself. */
   const threadSoFar = (threadId: string) =>
     Effect.map(transcript(threadId, PROMPT_BUDGET, { waiting: false }), (record) =>
@@ -130,22 +136,28 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       : thread.role === 'reviewer'
         ? reviewBrief(thread)
         : thread.helper !== undefined
-          ? Effect.succeed(helperBrief(thread, thread.helper))
+          ? helperBrief(thread, thread.helper)
           : thread.review !== null
             ? reviewTaskBrief(thread, thread.review)
             : taskBrief(thread, why)
 
-  /** A helper's brief (ADR-087): what it was asked, whole, where it works, and how it ends: its last message is its result. */
+  /**
+   * A helper's brief (ADR-087): what it was asked, whole, where it works, and how it ends: its last message is its result.
+   * Started again on a thread it worked on, as after a restart or asked more once its agent went, its thread so far too.
+   */
   const helperBrief = (thread: TaskThread, helper: NonNullable<TaskThread['helper']>) =>
-    [
-      `You are a helper in Althar, "${helper.name}", started by the lead of the task "${thread.title}" to do one thing in the background while the person keeps talking with the lead. You read nothing of their conversation: what you were asked is below, whole.`,
-      helper.copy === true
-        ? `You work in ${thread.cwd}, a copy of your own of ${helper.change === null ? 'the task’s change' : `its change “${helper.change}”`} as it stood when you started, untracked files too, apart from the lead's work. ${helper.writes === true ? 'What you change there is kept as a commit for the lead to bring in once you end: change only what you were asked to, and leave it, committed or not.' : 'What you change there is thrown away when you end: read, run and try what you were asked, and say what you found.'} Push nothing and open no pull request.`
-        : `You work in ${thread.cwd}, the worktree of ${helper.change === null ? 'the task’s change' : `its change “${helper.change}”`}, on ${thread.branch}. You're the only one writing there until you end: commit what you change there, in commits of their own with clear messages. Push nothing and open no pull request: the change ships with the person's Ship, after its review.`,
-      "You can't ask the person anything, and you start no helpers of your own. Where something stops you, say so in your result rather than guess.",
-      'When you are done, end your turn with your result, short: what you did or found, with paths and lines, and what you couldn’t do. That last message is what the lead reads, as a new turn.',
-      `What you were asked:\n\n${helper.brief}`,
-    ].join('\n\n')
+    Effect.map(threadSoFar(thread.threadId), (soFar) =>
+      [
+        `You are a helper in Althar, "${helper.name}", started by the lead of the task "${thread.title}" to do one thing in the background while the person keeps talking with the lead. You read nothing of their conversation: what you were asked is below, whole.`,
+        helper.copy === true
+          ? `You work in ${thread.cwd}, a copy of your own of ${helper.change === null ? 'the task’s change' : `its change “${helper.change}”`} as it stood when you started, untracked files too, apart from the lead's work. ${helper.writes === true ? 'What you change there is kept as a commit for the lead to bring in once you end: change only what you were asked to, and leave it, committed or not.' : 'What you change there is thrown away, never brought into the lead’s work: read, run and try what you were asked, and say what you found.'} Push nothing and open no pull request.`
+          : `You work in ${thread.cwd}, the worktree of ${helper.change === null ? 'the task’s change' : `its change “${helper.change}”`}, on ${thread.branch}. You're the only one writing there until you end: commit what you change there, in commits of their own with clear messages. Push nothing and open no pull request: the change ships with the person's Ship, after its review.`,
+        "You can't ask the person anything, and you start no helpers of your own. Where something stops you, say so in your result rather than guess.",
+        'When you are done, end your turn with your result, short: what you did or found, with paths and lines, and what you couldn’t do. That last message is what the lead reads, as a new turn.',
+        `What you were asked:\n\n${helper.brief}`,
+        ...soFar,
+      ].join('\n\n'),
+    )
 
   /**
    * A review task's lead's brief: someone else's pull request, where its copy is, what it may do, the repository's own
@@ -163,6 +175,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       )
       return [
         ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust, instructions }),
+        // The person's own, as every lead has them: how they like to be talked with and worked for, whoever's change it is.
+        ...(yield* personsInstructions(thread.projectId)),
         ...askedFor(thread),
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
@@ -251,9 +265,10 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
             ? `The repository is ${withRole(first.name, first.role)}, in ${first.worktree}: a copy of ${first.baseRef}${first.baseCommit === null ? '' : ` at ${first.baseCommit.slice(0, 12)}`}, with no branch and nothing installed. Read and search it to answer.`
             : `The project's repositories are side by side in ${thread.cwd}, with no branches or setup. Read and search them to answer:\n${thread.repositories.map((repository) => `- ${withRole(repository.name, repository.role)}: ${repository.worktree}`).join('\n')}`,
         // Quick, so never set up (workspace/launches/setups.ts): what needs an install or a build is a task's.
-        "An aside never installs or upgrades dependencies, runs the project's setup, or builds: that is how it answers fast. Where what the person asks needs one of those, tests run or the project running, say in a line that it becomes a task, which they make with Make it a task over the composer.",
+        "An aside never installs or upgrades dependencies, runs the project's setup, or builds: that is how it answers fast. Where what the person asks needs one of those, tests run or the project running, say in a line that it becomes a task, which they make with Make it a task over the composer, then call wait_for_person with that as your question and make_it_a_task true, and end your turn: once they press it, you carry on by yourself.",
         "You have the coordinator's tools and Althar's: list_tasks, find_tasks, read_task and read_thread for the project's work, read_pull_request and read_checks for its pull requests, find_issues and read_issue for its issues, start_task, or draft_task and propose_plan, for work done elsewhere. Where what the person asks is work in this repository, say so in a line and start on it: once you change it, the aside becomes a task on the board, and Althar tells you then what a task's lead does.",
         `read_turn gives this turn’s byPerson and message ids; only their message from the window or a paired device, or an open errand’s recorded next step, may authorize an asked-for tool.${errands.length === 0 ? '' : ` Open errands concerning it:\n${errands.join('\n')}`}`,
+        ...(yield* personsInstructions(thread.projectId)),
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(brought
@@ -298,6 +313,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         // canvas_publish and canvas_look read the folder Althar starts the chat in (sessions/input/sentFiles.ts, agentFolderOf), above the copies where there are several.
         `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_look read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
         CANVAS_LOOK,
+        ...(yield* personsInstructions(thread.projectId)),
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
@@ -400,7 +416,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const [quick] = yield* sql<{
         quick: number
         shelf: string | null
-      }>`SELECT ${sql.unsafe(quickIn('k'))} AS quick, k.shelf FROM tasks k WHERE k.id = ${thread.taskId}`
+        started: number
+      }>`SELECT ${sql.unsafe(quickIn('k'))} AS quick, k.shelf, ${sql.unsafe(startedAtOnceIn('k'))} AS started FROM tasks k WHERE k.id = ${thread.taskId}`
       // Whether its project's rules push what the lead commits on their own as its turn ends, or leave it to the person (ADR-072).
       const [pushing] = yield* sql<{ pushes: number | null }>`
             SELECT json_extract(rules, '$.pushCommits') AS pushes FROM policies WHERE project_id = ${thread.projectId}
@@ -442,19 +459,41 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         OTHER_TASKS,
         // Which preset fits what a lead drafts, and that a prototype ends with its branch until the person decides otherwise.
         LEAD_PLANS_FROM_PRESETS,
+        // The person's own instructions, in their words: every project's, then this one's.
+        ...(yield* personsInstructions(thread.projectId)),
         // The person's decisions the code doesn't show, which the coordinator keeps: whether issues are filed at once among them.
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
-        // Its helpers at work (ADR-087): a handed-over lead knows of them, and that their results come as new turns.
+        // Its helpers at work (ADR-087): a handed-over lead knows of them, and that their results come as new turns; and those
+        // done and kept, which it can ask more, with where each one's last answer is kept whole, as their news said.
         ...(yield* Effect.map(
-          sql<{ name: string; change: string | null }>`
-                SELECT h.name, w.name AS change FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
-                WHERE h.task_id = ${thread.taskId} AND h.state = 'working' ORDER BY h.started_at`,
-          (working) =>
-            working.length === 0
-              ? []
-              : [
-                  `Your helpers at work, each on a change it was handed, the only one writing there until it reports; their results come to you as new turns, so don't wait or poll: ${working.map((one) => `"${one.name}" on ${one.change ?? 'the task’s change'}`).join(', ')}. stop_helper stops one.`,
-                ],
+          sql<{ id: string; name: string; state: string; change: string | null; copy: number; asks: number; scratch: string | null }>`
+                SELECT h.id, h.name, h.state, w.name AS change, h.copy_path IS NOT NULL AS copy, h.asks,
+                  (SELECT l.path FROM workspaces l WHERE l.task_id = h.task_id AND l.access = 'write' AND l.state = 'ready'
+                    ORDER BY l.created_at LIMIT 1) AS scratch
+                FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
+                WHERE h.task_id = ${thread.taskId} AND (h.state = 'working' OR h.state = 'done' AND h.let_go_at IS NULL)
+                ORDER BY h.started_at`,
+          (helpers) => {
+            const working = helpers.filter((one) => one.state === 'working')
+            const kept = helpers.filter((one) => one.state === 'done')
+            // Named as coordinator/helpers.ts names it (`resultFile`): its first result, then each answer it was asked for.
+            const answer = (one: (typeof kept)[number]) =>
+              one.scratch === null
+                ? ''
+                : `, its last answer whole in ${join(scratchOf(one.scratch), 'helpers', `${one.id}${one.asks === 0 ? '' : `-${one.asks + 1}`}.md`)}`
+            return [
+              ...(working.length === 0
+                ? []
+                : [
+                    `Your helpers at work, each on a change it was handed, the only one writing there until it reports; their results come to you as new turns, so don't wait or poll: ${working.map((one) => `"${one.name}" on ${one.change ?? 'the task’s change'}`).join(', ')}. stop_helper stops one.`,
+                  ]),
+              ...(kept.length === 0
+                ? []
+                : [
+                    `Your helpers that have ended, kept until this task settles, which ask_helper asks more: ${kept.map((one) => `"${one.name}" ${one.copy === 1 ? 'in a copy of' : 'on'} ${one.change ?? 'the task’s change'}${answer(one)}`).join('; ')}. stop_helper lets one go.`,
+                  ]),
+            ]
+          },
         )),
         // Several changes (a task is a conversation plus parts): each its own worktree and branch, named, side by side.
         changes
@@ -481,6 +520,9 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
                 ...(quick.shelf === 'scratch'
                   ? [
                       "It is an aside: a quick chat the person opened beside the coordinator's conversation, off the board, so as not to clutter that conversation. You have the coordinator's tools. Where what they ask is work rather than an answer, say so in a line and start on it: once you change the repository it moves to the board by itself, its tab leaves the asides, and the coordinator's conversation notes it.",
+                      quick.started === 1
+                        ? 'Nothing is installed in its copy yet. Where the work needs an install, a build, tests run or the project running, call install_dependencies or run_project: it becomes a task at once, with its worktree set up, and you carry on. Never ask the person to press anything for that.'
+                        : ASIDE_BUILDS,
                     ]
                   : []),
                 'When it is done, it waits in their Needs you until they settle it. If they tell you it is done, to keep it for later, or to discard it, call settle_task.',

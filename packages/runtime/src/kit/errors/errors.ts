@@ -175,7 +175,12 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   modelGone: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
   modelRefused: Schema.optional(Schema.String),
-}) {}
+}) {
+  /** The sentence a person reads, so a log of this, as a review's lead's that couldn't start, says why. */
+  override get message() {
+    return this.summary
+  }
+}
 
 /** The agent didn't take the effort it was asked for, or offers none; it carries on as it was. */
 export class EffortUnchanged extends Schema.TaggedError<EffortUnchanged>()('EffortUnchanged', {
