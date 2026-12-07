@@ -12,7 +12,7 @@ import { fact, timestamp } from '../store/records/records'
  * person changes them. They come in layers, each a set of its own: one for every project, then one for each project. A
  * brief gives every layer that has words, widest first, so the narrower one has the last word where they differ.
  *
- * A layer to come, as a preset's, is a scope of its own: rows of the `instructions` table under its name (0119 lists no
+ * A layer to come, as a preset's, is a scope of its own: rows of the `instructions` table under its name (0120 lists no
  * scopes), a place in `LAYERS`, and what picks its set for a session in `InstructedFor`. What is kept now stays as it is.
  *
  * The person changes them from the home's own window; a window on another computer shows them, held, until a socket may
