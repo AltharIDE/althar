@@ -60,18 +60,21 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
     git(clone, 'commit', '-q', '-m', `Merge ${branch}`)
     git(clone, 'push', '-q', 'origin', 'main')
 
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await showPanes(page, { conversation: false, board: true })
+    const work = page.getByRole('region', { name: 'The project’s work' })
+    await expect(work.getByText('PR #1 merged')).toBeVisible()
+
     // Asked after, its lead drafts two issues, and the person files neither: the merged task settles all the same.
-    await page
-      .getByRole('radiogroup', { name: 'Face' })
-      .getByRole('radio', { name: /Conversation/ })
-      .click()
+    await work.getByRole('button', { name: 'Approval center and action ledger' }).click()
+    await toConversation(page)
     await say(page, `Anything left to do? ${draft('Browser end-to-end tests')} ${draft('CI: Postgres is slow on the runner')}`)
     await expect(page.getByRole('heading', { name: 'CI: Postgres is slow on the runner' })).toBeVisible()
+    await expect(page.getByText('Working', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
 
     // The board: settled, nothing in Needs you.
     await showPanes(page, { conversation: false, board: true })
-    const work = page.getByRole('region', { name: 'The project’s work' })
     await expect(work.getByText('PR #1 merged')).toBeVisible()
     await expect(work.getByText('Issues to file')).toHaveCount(0)
     await page.mouse.move(1270, 300)
