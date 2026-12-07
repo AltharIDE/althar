@@ -172,6 +172,11 @@ export interface EnrolledWorkerState {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /**
+   * Of it and its home, the one to update for the protocol they speak: connected, the worker, a version behind its home,
+   * which serves it all the same; not, the one whose version kept it from connecting.
+   */
+  readonly behind?: 'worker' | 'home'
   /** Where an update asked of it stands, where one was. */
   readonly update?: WorkerUpdate
   /** What its own check found, where it has checked. */

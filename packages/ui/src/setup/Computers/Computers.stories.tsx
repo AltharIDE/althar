@@ -154,6 +154,58 @@ export const OfflineAskedNothing: Story = {
   },
 }
 
+/** Turned away by their home for the Althar they run: which of the two to update, in each one's line. */
+export const TurnedAway: Story = {
+  args: {
+    workers: {
+      enabled: true,
+      list: [
+        { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41 · Update it to connect' } },
+        { ...WORKER_NEVER, away: { never: true, line: 'Update Althar on This Mac to connect' } },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByText('Since Fri 09:41 · Update it to connect')).toBeVisible()
+    await expect(page.getByText('Update Althar on This Mac to connect')).toBeVisible()
+  },
+}
+
+/**
+ * One opened out: what to update at the head of its view, said once. The window gives it no update of its own
+ * (workerUpdates.ts): it isn't connected to say its release, and its reach already says to update it.
+ */
+export const TurnedAwayOpened: Story = {
+  args: {
+    opened: WORKER_OFFLINE.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_OFFLINE,
+          update: undefined,
+          away: {
+            line: 'Since Fri 09:41 · Update it to connect',
+            reach: {
+              title: 'Linux worker 0fc47e needs updating',
+              line: 'It runs an older Althar than This Mac can talk to.',
+              tone: 'failed',
+              ways: [
+                {
+                  title: 'Update Linux worker 0fc47e',
+                  body: 'It updates itself within the hour, or the way it was set up, and connects once it has.',
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  },
+}
+export const TurnedAwayOpenedDark: Story = { ...TurnedAwayOpened, globals: { theme: 'dark' } }
+
 /** The home opened out: its readings beside its memory and its workers, then its Agents at once. */
 export const HomeOpened: Story = { args: { opened: HOME, home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } } }
 

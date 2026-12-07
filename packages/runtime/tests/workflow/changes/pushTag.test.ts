@@ -10,6 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Ids, newId } from '@althar/domain'
 import { Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { Permissions } from '../../../src/policy/permissions/permissions'
 import { Instance } from '../../../src/store/instance/instance'
@@ -18,7 +19,8 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, notices, repository, runtime, turns, until } from '../../support/support'
+import { TAG_ANSWERED_WITHIN } from '../../../src/workflow/changes/changeRecords'
+import { callTool, notices, onTestClock, repository, runtime, turns, until } from '../../support/support'
 
 /*
  * A tag the lead makes, pushed by Althar (ADR-013): agents have no sign-in
@@ -141,29 +143,34 @@ describe('push_tag, where the tag doesn’t go up at once', () => {
       return yield* Fiber.join(pushing)
     })
 
-  it.live('returns while the person hasn’t answered, and tells the lead once they have', () =>
-    Effect.gen(function* () {
-      const { access, worktree, remote } = yield* leadWithRemote()
-      tagged(worktree, 'v3.0.0')
-      const head = git(worktree, 'rev-parse', 'HEAD')
-      // Unanswered for as long as an agent waits for a tool: the call says so, and nothing has gone up.
-      assert.strictEqual(
-        yield* callTool(access, 'push_tag', { tag: 'v3.0.0' }),
-        "Asked the person to allow pushing v3.0.0 to origin. Nothing goes up until they do; you'll be told when it's pushed, or if it isn't.",
-      )
-      assert.strictEqual(git(remote, 'tag', '--list'), '')
-      yield* answer((yield* card).id, 'allow')
-      const sql = yield* SqlClient.SqlClient
-      yield* until(
-        sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${access.threadId} AND body LIKE 'Pushed v3.0.0%'`,
-        (rows) => rows.length === 1,
-      )
-      const [told] = yield* sql<{
-        body: string
-      }>`SELECT body FROM user_inputs WHERE thread_id = ${access.threadId} AND body LIKE 'Pushed v3.0.0%'`
-      assert.strictEqual(told?.body, `Pushed v3.0.0, on ${head.slice(0, 8)}, to origin.`)
-      assert.strictEqual(git(remote, 'rev-parse', 'v3.0.0^{commit}'), head)
-    }).pipe(Effect.provide(runtime())),
+  it.effect('returns while the person hasn’t answered, and tells the lead once they have', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const { access, worktree, remote } = yield* leadWithRemote()
+        tagged(worktree, 'v3.0.0')
+        const head = git(worktree, 'rev-parse', 'HEAD')
+        // Unanswered for as long as an agent waits for a tool: the call says so, and nothing has gone up.
+        const pushing = yield* Effect.forkChild(callTool(access, 'push_tag', { tag: 'v3.0.0' }))
+        const asked = yield* card
+        yield* TestClock.adjust(TAG_ANSWERED_WITHIN)
+        assert.strictEqual(
+          yield* Fiber.join(pushing),
+          "Asked the person to allow pushing v3.0.0 to origin. Nothing goes up until they do; you'll be told when it's pushed, or if it isn't.",
+        )
+        assert.strictEqual(git(remote, 'tag', '--list'), '')
+        yield* answer(asked.id, 'allow')
+        const sql = yield* SqlClient.SqlClient
+        yield* until(
+          sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${access.threadId} AND body LIKE 'Pushed v3.0.0%'`,
+          (rows) => rows.length === 1,
+        )
+        const [told] = yield* sql<{
+          body: string
+        }>`SELECT body FROM user_inputs WHERE thread_id = ${access.threadId} AND body LIKE 'Pushed v3.0.0%'`
+        assert.strictEqual(told?.body, `Pushed v3.0.0, on ${head.slice(0, 8)}, to origin.`)
+        assert.strictEqual(git(remote, 'rev-parse', 'v3.0.0^{commit}'), head)
+      }).pipe(Effect.provide(runtime())),
+    ),
   )
 
   it.live('says there is nowhere to push it in a repository with no remote, and asks nothing', () =>

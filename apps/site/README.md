@@ -17,6 +17,7 @@ From the repository root, run `bun install`. Then run these from `apps/site`:
 | `bun run preview` | Serve the build at `http://localhost:4320` |
 | `bun run check` | Format, lint and TypeScript checks |
 | `bun run test` | Unit tests (`tests/`) |
+| `bun run test:coverage` | The same with the coverage gate (`vite.config.ts`), which `site.yml` runs |
 | `node tests/downloadBrowser.mjs http://localhost:5320` | With the dev server running, checks all three Download links against mocked browser systems and API failures; screenshots go in `test-results/` |
 | `bun run og` | Draw the link-preview images into `public/og/` |
 | `bun run screens` | Make the homepage gallery's pictures from the brand pack's screenshots |

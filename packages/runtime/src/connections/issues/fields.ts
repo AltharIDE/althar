@@ -210,7 +210,7 @@ export const readFields = (at: FieldsAt, wanted: Wanted): Effect.Effect<Read> =>
     const close =
       wanted.close !== true
         ? undefined
-        : yield* one<true>('close', Effect.succeed(ended ? { already: `closed (${issue?.status.name ?? ''})` } : { to: true }))
+        : yield* one<true>('close', Effect.succeed(ended ? { already: `closed (${issue.status.name})` } : { to: true }))
     const priority =
       wanted.priority === undefined
         ? undefined
@@ -300,7 +300,7 @@ export const readFields = (at: FieldsAt, wanted: Wanted): Effect.Effect<Read> =>
             wanted.milestone === null
               ? Effect.succeed(issue?.milestone === null ? { already: 'no milestone' } : { to: null })
               : Effect.gen(function* () {
-                  const typed = wanted.milestone ?? ''
+                  const typed = wanted.milestone!
                   const all = yield* ask('milestone', typed)
                   // A Linear milestone is its project's: of the project it goes in, where that's known.
                   const inProject =
@@ -331,7 +331,7 @@ export const readFields = (at: FieldsAt, wanted: Wanted): Effect.Effect<Read> =>
             wanted.parent === null
               ? Effect.succeed(issue?.parent === null ? { already: 'no parent' } : { to: null })
               : Effect.gen(function* () {
-                  const typed = wanted.parent?.trim() ?? ''
+                  const typed = wanted.parent!.trim()
                   // A link is read by its ref; a code host's #12 is in the issue's repository.
                   const linked = parseLink(typed)
                   const ref =
@@ -367,7 +367,7 @@ export const readFields = (at: FieldsAt, wanted: Wanted): Effect.Effect<Read> =>
         : yield* one<ReadonlyArray<Choice>>(
             'components',
             Effect.gen(function* () {
-              const chosen = yield* Effect.forEach(wanted.components ?? [], (typed) => pick('components', typed, 'component'))
+              const chosen = yield* Effect.forEach(wanted.components!, (typed) => pick('components', typed, 'component'))
               const had = issue?.components ?? []
               return had.length === chosen.length && chosen.every((choice) => had.some((name) => same(name, choice.name)))
                 ? { already: `components ${listed(had)}` }

@@ -8,8 +8,10 @@ import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { Changes } from '../../../src/workflow/changes/changes'
+import { LANDING_EVERY } from '../../../src/workflow/changes/changeRecords'
 import { coAuthorLine, setCoAuthor } from '../../../src/connections/codeHosts/credit'
 import { setPlansAndReviews } from '../../../src/policy/plansAndReviews'
 import { setReviewSeal } from '../../../src/workflow/changes/pullRequestReview'
@@ -21,7 +23,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { taskShown } from '../../../src/store/artifacts/evidence'
 import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
-import { HOST, hosted, items, notices, pushLog, until } from '../../support/support'
+import { HOST, hosted, items, notices, onTestClock, pushLog, until } from '../../support/support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, withoutReview } from '../../support/changesSupport'
 import { identify } from '@althar/testing'
@@ -471,7 +473,7 @@ describe('a task that ends in a pull request', () => {
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
-  it.live('asks again soon about a merge its host took but hasn’t landed, through a read that fails, and settles it once it has', () => {
+  it.effect('asks again soon about a merge its host took but hasn’t landed, through a read that fails, and settles it once it has', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
@@ -486,13 +488,16 @@ describe('a task that ends in a pull request', () => {
       const [taken] = yield* cards(projectId)
       assert.strictEqual(taken?.change?.state, 'open')
       // The next read fails, and the one after hears it landed: settled within a few seconds, not a listen's half-minute.
+      // Each is asked a while after the last, on the test's clock.
       const before = github.calls.length
       github.failNext('change', 'unreachable')
+      yield* TestClock.adjust(LANDING_EVERY)
       yield* until(
         Effect.sync(() => github.calls.slice(before)),
         (since) => since.includes('change'),
       )
       github.mergeByHand(ready?.change?.number ?? 0)
+      yield* TestClock.adjust(LANDING_EVERY)
       const [settled] = yield* until(cards(projectId), (all) => all[0]?.phase === 'settled')
       assert.strictEqual(settled?.change?.state, 'merged')
       yield* Effect.sleep(Duration.seconds(3))
@@ -501,7 +506,7 @@ describe('a task that ends in a pull request', () => {
         1,
       )
       // Listening as ever, every minute here, isn't what heard it.
-    }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))))
+    }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))), onTestClock)
   })
 
   it.live(

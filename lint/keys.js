@@ -9,7 +9,7 @@ import { defineRule } from 'vite-plus/lint/plugins'
  */
 
 /** A member's name, written as a name or as a string. */
-const nameOf = (key) => (key?.type === 'Identifier' ? key.name : key?.type === 'Literal' ? String(key.value) : undefined)
+const nameOf = (key) => (key.type === 'Literal' ? String(key.value) : key.name)
 
 export const systemKeys = defineRule({
   meta: {

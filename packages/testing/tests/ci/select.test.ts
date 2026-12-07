@@ -1,12 +1,13 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, it } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import {
   batches,
+  command,
   covered,
   gated,
   graph,
@@ -17,7 +18,9 @@ import {
   queuePlan,
   type Repository,
   repository,
+  type Workflow,
 } from '../../src/ci/select'
+import { removeTreeSync } from '../../src/setup/files'
 
 const json = (value: unknown) => JSON.stringify(value)
 
@@ -241,6 +244,11 @@ describe('the selection', () => {
         scripts: { 'test:coverage': 'vp test run --coverage' },
         dependencies: { '@althar/domain': 'workspace:*', '@althar/provider-adapters': 'workspace:*' },
       }),
+      'packages/testing/package.json': json({
+        name: '@althar/testing',
+        exports: { '.': './src/index.ts' },
+        scripts: { test: 'vp test run', 'test:coverage': 'vp test run --coverage' },
+      }),
     }
     const at = { files: Object.keys(files), read: (path: string) => files[path as keyof typeof files] ?? '' }
     const changed = ['packages/domain/src/ids.ts']
@@ -257,6 +265,14 @@ describe('the selection', () => {
     expect(gated(plan(['packages/runtime/src/words.ts'], at, 'harness').jobs, at, ['packages/runtime/src/words.ts'])).toEqual([])
     // A package the change only reaches, here through its lockfile, keeps its coverage: its own code and tests are as they were.
     expect(gated(plan(['bun.lock'], at, 'harness').jobs, at, ['bun.lock'])).toEqual([])
+    // A change to how tests run runs everything, and gates the coverage of @althar/testing alone.
+    const harness = ['packages/testing/src/setup/files.ts']
+    expect(gated(plan(harness, at, 'harness').jobs, at, harness)).toEqual(['packages/testing'])
+    // So does a change to a lint rule or a root script, whose coverage @althar/testing measures where their tests are.
+    const rule = ['lint/press.js']
+    expect(gated(plan(rule, at, 'harness').jobs, at, rule)).toEqual(['packages/testing'])
+    const script = ['scripts/structure/references.ts', 'packages/domain/src/ids.ts']
+    expect(gated(plan(script, at, 'harness').jobs, at, script)).toEqual(['packages/domain', 'packages/testing'])
   })
   it('runs a UI copy change in the tests that reach it and the app’s end-to-end run, but not Windows’ smoke test', () => {
     const changed = ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx']
@@ -377,6 +393,8 @@ describe('the selection', () => {
     const harness = plan(['packages/runtime/src/unused.ts'], REPO, 'harness')
     expect(harness.why).toEqual(['packages/runtime/src/unused.ts reaches no test and not the app: it stands for all of packages/runtime.'])
     expect(harness.jobs[0]?.parts[0]?.tests).toBe('all')
+    // Said once for the package, however many of its files do.
+    expect(plan(['packages/runtime/src/unused.ts', 'packages/runtime/package.json'], REPO, 'harness').why).toEqual(harness.why)
     // Every test that reaches the runtime runs too.
     expect(runs(plan(['packages/runtime/src/unused.ts'], REPO, 'desktop').jobs)).toEqual({
       'apps/desktop': ['apps/desktop checked: tests/runtime.test.ts'],
@@ -415,6 +433,193 @@ describe('the selection', () => {
     expect(plan(['apps/desktop/e2e/home.spec.ts'], REPO, 'desktop')).toMatchObject({ e2e: false, windowsE2e: false })
     expect(plan(['apps/desktop/e2e/support.ts'], REPO, 'desktop')).toMatchObject({ e2e: true, windowsE2e: true })
     expect(plan(['apps/desktop/e2e/smoke.spec.ts'], REPO, 'desktop')).toMatchObject({ e2e: false, windowsE2e: true })
+  })
+})
+
+describe('what a workflow is given', () => {
+  let dir = ''
+  let out: Array<string> = []
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'althar-plan-'))
+    out = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk))
+      return true
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    removeTreeSync(dir)
+  })
+
+  /** The plan `workflow` writes for a change, in this environment: its outputs, by name, and its summary. */
+  const written = (workflow: Workflow, changed: ReadonlyArray<string>, env: Record<string, string> = {}, repo: Repository = REPO) => {
+    const list = join(dir, 'changed')
+    writeFileSync(list, `${changed.join('\n')}\n`)
+    const output = join(dir, `output-${workflow}`)
+    const summary = join(dir, `summary-${workflow}`)
+    expect(command(['plan', workflow, list], { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env }, () => repo)).toBe(true)
+    const outputs = Object.fromEntries(
+      readFileSync(output, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => [line.slice(0, line.indexOf('=')), JSON.parse(line.slice(line.indexOf('=') + 1)) as unknown]),
+    )
+    return { outputs, summary: readFileSync(summary, 'utf8') }
+  }
+
+  it('writes a pull request’s plan for its jobs, and says what each runs and why', () => {
+    const { outputs, summary } = written('desktop', ['apps/desktop/src/main/keyring.ts'])
+    expect(outputs).toEqual({
+      jobs: [{ name: 'apps/desktop', parts: [{ dir: 'apps/desktop', check: true, tests: ['tests/keyring.test.ts'] }] }],
+      any: true,
+      runtime: false,
+      coverage: [],
+      e2e: true,
+      'windows-e2e': true,
+    })
+    expect(summary).toBe(
+      [
+        '### What desktop runs',
+        '',
+        '- apps/desktop: checks, 1 of its tests',
+        "- The end-to-end run: yes. Windows' smoke test: yes.",
+        '',
+      ].join('\n'),
+    )
+    expect(out).toEqual([`${summary}\n`])
+  })
+
+  it('leaves a ready pull request’s tests to the coverage gates of the packages it changes, the runtime’s too', () => {
+    const files = {
+      ...FILES,
+      'packages/domain/package.json': json({ name: '@althar/domain', scripts: { 'test:coverage': 'vp test run --coverage' } }),
+    }
+    const repo = { files: Object.keys(files), read: (path: string) => files[path as keyof typeof files] ?? '' }
+    const { outputs, summary } = written('harness', ['packages/domain/src/ids.ts'], { COVERAGE: 'true' }, repo)
+    expect(outputs).toMatchObject({ runtime: true, coverage: ['packages/domain'] })
+    expect(outputs.jobs).toEqual([
+      {
+        name: 'packages',
+        parts: [
+          { dir: 'packages/domain', check: true, tests: [] },
+          { dir: 'packages/provider-adapters', check: true, tests: [] },
+        ],
+      },
+      { name: 'packages/runtime checks', parts: [{ dir: 'packages/runtime', check: true, tests: [] }] },
+    ])
+    expect(summary).toContain('- The runtime’s full suite runs once with coverage; its selected tests are covered there.\n')
+    expect(summary).toContain('- packages/domain: its whole suite, with its coverage gate, in a job of its own.\n')
+    // A draft measures nothing, and runs what the change reaches.
+    expect(written('harness', ['packages/domain/src/ids.ts'], {}, repo).outputs).toMatchObject({ coverage: [] })
+  })
+
+  it('says a change that reaches nothing runs nothing, and a draft no end-to-end run', () => {
+    const { outputs, summary } = written('ui', ['README.md'])
+    expect(outputs).toMatchObject({ jobs: [], any: false })
+    expect(summary).toBe('### What ui runs\n\n- No checks or tests: nothing it changed reaches them.\n')
+    expect(written('windows', ['README.md']).outputs).toMatchObject({ jobs: [], any: false })
+    const draft = written('desktop', ['apps/desktop/src/main/keyring.ts'], { DRAFT: 'true' })
+    expect(draft.outputs).toMatchObject({ e2e: false, 'windows-e2e': false })
+    expect(draft.summary).toContain(
+      "- A draft: the end-to-end runs wait until it is ready for review.\n- apps/desktop: checks, 1 of its tests\n- The end-to-end run: no. Windows' smoke test: no.\n",
+    )
+  })
+
+  it('writes the merge queue’s share of each entry, and what the group changes where the entries can’t be told apart', () => {
+    const entries = join(dir, 'entries.json')
+    writeFileSync(
+      entries,
+      json([
+        { pr: 2, changes: ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx'], since: ['apps/desktop/src/renderer/features/home.tsx'] },
+      ]),
+    )
+    const changed = ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx', 'apps/desktop/src/renderer/features/home.tsx']
+    const queued = written('desktop', changed, { QUEUE_ENTRIES: entries })
+    expect(queued.outputs).toMatchObject({ e2e: false, 'windows-e2e': false })
+    expect(queued.outputs.jobs).toEqual([
+      { name: 'apps/desktop', parts: [{ dir: 'apps/desktop', check: true, tests: ['tests/home.test.tsx'] }] },
+    ])
+    expect(queued.summary).toContain('- #2, and the 1 files that landed beneath it since it branched, both reach 1 tests here')
+    writeFileSync(entries, '[]')
+    expect(written('desktop', changed, { QUEUE_ENTRIES: entries }).outputs).toMatchObject({ e2e: true })
+    expect(written('desktop', changed, { QUEUE_ENTRIES: '' }).outputs).toMatchObject({ e2e: true })
+  })
+
+  it('runs each part’s checks and its tests, by file or folder and its share of a split package, and says each that failed', () => {
+    const ran: Array<string> = []
+    const bun = (args: ReadonlyArray<string>, cwd: string) => {
+      ran.push(`${cwd}: bun ${args.join(' ')}`)
+      return cwd === 'packages/ui' && args[1] === 'check' ? 1 : 0
+    }
+    const jobs = [
+      { name: 'packages/runtime 2/4', parts: [{ dir: 'packages/runtime', check: false, tests: 'all', shard: '2/4' }] },
+      {
+        name: 'packages/ui',
+        parts: [{ dir: 'packages/ui', check: true, tests: ['tests/Button.test.tsx', 'tests/TaskHeader.test.tsx'] }],
+      },
+      {
+        name: 'apps/desktop',
+        parts: [
+          { dir: 'apps/desktop', check: true, tests: [] },
+          {
+            dir: 'apps/desktop',
+            check: false,
+            tests: ['tests/home.test.tsx', 'tests/keyring.test.ts', 'tests/plan.test.ts', 'tests/runtime.test.ts'],
+          },
+        ],
+      },
+    ]
+    expect(command(['run'], { PLAN: json(jobs) }, () => REPO, bun)).toBe(false)
+    expect(ran).toEqual([
+      'packages/runtime: bun run test --shard=2/4',
+      'packages/ui: bun run check',
+      // Every part runs, though one before it failed.
+      'packages/ui: bun run test --passWithNoTests tests/Button.test.tsx tests/TaskHeader.test.tsx',
+      'apps/desktop: bun run check',
+      'apps/desktop: bun run test --passWithNoTests tests/',
+    ])
+    expect(out.filter((line) => line.startsWith('::'))).toEqual([
+      '::group::packages/runtime: all its tests, part 2/4\n',
+      '::endgroup::\n',
+      '::group::packages/ui: checks, 2 of its tests\n',
+      '::endgroup::\n',
+      '::group::apps/desktop: checks, 0 of its tests\n',
+      '::endgroup::\n',
+      '::group::apps/desktop: 4 of its tests\n',
+      '::endgroup::\n',
+      '::error::Failed: packages/ui\n',
+    ])
+    // A job of a matrix is given alone.
+    const one = { name: 'apps/desktop', parts: [{ dir: 'apps/desktop', check: true, tests: [] }] }
+    expect(
+      command(
+        ['run'],
+        { PLAN: json(one) },
+        () => REPO,
+        () => 0,
+      ),
+    ).toBe(true)
+  })
+
+  it('does nothing it isn’t asked: no plan for a workflow it doesn’t know or without GITHUB_OUTPUT, and no run without a PLAN', () => {
+    const list = join(dir, 'changed')
+    writeFileSync(list, 'apps/desktop/src/main/keyring.ts\n')
+    const output = join(dir, 'output')
+    const repo = () => {
+      throw new Error('Nothing should read the repository.')
+    }
+    const runs = () => {
+      throw new Error('Nothing should run.')
+    }
+    expect(command(['plan', 'e2e', list], { GITHUB_OUTPUT: output }, repo, runs)).toBe(true)
+    expect(command(['plan', 'desktop'], { GITHUB_OUTPUT: output }, repo, runs)).toBe(true)
+    expect(command(['plan', 'desktop', list], {}, repo, runs)).toBe(true)
+    expect(command(['run'], {}, repo, runs)).toBe(true)
+    expect(command([], { PLAN: '[]' }, repo, runs)).toBe(true)
+    expect(out).toEqual([])
   })
 })
 
@@ -477,6 +682,39 @@ describe('what a file names', () => {
     expect(names('apps/desktop/src/main/main.ts', 'const here = import.meta.dirname').anywhere).toBe(true)
     expect(names('apps/desktop/scripts/load.ts', 'await import(pathToFileURL(file).href)').anywhere).toBe(true)
   })
+
+  it('reads under the folder a glob starts from, and anything in its package where the glob isn’t written out', () => {
+    expect(names('packages/ui/tests/x.test.tsx', "import.meta.glob(['../src/**/*.tsx', '!../src/**/*.stories.tsx'])")).toEqual({
+      specifiers: [],
+      prefixes: ['packages/ui/src/'],
+      anywhere: false,
+    })
+    for (const source of [
+      'import.meta.glob(patterns)',
+      "import.meta.glob(['../src/*.tsx', more])",
+      'import.meta.glob(`../src/${area}/*.tsx`)',
+    ])
+      expect(names('packages/ui/tests/x.test.tsx', source).anywhere).toBe(true)
+  })
+})
+
+describe('the packages', () => {
+  it('are each folder’s package.json that names one, whose exports lead through their conditions', () => {
+    const files: Record<string, string> = {
+      'packages/kit/package.json': json({
+        name: '@althar/kit',
+        exports: { '.': { types: './src/index.d.ts', default: './src/index.ts' }, './gone': null },
+      }),
+      'packages/kit/src/index.ts': 'export const kit = 1',
+      'packages/broken/package.json': '{ "name": ',
+      'packages/unnamed/package.json': json({ private: true }),
+      'apps/site/package.json': json({ name: '@althar/site', dependencies: { '@althar/kit': 'workspace:*' } }),
+      'apps/site/tests/kit.test.ts': "import { kit } from '@althar/kit'",
+    }
+    const known = graph({ files: Object.keys(files), read: (path) => files[path] ?? '' })
+    expect(known.packages.map((one) => one.dir)).toEqual(['packages/kit', 'apps/site'])
+    expect(known.importers.get('packages/kit/src/index.ts')).toEqual(new Set(['apps/site/tests/kit.test.ts']))
+  })
 })
 
 describe('this repository', () => {
@@ -525,16 +763,18 @@ describe('this repository', () => {
   })
   /**
    * Illustrative code isn't part of the import graph: samples a story shows, a file a spec
-   * writes into a test repository, prototypes, the small repositories of this file, the stress plan's and the mover's,
-   * and the modules the runtime's structure test and the lint rules' cases give those rules to read.
+   * writes into a test repository, prototypes, the small repositories of this file, the stress plan's, the night's
+   * tending's and the mover's, and the modules the runtime's structure test and the lint rules' cases give those rules to read.
    */
   const sample = (one: string) =>
-    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:)/.test(
+    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:)/.test(
       one,
     )
 
   it('has every relative import lead to a file', () => {
     expect(known.unresolved.filter((one) => !sample(one))).toEqual([])
+    // What git doesn't have reads as nothing.
+    expect(repo.read('packages/testing/src/gone.ts')).toBe('')
   })
 
   it('has every other import name a workspace package, a dependency or Node’s own', () => {

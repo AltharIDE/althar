@@ -231,6 +231,29 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(screen.getAllByText('Morning review · Every weekday at 9:00')).toHaveLength(4)
   })
 
+  it('on a schedule of a kind a newer home has: says so, changes nothing on the card, and is turned on and answered as any', async () => {
+    const unknown = { definition: { ...definition(), schedule: { every: 'unknown' } } } as const
+    const { client } = fakeClient({
+      getCoordinator: talking(
+        items.automation(unknown, 'ia1'),
+        items.automation({ ...unknown, automationId: 'auto2', state: 'paused', ask: { what: 'resume', done: false } }, 'ia2'),
+      ),
+    })
+    withServices(<Project />, client)
+    expect(await screen.findAllByText('Automation · kestrel')).toHaveLength(2)
+    // On the proposed card and the one asking to resume it.
+    expect(screen.getAllByText('A newer kind of schedule')).toHaveLength(2)
+    // No menu to change it, and no time it would first run worked out from what it can't read.
+    expect(screen.queryByRole('button', { name: /A newer kind of schedule/ })).toBeNull()
+    expect(screen.queryByText(/^next /)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto2', itemId: 'ia2' })
+    expect(screen.getByText('Morning review · A newer kind of schedule')).toBeTruthy()
+    expect(client.changeAutomation).not.toHaveBeenCalled()
+  })
+
   it('deleted: a line saying so', async () => {
     const { client } = fakeClient({ getCoordinator: talking(items.automation({ state: 'deleted' }, 'ia8')) })
     withServices(<Project />, client)

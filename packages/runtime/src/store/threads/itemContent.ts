@@ -7,6 +7,7 @@ import {
   ModelMoveItem,
   PushRequestItem,
   ReviewDraftCard,
+  ReviewInstructions,
   SettingChangeCard,
   SmallChangeItem,
   TaskAskItem,
@@ -224,6 +225,8 @@ const StepResult = Schema.Struct({
   keptViews: kept(Schema.Unknown),
   gallery: kept(Schema.Unknown),
   afterMerge: kept(Kept({ url: Text, words: Text, kept: Flag })),
+  /** For a review: the repository's own instructions its reviewer was given (policy/reviewInstructions.ts). */
+  instructions: kept(Each(ReviewInstructions)),
   agentId: Words,
   model: Words,
 })

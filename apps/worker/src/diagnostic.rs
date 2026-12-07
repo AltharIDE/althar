@@ -674,6 +674,134 @@ pub async fn run_worker_once(
 }
 
 #[cfg(test)]
+mod journal_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    const HOME: &str = "home_0123456789abcdef0123456789abcdef";
+    const WORKER: &str = "wrk_0123456789abcdef0123456789abcdef";
+    const RUN: &str = "war_0123456789abcdef0123456789abcdef";
+
+    fn enrollment(worker_id: &str) -> WorkerEnrollment<'_> {
+        WorkerEnrollment {
+            home_id: HOME,
+            worker_id,
+            home_ca_pem: b"",
+            worker_certificate_pem: b"",
+            worker_private_key_pem: b"",
+            server_name: None,
+        }
+    }
+
+    /// Opens the journal as the worker's next process does. A process another test is starting holds a copy of this
+    /// one's lock until it runs what it was started for, so the lock may be held a moment after this one let it go.
+    fn reopen(root: &Path, worker_id: &str) -> io::Result<DiagnosticJournal> {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match DiagnosticJournal::open(root, &enrollment(worker_id)) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                opened => return opened,
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_what_its_work_left_for_the_next_process_of_the_same_enrollment() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("journal");
+        let journal = DiagnosticJournal::open(&root, &enrollment(WORKER))?;
+        // One process at a time: another is refused while this one holds it.
+        assert!(DiagnosticJournal::open(&root, &enrollment(WORKER)).is_err());
+        let offer = DiagnosticOffer {
+            attempt_id: "attempt".into(),
+            fence: "fence".into(),
+            ..Default::default()
+        };
+        let fenced_otherwise = DiagnosticOffer {
+            fence: "another".into(),
+            ..offer.clone()
+        };
+        assert!(!journal.started(&offer)?);
+        journal.record_start(&offer)?;
+        assert!(journal.started(&offer)?);
+        assert!(journal.started(&fenced_otherwise).is_err());
+        assert_eq!(journal.control_group(&offer)?, None);
+        journal.record_control_group(&offer, b"/system.slice/attempt.scope")?;
+        assert_eq!(
+            journal.control_group(&offer)?,
+            Some(b"/system.slice/attempt.scope".to_vec())
+        );
+        assert!(journal.record_control_group(&offer, &[b'x'; 4097]).is_err());
+        assert!(journal.result(&offer).is_ok_and(|result| result.is_none()));
+        let result = report(&offer, DiagnosticOutcome::Succeeded, b"Linux\n".to_vec());
+        journal.record_result(&result)?;
+        assert_eq!(journal.result(&offer).ok().flatten(), Some(result));
+        assert!(journal.result(&fenced_otherwise).is_err());
+        // The agent's execution journal is named once, and an agent run's control group kept until it's let go.
+        let identity = journal.agent_identity()?;
+        assert!(valid_id(&identity, "wjn_"), "{identity}");
+        assert_eq!(journal.agent_identity()?, identity);
+        assert_eq!(journal.agent_group(RUN)?, None);
+        journal.record_agent_group(RUN, b"/user.slice/run.scope")?;
+        assert_eq!(
+            journal.agent_group(RUN)?,
+            Some(b"/user.slice/run.scope".to_vec())
+        );
+        assert!(journal.record_agent_group(RUN, b"/another").is_err());
+        assert!(journal.agent_group("war_1").is_err());
+        journal.forget_agent_group(RUN)?;
+        journal.forget_agent_group(RUN)?;
+        assert_eq!(journal.agent_group(RUN)?, None);
+        drop(journal);
+
+        // The next process finds what this one left; another enrollment's doesn't open it.
+        let again = reopen(&root, WORKER)?;
+        assert!(again.started(&offer)?);
+        assert_eq!(again.agent_identity()?, identity);
+        drop(again);
+        let other = reopen(&root, "wrk_ffffffffffffffffffffffffffffffff");
+        assert!(
+            other.is_err_and(
+                |error| error.to_string() == "This journal belongs to another enrollment"
+            )
+        );
+        assert!(DiagnosticJournal::open(&root, &enrollment("wrk_1")).is_err());
+        // Nor does a folder others may read.
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755))?;
+        assert!(DiagnosticJournal::open(&root, &enrollment(WORKER)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reads_a_key_only_from_a_private_file_and_a_certificate_from_any_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let key = temp.path().join("worker.key");
+        fs::write(&key, "key")?;
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644))?;
+        assert_eq!(read_credentials(&key, false)?, b"key");
+        assert!(read_credentials(&key, true).is_err());
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600))?;
+        assert_eq!(read_credentials(&key, true)?, b"key");
+        // Nothing, more than a certificate holds, a folder, or a link to the key.
+        let empty = temp.path().join("empty.pem");
+        fs::write(&empty, "")?;
+        let large = temp.path().join("large.pem");
+        fs::write(&large, vec![b'x'; 65537])?;
+        let link = temp.path().join("link.key");
+        symlink(&key, &link)?;
+        for path in [&empty, &large, &temp.path().to_path_buf(), &link] {
+            assert!(read_credentials(path, false).is_err(), "{}", path.display());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod execution_lease_tests {
     use super::*;
 

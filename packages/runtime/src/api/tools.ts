@@ -6,6 +6,7 @@ import { RuntimeConfig } from '../store/instance/config'
 import { agentTools, setSkillRoles, setToolInProject, setToolRoles, syncIo } from '../agents/tools/agentTools'
 import { addServer, removeServer, serverDetail } from '../coordinator/tools/mcpAdd'
 import { checkHealth } from '../agents/tools/mcpHealth'
+import { SetupHealth } from '../agents/tools/setupHealth'
 import * as mcpSync from '../agents/tools/mcpSync'
 import * as skillSync from '../agents/tools/skillSync'
 import type { ApiKit } from './kit'
@@ -26,6 +27,7 @@ export const toolsHandlers = ({ api, skillAct }: ApiKit) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
+    const setup = yield* SetupHealth
     return {
       GetAgentTools: ({ projectId }) =>
         api(agentTools(projectId)).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(RuntimeConfig, config)),
@@ -68,6 +70,9 @@ export const toolsHandlers = ({ api, skillAct }: ApiKit) =>
             if (io !== undefined) yield* Effect.promise(() => checkHealth(io))
           }),
         ).pipe(Effect.provideService(RuntimeConfig, config)),
+      // What of the person's own setup Claude Code and Codex load, in their words, kept for Settings: a round of its own
+      // in the background, which this waits for; a runtime that doesn't read their agents asks none.
+      CheckSetup: () => api(setup.check),
       SetToolKeptOut: ({ kind, agent, name, out }) =>
         api(
           withSync((io) =>

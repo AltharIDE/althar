@@ -265,6 +265,26 @@ mod tests {
             verify(&json!("nonsense"), &expected(&keys)),
             Err(ListRefusal::Malformed)
         );
+        // Signed by something that isn't a key id, with what isn't a signature, or over a list that isn't one:
+        // unreadable before any key is tried.
+        let mut nameless = serde_json::to_value(signed()).unwrap();
+        nameless["keyId"] = json!("key_1");
+        assert_eq!(
+            verify(&nameless, &expected(&keys)),
+            Err(ListRefusal::Malformed)
+        );
+        let mut unsigned = serde_json::to_value(signed()).unwrap();
+        unsigned["signature"] = json!("short");
+        assert_eq!(
+            verify(&unsigned, &expected(&keys)),
+            Err(ListRefusal::Malformed)
+        );
+        let mut listless = serde_json::to_value(signed()).unwrap();
+        listless["list"]["people"] = json!({});
+        assert_eq!(
+            verify(&listless, &expected(&keys)),
+            Err(ListRefusal::Malformed)
+        );
     }
 
     #[test]

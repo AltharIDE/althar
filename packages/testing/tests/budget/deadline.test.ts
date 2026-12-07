@@ -61,6 +61,20 @@ test('says which wait gave up, by what it waits for and the line that asked for 
   ).rejects.toThrow(/^Timed out waiting for a reply \(at \S*deadline\.test\.ts:\d+:\d+\); last saw 0$/)
 })
 
+test('names no line where the stack it reads holds none', async () => {
+  begin(100)
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = 0
+  // Where it was asked for is read as the wait starts.
+  const waiting = waitFor(
+    () => 0,
+    () => false,
+    'a reply',
+  )
+  Error.stackTraceLimit = limit
+  await expect(waiting).rejects.toThrow(/^Timed out waiting for a reply; last saw 0$/)
+})
+
 test('cuts long words in what it last read, so what comes after them still shows', async () => {
   begin(100)
   const prompt = `You are working on a task. ${'And more. '.repeat(400)}The end.`

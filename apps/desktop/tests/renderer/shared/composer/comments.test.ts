@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CanvasAnchor } from '@althar/contracts'
+import { type CanvasAnchor, LINE_COMMENTS } from '@althar/contracts'
 
 import type { Picked } from '../../../../src/main/browser/picked'
 import {
@@ -12,10 +12,13 @@ import {
   composerComment,
   cropOf,
   cropsOf,
+  type DiffDraft,
   drop,
   forgetComments,
   gather,
   type GatheredComment,
+  giveBackLines,
+  isDiffDraft,
   markEarlier,
   type PageSpot,
   pageCommentsOf,
@@ -24,6 +27,7 @@ import {
   savePageComment,
   takeComments,
   takeOff,
+  toLineComment,
   useComments,
   withComments,
 } from '../../../../src/renderer/shared/composer/comments'
@@ -328,6 +332,111 @@ describe('comments waiting in a draft', () => {
   })
 })
 
+describe('a draft kept from before', () => {
+  it('keeps what it can still read of what was saved, and leaves the rest', () => {
+    const on = { kind: 'page', picked, address: 'https://example.com/', viewport: 'fit' } as const
+    const saved = [
+      { id: 'page', note: 'Keep me', on, cropId: 'crop_1' },
+      'not a comment',
+      { id: 1, note: 'No id', on },
+      { id: 'no-spot', note: 'Nothing it is on' },
+      { id: 'bad-page', note: 'A device no window has', on: { ...on, viewport: 'watch' } },
+      {
+        id: 'bad-version',
+        note: 'x',
+        on: { kind: 'canvas', canvasId: 'cnv_1', name: 'n', title: 't', version: '2', anchor: { kind: 'whole' } },
+      },
+      {
+        id: 'bad-anchor',
+        note: 'x',
+        on: { kind: 'canvas', canvasId: 'cnv_1', name: 'n', title: 't', version: 2, anchor: { kind: 'corner' } },
+      },
+      { id: 'no-line', note: 'x', on: { kind: 'diff', line: 'src/pay.ts:2' } },
+      { id: 'bad-line', note: 'x', on: { kind: 'diff', line: { path: 'src/pay.ts' } } },
+      { id: 'elsewhere', note: 'On something this window doesn’t know', on: { kind: 'terminal' } },
+    ]
+    window.localStorage.setItem('althar.drafts.comments:thread:kept', JSON.stringify(saved))
+    window.localStorage.setItem('althar.drafts.comments:thread:object', JSON.stringify({ id: 'page' }))
+    window.localStorage.setItem('althar.drafts.comments:thread:torn', '[{"id":')
+    expect(commentsOf('thread:kept')).toEqual([{ id: 'page', note: 'Keep me', on, crop: null, cropId: 'crop_1' }])
+    expect(commentsOf('thread:object')).toEqual([])
+    expect(commentsOf('thread:torn')).toEqual([])
+  })
+})
+
+describe('comments on the lines of a change', () => {
+  const key = 'thread:lines'
+  const line = (n: number): DiffDraft => ({
+    id: `line-${n}`,
+    note: `Line ${n}`,
+    crop: null,
+    on: {
+      kind: 'diff',
+      line: { path: 'src/pay.ts', side: 'new', start: n, end: n, under: 0, code: [{ kind: 'added', text: 'charge()' }] },
+    },
+  })
+
+  it('go with a message as many as one takes, those over it and those on pages waiting for the next', () => {
+    gather(key, comment('page', 'On the page'))
+    for (let n = 1; n <= LINE_COMMENTS.count + 2; n += 1) gather(key, line(n))
+    const batch = takeComments(key, true)
+    expect(batch.taken).toHaveLength(LINE_COMMENTS.count)
+    expect(batch.taken.every(isDiffDraft)).toBe(true)
+    expect(commentsOf(key).map((one) => one.id)).toEqual(['page', `line-${LINE_COMMENTS.count + 1}`, `line-${LINE_COMMENTS.count + 2}`])
+    batch.finish(true)
+    // Finished once: a second answer changes nothing.
+    batch.finish(false)
+    expect(commentsOf(key)).toHaveLength(3)
+    // Nothing to take, nothing to finish.
+    forgetComments()
+    const none = takeComments(key, true)
+    expect(none.taken).toEqual([])
+    none.finish(false)
+    expect(commentsOf(key)).toEqual([])
+  })
+
+  it('come back ahead of those waiting as their message is taken back to edit, and go again as it is sent', () => {
+    gather(key, line(9))
+    const sentAgain = giveBackLines(key, [toLineComment(line(1)), toLineComment(line(2))])
+    expect(commentsOf(key).map((one) => one.note)).toEqual(['Line 1', 'Line 2', 'Line 9'])
+    expect(commentsOf(key).filter(isDiffDraft).map(toLineComment)[0]).toEqual(toLineComment(line(1)))
+    sentAgain()
+    expect(commentsOf(key).map((one) => one.note)).toEqual(['Line 9'])
+  })
+})
+
+describe('a comment on a page written again', () => {
+  const key = 'thread:again'
+  const spot: PageSpot = { kind: 'page', picked, address: 'https://example.com/', viewport: 'fit' }
+
+  it('changes its words alone where no new picture was taken, and is nothing where it has gone', () => {
+    savePageComment(key, null, 'First', spot, null)
+    const id = commentsOf(key)[0]?.id ?? ''
+    savePageComment(key, id, 'First, again', spot, null)
+    expect(commentsOf(key)).toMatchObject([{ id, note: 'First, again' }])
+    savePageComment(key, 'gone', 'Lost', spot, null)
+    drop(key, 'gone')
+    expect(commentsOf(key).map((one) => one.note)).toEqual(['First, again'])
+  })
+
+  it('takes its new picture in place of the old one, whose saved copy goes', async () => {
+    const remove = vi.spyOn(draftCrop, 'remove').mockResolvedValue(undefined)
+    const write = vi.spyOn(draftCrop, 'write').mockResolvedValue('saved')
+    try {
+      gather(key, comment('a', 'Old', { crop: null, cropId: 'crop_old', cropLost: true }))
+      savePageComment(key, 'a', 'New', spot, dataUrl(png(10, 10)))
+      expect(commentsOf(key)).toMatchObject([{ id: 'a', note: 'New', crop: null }])
+      expect(commentsOf(key)[0]?.cropId).not.toBe('crop_old')
+      expect(remove).toHaveBeenCalledWith('crop_old')
+      await waitFor(() => expect(commentsOf(key)[0]?.crop).toMatchObject({ width: 10, height: 10 }))
+      expect(write).toHaveBeenCalledOnce()
+    } finally {
+      remove.mockRestore()
+      write.mockRestore()
+    }
+  })
+})
+
 describe('a comment’s chip and card', () => {
   it('show its crop small, its number and words, and every fact of the element as the lead gets it', () => {
     expect(composerComment(comment('a', 'Say what happened'), 2)).toEqual({
@@ -465,6 +574,123 @@ describe('a comment on a canvas', () => {
       { canvasId: 'cnv_1', version: 2, anchor: { kind: 'passage', text: 'Continue', heading: 'Sign in' }, body: 'Say Sign in' },
     ])
     expect(pageCommentsOf(all).map((one) => one.id)).toEqual(['p'])
+  })
+
+  it('on a part of a board, shows and reads what the board drew of it, and leaves out what it didn’t', () => {
+    const anchor: CanvasAnchor = {
+      kind: 'element',
+      selector: 'main > button.continue',
+      label: 'button.continue',
+      text: 'Continue',
+      page: 'Sign in',
+      board: 'Desktop',
+    }
+    const part: GatheredComment = {
+      id: 'e',
+      note: 'Bigger',
+      crop,
+      on: { kind: 'canvas', canvasId: 'cnv_1', name: 'sign-in-flow', title: 'Sign-in flow', version: 2, anchor, picked },
+    }
+    expect(composerComment(part, 1)).toEqual({
+      id: 'e',
+      n: 1,
+      note: 'Bigger',
+      place: 'button.continue on Desktop',
+      crop: { src: crop.src, width: 616, height: 80 },
+      facts: [
+        { label: 'Canvas', value: 'sign-in-flow v2', kind: 'code' },
+        { label: 'Board', value: 'Desktop · Sign in' },
+        { label: 'Element', value: 'button.continue', kind: 'code' },
+        { label: 'Text', value: 'Continue', kind: 'quote' },
+        { label: 'Size', value: '592 × 56' },
+        { label: 'Font', value: '15px · 400 · Inter Variable' },
+        { label: 'Colour', value: '#26262b', kind: 'colour' },
+        { label: 'Background', value: '#f6e3e1', kind: 'colour' },
+        { label: 'Selector', value: 'main > button.continue', kind: 'code' },
+      ],
+    })
+    expect(commentsText([part], 1, true)).toBe(
+      [
+        'A comment on a canvas:',
+        [
+          '1. Bigger',
+          '   - On canvas sign-in-flow v2: button.continue on Desktop',
+          '   - On `button.continue` (“Continue”), 592 × 56',
+          '   - Selector: `main > button.continue`',
+          '   - Board: Desktop on the page Sign in, 639 × 702',
+          '   - Picture 2 of those attached.',
+        ].join('\n'),
+      ].join('\n\n'),
+    )
+
+    // A part with no words, on no board, drawn plainly: only what there is.
+    const plain: GatheredComment = {
+      id: 'g',
+      note: 'Point it right',
+      crop: null,
+      on: {
+        kind: 'canvas',
+        canvasId: 'cnv_1',
+        name: 'sign-in-flow',
+        title: 'Sign-in flow',
+        version: 2,
+        anchor: { kind: 'element', selector: 'svg > g.arrow', label: 'g.arrow', text: '' },
+        picked: { ...picked, font: '', colour: '', background: '' },
+      },
+    }
+    expect(composerComment(plain, 1)).toMatchObject({
+      place: 'Sign-in flow',
+      facts: [
+        { label: 'Canvas', value: 'sign-in-flow v2', kind: 'code' },
+        { label: 'Element', value: 'g.arrow', kind: 'code' },
+        { label: 'Size', value: '592 × 56' },
+        { label: 'Selector', value: 'svg > g.arrow', kind: 'code' },
+      ],
+    })
+    const { picked: _picked, ...unmeasured } = plain.on as Extract<GatheredComment['on'], { kind: 'canvas' }>
+    expect(commentsText([{ ...plain, on: unmeasured }], 0, true)).toBe(
+      [
+        'A comment on a canvas:',
+        ['1. Point it right', '   - On canvas sign-in-flow v2: g.arrow', '   - On `g.arrow`', '   - Selector: `svg > g.arrow`'].join('\n'),
+      ].join('\n\n'),
+    )
+  })
+
+  it('on a part of a board, is read the same after a restart, with what the board drew of it', () => {
+    const key = 'thread:board-restart'
+    const anchor: CanvasAnchor = {
+      kind: 'element',
+      selector: 'main > button',
+      label: 'button',
+      text: 'Go',
+      page: 'Sign in',
+      board: 'Desktop',
+    }
+    gather(key, {
+      id: 'e',
+      note: 'Bigger',
+      crop: null,
+      on: { kind: 'canvas', canvasId: 'cnv_1', name: 'sign-in-flow', title: 'Sign-in flow', version: 2, anchor, picked },
+    })
+    const before = commentsText(commentsOf(key), 0, true)
+    expect(before).toContain('Board: Desktop on the page Sign in, 639 × 702')
+    forgetComments(false)
+    expect(commentsText(commentsOf(key), 0, true)).toBe(before)
+    expect(commentsOf(key)[0]?.on).toMatchObject({ picked })
+
+    // What the board drew, unreadable as it was kept: the comment stays, without it.
+    window.localStorage.setItem(
+      'althar.drafts.comments:thread:board-torn',
+      JSON.stringify([{ id: 'e', note: 'Bigger', on: { ...commentsOf(key)[0]?.on, picked: { label: 'button' } } }]),
+    )
+    expect(commentsOf('thread:board-torn')).toEqual([
+      {
+        id: 'e',
+        note: 'Bigger',
+        crop: null,
+        on: { kind: 'canvas', canvasId: 'cnv_1', name: 'sign-in-flow', title: 'Sign-in flow', version: 2, anchor },
+      },
+    ])
   })
 
   it('is read by the agent with the canvas, its version and where it points, among those on pages', () => {

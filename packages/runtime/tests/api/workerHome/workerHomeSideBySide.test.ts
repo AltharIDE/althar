@@ -173,6 +173,7 @@ const newerWorker = () => {
     update: () => false,
     cancelUpdate: () => false,
     updateOf: () => undefined,
+    refusedFor: () => undefined,
     retryUpdate: () => undefined,
     stopRun: () => false,
     list: () => [

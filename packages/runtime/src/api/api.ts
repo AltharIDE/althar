@@ -27,12 +27,13 @@ import { Instance } from '../store/instance/instance'
 import { Nudges } from '../read/host/nudges'
 import { ApiCommands } from './clients/apiCommands'
 import { ClientIdentities } from './clients/identities'
-import { CurrentClient, isAdmin } from '../store/instance/clientContext'
+import { CurrentClient, isAdmin, senderOf } from '../store/instance/clientContext'
+import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
 import { Foreground } from '../kit/machine/spawner'
 import * as Runtime from '../runtime'
-import { apiKit, ConnectionSender } from './kit'
+import { AnswersFrom, apiKit, ConnectionSender } from './kit'
 import { homeHandlers } from './home'
 import { devicesHandlers } from './devices'
 import { attentionHandlers } from './attention'
@@ -167,8 +168,11 @@ export const services = (options: Runtime.RuntimeLayerOptions) =>
     Layer.provideMerge(failuresLayer),
   )
 
-/** One client's connection: the API served over its port, until the port closes. Each window gets one. */
-export const connection = (port: PortLike, sender: MessageSender, authenticated?: ClientIdentity) =>
+/**
+ * One client's connection: the API served over its port, until the port closes. Each window gets one, and the command
+ * line's own task one as a window's, which only its answers' decisions tell apart (`command_line`).
+ */
+export const connection = (port: PortLike, sender: DecisionSender, authenticated?: ClientIdentity) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const instance = yield* Instance
@@ -187,12 +191,13 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
           homeId: instance.homeId,
           actorId: instance.personId,
           deviceId: sender.kind === 'paired_device' ? sender.deviceId : instance.deviceId,
-          role: sender.kind,
+          // The command line's own task has a window's powers: what it says is the person's word, as a window's is.
+          role: sender.kind === 'command_line' ? 'window' : sender.kind,
         }),
       })
       // Provenance follows the verified identity, even if an adapter supplied an inconsistent sender.
-      const authority: MessageSender =
-        identity.role === 'paired_device' ? { kind: 'paired_device', deviceId: identity.deviceId } : { kind: identity.role }
+      const authority = senderOf(identity)
+      const answersFrom: DecisionSender = authenticated === undefined && sender.kind === 'command_line' ? sender : authority
       let revoked = false
       const closing = new Set<() => void>()
       const guarded: PortLike = {
@@ -227,7 +232,15 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
       )
       return RpcServer.layer(Api).pipe(
         Layer.provide(
-          handlers.pipe(Layer.provide(Layer.merge(Layer.succeed(ConnectionSender, authority), Layer.succeed(CurrentClient, identity)))),
+          handlers.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ConnectionSender, authority),
+                Layer.succeed(AnswersFrom, answersFrom),
+                Layer.succeed(CurrentClient, identity),
+              ),
+            ),
+          ),
         ),
         Layer.provide(
           Layer.succeed(ClientAuthority, (effect, { rpc, headers, payload }) =>

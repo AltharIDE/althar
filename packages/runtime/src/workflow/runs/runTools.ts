@@ -12,6 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import { RuntimeConfig } from '../../store/instance/config'
 import { conventionsAt } from '../../policy/conventions'
+import { changeReviewInstructions, reviewInstructionsFollowed } from '../../policy/reviewInstructions'
 import { coordinatorFolderAt } from '../../workspace/worktrees/coordinatorFolder'
 import { thisDevice } from '../../store/words/device'
 import type { GitFailed } from '../../kit/errors/errors'
@@ -828,6 +829,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         const current = access.taskId === null ? undefined : yield* currentRun(access.taskId)
         const attempt = current === undefined ? undefined : yield* running(current, ['review'])
         if (current === undefined || attempt === undefined) return yield* new ToolRefused({ message: 'No review is waiting on you.' })
+        // The repository's own instructions its brief gave it, read as it read them, which its report names, so the person sees
+        // what it went by. Where git can't read them the report fails as where the store can't, and the reviewer tries again.
+        const instructions = reviewInstructionsFollowed(yield* changeReviewInstructions(current.taskId, instance.deviceId))
         const recorded = yield* sql.withTransaction(
           Effect.gen(function* () {
             if (!(yield* keeps(current, attempt.id, { step: 'review', verdict: reviewed.verdict, summary: reviewed.summary })))
@@ -863,6 +867,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
               verdict: reviewed.verdict,
               summary: reviewed.summary,
               findings,
+              ...(instructions.length === 0 ? {} : { instructions }),
               agentId: reviewer?.agentId ?? null,
               ...(model === null ? {} : { model }),
             })

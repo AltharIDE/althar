@@ -395,11 +395,12 @@ describe('a home’s link to the relay', () => {
           // A message of a type it doesn't know is ignored, and so are fields it doesn't know; one it knows, written wrong, ends the link.
           node.links[0]?.send({ type: 'news', about: 'something later' })
           node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000), renewAt: 'a field from later' })
+          // It tells of the ending, then asks for a pass, each reported in turn: the ask is the last of it.
           yield* until(
-            () => told('expiring'),
-            (count) => count === 1,
+            () => events,
+            (seen) => seen.some((event) => event.type === 'needs-pass' && event.why === 'expiring'),
           )
-          assert.isTrue(events.some((event) => event.type === 'needs-pass' && event.why === 'expiring'))
+          assert.strictEqual(told('expiring'), 1)
           // Said again, it is nothing new: the home acts on it once a pass.
           for (let again = 0; again < 5; again++) node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
           // An instant in any form but the protocol's is a message written wrong.

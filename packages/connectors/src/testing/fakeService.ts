@@ -84,6 +84,8 @@ export type FakeCheck = Pick<Check, 'name' | 'state' | 'startedAt' | 'completedA
 export interface FakeServiceOptions {
   readonly product?: Product
   readonly account?: Account
+  /** Where its repositories' pages are, as a connection to a host of the company's own says: github.com's or gitlab.com's unless said. */
+  readonly webUrl?: string
   /** Where a push to a repository goes. Without it, a push target that fails. */
   readonly pushUrl?: (path: ReadonlyArray<string>) => string
   /** The header that signs a push or a fetch there in, as a host's sign-in does; none unless said. */
@@ -572,6 +574,15 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     return Effect.fail(new ConnectorFailed({ product, reason: 'unreachable', message: `The fake ${method}'s answer was lost` }))
   }
   const missing = (what: string) => new ConnectorFailed({ product, reason: 'not_found', message: `No ${what}` })
+  /** The open changes from a branch into a repository: from the fork `from` says, or from its own. */
+  const openFrom = (repository: Repository, source: string, from?: Repository) =>
+    changes.filter(
+      (change) =>
+        repositoryOf.get(change.number) === repository.id &&
+        change.source === source &&
+        forks.get(change.number) === from?.path.join('/') &&
+        change.state === 'open',
+    )
   const changeNumbered = (number: number) => {
     const change = changes.find((candidate) => candidate.number === number)
     if (change === undefined) throw new Error(`No change ${number}`)
@@ -718,16 +729,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         return found === undefined ? Effect.fail(missing(`repository ${path.join('/')}`)) : Effect.succeed(found)
       }),
     findChange: (repository, source, from) =>
-      Effect.andThen(called('findChange'), () => {
-        const found = changes.find(
-          (change) =>
-            repositoryOf.get(change.number) === repository.id &&
-            change.source === source &&
-            forks.get(change.number) === from?.path.join('/') &&
-            change.state === 'open',
-        )
-        return Effect.succeed(found ?? null)
-      }),
+      Effect.andThen(called('findChange'), () => Effect.succeed(openFrom(repository, source, from)[0] ?? null)),
+    findChanges: (repository, source, from) =>
+      Effect.andThen(called('findChanges'), () => Effect.succeed(openFrom(repository, source, from))),
     openChange: (repository, change) =>
       Effect.andThen(called('openChange'), () => {
         const open = changes.find(
@@ -1361,7 +1365,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         id: `repo-${repositories.size + 1}`,
         path: [...path],
         defaultBranch,
-        webUrl: `https://${product === 'gitlab' ? 'gitlab.com' : 'github.com'}/${path.join('/')}`,
+        webUrl: `${options.webUrl ?? `https://${product === 'gitlab' ? 'gitlab.com' : 'github.com'}`}/${path.join('/')}`,
         canPush: true,
         merges: ['squash', 'merge'],
       }

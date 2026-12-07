@@ -311,6 +311,10 @@ for (const arch of arches) {
       extraResources: [{ from: node, to: NODE_IN_APP, filter: [`bin/${nodeProgram(process.platform)}`, 'LICENSE'] }],
       // The provider written into app-update.yml and the platform's latest*.yml feed; publication itself stays in the release workflow.
       publish: [RELEASES],
+      // Links that open Althar (althar://, the phone app's scheme too), named in the Mac app's Info.plist and the Linux packages'
+      // desktop file, so the system hands Althar its links. Windows' installer names none of itself: resources/installer.nsh
+      // does, below, and the app as it starts (src/main/windows/appLinks.ts).
+      protocols: [{ name: own.productName, schemes: ['althar'] }],
       ...(mac
         ? {
             mac: {
@@ -355,6 +359,8 @@ for (const arch of arches) {
                 shortcutName: own.productName,
                 // A name with no spaces, which GitHub would turn into dots on upload, away from the name latest.yml gives it.
                 artifactName: '${productName}-${version}-x64-setup.${ext}',
+                // The althar:// scheme named as Althar installs, and taken away as it uninstalls (not as it updates).
+                include: join(resources, 'installer.nsh'),
               },
             }
           : {
@@ -367,7 +373,9 @@ for (const arch of arches) {
                 description: 'Althar is an environment for running software projects with AI coding agents.',
                 syncDesktopName: true,
               },
-              deb: { recommends: ['libappindicator3-1', 'gnome-keyring | kwallet6 | kwallet'] },
+              // gdbus, which asks the session bus whether the desktop shows a tray (main/edge/edge.ts, `findTray`): Debian ships it apart
+              // from GLib itself. Fedora's glib2, which GTK brings, has it; an AppImage takes what the system has.
+              deb: { recommends: ['libappindicator3-1', 'libglib2.0-bin', 'gnome-keyring | kwallet6 | kwallet'] },
               rpm: { fpm: ['--rpm-tag', 'Recommends: gnome-keyring'] },
             }),
     },

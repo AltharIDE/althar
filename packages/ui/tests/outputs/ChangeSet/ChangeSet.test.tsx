@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { GEMINI_PRO, OPUS, SONNET } from '../../../src/fixtures/world/models'
@@ -107,6 +107,72 @@ describe('its checks and review, a line each', () => {
   it('names a reviewer once where the same model reviewed twice', () => {
     render(<ChangeSet state={ChangeState.Ready} prs={one()} review={{ state: CheckState.Passed, by: [SONNET, OPUS, SONNET] }} />)
     expect(screen.getByText(/^Reviewed by/)).toHaveTextContent('Reviewed by Claude Sonnet 5 and Claude Opus 5')
+  })
+})
+
+describe('how its checks went, once they pass', () => {
+  const unit = { id: 'unit', name: 'Unit', state: CheckState.Passed }
+
+  it.each([
+    [{ pushes: 1, fixes: 0 }, 'on the first push'],
+    [{ pushes: 3, fixes: 0 }, 'on every push'],
+    [{ pushes: 2, fixes: 1 }, 'after 1 fix'],
+    [{ pushes: 4, fixes: 3 }, 'after 3 fixes'],
+  ])('says %o as “%s”, after the line that says they passed', (went, said) => {
+    render(<ChangeSet state={ChangeState.Ready} prs={one()} checks={[unit]} went={went} />)
+    const line = screen.getByRole('button', { name: `Its checks: 1 check passed, ${said}` })
+    expect(line).toHaveTextContent(`1 check passed${said}`)
+  })
+
+  it('says it once merged, as how the change went', () => {
+    render(<ChangeSet state={ChangeState.Merged} prs={one()} checks={[unit]} went={{ pushes: 1, fixes: 0 }} />)
+    expect(screen.getByRole('button', { name: 'Its checks: 1 check passed, on the first push' })).toBeInTheDocument()
+  })
+
+  it('says nothing beside a failure, checks still running, or one waiting on you', () => {
+    const went = { pushes: 1, fixes: 0 }
+    for (const state of [CheckState.Failed, CheckState.Running, CheckState.Held]) {
+      render(<ChangeSet state={ChangeState.Ready} prs={one()} checks={[unit, { id: 'e2e', name: 'E2E', state }]} went={went} />)
+      expect(screen.queryByText(/first push/)).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('says nothing where Althar doesn’t know how they went', () => {
+    render(<ChangeSet state={ChangeState.Ready} prs={one()} checks={[unit]} />)
+    expect(screen.getByRole('button', { name: 'Its checks: 1 check passed' })).toBeInTheDocument()
+  })
+
+  it('says it on the line of what merging needs once its checks are met, never while they fail', () => {
+    const met = { kind: 'checks', state: 'met', have: 1, need: 1 } as const
+    const { rerender } = render(
+      <ChangeSet state={ChangeState.Ready} host={GITHUB} prs={one()} checks={[unit]} needs={[met]} went={{ pushes: 2, fixes: 1 }} />,
+    )
+    expect(screen.getByRole('button', { name: /1 check passed/ })).toHaveTextContent('1 check passedafter 1 fix')
+    rerender(
+      <ChangeSet
+        state={ChangeState.Ready}
+        host={GITHUB}
+        prs={one()}
+        checks={[{ ...unit, state: CheckState.Failed }]}
+        needs={[{ kind: 'checks', state: 'unmet', have: 0, need: 1, who: ['Unit'] }]}
+        went={{ pushes: 2, fixes: 1 }}
+      />,
+    )
+    expect(screen.queryByText('after 1 fix')).not.toBeInTheDocument()
+    // None required: nothing passed to say how it went.
+    rerender(
+      <ChangeSet
+        state={ChangeState.Ready}
+        host={GITHUB}
+        prs={one()}
+        checks={[unit]}
+        needs={[{ kind: 'checks', state: 'met', have: 0, need: 0, required: [] }]}
+        went={{ pushes: 2, fixes: 1 }}
+      />,
+    )
+    expect(screen.getByText('No checks required')).toBeInTheDocument()
+    expect(screen.queryByText('after 1 fix')).not.toBeInTheDocument()
   })
 })
 

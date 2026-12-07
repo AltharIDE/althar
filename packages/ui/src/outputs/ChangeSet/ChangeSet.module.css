@@ -180,6 +180,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* how its checks went, after what they say, quieter: it gives way first where the line is narrow */
+.went {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+/* the dot as far from what it follows as from what it leads */
+.went::before {
+  content: '·';
+  margin-right: 4px;
+}
 .good .mark {
   color: var(--ok-ink);
 }

@@ -55,6 +55,19 @@ describe('the order they merge in', () => {
     expect(screen.getByText('bundle-size')).toBeInTheDocument()
   })
 
+  it('says how each repository’s checks went where they passed, and nothing where they failed', () => {
+    render(<ChangeTrack stops={TRACK_FAILING.map((stop) => ({ ...stop, went: { pushes: 2, fixes: 1 } }))} />)
+    expect(screen.getByRole('button', { name: 'engine’s checks: 8 checks passed, after 1 fix' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'frontend’s checks: e2e:chat failed' })).toBeInTheDocument()
+  })
+
+  it('says how a merged repository’s checks went on its stop, as a merged change in one repository does', () => {
+    render(<ChangeTrack stops={TRACK_REFUSED.map((stop) => ({ ...stop, went: { pushes: 1, fixes: 0 } }))} />)
+    expect(screen.getByText('Merged into main')).toHaveTextContent('Merged into mainon the first push')
+    // Refused, it doesn't: its line says why.
+    expect(screen.getAllByText('on the first push')).toHaveLength(1)
+  })
+
   it('counts checks on their way, and says where none have run yet', () => {
     render(<ChangeTrack stops={TRACK_FOUR} />)
     expect(screen.getByRole('button', { name: 'kestrel-web’s checks: 2 of 4 checks passed' })).toBeInTheDocument()

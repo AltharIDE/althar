@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { agents as registry } from '@althar/provider-adapters'
+import { agents as registry, type UsageWindow } from '@althar/provider-adapters'
 import { scenarios } from '@althar/provider-adapters/testing'
 import { Array as Arr, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -122,6 +122,9 @@ describe('a week’s share', () => {
     const stretch = 4 * LONG_STRETCH
     const took = tookOf([week(0, 40), week(stretch, 48)], [turn(0, stretch / 4, 500)])
     assert.closeTo(took ?? 0, 2, 1e-9)
+    // Turns that ran at once count their time once.
+    const together = tookOf([week(0, 40), week(stretch, 48)], [turn(0, stretch / 4, 500), turn(stretch / 8, stretch / 4 - 1, 500)])
+    assert.closeTo(together ?? 0, 2, 1e-9)
   })
 
   it('puts all of a rise on a task that ran after a quiet stretch, from the reading just before it', () => {
@@ -263,6 +266,57 @@ describe('a task’s usage', () => {
       assert.deepInclude(line, { paidBy: 'plan', spent: null, estimated: true })
       assert.closeTo(line?.took ?? 0, 2.5, 1e-9)
     }).pipe(Effect.provide(withQueries())),
+  )
+
+  /** Codex's line in a task that ran a turn on it, where its own channel read its plan with these windows alone. */
+  const lineOfPlanRead = (...windows: ReadonlyArray<UsageWindow>) =>
+    Effect.gen(function* () {
+      const { task: created } = yield* task()
+      yield* (yield* Sessions).start({ threadId: created.threadId, agentId: 'codex' })
+      yield* ended(created.threadId, 1)
+      yield* (yield* PlanUsage).now(true)
+      const [line] = (yield* Effect.orDie((yield* Queries).thread(created.threadId))).usage ?? []
+      return line
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            runtime(
+              ':memory:',
+              {},
+              {
+                usage: {
+                  every: Duration.zero,
+                  kept: Duration.zero,
+                  readAgent: async () => ({
+                    kind: 'usage',
+                    usage: { windows, source: 'agent', observedAt: new Date().toISOString() },
+                  }),
+                },
+              },
+            ),
+          ),
+        ),
+      ),
+    )
+
+  it.live('says why it has no share where its plan was read with a month and no week, as Copilot’s premium requests are', () =>
+    Effect.gen(function* () {
+      const line = yield* lineOfPlanRead({ kind: 'monthly', usedPercent: 40, resetsAt: '2026-12-01T00:00:00.000Z', soft: true })
+      assert.deepInclude(line, {
+        paidBy: 'plan',
+        took: null,
+        why: 'This plan counts by the month, and Althar shows a task’s share of a week.',
+      })
+    }),
+  )
+
+  it.live('says its week isn’t read yet, not that it counts by the month, where its plan was read with five hours alone', () =>
+    Effect.gen(function* () {
+      // As Codex's app-server with no second window, or a Claude Code session that said its five hours before its week.
+      const line = yield* lineOfPlanRead({ kind: 'five_hour', usedPercent: 40, resetsAt: '2026-12-01T00:00:00.000Z' })
+      assert.deepInclude(line, { paidBy: 'plan', took: null, why: 'Althar hasn’t read this plan’s week yet.' })
+    }),
   )
 
   it.live('says a share of its week no more than the week rose, where the reset time read wavers by milliseconds', () =>

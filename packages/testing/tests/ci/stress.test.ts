@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { changedSince, moreRuns, plan, withoutRelativePaths } from '../../src/ci/stress'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+
+import { changedSince, command, moreRuns, plan, withoutRelativePaths } from '../../src/ci/stress'
+import { removeTreeSync } from '../../src/setup/files'
 
 describe('the stress plan', () => {
   it('repeats CLI and Node transport tests on Windows while keeping the Linux-only host on Linux', () => {
@@ -74,6 +79,129 @@ describe('the stress plan', () => {
     expect(1 + moreRuns(20, 3000, 2400)).toBe(3)
     expect(1 + moreRuns(3, 220, 900)).toBe(3)
     expect(1 + moreRuns(20, 0, 2400)).toBe(20)
+  })
+})
+
+describe('the stress run', () => {
+  let out: Array<string> = []
+
+  beforeEach(() => {
+    out = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk))
+      return true
+    })
+  })
+
+  afterEach(() => vi.restoreAllMocks())
+
+  /** Bun, as each package's tests run under it: the runs asked for, and a status each, failing where `fails` says. */
+  const bun = (fails: (cwd: string, repeats: string) => boolean = () => false) => {
+    const ran: Array<string> = []
+    return {
+      ran,
+      bun: (args: ReadonlyArray<string>, cwd: string) => {
+        const repeats = args.find((arg) => arg.startsWith('--repeats=')) ?? ''
+        ran.push(`${cwd} ${args.join(' ')}`)
+        return fails(cwd, repeats) ? 1 : 0
+      },
+    }
+  }
+
+  it('runs each package’s tests once, then as many more times as planned, shuffled by the seed it says, with no retry', () => {
+    const { ran, bun: runs } = bun()
+    const parts = [
+      { dir: 'packages/runtime', files: ['tests/limits.test.ts'] },
+      { dir: 'packages/ui', files: ['tests/Menu.test.tsx', 'tests/Select.test.tsx'] },
+    ]
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: 3, seconds: 900 }), GITHUB_RUN_ID: '41' }, undefined, runs)).toBe(true)
+    const flags = '--retry=0 --sequence.shuffle --sequence.seed=41 --passWithNoTests'
+    expect(ran).toEqual([
+      `packages/runtime run test --repeats=0 ${flags} tests/limits.test.ts`,
+      `packages/runtime run test --repeats=1 ${flags} tests/limits.test.ts`,
+      `packages/ui run test --repeats=0 ${flags} tests/Menu.test.tsx tests/Select.test.tsx`,
+      `packages/ui run test --repeats=1 ${flags} tests/Menu.test.tsx tests/Select.test.tsx`,
+    ])
+    expect(out).toContain('Each test runs up to 3 times, shuffled with seed 41.\n')
+    expect(out).toContain('packages/runtime: 3 runs in all.\n')
+  })
+
+  it('runs every package though one fails, and fails naming each that did', () => {
+    const { ran, bun: runs } = bun((cwd, repeats) => cwd === 'apps/cli' || (cwd === 'packages/ui' && repeats !== '--repeats=0'))
+    const parts = ['apps/cli', 'packages/ui', 'packages/runtime'].map((dir) => ({ dir, files: ['tests/a.test.ts'] }))
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: 20, seconds: 2400 }) }, undefined, runs)).toBe(false)
+    // A package that fails its first run isn't run again: it has failed already.
+    expect(ran.map((line) => line.split(' --retry')[0])).toEqual([
+      'apps/cli run test --repeats=0',
+      'packages/ui run test --repeats=0',
+      'packages/ui run test --repeats=18',
+      'packages/runtime run test --repeats=0',
+      'packages/runtime run test --repeats=18',
+    ])
+    expect(out.at(-1)).toBe(
+      '::error::A changed test failed in one of its runs, in apps/cli, packages/ui. It fails sometimes: find why before it lands.\n',
+    )
+  })
+
+  it('runs nothing of a plan without its runs or seconds, which would run each test once more and check nothing', () => {
+    const { ran, bun: runs } = bun()
+    const parts = [{ dir: 'packages/runtime', files: ['tests/limits.test.ts'] }]
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: Number.NaN, seconds: 900 }) }, undefined, runs)).toBe(false)
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: 3 }) }, undefined, runs)).toBe(false)
+    expect(ran).toEqual([])
+    expect(out).toEqual([
+      '::error::The stress plan needs its runs and seconds, as numbers: {"runs":null,"seconds":900}.\n',
+      '::error::The stress plan needs its runs and seconds, as numbers: {"runs":3}.\n',
+    ])
+  })
+
+  it('writes its plan for the changed paths for the jobs that run it, and says it in the log', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-stress-'))
+    try {
+      const list = join(dir, 'changed')
+      writeFileSync(list, 'packages/runtime/tests/limits.test.ts\n\napps/desktop/e2e/limits.spec.ts\n')
+      const output = join(dir, 'output')
+      expect(command(['plan', list, 'nightly'], { GITHUB_OUTPUT: output })).toBe(true)
+      const planned = plan(['packages/runtime/tests/limits.test.ts', 'apps/desktop/e2e/limits.spec.ts'], 'nightly')
+      expect(readFileSync(output, 'utf8')).toBe(
+        [
+          `linux=${JSON.stringify(planned.linux)}`,
+          `windows=${JSON.stringify(planned.windows)}`,
+          `specs=${JSON.stringify(planned.specs)}`,
+          'any-linux=true',
+          'any-windows=true',
+          'any-specs=true',
+          '',
+        ].join('\n'),
+      )
+      expect(JSON.parse(out.join(''))).toEqual(planned)
+      writeFileSync(list, 'docs/plans/tests-that-hold.md\n')
+      command(['plan', list], { GITHUB_OUTPUT: output })
+      expect(readFileSync(output, 'utf8')).toContain('any-linux=false\nany-windows=false\nany-specs=false\n')
+      // Without GITHUB_OUTPUT, there is nowhere to write it.
+      const written = readFileSync(output, 'utf8')
+      command(['plan', list], {})
+      expect(readFileSync(output, 'utf8')).toBe(written)
+    } finally {
+      removeTreeSync(dir)
+    }
+  })
+
+  it('shuffles by the first seed outside a workflow, prints what changed, and does nothing it isn’t asked', () => {
+    const { ran, bun: runs } = bun()
+    const parts = [{ dir: 'packages/runtime', files: ['tests/limits.test.ts'] }]
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: 3, seconds: 900 }) }, undefined, runs)).toBe(true)
+    expect(ran[0]).toContain('--sequence.seed=1 ')
+    out = []
+    const git = (args: ReadonlyArray<string>) => (args[0] === 'diff' ? 'A\tpackages/runtime/tests/new.test.ts\nA\tdocs/new.md\n' : '')
+    expect(command(['changed', 'base'], {}, git)).toBe(true)
+    expect(out).toEqual(['packages/runtime/tests/new.test.ts\ndocs/new.md\n'])
+    out = []
+    expect(command([], {}, git, runs)).toBe(true)
+    expect(command(['run'], {}, git, runs)).toBe(true)
+    expect(command(['changed'], {}, git, runs)).toBe(true)
+    expect(out).toEqual([])
+    expect(ran).toHaveLength(2)
   })
 })
 

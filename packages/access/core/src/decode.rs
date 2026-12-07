@@ -208,8 +208,12 @@ mod tests {
             )
         })
         .unwrap_err();
-        assert_eq!(error.0, "teams[0].id: not a team id");
+        assert_eq!(error.to_string(), "teams[0].id: not a team id");
         assert_eq!(field(map, "people", "").unwrap_err().0, "people: missing");
+        assert_eq!(
+            string(&json!(7), "teams[0].name").unwrap_err().0,
+            "teams[0].name: not a string"
+        );
     }
 
     #[test]

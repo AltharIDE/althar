@@ -110,7 +110,7 @@ export const writePrivate = async (path: string, value: Uint8Array | string, rep
     return created
   } finally {
     await handle?.close().catch(() => undefined)
-    await fs.rm(temporary, { force: true }).catch(() => undefined)
+    await fs.unlink(temporary).catch(() => undefined)
   }
 }
 

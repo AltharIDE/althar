@@ -19,6 +19,7 @@ describe('each agent’s strategy', () => {
         {
           compacts: strategy.compacts,
           usage: strategy.usage,
+          ...(strategy.usageWhileWorking === undefined ? {} : { usageWhileWorking: true }),
           ...(strategy.sharesWeek === undefined ? {} : { sharesWeek: strategy.sharesWeek }),
           ...(strategy.maker === undefined ? {} : { maker: strategy.maker }),
           ...(strategy.plan === undefined ? {} : { plan: strategy.plan }),
@@ -55,14 +56,34 @@ describe('each agent’s strategy', () => {
       // Compacts; its listing of sign-ins by provider; its data folder is every program's.
       opencode: { compacts: true, usage: 'listing', plan: 'OpenCode', sharesOthers: true },
       'copilot-direct': plain,
-      // A GHE.com tenant, named as `copilot login --host` takes it.
-      copilot: { ...plain, signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
+      // Its SDK's server first, for its premium requests, which starts a large server, so only while it works on a timer;
+      // a GHE.com tenant, named as `copilot login --host` takes it.
+      copilot: {
+        ...plain,
+        usage: 'channel',
+        usageWhileWorking: true,
+        signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' },
+      },
       junie: plain,
       grok: plain,
       kimi: plain,
       'mistral-vibe': plain,
       'qwen-code': plain,
       antigravity: plain,
+    })
+  })
+
+  it('has a channel of its own for each agent whose usage is read through one, and none for the rest', () => {
+    for (const agent of Object.values(agents))
+      assert.strictEqual(agent.usage !== undefined, agent.strategy.usage === 'channel', `${agent.id} has a usage channel`)
+    assert.strictEqual(agents.codex.usage?.kind, 'codex-app-server')
+    // Copilot's SDK's server, started as its SDK starts it, with what its sessions are started with.
+    assert.strictEqual(agents.copilot.usage?.kind, 'copilot-sdk-server')
+    assert.deepStrictEqual(agents.copilot.usage?.run('node'), {
+      command: 'copilot',
+      args: ['--headless', '--stdio', '--no-auto-update'],
+      env: { COPILOT_AUTO_UPDATE: 'false', COPILOT_DISABLE_LOGIN_SHELL_ENV: '1' },
+      inheritEnv: ['COPILOT_HOME', 'GH_HOST', 'COPILOT_GH_HOST'],
     })
   })
 

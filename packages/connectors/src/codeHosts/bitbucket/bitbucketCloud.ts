@@ -521,7 +521,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
     found.map((access) => access.workspace),
   )
 
-  const findChange = (repository: Repository, source: string, from?: Repository) =>
+  const findChanges = (repository: Repository, source: string, from?: Repository) =>
     Effect.map(
       http.json(
         Page(PullAnswer),
@@ -531,8 +531,11 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
           `source.branch.name = ${quoted(source)} AND source.repository.full_name = ${quoted((from ?? repository).path.join('/'))} AND state = "OPEN"`,
         )}`,
       ),
-      (pulls) => (pulls.values[0] === undefined ? null : changeOf(repository, pulls.values[0])),
+      (pulls) => pulls.values.map((pull) => changeOf(repository, pull)),
     )
+
+  const findChange = (repository: Repository, source: string, from?: Repository) =>
+    Effect.map(findChanges(repository, source, from), (found) => found[0] ?? null)
 
   /** A repository's pull requests, newest change first, narrowed in Bitbucket's query language. */
   const listChanges = (repository: Repository, query: ChangeQuery) =>
@@ -665,6 +668,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
         }
       }),
     findChange,
+    findChanges,
     openChange: (repository, change) =>
       Effect.gen(function* () {
         // One already open from the branch is the one: adopted, not duplicated, nor written over.

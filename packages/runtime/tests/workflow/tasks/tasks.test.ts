@@ -150,8 +150,9 @@ const gitGate = (words: string) =>
       }),
   )
 
-/** The runtime with a fake GitHub, asked for news often. */
-const withGitHub = (github: FakeService) => withQueries({ connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+/** The runtime with a fake GitHub, asked for news often, and what else the test says. */
+const withGitHub = (github: FakeService, more: Parameters<typeof runtime>[2] = {}) =>
+  withQueries({ connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), ...more })
 
 /** Connects GitHub with a pasted token, as the person would. */
 const connectGitHub = Effect.gen(function* () {
@@ -608,7 +609,10 @@ describe('a task’s course', () => {
         (rows) => rows.length === 1,
       )
       assert.strictEqual(reviewing?.agentId, 'codex')
-    }).pipe(Effect.provide(withQueries({ each: { codex: { beforeNewSession: () => up } } })))
+    }).pipe(
+      // Stopping waits out the grace its agent is given to end its turn: a second here, not ten.
+      Effect.provide(withQueries({ each: { codex: { beforeNewSession: () => up } }, stopGrace: Duration.seconds(1) })),
+    )
   })
 
   it.live('resumes a review on the agent it was handed to, not the one planned', () =>
@@ -699,7 +703,10 @@ describe('a task’s course', () => {
       yield* standsAt(task.threadId, (now) => now.phase === 'ready')
       assert.strictEqual(github.changes.length, 1)
       assert.strictEqual((yield* runOf(task.taskId)).state, 'succeeded')
-    }).pipe(Effect.provide(withGitHub(slow)))
+    }).pipe(
+      // Stopping waits out the grace its agent is given to end its turn: a second here, not ten.
+      Effect.provide(withGitHub(slow, { stopGrace: Duration.seconds(1) })),
+    )
   })
 
   it.live('makes an abandoned task done when its pull request merges on the host after all, and then never reopens it', () => {
@@ -781,8 +788,9 @@ describe('a task’s course', () => {
       const plans = yield* Plans
       const tasks = yield* Tasks
       const sql = yield* SqlClient.SqlClient
-      // The lead's report waits on the runtime's look at what isn't committed: the task is stopped and resumed meanwhile.
-      const gate = yield* gitGate('core.quotePath=false diff --name-only HEAD')
+      // The lead's report waits on the runtime's look at what isn't committed, at its listing of what git doesn't track, which no
+      // read of the worktree's diff runs as it does: the task is stopped and resumed meanwhile.
+      const gate = yield* gitGate('ls-files -z --others --exclude-standard')
       const { task, planId, actor } = yield* planned('Retry checkout [lead:finish] [review:wait]', [implement(), reviewBy()], {
         end: 'none',
       })

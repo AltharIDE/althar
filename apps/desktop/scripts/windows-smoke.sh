@@ -2,11 +2,11 @@
 # The Windows smoke test: installs the NSIS installer bun run package made, as
 # a person would but silently, and checks what it put where: for the person
 # alone (their own folders and registry, with no administrator's prompt), a
-# Start menu entry and an uninstaller, the updater's settings, the Node and
-# speech engine the app runs, each run once, and no agent's own program (each
-# comes on first use). Then it
-# opens Althar on a profile of its own until its runtime is ready, and
-# uninstalls it. Run in Git Bash, from apps/desktop, after bun run package:
+# Start menu entry and an uninstaller, the updater's settings, the althar://
+# links it opens, the Node and speech engine the app runs, each run once, and
+# no agent's own program (each comes on first use). Then it opens Althar on a
+# profile of its own until its runtime is ready, and uninstalls it, the links
+# forgotten with it. Run in Git Bash, from apps/desktop, after bun run package:
 #
 #   bash scripts/windows-smoke.sh
 #
@@ -40,6 +40,13 @@ else
   bad "no uninstall entry under $uninstall_key"
 fi
 grep -q 'provider: github' "$dir/resources/app-update.yml" 2>/dev/null && ok "the updater reads GitHub Releases" || bad "no app-update.yml naming GitHub"
+# Links that open Althar (althar://), named by the installer itself (resources/installer.nsh), before Althar first starts.
+scheme_key='HKCU\Software\Classes\althar'
+if MSYS_NO_PATHCONV=1 reg query "$scheme_key\shell\open\command" /ve 2>/dev/null | grep -qi 'Althar.exe" "%1"'; then
+  ok "althar:// links open Althar"
+else
+  bad "no althar:// scheme under $scheme_key"
+fi
 
 node="$dir/resources/node/bin/node.exe"
 said=$("$node" --version 2>&1) && ok "Node $said" || bad "node.exe doesn't run: $said"
@@ -72,6 +79,7 @@ MSYS_NO_PATHCONV=1 "$dir/Uninstall Althar.exe" /S
 if wait_for '[ ! -f "$dir/Althar.exe" ]'; then ok "uninstalled"; else bad "Althar.exe is still in $dir"; fi
 # It removes its folder first and its Start menu entry after (electron-builder's uninstaller), so that is waited for too.
 if wait_for '[ ! -f "$menu" ]'; then ok "Start menu entry removed"; else bad "the Start menu entry stayed"; fi
+if wait_for '! MSYS_NO_PATHCONV=1 reg query "$scheme_key" >/dev/null 2>&1'; then ok "althar:// links forgotten"; else bad "$scheme_key stayed"; fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

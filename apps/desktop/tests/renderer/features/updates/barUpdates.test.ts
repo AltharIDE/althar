@@ -35,6 +35,11 @@ describe('a worker’s update', () => {
     // Not knowing either release, nothing is said.
     expect(workerUpdateOf(worker(), null)).toBeUndefined()
     expect(workerUpdateOf(worker({ release: undefined }), '0.3.0')).toBeUndefined()
+    // Where it doesn't say, its home does: one it serves a version behind is behind.
+    expect(workerUpdateOf(worker({ release: undefined, behind: 'worker' }), '0.3.0')).toEqual({ state: 'offer', to: '0.3.0' })
+    expect(workerUpdateOf(worker({ release: undefined, behind: 'worker' }), null)).toBeUndefined()
+    // One it turns away for its release, offline: its reach says to update it, and nothing says it again.
+    expect(workerUpdateOf(worker({ connected: false, release: undefined, behind: 'worker' }), '0.4.0')).toBeUndefined()
   })
 
   it('follows what its home says of an update asked for', () => {

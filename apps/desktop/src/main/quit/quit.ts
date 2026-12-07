@@ -1,11 +1,12 @@
-import { app } from 'electron'
+import { app, Notification } from 'electron'
 
 import type { EdgeState } from '../edge/edgeWindows'
+import { claimOnce } from '../preferences/claimOnce'
 import type { HeldPreferences } from '../preferences/heldPreferences'
 import { hearOnce, stopHearing, tell } from '../ipc/ipc'
 import type { Logs } from '../diagnostics/logs'
 import { writeAppPreference } from '../preferences/preferences'
-import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
+import { idle, isQuitAnswer, lastClosedDoes, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
 import type { RuntimeProcess } from '../runtimeProcess/runtimeProcess'
 import type { Windows } from '../windows/windows'
 
@@ -18,7 +19,15 @@ import type { Windows } from '../windows/windows'
  * nothing at work it quits as it always did. Keeping it working in the
  * background is remembered: closing the last window then doesn't quit,
  * even after reopening it.
+ *
+ * Off a Mac, where Althar is in the system tray, closing its last window
+ * leaves it there, with its work, as on a Mac (DEV-122): the first time, a
+ * notification says where it went, once for the profile. Where the desktop
+ * shows no tray, closing the last window quits, through the same question.
  */
+
+/** What Althar says the first time closing its last window leaves it in the system tray. */
+export const inTrayText = { title: 'Althar is still working', body: 'It’s in the system tray.' }
 
 const NOT_COUNTED: Work = { leads: 0, reviews: 0, runs: 0, left: 0, terminals: 0 }
 const QUIT_ASK_WAIT = 4_000
@@ -37,12 +46,14 @@ export interface QuitOptions {
   readonly edge: () => Promise<EdgeState> | undefined
   /** The version of the update that waits to install, which quitting installs; null for none. */
   readonly update: () => string | null
-  readonly preferences: Pick<HeldPreferences, 'hold'>
+  readonly preferences: Pick<HeldPreferences, 'hold' | 'now' | 'read'>
   readonly profile: () => string
   readonly logs: Pick<Logs, 'error'>
+  /** Althar is quitting: its windows closing is not the person closing them. */
+  readonly quitting: () => boolean
 }
 
-export const askingToQuit = ({ runtime, windows, edge, update, preferences, profile, logs }: QuitOptions) => {
+export const askingToQuit = ({ runtime, windows, edge, update, preferences, profile, logs, quitting }: QuitOptions) => {
   /* The person has said Quit, or nothing is at work: the runtime may be asked to stop. */
   let quitConfirmed = false
   /* Quit asked what it stops and is waiting on the person: another Quit meanwhile is their yes. */
@@ -63,6 +74,41 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
    */
   const quitWhenNoneLeft = () => {
     if (quitAsking === undefined) app.quit()
+  }
+
+  /** Whether the system shows a tray with Althar's mark in it; no until the edge is drawn, or where it can't be told. */
+  const inTray = async () => {
+    const place = await Promise.resolve(edge()).catch(() => undefined)
+    return place?.tray === true
+  }
+
+  /* Closing the last window left Althar in the tray: said once for the profile, claimed so it is never said twice (claimOnce.ts). */
+  const claimInTray = claimOnce(
+    async () => {
+      await preferences.read
+      return preferences.now().inTraySaid
+    },
+    async () => {
+      preferences.hold({ inTraySaid: true })
+      await writeAppPreference(profile(), 'inTraySaid', true)
+    },
+  )
+  /* Kept until it is clicked or closed, so it isn't collected before then. */
+  let inTraySaid: Notification | undefined
+  /** Says, the first time, that Althar is in the tray; pressed, it opens the window. Quietly: nothing needs the person. */
+  const sayInTray = async () => {
+    if (!Notification.isSupported() || !(await claimInTray())) return
+    const notification = new Notification({ ...inTrayText, silent: true })
+    const done = () => {
+      if (inTraySaid === notification) inTraySaid = undefined
+    }
+    notification.on('click', () => {
+      done()
+      windows.bringForward()
+    })
+    notification.on('close', done)
+    inTraySaid = notification
+    notification.show()
   }
 
   /** Asks in the window, and waits for the answer: the window closing is a Cancel. */
@@ -101,11 +147,13 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
       // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked without counts.
       const unknown = work === null && runtime.current() !== undefined
       let answer: QuitAnswer
+      // Whether the edge keeps Althar in reach with its windows closed: round the notch, where there is one, or in a tray.
+      let background = false
       if (early !== undefined) answer = early
       else if (!unknown && (work === null || idle(work))) answer = 'quit'
       else {
         const place = await edge()
-        const background = place !== undefined && (place.place === 'island' || place.tray)
+        background = place !== undefined && ((place.place === 'island' && place.notch) || place.tray)
         answer = await askInWindow({ work: work ?? NOT_COUNTED, background, update: update() }, asked)
       }
       if (answer === 'quit') {
@@ -122,8 +170,8 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
         await writeAppPreference(profile(), 'keepWorkingOnClose', true).catch((error: unknown) =>
           logs.error('Could not remember the close choice', { error: String(error) }),
         )
-      } else if (windows.count() === 0 && process.platform !== 'darwin') {
-        // The window that asked was closed, which is a Cancel; with no edge page either, Althar would be left with nothing to see.
+      } else if (windows.count() === 0 && process.platform !== 'darwin' && !background) {
+        // The window that asked was closed, which is a Cancel; with no tray either, Althar would be left with nothing to see.
         windows.bringForward()
       }
     } finally {
@@ -140,9 +188,19 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
     keepOn: (on: boolean) => {
       keepingOn = on
     },
-    /** Off a Mac, closing Althar's last window quits, unless the person chose to keep working in the background. */
+    /**
+     * Off a Mac, closing Althar's last window leaves it in the system tray, saying so the first time, where the system shows
+     * one; elsewhere it quits, unless the person chose to keep working in the background (`lastClosedDoes`).
+     */
     lastClosed: () => {
-      if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
+      if (process.platform === 'darwin' || quitting()) return
+      void inTray().then((tray) => {
+        // A window opened meanwhile, or Althar began quitting: closing it has nothing more to do.
+        if (quitting() || windows.count() > 0) return
+        const does = lastClosedDoes(process.platform, tray, keepingOn)
+        if (does === 'tray') void sayInTray()
+        else if (does === 'quit') quitWhenNoneLeft()
+      })
     },
   }
 }

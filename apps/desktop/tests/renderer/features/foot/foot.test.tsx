@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PageOpenerProvider } from '../../../../src/renderer/features/browser/opener'
 import { Foot, terminalNames, toggleTerminal } from '../../../../src/renderer/features/foot/Foot'
 import { setFootShown } from '../../../../src/renderer/features/foot/shown'
-import { makeFootStore } from '../../../../src/renderer/features/foot/store'
+import { HEIGHT, makeFootStore } from '../../../../src/renderer/features/foot/store'
 import { fakeClient } from '../../../fixtures'
 import { withServices } from '../../../render'
 
@@ -300,6 +300,113 @@ describe('the status line’s store', () => {
     expect(store.get().raised).toBe(false)
     store.setHeight(420)
     expect(store.get().height).toBe(420)
+  })
+
+  it('starts the drawer at the height this window kept, where it is one the drawer can be', () => {
+    window.localStorage.setItem('althar:foot-height', '520')
+    expect(makeFootStore(fakeClient().client, feed(), {}, 'proj_1').get().height).toBe(520)
+    window.localStorage.setItem('althar:foot-height', '90')
+    const store = makeFootStore(fakeClient().client, feed(), {}, 'proj_1')
+    expect(store.get().height).toBe(HEIGHT)
+    store.setHeight(433.6)
+    expect(window.localStorage.getItem('althar:foot-height')).toBe('434')
+  })
+
+  it('shows the next one along where what is shown goes, and lowers once nothing is left', () => {
+    const said = feed()
+    const store = makeFootStore(fakeClient().client, said, {}, 'proj_1')
+    said.say({ _tag: 'Launches', projectId: 'proj_1', launches: [launch({}), launch({ id: 'launch_sb' })] })
+    said.say({ _tag: 'Terminals', projectId: 'proj_1', terminals: [shell({})] })
+    store.show({ kind: 'terminal', id: 'term_000001' })
+    said.say({ _tag: 'Terminals', projectId: 'proj_1', terminals: [] })
+    expect(store.get()).toMatchObject({ raised: true, chosen: { kind: 'run', id: 'launch_sb' } })
+    said.say({ _tag: 'Launches', projectId: 'proj_1', launches: [launch({})] })
+    expect(store.get()).toMatchObject({ raised: true, chosen: { kind: 'run', id: 'launch_ios' } })
+    said.say({ _tag: 'Launches', projectId: 'proj_1', launches: [] })
+    expect(store.get()).toMatchObject({ raised: false, chosen: null })
+  })
+
+  it('draws what a shell printed and that it ended, sizes it as it is drawn again, and pastes as the window does', () => {
+    let print: (chunk: { _tag: 'Data'; data: string } | { _tag: 'Exit'; code: number }) => void = () => {}
+    const { client } = fakeClient({
+      attachTerminal: vi.fn((_id, onChunk) => {
+        print = onChunk
+        return () => {}
+      }),
+    })
+    const paste = vi.fn()
+    const said = feed()
+    const store = makeFootStore(client, said, { paste }, 'proj_1')
+    said.say({ _tag: 'Terminals', projectId: 'proj_1', terminals: [shell({})] })
+    const session = store.sessionOf('term_000001')
+    const written = vi.spyOn(session, 'write')
+    print({ _tag: 'Data', data: 'ready\r\n' })
+    print({ _tag: 'Exit', code: 130 })
+    expect(written.mock.calls.map(([data]) => data)).toEqual(['ready\r\n', expect.stringContaining('[exited 130]')])
+    session.term.resize(100, 30)
+    expect(client.resizeTerminal).toHaveBeenCalledWith({ id: 'term_000001', cols: 100, rows: 30 })
+    session.act('paste')
+    expect(paste).toHaveBeenCalledOnce()
+  })
+
+  describe('a terminal opened here, its shell started where it isn’t drawn soon', () => {
+    afterEach(() => void vi.useRealTimers())
+
+    /** Opens a terminal that is never drawn, as none is here: its shell starts once the store stops waiting for it. */
+    const openUndrawn = async (store: ReturnType<typeof makeFootStore>) => {
+      vi.useFakeTimers({ toFake: ['setTimeout'] })
+      const id = store.openTerminal({ taskId: null, where: 'althar' })
+      await vi.advanceTimersByTimeAsync(400)
+      vi.useRealTimers()
+      return id
+    }
+
+    it('is closed in the runtime where it was closed as it opened, and back with a line where it couldn’t be', async () => {
+      const opened = Promise.withResolvers<ShownTerminal>()
+      const { client } = fakeClient({
+        openTerminal: vi.fn(() => opened.promise),
+        closeTerminal: vi.fn(async () =>
+          Promise.reject(new ApiError({ reason: 'Unavailable', message: 'Althar’s runtime isn’t answering.' })),
+        ),
+      })
+      const store = makeFootStore(client, feed(), {}, 'proj_1')
+      const id = await openUndrawn(store)
+      expect(client.openTerminal).toHaveBeenCalledOnce()
+      store.dismiss({ kind: 'terminal', id })
+      expect(store.get().terminals).toEqual([])
+
+      opened.resolve(shell({ id }))
+      await waitFor(() => expect(store.get().problem).toBe('Althar’s runtime isn’t answering.'))
+      expect(client.closeTerminal).toHaveBeenCalledWith({ id })
+      expect(store.get().terminals.map((one) => one.id)).toEqual([id])
+      store.dismissProblem()
+      expect(store.get().problem).toBeNull()
+    })
+
+    it('stands through a list the runtime said before it opened, but not past a while', async () => {
+      const listed = Promise.withResolvers<ReadonlyArray<ShownTerminal>>()
+      const said = feed()
+      const { client } = fakeClient({ listTerminals: vi.fn(() => listed.promise) })
+      const store = makeFootStore(client, said, {}, 'proj_1')
+      const id = await openUndrawn(store)
+      await waitFor(() => expect(store.get().terminals).toMatchObject([{ id, opening: false }]))
+
+      // The first read, asked before it opened, answers after it did.
+      listed.resolve([])
+      await waitFor(() => expect(client.listTerminals).toHaveBeenCalled())
+      expect(store.get().terminals.map((one) => one.id)).toEqual([id])
+      said.say({ _tag: 'Terminals', projectId: 'proj_1', terminals: [] })
+      expect(store.get().terminals.map((one) => one.id)).toEqual([id])
+
+      // A while on, the runtime's list is what stands: it ended there.
+      const session = store.sessionOf(id)
+      const disposed = vi.spyOn(session, 'dispose')
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.now() + 3_001)
+      said.say({ _tag: 'Terminals', projectId: 'proj_1', terminals: [] })
+      expect(store.get().terminals).toEqual([])
+      expect(disposed).toHaveBeenCalled()
+    })
   })
 
   it('Ctrl+` opens a terminal, raises the last one, and lowers it; with Shift, a new one always', async () => {

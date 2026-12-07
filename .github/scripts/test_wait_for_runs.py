@@ -1,5 +1,11 @@
+import contextlib
 import importlib.util
+import io
+import json
+import runpy
+import subprocess
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('waiting', '.github/scripts/wait-for-runs.py')
 module = importlib.util.module_from_spec(spec)
@@ -103,6 +109,49 @@ class Tests(unittest.TestCase):
         reads = [error] * (module.FAILED_READS - 1)
         self.assertEqual(self.wait(post=[*reads, [PASSED]], host=[*reads, [PASSED]]),
                          (module.FAILED_READS - 1) * module.EVERY)
+
+
+class Run(unittest.TestCase):
+    """The script as a release's guard runs it, on gh's answers."""
+
+    def run_script(self, answers):
+        """What it prints, the code it exits with, and the workflows it read; `answers` by workflow, gh's output or
+        what it failed with."""
+        read = []
+
+        def gh(args, **_):
+            workflow = args[args.index('--workflow') + 1]
+            read.append(workflow)
+            self.assertEqual(args[args.index('--commit') + 1], SHA)
+            answer = answers[workflow]
+            if isinstance(answer, str): return subprocess.CompletedProcess(args, 1, '', answer)
+            return subprocess.CompletedProcess(args, 0, json.dumps(answer), '')
+
+        with patch.dict('os.environ', GITHUB_SHA=SHA), \
+                patch('sys.argv', ['wait-for-runs.py', '--error', '{workflow} has not passed on this commit', 'post', 'host']), \
+                patch.object(subprocess, 'run', gh), patch.object(module.time, 'sleep', lambda seconds: None), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            try:
+                runpy.run_path('.github/scripts/wait-for-runs.py', run_name='__main__')
+                code = 0
+            except SystemExit as exited:
+                code = exited.code
+        return printed.getvalue(), code, read
+
+    def test_goes_on_once_every_workflow_named_has_passed(self):
+        printed, code, read = self.run_script({'post': [PASSED], 'host': [PASSED]})
+        self.assertEqual((code, read), (0, ['post', 'host']))
+        self.assertEqual(printed, 'post passed on 01234567\nhost passed on 01234567\n')
+
+    def test_fails_the_step_with_the_error_given(self):
+        printed, code, _ = self.run_script({'post': [PASSED], 'host': [FAILED]})
+        self.assertEqual(code, 1)
+        self.assertTrue(printed.endswith('::error::host has not passed on this commit\n'), printed)
+
+    def test_a_read_gh_refuses_is_said_and_tried_again(self):
+        printed, code, read = self.run_script({'post': 'HTTP 403: forbidden', 'host': [PASSED]})
+        self.assertEqual((code, read.count('post')), (1, module.FAILED_READS))
+        self.assertIn("Couldn't read post's runs: HTTP 403: forbidden\n", printed)
 
 
 if __name__ == '__main__':

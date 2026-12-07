@@ -8,18 +8,20 @@ import { Api, clientProtocol, emitterPort } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
+import { TestClock } from 'effect/testing'
 
 import { connection, services } from '../../../src/api/api'
 import type { RuntimeOptions } from '../../../src/store/instance/config'
 import { readHealth } from '../../../src/agents/tools/mcpHealth'
+import { type Converse, readSetup, SetupHealth } from '../../../src/agents/tools/setupHealth'
 import { Secrets } from '../../../src/connections/secrets'
 import { homeWith } from '../../support/agentHome'
-import { fakeAgents, fakeConnectors, ROOMY } from '../../support/support'
+import { fakeAgents, fakeConnectors, late, onTestClock, ROOMY, roundsOf, runtime, settle } from '../../support/support'
 
 /*
- * Settings' check of how the person's servers stand, through the API: each agent's own list command asked, in a home
- * of the test's own with a fake of each, and what they said kept for the tiles; a runtime that doesn't read the
- * person's agents asks none.
+ * Settings' checks of how the person's servers and the rest of their setup stand, through the API: each agent's own
+ * command asked, in a home of the test's own with a fake of each, and what they said kept for Settings; a runtime that
+ * doesn't read the person's agents asks none.
  */
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
@@ -90,4 +92,77 @@ describe('checking the person’s servers, through the API', () => {
       }),
     ),
   )
+})
+
+describe('checking the person’s own setup, through the API', () => {
+  it.live('asks Claude Code and Codex what they load, the way this runtime talks to them, and keeps what it found', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = homeWith({})
+        const folder = join(home, 'althar-profile')
+        const asked: Array<string> = []
+        const converse: Converse = async (command, args) => {
+          asked.push([command, ...args.slice(0, 1)].join(' '))
+          return undefined
+        }
+        const client = yield* connected({ homeDir: home, folder, env: {}, converse })
+        yield* client.CheckSetup({ commandId: commandId() })
+        assert.deepStrictEqual(asked.sort(), ['claude -p', 'codex app-server'])
+        const kept = readSetup({ folder })
+        assert.isNotNull(kept.checkedAt)
+        assert.deepStrictEqual(kept.parts, [])
+        // What Settings reads of it: nothing that doesn't load.
+        assert.deepStrictEqual((yield* client.GetAgentTools({ projectId: null })).setup, [])
+      }),
+    ),
+  )
+
+  it.live('asks none where this runtime doesn’t read the person’s agents', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* connected(undefined)
+        assert.isUndefined(yield* client.CheckSetup({ commandId: commandId() }))
+      }),
+    ),
+  )
+
+  it.effect('asks the agents only as Settings opens, in a round of its own, and at most every few minutes', () => {
+    const home = homeWith({})
+    const folder = join(home, 'althar-profile')
+    const asked: Array<string> = []
+    const converse: Converse = async (command) => {
+      asked.push(command)
+      return undefined
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        // Launched, and a while after: while Settings stays closed, neither agent is started.
+        yield* settle()
+        yield* TestClock.adjust(Duration.minutes(10))
+        yield* settle()
+        assert.deepStrictEqual(asked, [])
+        assert.strictEqual(yield* roundsOf('SetupHealth.ask'), 0)
+        // Each round begins late, as on a busy machine: an opening waits for its own, and what it found is kept by then.
+        yield* late()
+        const setup = yield* SetupHealth
+        yield* setup.check
+        assert.deepStrictEqual([...asked].sort(), ['claude', 'codex'])
+        assert.isNotNull(readSetup({ folder }).checkedAt)
+        yield* settle()
+        assert.strictEqual(yield* roundsOf('SetupHealth.ask'), 1)
+        // Opened again a minute on, the files are read again and neither agent is asked; two openings at once share a round.
+        yield* TestClock.adjust(Duration.minutes(1))
+        yield* Effect.all([setup.check, setup.check], { concurrency: 'unbounded', discard: true })
+        assert.lengthOf(asked, 2)
+        yield* settle()
+        assert.strictEqual(yield* roundsOf('SetupHealth.ask'), 2)
+        // Five minutes after they were asked, the next opening asks both again.
+        yield* TestClock.adjust(Duration.minutes(5))
+        yield* setup.check
+        assert.lengthOf(asked, 4)
+        yield* settle()
+        assert.strictEqual(yield* roundsOf('SetupHealth.ask'), 3)
+      }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {}, converse } }))),
+    )
+  })
 })

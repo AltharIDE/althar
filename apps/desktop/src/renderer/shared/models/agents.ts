@@ -118,15 +118,30 @@ export const busyWords = ({ busy, atOnce, worker }: Queued, _where: string = dev
       ? `${busy} agents busy, ${atOnce} at a time`
       : `${busy} ${busy === 1 ? 'agent' : 'agents'} busy`
 
-/** Which tasks hold the agents, for a hover or a click on the wait line; none where Althar doesn't know. */
+/** What a task kept only by what it left running left there, by name: one or two, else how many commands. */
+const leftWords = (left: ReadonlyArray<string>) =>
+  left.length === 0 ? 'what it' : left.length <= 2 ? left.join(' and ') : `${left.length} commands`
+
+/**
+ * Which tasks hold the agents, for a hover or a click on the wait line, a task kept only by what it left running with
+ * what that is, as the chip over a composer says it (DEV-323): Fix checkout: bun run dev left running. None where Althar
+ * doesn't know.
+ */
 export const holdersWords = ({ holders }: Queued): string | undefined => {
-  const tasks = new Map<string, { title: string; count: number }>()
+  const tasks = new Map<string, { title: string; count: number; left: ReadonlyArray<string> | undefined }>()
   for (const holder of holders ?? []) {
     const task = tasks.get(holder.taskId)
-    if (task === undefined) tasks.set(holder.taskId, { title: holder.title, count: 1 })
+    const left = holder.kept ? holder.running.map((command) => command.name ?? command.label ?? command.command) : undefined
+    if (task === undefined) tasks.set(holder.taskId, { title: holder.title, count: 1, left })
     else task.count += 1
   }
-  const names = [...tasks.values()].map((task) => (task.count > 1 ? `${task.title} (${task.count})` : task.title))
+  const names = [...tasks.values()].map((task) =>
+    task.left !== undefined
+      ? `${task.title}: ${leftWords(task.left)} left running`
+      : task.count > 1
+        ? `${task.title} (${task.count})`
+        : task.title,
+  )
   return names.length ? names.join('\n') : undefined
 }
 

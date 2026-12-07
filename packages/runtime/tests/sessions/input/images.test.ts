@@ -7,7 +7,7 @@ import { MessageChannel } from 'node:worker_threads'
 import { Api, clientProtocol, emitterPort, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 import { type FakeAgentOptions, scenarios, SCREENSHOT_PNG } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Effect, Fiber, Layer } from 'effect'
+import { Clock, Context, Deferred, Effect, Fiber, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
@@ -39,6 +39,16 @@ const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const png = { data: SCREENSHOT_PNG, name: 'shot.png' }
 const jpeg = { data: JPEG.toString('base64'), name: 'photo.jpg' }
 
+/**
+ * A zone in which it is midday at a moment, Etc/GMT-12 twelve hours ahead of UTC: a test's turns, seconds apart, fall on one
+ * day of the person's in it. On a new day a lead and the coordinator are told the time first in their turn, ahead of the
+ * person's words, as a run over the computer's midnight was (#1366).
+ */
+const midday = (at: number) => {
+  const ahead = 12 - new Date(at).getUTCHours()
+  return ahead === 0 ? 'Etc/GMT' : `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`
+}
+
 /** The runtime serving the API on one end of a channel and a client on the other, over a database and a store that may outlive it. */
 const connected = (
   options: {
@@ -51,6 +61,7 @@ const connected = (
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+    const zone = midday(yield* Clock.currentTimeMillis)
     const context = yield* Layer.build(
       services({
         database: options.database ?? ':memory:',
@@ -62,6 +73,7 @@ const connected = (
         connectors: fakeConnectors({}),
         accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
         artifactsRoot: options.artifactsRoot ?? mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
+        zone: () => zone,
       }),
     )
     const artifacts = Context.get(context, Artifacts)

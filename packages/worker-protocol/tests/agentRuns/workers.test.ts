@@ -1,0 +1,298 @@
+import { status } from '@grpc/grpc-js'
+import { describe, expect, it, vi } from 'vitest'
+
+import { ANY_PROJECT, makeAgentWorkerPool, unreadyOf } from '../../src/agentRuns/agentRuns.ts'
+import { WORKER_VERSION_REFUSED } from '../../src/handshake/handshake.ts'
+import { Call, connect, ended, home, homeId, kinds, last, memoryLedger, projectId, send, workerId, type Hello } from './worker.ts'
+
+/*
+ * A worker as its home's pool knows it: its stream opens with a hello that says what it runs and what it is, the home
+ * answers, lists it for the projects it may work on, and hears from it every few seconds. A hello the home can't trust,
+ * from a certificate it didn't enroll or with words it can't keep, ends the stream with why; nothing else does.
+ */
+
+const otherProject = `proj_${'9'.repeat(32)}`
+const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 4096, freeDiskMib: 20_000, totalMemoryMib: 16_384 }
+
+describe('a worker’s hello', () => {
+  it('is answered, and lists the worker for its projects with what it said of itself', () => {
+    const { pool, connections } = home()
+    const call = connect(pool, {
+      capabilities: [
+        { projectId, providerId: 'codex' },
+        { projectId: otherProject, providerId: 'claude-code' },
+      ],
+      capacity,
+      reportsSignIn: true,
+      signedIn: ['codex', 'codex'],
+      release: '0.10.1',
+      updatesOnRequest: true,
+    })
+    expect(last(call, 'hello').value).toMatchObject({ homeId, workerId, version: 1, leaseMs: 8_000, keepsHelpers: true })
+    expect(connections).toEqual([['connected', workerId]])
+    expect(pool.list(projectId)).toEqual([
+      {
+        workerId,
+        signedIn: ['codex'],
+        capabilities: [expect.objectContaining({ projectId, providerId: 'codex' })],
+        busy: false,
+        running: 0,
+        capacity,
+      },
+    ])
+    expect(pool.connected()).toEqual([
+      {
+        workerId,
+        signedIn: ['codex'],
+        release: '0.10.1',
+        updatesOnRequest: true,
+        capabilities: [
+          { projectId, providerId: 'codex' },
+          { projectId: otherProject, providerId: 'claude-code' },
+        ],
+        busy: false,
+        running: 0,
+        capacity,
+      },
+    ])
+    expect(ended(call)).toEqual([])
+  })
+
+  it('offers a worker its home set up for any project the home grants it', () => {
+    const { pool } = home({ permits: (_worker, project) => project === otherProject })
+    connect(pool, { anyProject: true, capabilities: [{ projectId: ANY_PROJECT, providerId: 'codex' }] })
+    expect(pool.list(otherProject).map((one) => one.capabilities)).toEqual([[expect.objectContaining({ projectId: otherProject })]])
+    expect(pool.list(projectId)).toEqual([])
+    expect(pool.connected()[0]).toMatchObject({ anyProject: true })
+  })
+
+  it('keeps no capacity a worker says it has that can’t be', () => {
+    const { pool } = home()
+    connect(pool, { capacity: { ...capacity, platform: 'plan9' } })
+    expect(pool.list(projectId)[0]).not.toHaveProperty('capacity')
+  })
+
+  it('says an older worker whose account another home holds is busy, for its lease', () => {
+    const { pool } = home()
+    connect(pool, { capacity: { ...capacity, accountReserved: true } })
+    expect(pool.list(projectId)[0]?.busy).toBe(true)
+  })
+
+  it('is refused for what the home can’t trust, saying why', () => {
+    const refused = (hello: Hello, enrolled: () => string | undefined = () => workerId) => {
+      const { pool, connections } = home()
+      const call = connect(pool, hello, enrolled)
+      expect(connections).toEqual([])
+      expect(pool.connected()).toEqual([])
+      return ended(call)
+    }
+    const identity = [{ code: status.PERMISSION_DENIED, message: 'The worker identity did not match.' }]
+    const invalid = [{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid agent capabilities.' }]
+    expect(refused({}, () => undefined)).toEqual([{ code: status.UNAUTHENTICATED, message: 'The worker certificate is not enrolled.' }])
+    expect(refused({ workerId: `wrk_${'8'.repeat(32)}` })).toEqual(identity)
+    // A worker ahead of its home is told the home is the one to update (versions.test.ts says the rest).
+    expect(refused({ version: 2 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
+    expect(refused({ capabilities: [] })).toEqual(invalid)
+    expect(
+      refused({
+        capabilities: [
+          { projectId, providerId: 'codex' },
+          { projectId, providerId: 'codex' },
+        ],
+      }),
+    ).toEqual(invalid)
+    expect(refused({ capabilities: [{ projectId: 'proj_1', providerId: 'codex' }] })).toEqual(invalid)
+    expect(refused({ capabilities: [{ projectId: ANY_PROJECT, providerId: 'codex' }] })).toEqual(invalid)
+    expect(refused({ capabilities: [{ projectId, providerId: 'Codex' }] })).toEqual(invalid)
+    expect(refused({ signedIn: ['Codex'] })).toEqual(invalid)
+    expect(refused({ release: 'x'.repeat(65) })).toEqual(invalid)
+    expect(refused({ histories: [{ projectId, commits: ['not a commit'] }] })).toEqual(invalid)
+    expect(
+      refused({
+        histories: [
+          { projectId, commits: [] },
+          { projectId, commits: [] },
+        ],
+      }),
+    ).toEqual(invalid)
+    expect(refused({ detachedRuns: ['war_1'] })).toEqual(invalid)
+    expect(refused({ journalId: 'wjn_1' })).toEqual([
+      { code: status.PERMISSION_DENIED, message: 'The worker does not have its enrolled execution journal.' },
+    ])
+  })
+
+  it('is refused where the ledger has the worker on another journal', () => {
+    const { pool } = home({ bind: () => false })
+    expect(ended(connect(pool))).toEqual([
+      { code: status.PERMISSION_DENIED, message: 'The worker does not have its enrolled execution journal.' },
+    ])
+  })
+
+  it('must come first', () => {
+    const { pool } = home()
+    const call = new Call()
+    pool.connect(call as never, homeId, () => workerId)
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(ended(call)).toEqual([{ code: status.PERMISSION_DENIED, message: 'The worker identity did not match.' }])
+  })
+
+  it('opens one stream for an older worker, and one beside each at work for one that runs tasks side by side', () => {
+    const older = home()
+    connect(older.pool)
+    expect(ended(connect(older.pool))).toEqual([{ code: status.ALREADY_EXISTS, message: 'This worker already has an agent stream.' }])
+    const newer = home()
+    connect(newer.pool, { sideBySide: true })
+    expect(ended(connect(newer.pool, { sideBySide: true }))).toEqual([])
+    expect(newer.pool.list(projectId)).toMatchObject([{ sideBySide: true, running: 0, busy: false }])
+  })
+})
+
+describe('a worker’s stream', () => {
+  it('ends where its certificate is no longer this worker’s', () => {
+    const { pool } = home()
+    let enrolled: string | undefined = workerId
+    const call = connect(pool, {}, () => enrolled)
+    enrolled = undefined
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(ended(call)).toEqual([{ code: status.UNAUTHENTICATED, message: 'The worker certificate is not enrolled.' }])
+  })
+
+  it('answers each heartbeat in order, and keeps what it says of who is signed in, its check and its capacity', () => {
+    const { pool } = home()
+    const call = connect(pool)
+    send(call, {
+      case: 'heartbeat',
+      value: {
+        sequence: 1,
+        reportsSignIn: true,
+        signedIn: ['claude-code'],
+        readiness: { sandboxStarts: true, agents: [{ providerId: 'codex', starts: true }] },
+        capacity,
+      },
+    })
+    expect(last(call, 'heartbeat').value).toMatchObject({ sequence: 1, wantedAgents: [] })
+    expect(pool.list(projectId)[0]).toMatchObject({
+      signedIn: ['claude-code'],
+      readiness: { sandbox: { starts: true }, agents: [{ providerId: 'codex', starts: true }] },
+      capacity,
+    })
+    send(call, { case: 'heartbeat', value: { sequence: 3 } })
+    expect(ended(call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker heartbeat was out of order.' }])
+  })
+
+  it('tells a worker for any project which agents its home wants, as long as it runs nothing', () => {
+    const { pool } = home()
+    pool.wantAgents(['codex', 'claude-code', 'Not An Agent', 'codex'])
+    const call = connect(pool, { anyProject: true, capabilities: [{ projectId: ANY_PROJECT, providerId: 'codex' }] })
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(last(call, 'heartbeat').value.wantedAgents).toEqual(['codex', 'claude-code'])
+  })
+
+  it('tells every worker the home’s names at the relay, in order, each once, and only names of the relay’s form', () => {
+    const { pool } = home()
+    const name = (n: number) => `w-${n.toString(16).padStart(32, '0')}.eu.relay.example`
+    const tooLong = `w-${'a'.repeat(32)}.eu.${`${'b'.repeat(60)}.`.repeat(4)}example`
+    pool.relayNames([name(1), name(1), 'w-not-a-home.eu.relay.example', tooLong, ...Array.from({ length: 9 }, (_, n) => name(n + 2))])
+    // A worker at work on one project hears them too: any stream may be the one that loses the home's own addresses.
+    const call = connect(pool)
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(last(call, 'heartbeat').value.relayNames).toEqual(Array.from({ length: 8 }, (_, n) => name(n + 1)))
+  })
+
+  it('ends when its lease runs out between heartbeats', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { pool, connections } = home()
+      const call = connect(pool)
+      vi.advanceTimersByTime(7_000)
+      send(call, { case: 'heartbeat', value: { sequence: 1 } })
+      vi.advanceTimersByTime(7_000)
+      expect(ended(call)).toEqual([])
+      vi.advanceTimersByTime(1_000)
+      expect(ended(call)).toEqual([{ code: status.DEADLINE_EXCEEDED, message: 'The agent worker lease expired.' }])
+      expect(connections).toEqual([
+        ['connected', workerId],
+        ['disconnected', workerId],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ends as the worker closes it, or sends what isn’t a frame', () => {
+    const closing = home()
+    const call = connect(closing.pool)
+    call.emit('end')
+    expect(ended(call)).toEqual([{ code: status.CANCELLED, message: 'The worker closed its agent stream.' }])
+    expect(closing.pool.connected()).toEqual([])
+    const garbled = home()
+    const other = connect(garbled.pool)
+    other.emit('data', Buffer.from([0xff, 0xff, 0xff]))
+    expect(ended(other)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent an invalid agent frame.' }])
+  })
+
+  it('goes on where saying it connected fails', () => {
+    const pool = makeAgentWorkerPool(memoryLedger().ledger, () => {
+      throw new Error('The listener broke.')
+    })
+    const call = connect(pool)
+    expect(ended(call)).toEqual([])
+    call.emit('close')
+    expect(pool.connected()).toEqual([])
+  })
+
+  it('refuses what is of a run it doesn’t have', () => {
+    const { pool } = home()
+    const call = connect(pool)
+    send(call, { case: 'output', value: { runId: `war_${'2'.repeat(32)}`, data: new Uint8Array([1]) } })
+    expect(ended(call)).toEqual([{ code: status.PERMISSION_DENIED, message: 'This stream does not own that agent run.' }])
+  })
+})
+
+describe('a worker’s copy of each project’s history', () => {
+  it('is what its hello said, and how large a send to it may be', () => {
+    const { pool } = home()
+    expect(pool.history(workerId, projectId)).toBeUndefined()
+    connect(pool, { keepsHistory: true, histories: [{ projectId, commits: ['c'.repeat(40)] }] })
+    expect(pool.history(workerId, projectId)).toEqual({ keeps: true, commits: ['c'.repeat(40)], maxBytes: 2 ** 32 - 1 })
+    expect(pool.history(workerId, otherProject)).toEqual({ keeps: true, commits: [], maxBytes: 2 ** 32 - 1 })
+  })
+
+  it('isn’t kept by an older worker, which takes a whole bundle each time', () => {
+    const { pool } = home()
+    connect(pool, { histories: [{ projectId, commits: ['c'.repeat(40)] }] })
+    expect(pool.history(workerId, projectId)).toEqual({ keeps: false, commits: [], maxBytes: 128 * 1024 * 1024 })
+  })
+})
+
+describe('removing a worker', () => {
+  it('tells it the person removed it, and ends each of its streams', async () => {
+    const { pool, connections } = home()
+    const first = connect(pool, { sideBySide: true })
+    const second = connect(pool, { sideBySide: true })
+    expect(pool.remove(workerId)).toBe(true)
+    expect(kinds(first)).toContain('removed')
+    // The one told ends once the worker has its words.
+    await vi.waitFor(() => expect([first.ended, second.ended]).toEqual([true, true]))
+    expect(pool.connected()).toEqual([])
+    expect(connections.at(-1)).toEqual(['disconnected', workerId])
+  })
+
+  it('does nothing for a worker that isn’t connected', () => {
+    expect(home().pool.remove(workerId)).toBe(false)
+    expect(home().pool.stopRun(workerId)).toBe(false)
+  })
+})
+
+describe('whether a worker is ready for an agent', () => {
+  const readiness = { sandbox: { starts: true } as const, tools: [], models: [], agents: [{ providerId: 'codex', starts: true }] }
+
+  it('says why a run can’t go there: no check yet, no sandbox, or the agent didn’t start', () => {
+    expect(unreadyOf(undefined, 'codex')).toBe('The worker hasn’t checked it can run a task yet.')
+    expect(unreadyOf({ ...readiness, sandbox: { starts: false, problem: 'NoBubblewrap' } }, 'codex')).toBe(
+      'The worker’s agents’ sandbox can’t start there.',
+    )
+    expect(unreadyOf(readiness, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
+    expect(unreadyOf(readiness, 'codex')).toBeUndefined()
+  })
+})

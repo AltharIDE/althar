@@ -14,6 +14,7 @@ import { until } from '@althar/testing/effect'
 import { connection, services } from '../../../src/api/api'
 import { Folders } from '../../../src/workspace/projects/folders'
 import {
+  keepLineComments,
   keptIn,
   lineCommentsSaid,
   placeSaid,
@@ -116,12 +117,13 @@ describe('a comment’s place and keeping', () => {
     assert.deepStrictEqual(worktreeOf(one, 'src/a.ts'), { worktree: { slug: 'web', path: '/w' }, inside: 'src/a.ts' })
     assert.deepStrictEqual(worktreeOf(two, 'api/src/a.ts'), { worktree: { slug: 'api', path: '/a' }, inside: 'src/a.ts' })
     assert.isNull(worktreeOf(two, 'src/a.ts'))
+    assert.isNull(worktreeOf(two, 'README.md'))
     assert.isNull(worktreeOf([], 'src/a.ts'))
   })
 
   it('reads back what the message kept, leaving out what can’t be read, and shows each by its id without its tree', () => {
     const kept = keptIn([
-      { ...TAKEN_OUT, tree: 'abc', code: [...TAKEN_OUT.code, { kind: 'moved', text: 'x' }] },
+      { ...TAKEN_OUT, tree: 'abc', code: [...TAKEN_OUT.code, { kind: 'moved', text: 'x' }, null] },
       { ...ON_ROUTER, tree: 7 },
       { path: 'a.ts', side: 'sideways', start: 1, end: 1, code: [], note: '' },
       { path: 'a.ts', side: 'new', start: 1, end: 1, code: 'x', note: '' },
@@ -136,6 +138,14 @@ describe('a comment’s place and keeping', () => {
       { id: 'item_1:1', ...TAKEN_OUT },
       { id: 'item_1:2', ...ON_ROUTER },
     ])
+  })
+
+  it('keeps a comment on a path no worktree has with no tree to read it against, and reads no git for it', () => {
+    const two = [
+      { slug: 'web', path: '/w' },
+      { slug: 'api', path: '/a' },
+    ]
+    assert.deepStrictEqual(Effect.runSync(keepLineComments(two, [ON_ROUTER])), [{ ...ON_ROUTER, tree: null, head: null }])
   })
 })
 

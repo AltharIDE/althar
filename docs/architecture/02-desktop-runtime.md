@@ -297,9 +297,13 @@ flowchart LR
 ### Window close and application quit
 
 Closing a window is not the same as quitting the application. On a Mac,
-closing the last window leaves the runtime and its work running. Elsewhere it
-quits today (`main.ts`, `window-all-closed`), through the same question; where there is a tray, it will
-keep working there (DEV-122).
+closing the last window leaves the runtime and its work running. On Windows
+and Linux it does too where the system shows a tray (Windows' beside the
+clock; on Linux, a StatusNotifierWatcher on the session bus with a tray
+showing what it holds, `findTray` in `edge/edge.ts`): Althar stays there, and
+the first time a notification says so, once for the profile (`quit/quit.ts`).
+Where there is none, as on stock GNOME, closing the last window quits,
+through the same question.
 
 Quitting (`main.ts`, `before-quit`):
 
@@ -310,9 +314,10 @@ Quitting (`main.ts`, `before-quit`):
    once; a runtime that doesn't answer in time is not nothing: the question
    is asked as "may stop work";
 2. otherwise a window asks the person (`QuitWork` in the kit): quit anyway,
-   keep working in the background where the edge keeps Althar in reach (the
-   windows close, the runtime carries on, and closing the last window no
-   longer quits until one opens again), or cancel. An update that waits says
+   keep working in the background where the edge keeps Althar in reach,
+   round a notch or in a tray (the windows close, the runtime carries on,
+   and closing the last window no longer quits until one opens again), or
+   cancel. An update that waits says
    quitting installs it now. A second quit while the question is open is the
    person's yes;
 3. main posts `shutdown` to the runtime;

@@ -28,6 +28,7 @@ import { Policies, type Remembered, ruleSetOf } from '../policies'
 import { runRules } from '../../workspace/tasks/automated'
 import { touchCard } from '../../store/threads/cards'
 import { change, fact, timestamp } from '../../store/records/records'
+import { type DecidedFrom, type DecisionSender, decidedFrom } from '../../store/records/envelope'
 import {
   type Always,
   type AlwaysScope,
@@ -214,9 +215,13 @@ export class Permissions extends Context.Service<
   {
     /** Decides a request: the adapter's `onPermission`. */
     decide(context: RequestContext, request: PermissionRequest): Effect.Effect<PermissionDecision>
-    /** The person's answer to an attention request; with `always`, the rule it keeps, by the scope they chose of those offered. */
+    /**
+     * The person's answer to an attention request; with `always`, the rule it keeps, by the scope they chose of those
+     * offered. Its decision keeps the client it came over (`sender`) and the envelope's device.
+     */
     answer(input: {
       readonly envelope: CommandEnvelope
+      readonly sender?: DecisionSender
       readonly attentionId: string
       readonly decision: 'allow' | 'reject'
       readonly reason?: string
@@ -290,6 +295,8 @@ export class Permissions extends Context.Service<
         readonly kind?: TallyKind
         /** Whether it was the person's answer to an ask. */
         readonly asked?: boolean
+        /** Where the person's answer came from; none for what Althar decided. */
+        readonly from?: DecidedFrom
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -310,6 +317,7 @@ export class Permissions extends Context.Service<
             policyId: input.cited?.policyId ?? null,
             actionDigest: input.digest,
             kind,
+            ...(input.from ?? decidedFrom(undefined)),
             decidedAt: yield* timestamp,
           })}`
           yield* fact({
@@ -859,7 +867,7 @@ export class Permissions extends Context.Service<
             return yield* Fiber.join(fiber).pipe(Effect.ensuring(Effect.sync(() => deciding.delete(fiber))))
           }),
 
-        answer: ({ envelope, attentionId, decision, reason, always }) => {
+        answer: ({ envelope, sender, attentionId, decision, reason, always }) => {
           // What follows from the answer where its agent went on without the call, owed with it: given as Live says it,
           // else let go, not answered after all or stopped before it was said, which the next launch gives where it was owed.
           let owed: Owed | undefined
@@ -934,6 +942,7 @@ export class Permissions extends Context.Service<
                     actorId: envelope.actorId,
                     commandId: envelope.commandId,
                     asked: true,
+                    from: decidedFrom(sender, envelope),
                     ...(keep === undefined ? {} : { saved: keep.rule }),
                   })
                   yield* release(waiter.context.sessionId)

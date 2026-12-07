@@ -1,6 +1,13 @@
+import contextlib
 import importlib.util
+import io
+import json
+import os
+import runpy
+import subprocess
+import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('entries', '.github/scripts/queue-entries.py')
 module = importlib.util.module_from_spec(spec)
@@ -52,6 +59,63 @@ class Tests(unittest.TestCase):
     def test_reads_what_changed_from_git(self):
         head = module.git('rev-parse', 'HEAD').strip()
         self.assertEqual(module.changed(head, head), [])
+
+    def test_says_what_git_and_gh_refused(self):
+        with self.assertRaisesRegex(RuntimeError, '^git rev-parse --verify no-such-ref: fatal: '):
+            module.git('rev-parse', '--verify', 'no-such-ref')
+        refused = subprocess.CompletedProcess([], 1, '', 'HTTP 404: Not Found\n')
+        with patch.object(module.subprocess, 'run', return_value=refused):
+            with self.assertRaisesRegex(RuntimeError, '^gh api pulls/1: HTTP 404: Not Found$'):
+                module.api('owner/repo', 'pulls/1')
+
+
+class Run(unittest.TestCase):
+    """The script as the queue runs it, on gh's and git's answers."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = os.path.join(folder.name, 'entries.json')
+        self.calls = []
+
+    def answer(self, args, **_):
+        self.calls.append(args)
+        answers = {
+            'gh api repos/owner/repo/compare/main...group': {'commits': [commit('group', ['main'], 'Last (#2)')]},
+            'gh api repos/owner/repo/pulls/2': {'head': {'sha': 'h2'}},
+            'gh api repos/owner/repo/compare/main...h2': {'merge_base_commit': {'sha': 'old'}},
+        }
+        joined = ' '.join(args)
+        if joined in answers: return subprocess.CompletedProcess(args, 0, json.dumps(answers[joined]), '')
+        if args[:2] == ['git', 'fetch']: return subprocess.CompletedProcess(args, 0, '', '')
+        if joined == 'git diff --name-only --no-renames main group': return subprocess.CompletedProcess(args, 0, 'a.ts\nb.ts\n', '')
+        if joined == 'git diff --name-only --no-renames old main': return subprocess.CompletedProcess(args, 0, 'c.ts\n', '')
+        return subprocess.CompletedProcess(args, 1, '', f'unexpected: {joined}')
+
+    def run_script(self):
+        """What it prints, and the code it exits with."""
+        environment = dict(GH_REPO='owner/repo', BASE_SHA='main', GITHUB_SHA='group')
+        with patch.dict('os.environ', environment), patch('sys.argv', ['queue-entries.py', self.out]), \
+                patch.object(subprocess, 'run', self.answer), contextlib.redirect_stdout(io.StringIO()) as printed:
+            try:
+                runpy.run_path('.github/scripts/queue-entries.py', run_name='__main__')
+            except SystemExit as exited:
+                return printed.getvalue(), exited.code
+        return printed.getvalue(), 0
+
+    def test_writes_each_entry_and_says_what_it_found(self):
+        printed, code = self.run_script()
+        self.assertEqual(code, 0)
+        with open(self.out) as file:
+            self.assertEqual(json.load(file), [{'pr': 2, 'changes': ['a.ts', 'b.ts'], 'since': ['c.ts']}])
+        self.assertEqual(printed, '#2: changes 2 files; 1 landed beneath it since it branched\n')
+        self.assertIn(['git', 'fetch', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', 'group', 'main', 'old'], self.calls)
+
+    def test_what_it_cannot_read_writes_nothing_and_fails_with_a_warning(self):
+        self.answer = lambda args, **_: subprocess.CompletedProcess(args, 1, '', 'HTTP 502')
+        self.assertEqual(self.run_script(), ('::warning::The queue runs everything the group changes, as it could not tell each '
+                                             'entry apart: gh api compare/main...group: HTTP 502\n', 1))
+        self.assertFalse(os.path.exists(self.out))
 
 
 if __name__ == '__main__': unittest.main()

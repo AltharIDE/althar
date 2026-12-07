@@ -28,6 +28,17 @@ describe('the processes something started', () => {
     assert.deepStrictEqual([...treeOf(parents, [200, 400])].sort(), [200, 300, 400])
     assert.deepStrictEqual([...treeOf(parents, [])], [])
   })
+
+  it('tells a parent from a later process that took its PID, as Windows gives one out again (#595)', () => {
+    // Windows' services name the process that started them, long gone, whose PID the agent's server took since.
+    const listing = ['4 0', '516 712 1000', '664 712 1010', '760 664 1020', '6116 900 5000', '3064 6116 5100', '712 3064 5200']
+    const parents = parentsOf(`${listing.join('\r\n')}\r\n`)
+    assert.sameMembers([...treeOf(parents, [6116])], [6116, 3064, 712])
+    assert.sameMembers([...treeOf(parents, [664])], [664, 760])
+    assert.isFalse(parents.has(516))
+    // One whose start isn't said keeps its parent.
+    assert.strictEqual(parents.get(4), 0)
+  })
 })
 
 describe('the ports listened on, as each tool says them', () => {

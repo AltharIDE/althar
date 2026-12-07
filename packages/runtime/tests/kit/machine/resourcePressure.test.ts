@@ -34,9 +34,10 @@ describe('pressure-aware admission', () => {
     Effect.gen(function* () {
       const reading = yield* readPressure()
       assert.isAbove(reading.cores.count, 0)
-      assert.isAbove(reading.memory.total, 0)
-      assert.isAtLeast(reading.memory.used, 0)
-      assert.isAtMost(reading.memory.used, reading.memory.total)
+      assert.isNotNull(reading.memory)
+      assert.isAbove(reading.memory?.total ?? 0, 0)
+      assert.isAtLeast(reading.memory?.used ?? -1, 0)
+      assert.isAtMost(reading.memory?.used ?? 0, reading.memory?.total ?? 0)
       assert.notProperty(reading, 'processes')
       if (process.platform === 'win32') assert.isNull(reading.contention)
       else assert.isAtLeast(reading.contention ?? -1, 0)
@@ -100,6 +101,24 @@ describe('pressure-aware admission', () => {
     assert.strictEqual(policy.capacity(4), 3)
     policy.observe(read(PRESSURE_BACKOFF + 1, { memory: 97 }), 4, 2)
     assert.strictEqual(policy.capacity(4), 1)
+  })
+
+  it('counts memory in use it cannot read as normal, and judges it by the level the system says alone (DEV-326)', () => {
+    // A Mac whose vm_stat doesn't answer, nor its pressure level: never held as full, however long it stays unread.
+    const unread = new PressureAdmission()
+    const read = samples()
+    for (const at of [0, 1, PRESSURE_BACKOFF + 1, 2 * PRESSURE_BACKOFF + 1]) unread.observe({ ...read(at), memory: null }, 4, 0)
+    assert.strictEqual(unread.capacity(4), 4)
+    assert.isNull(unread.why(4))
+    // Its pressure level still said: critical leaves one place, as it does with the memory read.
+    const level = new PressureAdmission()
+    const again = samples()
+    assert.isTrue(level.observe({ ...again(0, { pressure: 'critical' }), memory: null }, 4, 0))
+    assert.strictEqual(level.capacity(4), 1)
+    assert.strictEqual(level.why(4), 'memory')
+    // Then neither said: a normal reading, and a place comes back as after any.
+    for (const at of [1, PRESSURE_RECOVERY / 2, PRESSURE_RECOVERY + 1]) level.observe({ ...again(at), memory: null }, 4, 0)
+    assert.strictEqual(level.capacity(4), 2)
   })
 
   it('falls back to CPU saturation among competing workers when runnable load is unavailable', () => {

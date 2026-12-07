@@ -503,6 +503,7 @@ export function Outputs({
               host={{ name: productName(first.product), ...(brand === undefined ? {} : { brand }) }}
               prs={prs}
               {...(checked ? { checks: open.flatMap((one) => (one.checks?.list ?? []).map(checkOf)) } : {})}
+              {...(first.checksWent === undefined ? {} : { went: first.checksWent })}
               {...(first.state === 'open' && first.needs !== undefined && first.needs.length > 0
                 ? { needs: first.needs, ...(first.target === undefined || first.target === null ? {} : { target: first.target }) }
                 : {})}
@@ -560,6 +561,7 @@ export function Outputs({
         standing: standingOf(one, i),
         ...(one.target === undefined ? {} : { target: one.target }),
         ...(one.checks == null ? {} : { checks: one.checks.list.map(checkOf) }),
+        ...(one.checksWent === undefined ? {} : { went: one.checksWent }),
         ...(one.conflicts === true ? { conflicts: true } : {}),
         ...(refusedAt === one.url && error !== null
           ? { refused: error }

@@ -1,6 +1,7 @@
 import type { AgentStatus, AgentTools, ServerDetail, SyncedAgent, SyncSince, SyncView, ToolRow } from '@althar/contracts'
 import { Brand } from '@althar/ui/foundations'
 import {
+  type OwnSetupPartView,
   type ServerTileModel,
   type SkillTileModel,
   type ToolAgentView,
@@ -77,7 +78,16 @@ export const skillTileOf = (row: ToolRow, update: boolean): SkillTileModel => ({
   home: row.home,
   from: row.from === null ? null : row.from.repo,
   update,
+  failed: row.failed === null ? null : { agent: row.failed.agent, why: row.failed.why, loads: row.failed.loads === true },
 })
+
+/** What of the person's own setup an agent, by the registry's id, doesn't load, as its tab lists it. */
+export const ownSetupOf = (tools: AgentTools | undefined, agentId: string): ReadonlyArray<OwnSetupPartView> => {
+  const agent = SYNCED.find((one) => one.agent === agentId)?.id
+  return (tools?.setup ?? [])
+    .filter((part) => part.agent === agent)
+    .map((part) => ({ id: `${part.kind}:${part.where}:${part.name}`, name: part.name, where: part.where, why: part.why }))
+}
 
 /** An agent's own file, as the opened server shows it. */
 export const filesOf = (detail: ServerDetail): ReadonlyArray<ToolFileView> =>

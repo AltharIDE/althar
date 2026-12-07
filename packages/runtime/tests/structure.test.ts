@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vite-plus/test'
 
 /*
  * The runtime's structure as lint keeps it (ARCHITECTURE.md, "Where a file goes"): its layers' table, every module in
- * it once, and the two rules that read the code against it, `althar/layers` and `althar/exported-where-made`
- * (lint/layers.js, lint/exports.js). The rules are plain JavaScript outside any package, read here by their address.
+ * it once, and the rule that reads the code against it, `althar/layers` (lint/layers.js). The rule is plain JavaScript
+ * outside any package, read here by its address; `althar/exported-where-made` (lint/exports.js), which reads no table,
+ * is tested with the other rules, in @althar/testing.
  */
 
 // RuleTester runs what it is given at once: each case below is a test of its own, which gives it its cases one at a time.
@@ -23,7 +24,6 @@ const rule = async (file: string, name: string) =>
   ((await import(new URL(`../../../lint/${file}`, import.meta.url).href)) as Record<string, Rule>)[name]!
 
 const layers = await rule('layers.js', 'layers')
-const exportedWhereMade = await rule('exports.js', 'exportedWhereMade')
 
 /** An entry of the table: a path, or a folder's with the cap lint/structure.js holds it to. */
 type Entry = string | { readonly path: string; readonly cap: number; readonly why: string }
@@ -148,37 +148,6 @@ check('layers', layers, {
       filename: at('misc/somethingNew.ts'),
       code: `export const n = 1`,
       errors: [{ messageId: 'unplaced', data: { path: 'misc/somethingNew.ts', table: 'packages/runtime/layers.js' } }],
-    },
-  ],
-})
-
-check('exported-where-made', exportedWhereMade, {
-  valid: [
-    `export const made = 1`,
-    `import { made } from './made'\nexport const more = made + 1`,
-    `import { made } from './made'\nconst kept = made\nexport { kept }`,
-    `const kept = 1\nexport { kept as alsoKept }`,
-    `import type { Made } from './made'\nexport type Kept = Made`,
-    // An index.ts is a package's or a folder's entry: it passes on what its modules make.
-    { filename: at('index.ts'), code: `export { Sessions } from './sessions/sessions'\nexport * from './kit/errors/errors'` },
-  ],
-  invalid: [
-    { code: `export { made } from './made'`, errors: [{ messageId: 'from', data: { name: 'made', source: './made' } }] },
-    { code: `export { made as again } from './made'`, errors: [{ messageId: 'from', data: { name: 'again', source: './made' } }] },
-    { code: `export type { Made } from './made'`, errors: [{ messageId: 'from', data: { name: 'Made', source: './made' } }] },
-    { code: `export * from './made'`, errors: [{ messageId: 'from', data: { name: '*', source: './made' } }] },
-    { code: `export * as Made from './made'`, errors: [{ messageId: 'from', data: { name: 'Made', source: './made' } }] },
-    { code: `export { pictureType } from '@althar/contracts'`, errors: [{ messageId: 'from' }] },
-    {
-      code: `import { made, type Made } from './made'\nexport { made, type Made }`,
-      errors: [
-        { messageId: 'imported', data: { name: 'made', source: './made' } },
-        { messageId: 'imported', data: { name: 'Made', source: './made' } },
-      ],
-    },
-    {
-      code: `import made from './made'\nexport default made`,
-      errors: [{ messageId: 'imported', data: { name: 'default', source: './made' } }],
     },
   ],
 })

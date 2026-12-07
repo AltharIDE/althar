@@ -590,7 +590,7 @@ describe('the brief of a reviewer', () => {
       yield* addItem({ projectId: project.projectId as ProjectId, threadId: created.threadId }, 'step_result', { summary: 'It merged.' })
       const major = yield* briefFor(
         reviewerOf(created, project.projectId, {
-          merged: { words: 'pull request #7', bringsBack: 'major' },
+          merged: { url: 'https://github.com/meridian/api/pull/7', words: 'pull request #7', bringsBack: 'major' },
           description: 'Why.',
           repositories: [],
         }),
@@ -602,9 +602,14 @@ describe('the brief of a reviewer', () => {
       assert.include(major, 'Only blocking and major findings come back')
       assert.include(major, 'The lead says:\nIt merged.')
       assert.include(major, 'The task: Retry checkout\n\nWhy.')
-      const all = yield* briefFor(reviewerOf(created, project.projectId, { merged: { words: 'pull request #7', bringsBack: 'all' } }), {
-        kind: 'start',
-      })
+      const all = yield* briefFor(
+        reviewerOf(created, project.projectId, {
+          merged: { url: 'https://github.com/meridian/api/pull/7', words: 'pull request #7', bringsBack: 'all' },
+        }),
+        {
+          kind: 'start',
+        },
+      )
       assert.notInclude(all, 'Only blocking and major findings come back')
       assert.include(all, 'What merged is in /nowhere/meridian')
     }).pipe(Effect.provide(runtime())),
@@ -614,9 +619,14 @@ describe('the brief of a reviewer', () => {
     Effect.gen(function* () {
       const { briefFor } = yield* briefs
       const { project, task: created } = yield* task('Merged')
-      const text = yield* briefFor(reviewerOf(created, project.projectId, { merged: { words: 'pull request #7', bringsBack: 'all' } }), {
-        kind: 'start',
-      })
+      const text = yield* briefFor(
+        reviewerOf(created, project.projectId, {
+          merged: { url: 'https://github.com/meridian/api/pull/7', words: 'pull request #7', bringsBack: 'all' },
+        }),
+        {
+          kind: 'start',
+        },
+      )
       assert.notInclude(text, 'The lead says')
     }).pipe(Effect.provide(runtime())),
   )

@@ -1210,15 +1210,18 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
   /** A branch as a pull request's head names it: with its owner, the fork's where it is on one. */
   const headOf = (repository: Repository, source: string, from?: Repository) => `${(from ?? repository).path[0]}:${source}`
 
-  const findChange = (repository: Repository, source: string, from?: Repository) =>
+  const findChanges = (repository: Repository, source: string, from?: Repository) =>
     Effect.map(
       http.json(
         Schema.Array(PullAnswer),
         'GET',
         `${repo(repository)}/pulls?state=open&head=${encodeURIComponent(headOf(repository, source, from))}`,
       ),
-      (pulls) => (pulls[0] === undefined ? null : changeOf(pulls[0])),
+      (pulls) => pulls.map((pull) => changeOf(pull)),
     )
+
+  const findChange = (repository: Repository, source: string, from?: Repository) =>
+    Effect.map(findChanges(repository, source, from), (found) => found[0] ?? null)
 
   const commentOf = (comment: CommentAnswer, review: boolean): Comment => ({
     id: String(comment.id),
@@ -1636,6 +1639,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     account,
     repository: (path) => Effect.map(http.json(RepositoryAnswer, 'GET', repo(path)), repositoryOf),
     findChange,
+    findChanges,
     openChange: (repository, change) =>
       http
         .json(PullAnswer, 'POST', `${repo(repository)}/pulls`, {

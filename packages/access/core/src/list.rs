@@ -474,6 +474,24 @@ mod tests {
                 json!([{ "credentialId": "short", "publicKey": "x".repeat(16) }])),
             "people[0].passkeys[0].credentialId: not in the form it takes"
         );
+        assert_eq!(
+            refusal(|v| v["people"][0]["passkeys"] =
+                json!([{ "credentialId": "x".repeat(16), "publicKey": "short" }])),
+            "people[0].passkeys[0].publicKey: not in the form it takes"
+        );
+        assert_eq!(
+            refusal(|v| v["teams"][1]["defaultAccess"] = json!("own")),
+            "teams[1].defaultAccess: not one it knows"
+        );
+        assert_eq!(
+            refusal(|v| v["people"][1]["projectFunctions"] =
+                json!([{ "project": "proj_1", "functions": [] }])),
+            "people[1].projectFunctions[0].project: not a proj id"
+        );
+        assert_eq!(
+            refusal(|v| v["grants"][0]["expiresAt"] = json!("tomorrow")),
+            "grants[0].expiresAt: not an instant"
+        );
         assert_eq!(refusal(|v| *v = json!([])), "not an object");
     }
 }

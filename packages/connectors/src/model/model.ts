@@ -682,6 +682,13 @@ export interface CodeHost extends HostReleases {
    * repository's own.
    */
   findChange(repository: Repository, source: string, from?: Repository): Effect.Effect<ChangeRequest | null, ConnectorFailed>
+  /**
+   * Every open change from a branch, as `findChange` finds the first: one
+   * into each of the repository's branches it goes to. Where a fork's
+   * branch went to the repository it came from, one is the change it went
+   * there as, and several leave it unsaid which.
+   */
+  findChanges(repository: Repository, source: string, from?: Repository): Effect.Effect<ReadonlyArray<ChangeRequest>, ConnectorFailed>
   /** Opens a change; one already open from the branch is returned instead of a second. From a fork's branch where `from` says. */
   openChange(
     repository: Repository,

@@ -79,8 +79,9 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     await shoot(page, blockWith(page, startIn, page.getByText(/^Local works in your own checkout/)), 'settings')
     await backToWork(page)
 
-    // Planned, it works Local, as the project starts tasks; the person's own edit isn't committed there.
-    writeFileSync(join(root, 'NOTES.md'), 'Mine, not committed\n')
+    // Planned, it works Local, as the project starts tasks; the person's own edit to a file git tracks isn't committed there
+    // (a file it doesn't track holds nothing back, DEV-322).
+    writeFileSync(join(root, 'README.md'), '# kestrel\n\nMine, not committed\n')
     await planTask(page, 'Fix the login', '[lead:wait]')
     const login = planOf(page, 'Fix the login')
     const worksIn = login.getByRole('radiogroup', { name: 'Works in' })
@@ -102,7 +103,7 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     await shoot(page, page.getByRole('banner').last(), 'header-waits')
 
     // Committed: it takes the checkout, on a branch of its own, says so, and its composer says Local.
-    git(root, 'add', 'NOTES.md')
+    git(root, 'add', 'README.md')
     git(root, 'commit', '-q', '-m', 'My notes')
     const checkedOut = shown(page, /^kestrel: checked out /)
     await expect(checkedOut).toBeVisible()

@@ -7,7 +7,7 @@ import { paletteJson } from '../drawing/palette'
 /*
  * Everything the pack draws, as a list of files: what each contains, and the
  * PNGs to make from them. Nothing here touches the disk; scripts/export.ts
- * writes it, and tests/catalog.test.ts holds it to its promises.
+ * writes it, and tests/drift.test.ts holds it to its promises.
  */
 
 export interface Written {

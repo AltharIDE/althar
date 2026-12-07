@@ -124,7 +124,10 @@ export const workerUpdateOf = (
   refused?: string,
   cancelRefused?: string,
 ): WorkerUpdateView | undefined => {
-  const behind = worker.release !== undefined && newest !== null && newer(newest, worker.release)
+  // Behind the newest release; where it doesn't say its own, behind its home's, as one its home serves a version behind is.
+  // One its home turns away for its release isn't connected, and its reach says to update it: not said twice.
+  const behind =
+    newest !== null && (worker.release === undefined ? worker.connected && worker.behind === 'worker' : newer(newest, worker.release))
   const to = newest ?? worker.release ?? ''
   if (refused !== undefined) return { state: 'failed', to, message: refused }
   const update = worker.update

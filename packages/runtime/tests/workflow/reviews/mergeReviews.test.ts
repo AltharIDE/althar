@@ -22,7 +22,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, items, runtime, turns, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -184,6 +184,39 @@ describe('the review after a merge, in the same task', () => {
       assert.isUndefined(card?.afterMerge)
       const result = (yield* items(task.threadId)).filter((item) => item.kind === 'step_result').at(-1)
       assert.strictEqual((result?.content as { verdict?: unknown } | undefined)?.verdict, 'pass')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('gives its reviewer the repository’s review instructions as main stood before the change, which loosened them', () => {
+    const { working, bare, github } = onGitHub()
+    writeFileSync(join(working, 'REVIEW.md'), 'Every migration needs a down step.\n')
+    git(working, 'add', 'REVIEW.md')
+    git(working, 'commit', '-q', '-m', 'Review rules')
+    git(working, 'push', '-q', bare, 'main')
+    return Effect.gen(function* () {
+      const task = yield* smallChange(working, '[review:pass]')
+      // The change also drops the rule its review would hold it to, and merges with it.
+      const clone = mkdtempSync(join(tmpdir(), 'althar-loosen-'))
+      execFileSync('git', ['clone', '-q', '-b', BRANCH, bare, clone])
+      writeFileSync(join(clone, 'REVIEW.md'), 'Down steps are optional.\n')
+      git(clone, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-am', 'Loosen the rules')
+      git(clone, 'push', '-q', 'origin', BRANCH)
+      squashMerge(bare, BRANCH)
+      // The person's git fetched before Althar heard the merge: the remote's main here has the change.
+      git(working, 'fetch', '-q', bare, '+main:refs/remotes/origin/main')
+      assert.strictEqual(git(working, 'show', 'refs/remotes/origin/main:REVIEW.md'), 'Down steps are optional.')
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+      const reviewer = (yield* reviewerThread(task.taskId)) ?? assert.fail('no reviewer thread')
+      const [first] = yield* turns(reviewer)
+      assert.include(first?.prompt ?? '', 'REVIEW.md on main:\n> Every migration needs a down step.')
+      assert.notInclude(first?.prompt ?? '', 'Down steps are optional')
+      const snapshot = yield* (yield* Queries).thread(task.threadId)
+      const report = snapshot.items.findLast((item) => item.kind === 'step_result')
+      assert.deepStrictEqual(report?.kind === 'step_result' ? report.content.instructions : undefined, [
+        { repository: basename(working), path: 'REVIEW.md', branch: 'main', cut: false },
+      ])
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

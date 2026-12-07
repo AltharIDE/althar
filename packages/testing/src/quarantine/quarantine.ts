@@ -262,48 +262,45 @@ const OWNER = /\*\*Owner:\*\* (.+?) <!-- owner -->/
 /** An issue's owner, from its body. */
 export const ownerIn = (body: string | null | undefined) => OWNER.exec(body ?? '')?.[1]
 
-/** The open issues labelled `flaky`, each with its body, read with GitHub's API through `gh`. */
-export const listed = (repository: string) =>
-  execFileSync(
-    'gh',
-    [
-      'api',
-      '--paginate',
-      `repos/${repository}/issues?labels=${LABEL}&state=open&per_page=100`,
-      '--jq',
-      '.[] | select(.pull_request == null) | {number, title, opened: .created_at, by: .user.login, labels: [.labels[].name], body}',
-    ],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+/** The open issues labelled `flaky`, each with its body, read with GitHub's API through `gh`, which gives what it printed. */
+export const listed = (
+  repository: string,
+  gh = (...args: ReadonlyArray<string>) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }),
+) =>
+  gh(
+    'api',
+    '--paginate',
+    `repos/${repository}/issues?labels=${LABEL}&state=open&per_page=100`,
+    '--jq',
+    '.[] | select(.pull_request == null) | {number, title, opened: .created_at, by: .user.login, labels: [.labels[].name], body}',
   )
     .split('\n')
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as Omit<Issue, 'owner'> & { readonly body: string | null })
 
-/** The open issues labelled `flaky`, read with `gh`, and when; or, if that fails, why. */
-const read = (repository: string): Quarantine => {
+/** The open issues labelled `flaky`, read with `gh` (`listed`), and when; or, if that fails, why. */
+export const read = (repository: string, gh?: (...args: ReadonlyArray<string>) => string): Quarantine => {
   try {
-    const issues = listed(repository).map(({ body, ...issue }) => ({ ...issue, owner: ownerIn(body) }))
+    const issues = listed(repository, gh).map(({ body, ...issue }) => ({ ...issue, owner: ownerIn(body) }))
     return parse(JSON.stringify({ issues, at: Date.now() }))
   } catch (error) {
     return { unread: firstLine(error) }
   }
 }
 
-const main = (process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/quarantine.ts')
-const repository = process.env.GH_REPO ?? process.env.GITHUB_REPOSITORY ?? ''
-
-if (main && process.argv[2] === 'read') {
-  const quarantine = read(repository)
+/**
+ * Keeps a job's quarantine as it starts, in a file the job's later steps read, which it names to them in the file
+ * GITHUB_ENV names, with the lapsed specs Playwright skips; and says in the job's log which tests are quarantined.
+ * Where the job runs its lapsed tests (LAPSED=run, measuring coverage), it skips none.
+ */
+export const keep = (quarantine: Quarantine, env = process.env) => {
   try {
-    const path = join(process.env.RUNNER_TEMP ?? tmpdir(), 'althar-quarantine.json')
+    const path = join(env.RUNNER_TEMP ?? tmpdir(), 'althar-quarantine.json')
     writeFileSync(path, JSON.stringify(quarantine))
-    const run = process.env.LAPSED === 'run'
+    const run = env.LAPSED === 'run'
     const skipped = run ? '' : skippedSpecs(quarantine)
-    if (process.env.GITHUB_ENV !== undefined)
-      appendFileSync(
-        process.env.GITHUB_ENV,
-        `QUARANTINE=${path}\nQUARANTINE_SKIPPED=${skipped}\nQUARANTINE_LAPSED=${run ? 'run' : 'skip'}\n`,
-      )
+    if (env.GITHUB_ENV !== undefined)
+      appendFileSync(env.GITHUB_ENV, `QUARANTINE=${path}\nQUARANTINE_SKIPPED=${skipped}\nQUARANTINE_LAPSED=${run ? 'run' : 'skip'}\n`)
     if ('unread' in quarantine)
       process.stdout.write(
         `::warning title=Quarantine::Couldn't read which tests are quarantined, so none is: every test gates in this job. ${quarantine.unread}\n`,
@@ -327,3 +324,6 @@ if (main && process.argv[2] === 'read') {
     process.stdout.write(`::warning title=Quarantine::Couldn't keep which tests are quarantined, so none is: ${firstLine(error)}\n`)
   }
 }
+
+if ((process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/quarantine.ts') && process.argv[2] === 'read')
+  keep(read(process.env.GH_REPO ?? process.env.GITHUB_REPOSITORY ?? ''))

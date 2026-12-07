@@ -113,7 +113,7 @@ export interface ChangeListeningDependencies {
     taskId: string,
     url: string,
   ) => Effect.Effect<{ id: string; projectId: ProjectId; content: Asked }[], SqlError.SqlError, SqlClient.SqlClient>
-  readonly baseMoved: Effect.Effect<void>
+  readonly baseMoved: (projectId: string) => Effect.Effect<void>
   readonly behindAny: (path: string, commits: ReadonlyArray<string>, tips: ReadonlyArray<string>) => Effect.Effect<boolean>
   readonly bringInWaiting: (
     link: LinkRow,
@@ -180,6 +180,13 @@ export interface ChangeListeningDependencies {
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
     SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
+  /** As `saveSnapshot`, for one heard closed: what follows is owed with it, as where it was on the task's fork (ADR-052). */
+  readonly saveClosed: (
+    link: LinkRow,
+    snapshot: Snapshot,
+    by: string,
+    set?: Readonly<Record<string, unknown>>,
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store>
   readonly saveSnapshot: (
     link: LinkRow,
     snapshot: Snapshot,
@@ -1427,7 +1434,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           yield* arrive(link, { kind: 'ready', from: null, where: name, url: now.url })
         }
         const settled = after.state !== 'open'
-        yield* saveSnapshot(link, after, 'changeListening.poll', {
+        const save = before.state === 'open' && after.state === 'closed' ? dependencies.saveClosed : saveSnapshot
+        yield* save(link, after, 'changeListening.poll', {
           cursor: activity.cursor === '' ? link.cursor : activity.cursor,
           polledAt: yield* timestamp,
           ...(settled ? { listening: 0 } : {}),
@@ -1437,7 +1445,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         if (after.state === 'merged' && before.state !== 'merged') {
           yield* Effect.andThen(
             Effect.andThen(
-              Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved),
+              Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
               Effect.andThen(retargetAbove(link, before), bringInWaiting(link, before)).pipe(
                 Effect.catchCause((cause) => Effect.logWarning('Could not point what was stacked on a merged change elsewhere', cause)),
               ),

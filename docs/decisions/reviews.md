@@ -302,6 +302,57 @@ isn't a review task on its card, and posting the review doesn't settle it.
 Not built yet: posting on the person's word in the thread (`post_review`),
 as well as from the card.
 
+## The repository's review instructions
+
+A team writes down how it wants its code reviewed in the repository, and
+every reviewer Althar starts is given it (DEV-319): a change's reviewer, a
+check of its fixes, a review after a merge, a review task's lead, a review
+an automation started, and a task that took on a review with `add_review`.
+
+- **Two files, in this order:** `REVIEW.md` at the repository's root, which
+  Claude Code's own reviews read too, and `.althar/review.md`. Both are
+  given where both are there. An empty one is none, and so is one that is a
+  link.
+- **From the default branch, never from the change under review:** each is
+  read from the repository's default branch as its remote has it, by its
+  full name (`refs/remotes/origin/main`, so no branch or tag a change names
+  `origin/main` is read instead), and from the branch here
+  (`refs/heads/main`) only where the remote's isn't there. Never from the
+  worktree's head or the pull request's. A change can't rewrite the rules it
+  is reviewed by, a pull request from outside the project least of all, and
+  a change to them holds from the next review after it merges.
+- **After a merge, as the branch stood before it:** the default branch has
+  the change once it merges, so a review after the merge reads them where
+  the change started: the task's worktree's base commit, or, for a review
+  task of a pull request that had merged when Althar fetched it, where its
+  change starts (`baseCommit`). Where that isn't known, none are given.
+- **8,000 characters in all:** counted in characters, every file of every
+  repository together. The file that runs past them is cut at a line's end,
+  never inside a character, and said to be cut. Each after it is named as
+  not given, and so is one whose start would be under 500 characters.
+- **Words in the brief, as the repository's:** a section of its own, just
+  before what to look for, quoted and named as the team's words rather than
+  Althar's. They allow nothing: what the reviewer may do, and how it
+  reports, stay as its role has them, and where they ask for anything its
+  role there doesn't let it do, the reviewer leaves it and says so.
+- **The review says what it went by:** its report keeps each file it was
+  given (`instructions`: the repository, the path, the branch, whether it
+  was cut), and its line in the thread opens to "Reviewed with `REVIEW.md`
+  from `main`." above its findings. A review draft keeps them as it is
+  drafted (`review_drafts.instructions`), and its card has the same line
+  above it until it is posted or discarded. Both are read again when the
+  review reports or drafts, by the same reading its brief used: the same
+  repositories (a change's ready worktrees; the merged pull request's; the
+  one copy of the pull request a draft is of), from the same commit, so only
+  a file the default branch changed meanwhile is named as it now stands.
+  Where git can't read them then, the report fails as it would where the
+  store can't be read, and the reviewer tries again.
+- **No file, no change:** the brief, the report and the card are as before.
+
+Not built yet: `REVIEW.md` files in the folders above a changed file, which
+Claude Code also reads, each read from the default branch the same way; and
+a link from the line to the file on its host.
+
 ## What a pull request shows of its review
 
 Where a task's change had a review before its pull request opened, and the
@@ -409,6 +460,8 @@ what goes.
 
 
 ## Changes
+
+- 6 Dec 2026: every reviewer is given the repository's own review instructions, `REVIEW.md` and `.althar/review.md` from its default branch, and its report or draft names them ([The repository's review instructions](#the-repositorys-review-instructions), DEV-319).
 
 - 20 Nov 2026: GitLab review posting publishes the summary and inline comments together from draft notes. Existing unpublished notes stay private until their author handles them.
 

@@ -139,6 +139,50 @@ async fn a_worker_forwarded_to_the_other_node_reaches_its_home_by_the_name_it_as
 }
 
 #[tokio::test]
+async fn a_peer_that_comes_back_hears_again_of_the_links_it_missed() {
+    let world = World::new();
+    let (mut a, b) = two_nodes(&world).await;
+    let (Some(away), Some(peer)) = (a.mesh, b.mesh) else {
+        panic!("mesh ports");
+    };
+    a.stop().await;
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            b.metric("althar_relay_peers").await == Some(0.0)
+        })
+        .await
+    );
+    // While eu-1 is away, a home links to eu-2, which can't tell eu-1.
+    let _home = linked(&world, &b, HomeOptions::default()).await;
+    // eu-1 comes back where it was, knowing nothing.
+    let mut listeners = bind(false).await;
+    listeners.mesh = Some(
+        tokio::net::TcpListener::bind(away)
+            .await
+            .unwrap_or_else(|error| panic!("{away}: {error}")),
+    );
+    let mut options = NodeOptions::named("eu-1");
+    options.mesh = true;
+    options.peers = vec![("eu-2".into(), peer)];
+    let back = world.start(options, listeners, bundle());
+    // eu-2 connects again and announces what it holds, so eu-1 knows where the home is without asking.
+    assert!(
+        eventually(Duration::from_secs(10), || async {
+            back.metric("althar_relay_table_entries{table=\"announcements\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+    assert!(reaches_home(&world, back.public, "eu").await);
+    assert_eq!(
+        back.metric("althar_relay_peer_lookups_total{result=\"found\"}")
+            .await,
+        Some(0.0)
+    );
+}
+
+#[tokio::test]
 async fn a_node_that_missed_the_announcement_asks_its_peers_and_keeps_the_answer() {
     let world = World::new();
     let (a, b) = two_nodes(&world).await;

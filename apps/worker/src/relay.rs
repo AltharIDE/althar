@@ -160,3 +160,59 @@ async fn open_tunnel(
     });
     Ok(application)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const URL: &str =
+        "wss://relay.example:7443/v1/worker-relay/wrl_0123456789abcdef0123456789abcdef/worker";
+
+    fn relay<'a>(url: &'a str, token: &'a str) -> WorkerRelay<'a> {
+        WorkerRelay {
+            url,
+            token,
+            ca_pem: b"",
+        }
+    }
+
+    #[test]
+    fn takes_only_a_routes_wss_url_and_a_credential_it_sends_as_its_bearer() {
+        let token = "a".repeat(43);
+        let Ok((uri, authorization)) = relay_identity(&relay(URL, &token)) else {
+            panic!("The relay's URL and credential are refused");
+        };
+        assert_eq!(uri.to_string(), URL);
+        assert_eq!(authorization, format!("Bearer {token}").as_str());
+        assert!(authorization.is_sensitive());
+        let route = "wrl_0123456789abcdef0123456789abcdef";
+        for url in [
+            URL.replace("wss:", "https:"),
+            URL.replace("relay.example", "user@relay.example"),
+            format!("{URL}?token=1"),
+            format!("{URL}#here"),
+            URL.replace("/v1/", "/v2/"),
+            URL.replace(route, "wrl_1"),
+            URL.replace("/worker", "/home"),
+            format!("{URL}/more"),
+            "not a url".to_owned(),
+        ] {
+            assert!(relay_identity(&relay(&url, &token)).is_err(), "{url}");
+        }
+        for token in ["a".repeat(42), format!("{}=", "a".repeat(42))] {
+            assert!(relay_identity(&relay(URL, &token)).is_err(), "{token}");
+        }
+    }
+
+    #[tokio::test]
+    async fn needs_a_certificate_to_trust_the_relay_by() {
+        let token = "a".repeat(43);
+        let Ok(endpoint) = Endpoint::from_shared("https://home.example:7443") else {
+            panic!("an endpoint");
+        };
+        let channel = relay_channel(endpoint, &relay(URL, &token)).await;
+        assert!(channel.is_err_and(|error| {
+            error.to_string() == "The relay requires a trusted CA certificate"
+        }));
+    }
+}

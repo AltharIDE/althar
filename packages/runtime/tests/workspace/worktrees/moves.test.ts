@@ -152,15 +152,16 @@ describe('moving a running task', () => {
     return Effect.gen(function* () {
       const task = yield* opened(working)
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      // The person's file, staged: a change git tracks. Untracked, it would hold nothing (DEV-322).
       writeFileSync(join(working, 'Board.tsx'), 'export {}\n')
+      git(working, 'add', 'Board.tsx')
       const waits = yield* move(task.taskId, 'worktree')
       assert.deepStrictEqual(waits, { kind: 'waits', why: 'Moves to a worktree once Board.tsx is committed.' })
       assert.strictEqual((yield* workspaceOf(task.taskId)).movingTo, 'worktree')
       assert.include(yield* notices(task.threadId), 'Moves to a worktree once Board.tsx is committed.')
       // Never touched: the person's file is where they left it, uncommitted.
-      assert.strictEqual(git(working, 'status', '--porcelain'), '?? Board.tsx')
+      assert.strictEqual(git(working, 'status', '--porcelain'), 'A  Board.tsx')
       // Committed, it moves by itself.
-      git(working, 'add', 'Board.tsx')
       git(working, ...as, 'commit', '-q', '-m', 'Board')
       const moved = yield* until(workspaceOf(task.taskId), (row) => row.kind === null)
       assert.strictEqual(moved.movingTo, null)
@@ -184,6 +185,7 @@ describe('moving a running task', () => {
 
       // A move that waits is the person's to call off.
       writeFileSync(join(working, 'scratch.txt'), 'mine\n')
+      git(working, 'add', 'scratch.txt')
       assert.strictEqual((yield* move(task.taskId, 'worktree')).kind, 'waits')
       const runs = yield* Runs
       yield* runs.dropMove({ envelope: yield* Runtime.envelope('task.drop_move', { taskId: task.taskId }), taskId: task.taskId })

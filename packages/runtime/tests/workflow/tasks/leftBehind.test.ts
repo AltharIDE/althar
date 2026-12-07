@@ -412,7 +412,8 @@ describe.skipIf(windows)('what settled tasks left running that Althar lost track
           assert.isTrue(stillOpen.every(alive))
           assert.isTrue(alive(others.unknown))
           assert.isTrue(alive(others.unmarked))
-        }).pipe(Effect.provide(runtime(database)))
+          // Its search index looks for what changed once a minute, not every 300 milliseconds: each look in the hour would run.
+        }).pipe(Effect.provide(runtime(database, {}, { finderEvery: Duration.minutes(1) })))
       }).pipe(
         onTestClock,
         Effect.ensuring(

@@ -171,6 +171,18 @@ button.toggle::after {
 .why::before {
   content: '· ';
 }
+/* where the person answered it: no wider than a name needs, cut short where the row is narrow, and whole on hover */
+.yields {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.from {
+  min-width: 0;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .declined .target {
   flex-shrink: 4;
 }

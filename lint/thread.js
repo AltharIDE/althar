@@ -23,17 +23,13 @@ const HOLDS = {
 const propertyOf = (node) =>
   node.computed ? (node.property.type === 'Literal' ? String(node.property.value) : undefined) : node.property.name
 
-/** `{ spawnSync: probe }`, `{ 'cpSync': copy }`: the name a destructured property is read by. */
+/** `{ spawnSync: probe }`, `{ 'cpSync': copy }`: the name a destructured property is read by, written as a name or a string. */
 const keyOf = (property) =>
-  property.computed
-    ? property.key.type === 'Literal'
+  property.key.type === 'Identifier' && !property.computed
+    ? property.key.name
+    : property.key.type === 'Literal'
       ? String(property.key.value)
       : undefined
-    : property.key.type === 'Identifier'
-      ? property.key.name
-      : property.key.type === 'Literal'
-        ? String(property.key.value)
-        : undefined
 
 export const offTheThread = defineRule({
   meta: {

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { THREAD_LINK_FEATURE } from '@althar/contracts'
+import { type DraftLink, THREAD_LINK_FEATURE } from '@althar/contracts'
 import { app, BrowserWindow, nativeImage, nativeTheme, protocol, shell, systemPreferences, type WebContents } from 'electron'
 
 import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../../homes/homes'
@@ -231,6 +231,14 @@ export const startWindows = (options: WindowsOptions) => {
     return bringForward(availableWindows(local(), closingWindows), open, () => app.focus({ steal: true }), quiet)
   }
 
+  /** Brings the window forward and tells its page, once the page is there to hear it: a new window's, or one still loading, once it has loaded. */
+  const forwardTelling = (told: (contents: WebContents) => void) => {
+    const { window, fresh } = forward()
+    const send = () => told(window.webContents)
+    if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
+    else send()
+  }
+
   // Whether the window is maximized, as its own buttons ask.
   answer('althar:maximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false)
   // A terminal's paste key (Ctrl+V on Windows, Ctrl+Shift+V on Linux): the clipboard pasted where the window's focus is, as the Edit menu's Paste does.
@@ -296,12 +304,9 @@ export const startWindows = (options: WindowsOptions) => {
      * Brings the window forward on a thread, as a notification or the edge asks. `asked` is a prompt the thread raised itself: the
      * window comes forward, but stays where it was where the thread is an aside, whose prompt shows in place.
      */
-    openThread: (threadId: string, asked = false) => {
-      const { window, fresh } = forward()
-      const send = () => tell(window.webContents, 'althar:open', threadId, asked)
-      if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
-      else send()
-    },
+    openThread: (threadId: string, asked = false) => forwardTelling((contents) => tell(contents, 'althar:open', threadId, asked)),
+    /** Brings the window forward on a link that drafts a task in a project, or on why it can't be followed (appLinks.ts). */
+    openDraft: (link: DraftLink) => forwardTelling((contents) => tell(contents, 'althar:draft-link', link)),
     /** A home's name, as the person keeps it, by its identity: from a window open on it, where one is. */
     homeName: (homeId: string) => {
       for (const window of windows) {

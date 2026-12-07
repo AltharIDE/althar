@@ -899,6 +899,30 @@ describe('GitHub as a code host', () => {
     }),
   )
 
+  it.effect('finds every pull request open from a fork’s branch, one into each branch it goes to', () =>
+    Effect.gen(function* () {
+      const fork: Repository = { ...repository, id: '9', path: ['you', 'api'], webUrl: 'https://github.com/you/api' }
+      const { host } = github([
+        [
+          'GET',
+          /\/repos\/meridian\/api\/pulls\?state=open&head=you%3Aalthar%2Fmer-231$/,
+          { json: [pull(), pull({ number: 13, base: { ref: 'release/0.8' } })] },
+        ],
+        ['GET', /\/repos\/meridian\/api\/pulls\?state=open&head=you%3Aother$/, { json: [] }],
+      ])
+      const found = yield* host.findChanges(repository, 'althar/mer-231', fork)
+      assert.deepStrictEqual(
+        found.map((change) => [change.number, change.target]),
+        [
+          [12, 'main'],
+          [13, 'release/0.8'],
+        ],
+      )
+      assert.strictEqual((yield* host.findChange(repository, 'althar/mer-231', fork))?.number, 12)
+      assert.lengthOf(yield* host.findChanges(repository, 'other', fork), 0)
+    }),
+  )
+
   it.effect('fails to open when GitHub refuses for another reason, or the one it says exists is gone', () =>
     Effect.gen(function* () {
       const { host } = github([

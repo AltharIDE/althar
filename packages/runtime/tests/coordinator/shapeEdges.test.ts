@@ -334,11 +334,12 @@ describe('a task’s shape, at its edges', () => {
       // Back to a worktree of its own, as Change works.
       assert.match(yield* change('Change'), /made it a Change: a worktree of its own/)
       assert.strictEqual(head(), 'main')
-      // Their checkout has changes of theirs: it moves there once it can, and their file is never touched.
+      // Their checkout has changes of theirs, staged: it moves there once it can, and their file is never touched.
       writeFileSync(join(working, 'Board.tsx'), 'export {}\n')
+      git(working, 'add', 'Board.tsx')
       assert.match(yield* change('On my checkout'), /made it an On my checkout: Local once it can/)
       assert.strictEqual(head(), 'main')
-      assert.strictEqual(git(working, 'status', '--porcelain'), '?? Board.tsx')
+      assert.strictEqual(git(working, 'status', '--porcelain'), 'A  Board.tsx')
       // A size label keeps the configured review before Ship.
       assert.match(yield* change('Small change'), /made it a Small change:/)
       assert.isUndefined((yield* planOf(task.taskId)).reviewAfterMerge)

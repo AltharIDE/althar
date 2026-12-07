@@ -7,6 +7,7 @@ import { Markdown, ReviewDraft } from '@althar/ui/thread'
 
 import { productBrand, productName } from '../../../shared/words/products'
 import type { ReviewDraftContent } from '../../../shared/thread/thread'
+import { ReviewedWith } from './Reports'
 
 /*
  * A review task's lead's draft of someone else's pull request, in its
@@ -14,7 +15,9 @@ import type { ReviewDraftContent } from '../../../shared/thread/thread'
  * where it stands. Nothing is posted until the person posts it here. A
  * verdict chosen or a comment kept shows at once, and gives way to what the
  * runtime kept once the change has been read back. An automation's first
- * review can also let that automation's next ones post themselves.
+ * review can also let that automation's next ones post themselves. Above it,
+ * until it is posted or discarded, the repository's own instructions its
+ * lead was given, where it has some.
  */
 
 export interface ReviewActions {
@@ -66,52 +69,57 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
   const automation = draft.automation ?? null
   const fromNow = actions.onPostFromNow
   const asksOnce = automation !== null && !automation.postsReviews && draft.state === 'pending' && fromNow !== undefined
+  // Once it folds to a line, posted or discarded, what its lead went by is said no more.
+  const instructions = draft.state === 'posted' || draft.state === 'discarded' ? [] : (draft.instructions ?? [])
   return (
-    <ReviewDraft
-      mark={productBrand(draft.product)}
-      source={productName(draft.product)}
-      repository={draft.repository}
-      number={numberOf(draft.product, draft.number)}
-      title={draft.title}
-      author={draft.author}
-      {...(draft.outside ? { outside: draft.fork ? Outside.Fork : Outside.Author } : {})}
-      {...(draft.drafter === null ? {} : { drafter: draft.drafter })}
-      {...(draft.account === null ? {} : { as: draft.account })}
-      summary={draft.summary}
-      summaryView={<Markdown source={draft.summary} />}
-      comments={draft.comments.map((comment) => ({
-        id: comment.id,
-        path: comment.path,
-        line: comment.line,
-        body: comment.body,
-        bodyView: <Markdown source={comment.body} />,
-        kept: kept[comment.id] ?? comment.kept,
-      }))}
-      suggested={VERDICTS[draft.suggested]}
-      verdict={shown === null ? null : VERDICTS[shown]}
-      state={STATES[draft.state]}
-      {...(draft.error === null ? {} : { error: draft.error })}
-      {...(draft.review === null ? {} : { review: { href: draft.review.url } })}
-      onVerdict={(chosen) => {
-        const next = FROM_KIT[chosen]
-        setVerdict(next)
-        void actions.onChange(draft.draftId, { verdict: next }).finally(() => setVerdict(null))
-      }}
-      onKeep={(id, on) => {
-        setKept((was) => ({ ...was, [id]: on }))
-        void actions
-          .onChange(draft.draftId, { comments: [{ id, kept: on }] })
-          .finally(() => setKept((was) => Object.fromEntries(Object.entries(was).filter(([key]) => key !== id))))
-      }}
-      onChange={(edit) => {
-        setSaving(true)
-        void actions.onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }).finally(() => setSaving(false))
-      }}
-      onPost={() => actions.onPost(draft.draftId, draft.revision)}
-      {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id, draft.revision) } : {})}
-      onDiscard={() => actions.onDiscard(draft.draftId)}
-      saving={saving}
-    />
+    <>
+      {instructions.length > 0 && <ReviewedWith instructions={instructions} />}
+      <ReviewDraft
+        mark={productBrand(draft.product)}
+        source={productName(draft.product)}
+        repository={draft.repository}
+        number={numberOf(draft.product, draft.number)}
+        title={draft.title}
+        author={draft.author}
+        {...(draft.outside ? { outside: draft.fork ? Outside.Fork : Outside.Author } : {})}
+        {...(draft.drafter === null ? {} : { drafter: draft.drafter })}
+        {...(draft.account === null ? {} : { as: draft.account })}
+        summary={draft.summary}
+        summaryView={<Markdown source={draft.summary} />}
+        comments={draft.comments.map((comment) => ({
+          id: comment.id,
+          path: comment.path,
+          line: comment.line,
+          body: comment.body,
+          bodyView: <Markdown source={comment.body} />,
+          kept: kept[comment.id] ?? comment.kept,
+        }))}
+        suggested={VERDICTS[draft.suggested]}
+        verdict={shown === null ? null : VERDICTS[shown]}
+        state={STATES[draft.state]}
+        {...(draft.error === null ? {} : { error: draft.error })}
+        {...(draft.review === null ? {} : { review: { href: draft.review.url } })}
+        onVerdict={(chosen) => {
+          const next = FROM_KIT[chosen]
+          setVerdict(next)
+          void actions.onChange(draft.draftId, { verdict: next }).finally(() => setVerdict(null))
+        }}
+        onKeep={(id, on) => {
+          setKept((was) => ({ ...was, [id]: on }))
+          void actions
+            .onChange(draft.draftId, { comments: [{ id, kept: on }] })
+            .finally(() => setKept((was) => Object.fromEntries(Object.entries(was).filter(([key]) => key !== id))))
+        }}
+        onChange={(edit) => {
+          setSaving(true)
+          void actions.onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }).finally(() => setSaving(false))
+        }}
+        onPost={() => actions.onPost(draft.draftId, draft.revision)}
+        {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id, draft.revision) } : {})}
+        onDiscard={() => actions.onDiscard(draft.draftId)}
+        saving={saving}
+      />
+    </>
   )
 }
 

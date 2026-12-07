@@ -179,6 +179,7 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   update: () => false,
   cancelUpdate: () => false,
   updateOf: () => undefined,
+  refusedFor: () => undefined,
   retryUpdate: () => undefined,
   stopRun: () => false,
   keepRuns: () => undefined,

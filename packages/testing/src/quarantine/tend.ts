@@ -13,7 +13,7 @@
 import { execFileSync } from 'node:child_process'
 
 import { BROKEN, CI, DAY, day, firstLine, GRACE_ENDS, LANDED, lapsesAt, listed, ownerIn, standing, testOf } from './quarantine'
-import { graph, repository as checkout } from '../ci/select'
+import { graph, repository as checkout, type Repository } from '../ci/select'
 
 /** A comment on an issue: when, by whom, and how it starts. */
 export interface Said {
@@ -92,17 +92,23 @@ export const described = (owner: Owner, author?: string) => {
 /** What a test imports that is no test's subject: the tests' and specs' support, fixtures, and @althar/testing. */
 const SUPPORT = /\/(?:tests|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|^packages\/testing\//
 
-/** Tends each open quarantine of `repository`, as the file's comment says. */
-const tend = (repository: string) => {
-  const gh = (...args: ReadonlyArray<string>) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+/** Runs a command, as `gh` or `git`, and gives what it printed. */
+const command =
+  (name: string) =>
+  (...args: ReadonlyArray<string>) =>
+    execFileSync(name, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+
+/**
+ * Tends each open quarantine of `repository`, as the file's comment says, at `at`: `gh` and `git` run those and give
+ * what they printed, in the checkout `repo` is.
+ */
+export const tend = (repository: string, gh = command('gh'), git = command('git'), repo: Repository = checkout(), at = Date.now()) => {
   if (git('rev-parse', '--is-shallow-repository').trim() === 'true')
     throw new Error('git has a shallow history here: owners need all of it')
-  const known = graph(checkout())
+  const known = graph(repo)
   const imports = new Map<string, Array<string>>()
   for (const [target, importers] of known.importers)
     for (const importer of importers) imports.set(importer, [...(imports.get(importer) ?? []), target])
-  const at = Date.now()
   gh(
     'label',
     'create',
@@ -113,7 +119,7 @@ const tend = (repository: string) => {
     'A flaky test whose quarantine lapsed: skipped in CI but at night',
     '--force',
   )
-  for (const { body, ...issue } of listed(repository)) {
+  for (const { body, ...issue } of listed(repository, gh)) {
     if (standing(issue, at) === undefined) continue
     const { file } = testOf(issue.title)
     // What it covers: its file and the source it imports, not the tests' shared support, which every test of a package

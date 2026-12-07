@@ -1,4 +1,9 @@
+import contextlib
 import importlib.util
+import io
+import json
+import runpy
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -181,6 +186,94 @@ class Tests(unittest.TestCase):
         head = module.subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         self.assertFalse(module.Gate.smoke_applies(gate, head, ['README.md']))
         self.assertTrue(module.Gate.smoke_applies(gate, head, ['packages/runtime/src/sessions/sessions.ts']))
+
+    def test_reads_gh_until_the_groups_deadline(self):
+        gate = self.gate()
+        answered = module.subprocess.CompletedProcess([], 0, '{"head": {"sha": "abc"}}', '')
+        with patch.object(module.subprocess, 'run', return_value=answered) as run:
+            self.assertEqual(module.Gate.api(gate, 'pulls/774'), {'head': {'sha': 'abc'}})
+            self.assertEqual(run.call_args.args[0], ['gh', 'api', 'repos/owner/repo/pulls/774'])
+            gate.deadline = module.time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, '70-minute group stress deadline exceeded'):
+                module.Gate.api(gate, 'pulls/774')
+            run.assert_called_once()
+
+    def test_reads_every_page_of_a_list(self):
+        gate = self.gate()
+        gate.api = Mock(side_effect=[{'jobs': [job()] * 100}, {'jobs': [job('last')]}])
+        self.assertEqual(len(list(module.Gate.pages(gate, 'actions/runs/1/jobs', 'jobs'))), 101)
+        self.assertEqual([call.args[0] for call in gate.api.call_args_list],
+                         ['actions/runs/1/jobs?per_page=100&page=1', 'actions/runs/1/jobs?per_page=100&page=2'])
+        gate.api = Mock(return_value=[{'event': 'ready_for_review'}])
+        self.assertEqual(list(module.Gate.pages(gate, 'issues/1/timeline?a=b', None)), [{'event': 'ready_for_review'}])
+        gate.api.assert_called_once_with('issues/1/timeline?a=b&per_page=100&page=1')
+
+    def test_a_workflows_filters_it_cannot_read_fail_the_gate(self):
+        gate = self.gate()
+        for answer in (module.subprocess.CompletedProcess([], 1, '', 'no such file'), module.subprocess.CompletedProcess([], 0, 'maybe', '')):
+            with self.subTest(answer=answer), patch.object(module.subprocess, 'run', return_value=answer):
+                with self.assertRaisesRegex(RuntimeError, 'Could not determine whether ui applies'):
+                    module.Gate.applies(gate, 'ui', ['README.md'])
+                with self.assertRaisesRegex(RuntimeError, 'Could not read whether ui runs again when ready'):
+                    module.Gate.reruns_when_ready(gate, 'ui')
+
+    def test_waits_half_a_minute_between_reads(self):
+        gate = self.gate()
+        with patch.object(module.time, 'sleep') as sleep:
+            module.Gate.wait(gate, '774', 'harness')
+        sleep.assert_called_once_with(30)
+
+    def test_a_smoke_plan_it_cannot_make_fails_the_gate(self):
+        gate = self.gate()
+        absent = module.subprocess.CompletedProcess([], 1, '', '')
+        refused = module.subprocess.CompletedProcess([], 1, '', 'fatal: no such commit')
+        with patch.object(module.subprocess, 'run', side_effect=[absent, refused]) as run:
+            with self.assertRaisesRegex(RuntimeError, '^Could not plan Windows smoke: fatal: no such commit$'):
+                module.Gate.smoke_applies(gate, 'f' * 40, ['README.md'])
+        # A head it doesn't have is fetched first.
+        self.assertEqual(run.call_args.args[0], ['git', 'fetch', '--no-tags', '--depth=1', 'origin', 'f' * 40])
+        answered = module.subprocess.CompletedProcess([], 0, '', '')
+        with patch.object(module.subprocess, 'run', return_value=answered):
+            with self.assertRaisesRegex(RuntimeError, 'Windows smoke planner returned no decision'):
+                module.Gate.smoke_applies(gate, 'f' * 40, ['README.md'])
+
+
+class Run(unittest.TestCase):
+    """The script as the queue runs it, on gh's answers: for a pull request, or for each entry of a group."""
+
+    def run_script(self, *prs, commits=(), event='merge_group'):
+        """What it prints, the code it exits with, and the paths it read; each pull request a draft, which the gate
+        reads no further."""
+        read = []
+
+        def gh(args, **_):
+            path = args[2].removeprefix('repos/owner/repo/')
+            read.append(path)
+            answer = {'commits': list(commits)} if path.startswith('compare/') else {'head': {'sha': 'abc'}, 'draft': True}
+            return subprocess.CompletedProcess(args, 0, json.dumps(answer), '')
+
+        environment = dict(GH_REPO='owner/repo', GITHUB_EVENT_NAME=event, BASE_SHA='main', GITHUB_SHA='group')
+        with patch.dict('os.environ', environment), patch('sys.argv', ['queue-gate.py', *prs]), \
+                patch.object(subprocess, 'run', gh), contextlib.redirect_stdout(io.StringIO()) as printed:
+            try:
+                runpy.run_path('.github/scripts/queue-gate.py', run_name='__main__')
+                code = 0
+            except SystemExit as exited:
+                code = exited.code
+        return printed.getvalue(), code, read
+
+    def test_gates_the_pull_request_named(self):
+        self.assertEqual(self.run_script('774', event='pull_request'), ('', 0, ['pulls/774']))
+
+    def test_gates_each_entry_of_the_group_once(self):
+        commits = [{'commit': {'message': f'{subject}\n\nWhy'}} for subject in ('One (#7)', 'Merge main', 'One again (#7)')]
+        printed, code, read = self.run_script(commits=commits)
+        self.assertEqual((printed, code), ('::error::#7: a draft cannot pass the merge queue\n', 1))
+        self.assertEqual(read, ['compare/main...group', 'pulls/7'])
+
+    def test_a_group_with_no_pull_request_named_fails(self):
+        printed, code, _ = self.run_script(commits=[{'commit': {'message': 'Merge main'}}])
+        self.assertEqual((printed, code), ('::error::No grouped PR numbers found in merge-group commits\n', 1))
 
 
 if __name__ == '__main__': unittest.main()

@@ -207,7 +207,8 @@ describe('an agent that offers no choice of model, further on', () => {
           (yield* sessionsOn(threadId)).map((row) => [row.agentId, row.model, row.effort, row.state]),
           [['opencode', null, null, 'active']],
         )
-      }).pipe(Effect.provide(withQueries())),
+        // Its search index looks for what changed once a minute, not every 300 milliseconds: each look in the hour would run.
+      }).pipe(Effect.provide(withQueries({ finderEvery: Duration.minutes(1) }))),
     ),
   )
 

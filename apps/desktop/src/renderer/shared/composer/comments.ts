@@ -124,7 +124,17 @@ const restore = (value: unknown): GatheredComment | null => {
         typeof on.version !== 'number'
       )
         return null
-      spot = { kind: 'canvas', canvasId: on.canvasId, name: on.name, title: on.title, version: on.version, anchor: anchor.value }
+      // What the board drew of a part of it, where it said; the comment stands without it.
+      const picked = pickedOf(on.picked)
+      spot = {
+        kind: 'canvas',
+        canvasId: on.canvasId,
+        name: on.name,
+        title: on.title,
+        version: on.version,
+        anchor: anchor.value,
+        ...(picked === null ? {} : { picked }),
+      }
       break
     }
     case 'diff': {

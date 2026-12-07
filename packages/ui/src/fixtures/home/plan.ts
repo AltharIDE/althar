@@ -306,6 +306,27 @@ export const OPENCODE_GO: PlanAgent = {
   ],
 }
 
+/** Copilot CLI's premium requests: a month, 120 of its 300 made, a week into it. */
+export const COPILOT_MONTH: PlanAgent = {
+  id: 'copilot',
+  name: 'GitHub Copilot CLI',
+  brand: Brand.GitHubCopilot,
+  left: 60,
+  limit: 'monthly limit',
+  until: '1 Dec',
+  elapsed: 23,
+  account: null,
+  accounts: [
+    {
+      id: 'copilot-usual',
+      name: null,
+      age: null,
+      fault: null,
+      windows: [{ id: 'monthly', label: 'Month', left: 60, until: '1 Dec', elapsed: 23 }],
+    },
+  ],
+}
+
 /** OpenCode Go signed in with its key alone: it can run, but nothing reads how much is left. */
 export const OPENCODE_GO_CONNECTED: PlanAgent = {
   id: 'opencode',

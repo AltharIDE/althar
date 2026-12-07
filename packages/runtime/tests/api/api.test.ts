@@ -141,6 +141,9 @@ const connected = (
         disk: () => Effect.succeed(ROOMY_DISK),
         // A pull request with no checks has none: no test waits for a host to show them.
         checksAppear: Duration.zero,
+        // What waits for a checkout is looked at again every tenth of a second, not every five, as in the runtime the other tests
+        // use (support.ts): a task that works Local goes back to its branch as soon as what held the checkout has stopped.
+        local: { every: Duration.millis(100) },
       }),
     )
     let boundSender: MessageSender = options.sender ?? { kind: 'window' }

@@ -462,6 +462,88 @@ mod tests {
     }
 
     #[test]
+    fn says_which_part_of_a_request_was_wrong_whatever_the_op() {
+        let mut engine = Engine::default();
+        let handle =
+            call(&mut engine, json!({ "op": "index", "list": northbank() })).unwrap()["handle"]
+                .clone();
+        // The key RFC 8032 signs its first test vector with.
+        let (private, public) = (
+            "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+            "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+        );
+        let key = |id: &str, private: &str, public: &str| {
+            let key = json!({ "id": id, "privateKey": private, "publicKey": public });
+            json!({ "op": "sign", "list": northbank(), "key": key })
+        };
+        let expected = |change: serde_json::Value| {
+            let mut expected = json!({ "keys": [], "home": id("home", 1), "now": 0 });
+            for (name, value) in change.as_object().unwrap() {
+                expected[name] = value.clone();
+            }
+            json!({ "op": "verify", "input": {}, "expected": expected })
+        };
+        let person = json!({ "kind": "person", "id": id("act", 2) });
+        let message = json!({ "from": { "person": "ana", "agent": "a1" }, "to": { "person": "ben", "agent": "b1" },
+                              "text": "When?", "hops": 1, "at": 0 });
+        for (request, said) in [
+            (key("key_1", private, public), "sign: key.id: not a key id"),
+            (
+                key(&id("key", 1), "short", public),
+                "sign: key.privateKey: not 32 bytes of base64url",
+            ),
+            (
+                key(&id("key", 1), private, private),
+                "sign: key.publicKey: not the private key's public half",
+            ),
+            (
+                expected(json!({ "keys": [[id("key", 1)]] })),
+                "verify: expected.keys[0]: not a key id and its key",
+            ),
+            (
+                expected(json!({ "organization": 1 })),
+                "verify: expected.organization: not a string",
+            ),
+            (
+                expected(json!({ "revision": "7" })),
+                "verify: expected.revision: not a number",
+            ),
+            (
+                json!({ "op": "reach", "handle": handle, "actor": { "kind": "robot", "id": "r" },
+                        "project": { "id": id("proj", 1), "team": null, "private": false }, "now": 0 }),
+                "reach: actor.kind: not a person or service account",
+            ),
+            (
+                json!({ "op": "authorize", "handle": handle, "request": {
+                    "actor": person, "permission": "tasks.run", "repositories": "all", "now": 0 } }),
+                "authorize: request.repositories: not a list",
+            ),
+            (
+                json!({ "op": "overlaps", "others": [],
+                        "mine": { "task": "t1", "owner": "ana", "touches": [{ "repository": "api" }] } }),
+                "overlaps: mine.touches[0].paths: missing",
+            ),
+            (
+                json!({ "op": "mayOnRequest", "action": "insist", "agentsAgreeOrder": true }),
+                "mayOnRequest: action: not one it knows",
+            ),
+            (
+                json!({ "op": "drop", "handle": 1.5 }),
+                "drop: handle: not a whole number",
+            ),
+        ] {
+            assert_eq!(call(&mut engine, request).unwrap_err(), said);
+        }
+        // Wakes decided without limits of the caller's own go by the defaults.
+        let wake = json!({ "op": "decideWake", "message": message, "history": [],
+                           "receiver": { "muted": [], "capReached": false } });
+        assert_eq!(
+            call(&mut engine, wake).unwrap(),
+            json!({ "deliver": "wake" })
+        );
+    }
+
+    #[test]
     fn names_the_catalog_for_typescript() {
         let catalog = call(&mut Engine::default(), json!({ "op": "catalog" })).unwrap();
         assert_eq!(

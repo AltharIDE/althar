@@ -148,9 +148,9 @@ A node does almost no work per byte: 16 KiB reads and writes, a token bucket, an
 
 ## Checks
 
-`.github/workflows/relay.yml` runs `cargo fmt`, `cargo clippy -p althar-relay --all-targets -D warnings`, `cargo test -p althar-relay` and a build of the binary and example, on changes to this crate, the Cargo files, the toolchain or the workflow. The fuzz targets in `fuzz/` run by hand, on nightly.
+`.github/workflows/relay.yml` runs `cargo fmt`, `cargo clippy -p althar-relay --all-targets -D warnings`, and the tests under `cargo llvm-cov -p althar-relay --all-targets`, which builds the binary and example and fails under 90% of the crate's lines, on changes to this crate, the Cargo files, the toolchain or the workflow. The fuzz targets in `fuzz/` run by hand, on nightly.
 
-**Gaps.** Line and branch coverage isn't measured for Rust yet, as for the worker; the unit and integration tests reach every module, but the 90% gate of the engineering target has no Rust measurement in CI. The fuzz targets don't run in CI. A load test of a node with thousands of links hasn't been written.
+**Gaps.** Branch coverage isn't measured: llvm-cov's needs a nightly compiler, so regions stand in for branches: the tests reach about 93% of the regions and 95% of the lines. What the tests don't reach is mostly what a peer's or a home's connection failing midway does, in `mesh.rs`, `link.rs` and `node.rs`. The fuzz targets don't run in CI. A load test of a node with thousands of links hasn't been written.
 
 ## Beside the worker relay
 

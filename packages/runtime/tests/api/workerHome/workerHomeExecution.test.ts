@@ -70,6 +70,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         update: () => false,
         cancelUpdate: () => false,
         updateOf: () => undefined,
+        refusedFor: () => undefined,
         retryUpdate: () => undefined,
         stopRun: () => false,
         keepRuns: () => undefined,
@@ -379,6 +380,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
       update: () => false,
       cancelUpdate: () => false,
       updateOf: () => undefined,
+      refusedFor: () => undefined,
       retryUpdate: () => undefined,
       // What the worker is asked to stop that no lead here holds any more.
       stopRun: (id) => {
@@ -523,6 +525,7 @@ it.live('lists the home’s enrolled workers, connected or not, and takes one ou
         },
       ],
       updateOf: () => undefined,
+      refusedFor: () => undefined,
       retryUpdate: () => undefined,
     } as unknown as AgentWorkerPool
     let enrolled = [

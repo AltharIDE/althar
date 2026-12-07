@@ -69,7 +69,8 @@ jobs:
           bun run generate
           test -z "$(git status --short -- src/gen)" || { git status --short -- src/gen; git diff -- src/gen; exit 1; }
           bun run check
-          bun run test
+          # The unit tests, with the package's coverage gate (vite.config.ts).
+          bun run test:coverage
           bun run test:interop
           bun run test:execution
 

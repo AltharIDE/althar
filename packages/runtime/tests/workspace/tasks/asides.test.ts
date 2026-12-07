@@ -471,6 +471,28 @@ describe('an aside opened with +', () => {
     ),
   )
 
+  it.live('clears one whose lead is at work: its lead stops as the clear is answered, and the board says it settled', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, project } = yield* connected
+        const aside = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          title: 'Which retry?',
+          description: 'Look into it. [lead:wait]',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          chat: true,
+        })
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning === true)
+        // Done alone would settle it as it stands, its lead left to end its turn: cleared, it stops, and nothing is at work on it.
+        yield* client.MarkTaskDone({ commandId: commandId(), taskId: aside.id })
+        assert.isNull((yield* client.GetThread({ threadId: aside.threadId })).session)
+        const card = (yield* client.GetBoard({ projectId: project.id })).tasks.find((one) => one.taskId === aside.id)
+        assert.strictEqual(card?.phase, 'settled')
+      }),
+    ),
+  )
+
   it.live('clears an aside when a plan opens between the Done eligibility reads', () =>
     Effect.scoped(
       Effect.gen(function* () {

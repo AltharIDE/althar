@@ -14,7 +14,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { atReset, later, onTestClock, repository, runtime, until, withWork } from '../../support/support'
+import { atReset, later, onTestClock, repository, runtime, tick, until, withWork } from '../../support/support'
 
 /*
  * Steps that waited for a place among the agents at work (workflow/busy/busy.ts), as they
@@ -147,6 +147,8 @@ describe('a step an earlier Althar kept waiting for a place as the person resume
         lead: { agentId: 'claude-code', model: null, effort: null },
         reviewer: { key: 'review', agentId: 'codex', model: null, skipped: false },
       })
+      // What waits is looked at again now, as its next look would, rather than in a few seconds.
+      yield* tick('Busy.look')
       yield* readyIs(projectId, task.taskId)
       // The other never finished: the review went on all the same, as the person's.
       assert.notStrictEqual((yield* attempts(other.taskId)).at(-1)?.state, 'succeeded')

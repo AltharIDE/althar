@@ -177,7 +177,7 @@ export function SettleWays({
             icon="pin"
             label={t.keep}
             size="small"
-            tooltipShut
+            tooltip={false}
             busy={busy === 'keep'}
             disabled={busy === 'done'}
             onClick={only(onKeep)}
@@ -191,7 +191,7 @@ export function SettleWays({
             icon="check"
             label={t.done}
             size="small"
-            tooltipShut
+            tooltip={false}
             busy={busy === 'done'}
             disabled={busy === 'keep'}
             onClick={only(onDone)}

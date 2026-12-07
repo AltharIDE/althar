@@ -31,6 +31,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Canvas/CanvasChip.tsx': 'a canvas’s chip, its mark and title, the whole of which opens it',
   'screens/Artifacts/Artifacts.tsx': 'an artifact’s row, the whole of which opens it',
   'chrome/ProjectSwitcher/ProjectSwitcher.tsx': 'the switcher’s trigger and its project rows',
+  'chrome/LinkRefused/LinkRefused.tsx': 'a project’s row, its mark and name, the whole of which drafts the link’s task there',
   'home/SinceRow/SinceRow.tsx': 'what happened, stretched over its row',
   'home/NeedLine/NeedLine.tsx': 'the call’s title, which opens its task',
   'setup/OtherTools/OtherTools.tsx': 'a tool’s tile, the whole of which takes all it left, and its corner, which opens it',

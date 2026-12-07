@@ -14,6 +14,7 @@ import { withoutSignIns } from '../../../src/store/instance/config'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
+import { Changes } from '../../../src/workflow/changes/changes'
 import { coordinatorFolder, freshCopy } from '../../../src/workspace/worktrees/coordinatorFolder'
 import { place, spotsOf } from '../../../src/workspace/worktrees/local'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -211,6 +212,32 @@ describe('one task pointed at another branch', () => {
       assert.deepInclude(taken, { state: 'ready', returnsTo: 'main', baseCommit: release })
       assert.strictEqual(git(root, 'rev-parse', 'HEAD'), release)
       assert.strictEqual(git(root, 'branch', '--show-current'), taken?.branch)
+    }).pipe(Effect.provide(planning()))
+  })
+
+  it.live('moves a Local task toward another branch over the person’s untracked files, but not over its own (DEV-322)', () => {
+    const root = repository()
+    const release = branchOff(root)
+    return Effect.gen(function* () {
+      const { projectId } = yield* opened(root)
+      // The person's files git doesn't track were there before the task took the checkout: never the task's to commit.
+      writeFileSync(join(root, 'notes.txt'), 'mine\n')
+      const task = yield* drafted(projectId, 'Fix the login', { local: true })
+      assert.deepStrictEqual(yield* place(task.taskId, 'checkout'), { kind: 'ready' })
+      const changes = yield* Changes
+      // One it made there and didn't commit is its own: that is committed first.
+      writeFileSync(join(root, 'util.ts'), 'export {}\n')
+      const refused = yield* Effect.flip(changes.retarget(task.taskId, RELEASE, null))
+      const name = (yield* spotsOf(task.taskId))[0]?.name ?? ''
+      assert.strictEqual(
+        (refused as { readonly message?: unknown }).message,
+        `Commit what's changed in ${name} first (util.ts): then it moves.`,
+      )
+      rmSync(join(root, 'util.ts'))
+      yield* changes.retarget(task.taskId, RELEASE, null)
+      assert.deepInclude((yield* workspacesOf(task.taskId))[0], { toward: RELEASE, baseCommit: release })
+      assert.strictEqual(git(root, 'rev-parse', 'HEAD'), release)
+      assert.strictEqual(git(root, 'status', '--porcelain'), '?? notes.txt')
     }).pipe(Effect.provide(planning()))
   })
 })

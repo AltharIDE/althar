@@ -160,6 +160,10 @@ export const setDraftText = (key: string, change: SetStateAction<string>) => {
   put(key, { ...was, text: typeof change === 'function' ? change(was.text) : change })
 }
 
+/** Puts words under what a thread's draft holds, a blank line between, on screen or not: what the person wrote stays, and they see both. */
+export const addToDraft = (key: string, text: string) =>
+  setDraftText(key, (now) => (now.trim() === '' ? text : `${now.trimEnd()}\n\n${text}`))
+
 /** Notes that some of a thread's words were dictated (or, with false, that none are), on screen or not. */
 export const setDraftDictated = (key: string, dictated: boolean) => {
   const was = draftOf(key)

@@ -88,6 +88,27 @@ it('says a card read as being drafted, with nothing live to fill it, is being dr
   expect(hook.result.current.inPlace(card({ taskId: 't1', phase: 'settled', discarded: true }))).toBeUndefined()
 })
 
+it('shows a draft once, in its card’s place, where the card is read before the window hears the draft became its task', () => {
+  // The runtime posts the card as it makes the task, and says which draft became it just after: read in between, both came.
+  const writing = draft({ key: 'draft_1', title: 'Pair a device', brief: true })
+  const other = draft({ key: 'draft_2', title: 'Reconnect on wake' })
+  const hold = vi.fn(async () => {})
+  const own = card({ taskId: 't1', slug: 'pair-a-device', title: 'Pair a device', phase: 'drafting', plan: null })
+  const hook = renderHook(({ drafts }: { drafts: Draft[] }) => useDraftingCards('th1', drafts, [items.card(own)], hold), {
+    initialProps: { drafts: [writing, other] },
+  })
+  expect(hook.result.current.inPlace(own)).toEqual(writing)
+  expect(hook.result.current.shown).toEqual([other])
+  // Held there, by the live draft's key, as it would be after the thread.
+  act(() => hook.result.current.hold(writing))
+  expect(hold).toHaveBeenCalledWith('th1', 'draft_1')
+  // Heard as that task: the same draft, in the same place.
+  const heard = { ...writing, taskId: 't1', slug: 'pair-a-device' }
+  hook.rerender({ drafts: [heard, other] })
+  expect(hook.result.current.inPlace(own)).toEqual(heard)
+  expect(hook.result.current.shown).toEqual([other])
+})
+
 it('shows a draft in its card’s place in the thread, above what the person said since, until its plan is in', () => {
   // As the person saw it: a message sent while two drafts were sized sat above them, the drafts drawn after the thread.
   const sizing = draft({ key: 'draft_1', taskId: 't1', slug: 'explore-the-roles', title: 'Explore the roles', brief: true })

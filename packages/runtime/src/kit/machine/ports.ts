@@ -11,13 +11,27 @@ import { Clock, Effect } from 'effect'
  * processes' tree from `ps`, or from PowerShell on Windows.
  */
 
-/** A process and its parent, from `ps -A -o pid=,ppid=`'s lines or PowerShell's `pid ppid` lines. */
+/**
+ * A process and its parent, from `ps -A -o pid=,ppid=`'s lines or PowerShell's `pid ppid started` lines. Windows keeps a
+ * process's parent after that parent has gone, and gives its PID to a later process: one said to be a parent that started
+ * after the process is that later one, not its parent, as a server that took the PID of the process that started Windows'
+ * own services would have them all for its children, and their ports for its own (#595). The link is left out.
+ */
 export const parentsOf = (listing: string): ReadonlyMap<number, number> => {
-  const parents = new Map<number, number>()
+  const listed: Array<readonly [number, number]> = []
+  const started = new Map<number, number>()
   for (const line of listing.split('\n')) {
-    const [own, parent] = line.trim().split(/\s+/)
+    const [own, parent, at] = line.trim().split(/\s+/)
     if (own === undefined || parent === undefined || !/^\d+$/.test(own) || !/^\d+$/.test(parent)) continue
-    parents.set(Number(own), Number(parent))
+    listed.push([Number(own), Number(parent)])
+    if (at !== undefined && /^\d+$/.test(at)) started.set(Number(own), Number(at))
+  }
+  const parents = new Map<number, number>()
+  for (const [own, parent] of listed) {
+    const born = started.get(own)
+    const parentBorn = started.get(parent)
+    if (born !== undefined && parentBorn !== undefined && parentBorn > born) continue
+    parents.set(own, parent)
   }
   return parents
 }
@@ -133,7 +147,8 @@ const processesRan = (windows: boolean) =>
     ? printedRan('powershell', [
         '-NoProfile',
         '-Command',
-        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
+        // When each started too, as file time, to tell a parent from a later process that took its PID (`parentsOf`).
+        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() })" }',
       ])
     : printedRan('ps', ['-A', '-o', 'pid=,ppid='])
   ).pipe(Effect.map(({ out, ran }) => ({ parents: out === null ? new Map<number, number>() : parentsOf(out), ran: [ran] })))

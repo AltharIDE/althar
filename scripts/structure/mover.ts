@@ -109,7 +109,6 @@ const planOf = (tracked: ReadonlyArray<string>, entries: ReadonlyMap<string, { r
     else if (before.files.has(to)) done++
     else gone.push(key)
   }
-  for (const [old, now] of files) if (old === now) files.delete(old)
   const after = treeOf([...tracked.filter((file) => !files.has(file)), ...files.values()])
   const moves: Moves = { files, folders: folders.sort(([one], [other]) => other.length - one.length), before, after }
   return { moves, done, gone }
@@ -261,15 +260,62 @@ export const report = (summary: Summary): string => {
   return lines.join('\n')
 }
 
+/** An open flaky issue, as `gh` reads it. */
+export interface Issue {
+  readonly number: number
+  readonly title: string
+}
+
 /** The flaky issues a move renames the test of, with the title each should take so its quarantine still finds it (packages/testing/src/quarantine/flaky.ts). */
-export const retitled = (
-  issues: ReadonlyArray<{ readonly number: number; readonly title: string }>,
-  moved: ReadonlyArray<readonly [string, string]>,
-): ReadonlyArray<{ readonly number: number; readonly title: string }> => {
+export const retitled = (issues: ReadonlyArray<Issue>, moved: ReadonlyArray<readonly [string, string]>): ReadonlyArray<Issue> => {
   const to = new Map(moved)
   return issues.flatMap(({ number, title }) => {
     const file = /^Flaky: (.+?)(?: › |$)/.exec(title)?.[1]
     const now = file === undefined ? undefined : to.get(file)
     return now === undefined ? [] : [{ number, title: `Flaky: ${now}${title.slice(`Flaky: ${file}`.length)}`.slice(0, 250) }]
   })
+}
+
+/** The open flaky issues, read with `gh` from the repository at `root`. */
+const flakyIssues = (root: string): ReadonlyArray<Issue> =>
+  JSON.parse(
+    execFileSync(
+      'gh',
+      ['api', '-X', 'GET', 'repos/{owner}/{repo}/issues', '-f', 'labels=flaky', '-f', 'state=open', '-f', 'per_page=100'],
+      { cwd: root, encoding: 'utf8' },
+    ),
+  ) as ReadonlyArray<Issue>
+
+/**
+ * What `bun move.ts` does with its arguments, as its comment says, in the repository at `root`, reading the flaky
+ * issues with `issues`: whether the run went, refusing nothing.
+ */
+export const command = (
+  args: ReadonlyArray<string>,
+  root = git('.', 'rev-parse', '--show-toplevel').trim(),
+  issues: (root: string) => ReadonlyArray<Issue> = flakyIssues,
+): boolean => {
+  const summary = move({
+    root,
+    mappings: args.filter((arg) => !arg.startsWith('--')).map((file) => resolve(file)),
+    dryRun: args.includes('--dry-run'),
+  })
+  process.stdout.write(`${report(summary)}\n`)
+  if (args.includes('--issues') && summary.moved.length > 0)
+    try {
+      const renamed = retitled(issues(root), summary.moved)
+      process.stdout.write(
+        `${
+          renamed.length === 0
+            ? 'No open flaky issue names a moved test.'
+            : [
+                'Retitle these flaky issues, so their quarantines find their tests:',
+                ...renamed.map(({ number, title }) => `  gh issue edit ${number} --title ${JSON.stringify(title)}`),
+              ].join('\n')
+        }\n`,
+      )
+    } catch (error) {
+      console.error(`The flaky issues couldn't be read with gh: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  return summary.refused.length === 0
 }

@@ -20,8 +20,8 @@ How the processes fit together is in [architecture 02](../architecture/02-deskto
 
 The desktop runs one runtime per profile. Work outlives the window, but not the app:
 
-- **Closing the last window** leaves Althar working on a Mac, and anywhere the person chose to keep it working in the background.
-- **Quit with work under way asks first.** The runtime counts the leads, reviews and helpers in a turn, the runs going, and busy background commands of unfinished tasks. Finished or stopped tasks keep no agent place through their previews; a live turn on them still counts. The window then offers to quit, to keep everything working in the background, or to carry on. With nothing at work, Quit just quits.
+- **Closing the last window** leaves Althar working on a Mac, and on Windows and Linux where Althar is in the system tray, and anywhere the person chose to keep it working in the background.
+- **Quit with work under way asks first.** The runtime counts the leads, reviews and helpers in a turn, the runs going, and busy background commands of unfinished tasks. Finished or stopped tasks keep no agent place through their previews; a live turn on them still counts. The window then offers to quit, to keep everything working in the background where the edge keeps Althar in reach (round a notch or in a tray), or to carry on. With nothing at work, Quit just quits.
 - **Open at login** is the person's switch, on a Mac and on Windows. Opened so, Althar starts with no window: the runtime and its automations run, and a window opens when the person asks for one. Linux has no such switch, so none is offered.
 - **The store holds its SQLite file locked**, so only one runtime writes to a profile. The CLI runs a smaller runtime of its own in-process, and can't run while the app has the profile open.
 
@@ -124,7 +124,7 @@ Decided 26 Nov 2026. A home, the desktop and the phone ship apart, so a client c
 - **A home sends only what it lists.** Encoding stays strict: a runtime can't send a fallback, or a member its contract doesn't have. Payloads are never open, so a home refuses what it can't do rather than guessing.
 - **Adding to an open union is compatible; adding to one that isn't, breaks.** A union in an answer that will grow is opened first, in a release of its own, so the clients out there read the member when it comes. `API_VERSION` still goes up for a change no older client survives. An error's `reason` and an agent's id are words already, so a new one reads.
 
-Not open yet: a product elsewhere than in `ListConnections`, a task's phase and the literals inside a tool call. A new one of those still fails an older client. A nudge's kind and a notice's step are open since 1 Dec 2026 (below).
+Not open yet: a product elsewhere than in `ListConnections`, a task's phase and the literals inside a tool call. A new one of those still fails an older client. A nudge's kind and a notice's step are open since 1 Dec 2026 (below), and an automation's schedule since 7 Dec 2026, for monthly ones (DEV-279): an older window says it as a newer kind of schedule and changes none of its definition, since a change sends the whole of it.
 
 What leaving out costs: an event the client passes over moves nothing, its cursor neither, so it reads again what that event changed only with the next it knows; and a page of a thread whose every item is of a kind it doesn't know reads as empty, from which it can't ask for the page before. A newer home's kinds are few beside its items, so neither is likely, and both end when the client updates.
 

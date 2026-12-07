@@ -2014,3 +2014,17 @@ export class Connections extends Context.Service<
     }),
   )
 }
+
+/**
+ * Althar's own way to a remote of a clone, signed in, where a connection reaches its host: null where none does, or
+ * where Althar has no connections. The coordinator's copies are fetched by it where the person's git can't reach the
+ * host (DEV-324).
+ */
+export const signedRemote = (connections: Option.Option<Connections['Service']>) => (repository: string, remote: string) =>
+  Effect.gen(function* () {
+    if (Option.isNone(connections)) return null
+    const url = (yield* namedRemotes(repository).pipe(Effect.orElseSucceed(() => []))).find((one) => one.name === remote)?.url
+    const found = url === undefined ? null : yield* connections.value.hostOf([url])
+    if (found === null) return null
+    return yield* found.host.pushTarget(yield* found.host.repository(found.path))
+  })

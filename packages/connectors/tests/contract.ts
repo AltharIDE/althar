@@ -45,6 +45,7 @@ export const hostContract = (subject: HostSubject) =>
         const repository = yield* host.repository(subject.path)
         const source = yield* subject.branch
         assert.isNull(yield* host.findChange(repository, source))
+        assert.lengthOf(yield* host.findChanges(repository, source), 0)
         const request = {
           title: 'Althar contract',
           body: 'Opened by the connectors contract.',
@@ -60,6 +61,10 @@ export const hostContract = (subject: HostSubject) =>
           const again = yield* host.openChange(repository, request)
           assert.strictEqual(again.number, opened.number, 'a second open adopts the first')
           assert.strictEqual((yield* host.findChange(repository, source))?.number, opened.number)
+          assert.deepStrictEqual(
+            (yield* host.findChanges(repository, source)).map((found) => found.number),
+            [opened.number],
+          )
           const read = yield* host.change(repository, opened.number)
           assert.strictEqual(read.title, 'Althar contract')
           if (host.capabilities.drafts) assert.isFalse((yield* host.markReady(repository, read)).draft)

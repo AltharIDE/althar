@@ -72,6 +72,15 @@ describe('the flags a reader may give a program', () => {
     refusedWith(coordinator('arch x'), '`arch` would write to its last operand')
     assert.strictEqual(coordinator('arch'), 'allowed')
   })
+
+  it('reads a file name the shell expands where it stands, though a quoted `)` ends the line', () => {
+    // A `)` alone at the end closes a subshell where one is open; quoted, it is a name, and moves no other word.
+    for (const read of [reader, coordinator]) {
+      refusedWith(read("rg x * ')'"), 'The shell would expand `*`')
+      refusedWith(read("rg x * ')' ')'"), 'The shell would expand `*`')
+      assert.strictEqual(read("rg env x ')' ')'"), 'allowed')
+    }
+  })
 })
 
 describe('an `awk` program', () => {
@@ -178,6 +187,18 @@ describe('variables and arithmetic in the coordinator’s line', () => {
     refusedWith(coordinator('echo $((x))'), 'works out what `x` holds')
     refusedWith(coordinator('echo $((1 + $(wc -l < f)))'), 'holds more than numbers')
     refusedWith(coordinator('for f; do rg x $f; done'), 'could start with a dash')
+  })
+
+  it('reads arithmetic in a quoted heredoc as the text it is, whether or not the line sets a variable first', () => {
+    assert.strictEqual(coordinator("cat <<'EOF'\n$((1+1))\nEOF"), 'allowed')
+    assert.strictEqual(coordinator("x=1; cat <<'EOF'\n$((1+1))\nEOF"), 'allowed')
+  })
+
+  it('refuses a word spelled as its own stand-in for arithmetic, which the shell would take for a variable', () => {
+    const unread = "can't tell what this `$((…))` works out"
+    refusedWith(coordinator('rg x ${ALTHAR_ARITH5}'), unread)
+    refusedWith(coordinator('ALTHAR_ARITH0=1; echo $ALTHAR_ARITH0'), unread)
+    refusedWith(coordinator('x=1; echo $x ALTHAR_ARITH0'), unread)
   })
 })
 

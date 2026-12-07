@@ -6,6 +6,7 @@ import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -17,9 +18,10 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
+import { SETTLED_STOPS_WITHIN } from '../../../src/workflow/tasks/leftBehind'
 import { addItem } from '../../../src/store/threads/threads'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, repository, runtime, until } from '../../support/support'
+import { callTool, onTestClock, repository, runtime, until } from '../../support/support'
 import { words } from '../../../src/store/words/words'
 
 /*
@@ -478,13 +480,22 @@ describe('settling a task that isn’t a change', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
-  it.live(
+  it.effect(
     'stops what a finished task left running once it is done, and its agent: one that won’t is said, and it is done all the same',
     () => {
       const stopped: Array<string> = []
       let refusing = false
       let ignoring = false
-      const agent = { stoppedBackground: (id: string) => void stopped.push(id), refusesStop: () => refusing, ignoresStop: () => ignoring }
+      // How often it was asked to stop something while it never answers.
+      let unanswered = 0
+      const agent = {
+        stoppedBackground: (id: string) => void stopped.push(id),
+        refusesStop: () => refusing,
+        ignoresStop: () => {
+          if (ignoring) unanswered += 1
+          return ignoring
+        },
+      }
       return Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const sessions = yield* Sessions
@@ -530,13 +541,21 @@ describe('settling a task that isn’t a change', () => {
           wont()
           assert.isTrue(yield* markDone(one.taskId))
           assert.strictEqual((yield* row(one.taskId)).state, 'done')
+          if (ignoring) {
+            // Never answered, settling waits out the time its agent is given, on the test's clock.
+            yield* until(
+              Effect.sync(() => unanswered),
+              (asked) => asked > 0,
+            )
+            yield* TestClock.adjust(SETTLED_STOPS_WITHIN)
+          }
           yield* gone(one.threadId)
           const line = yield* until(said(one.threadId), (lines) => lines.length > 0)
           assert.lengthOf(line, 1)
           refusing = ignoring = false
         }
         assert.lengthOf(stopped, 1)
-      }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', agent)))))
+      }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', agent)))), onTestClock)
     },
   )
 

@@ -1,0 +1,31 @@
+/* the projects a link names, a row each, its mark beside its name */
+.projects {
+  display: grid;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r);
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--t-1);
+  text-align: left;
+  transition: background var(--fast) var(--ease);
+}
+.project:hover {
+  background: var(--n-3);
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

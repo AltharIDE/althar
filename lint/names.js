@@ -61,13 +61,12 @@ export const pascalOf = (name) => {
 
 const SKIPPED = new Set(['parent', 'loc', 'range'])
 
-/** Whether a node holds JSX anywhere inside it; `functions` false stops at a function inside it. */
-const holdsJsx = (node, functions = true) => {
+/** Whether a node holds JSX anywhere inside it. */
+const holdsJsx = (node) => {
   if (node === null || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some((one) => holdsJsx(one, functions))
+  if (Array.isArray(node)) return node.some(holdsJsx)
   if (node.type === 'JSXElement' || node.type === 'JSXFragment') return true
-  if (!functions && /Function/.test(node.type ?? '')) return false
-  return Object.keys(node).some((key) => !SKIPPED.has(key) && typeof node[key] === 'object' && holdsJsx(node[key], functions))
+  return Object.keys(node).some((key) => !SKIPPED.has(key) && typeof node[key] === 'object' && holdsJsx(node[key]))
 }
 
 /** Whether a function returns JSX: its expression, or what one of its own returns gives back. */
@@ -146,10 +145,10 @@ const mainExport = (program, stem) => {
     for (const [name, value] of local) declared.set(name, value)
     if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type') {
       exported.push(...local)
-      if (statement.source === null || statement.source === undefined)
-        for (const specifier of statement.specifiers ?? [])
+      if (statement.source === null)
+        for (const specifier of statement.specifiers)
           if (specifier.exportKind !== 'type')
-            exported.push([nameOf(specifier.exported) ?? specifier.exported?.value, { type: 'Identifier', name: nameOf(specifier.local) }])
+            exported.push([nameOf(specifier.exported) ?? specifier.exported.value, { type: 'Identifier', name: nameOf(specifier.local) }])
     }
   }
   const fallback = program.body.find((statement) => statement.type === 'ExportDefaultDeclaration')

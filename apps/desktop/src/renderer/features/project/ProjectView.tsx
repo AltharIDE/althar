@@ -732,7 +732,7 @@ export function ProjectView({
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator. Only asked, Undo keeps what came before it.
     if (clearing.command(body)) {
-      setDraft('')
+      draftSent(draftOf)
       return
     }
     // A new aside: the coordinator's composer starts it, with what it quotes, and it opens.
@@ -1137,6 +1137,7 @@ export function ProjectView({
                         onBack={asides.back}
                         onOpenTask={onTask}
                         onMakeTask={asides.makeTask}
+                        movable={asides.movable}
                         failed={asideMoves.failed === null ? null : <AsideMoveFailed moves={asideMoves} className={s.failure} />}
                       />
                     ) : aside.kind === 'new' ? (

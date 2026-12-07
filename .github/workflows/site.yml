@@ -64,7 +64,11 @@ jobs:
       - run: bun run check
       # Tests with an open flaky issue run, but don't fail this job (packages/testing).
       - uses: ./.github/actions/flaky/quarantine
-      - run: bun run test
+        with:
+          # Measured for coverage: a lapsed test runs here, failing nothing, so what it covers still counts.
+          lapsed: run
+      # The tests, with the site's coverage gate.
+      - run: bun run test:coverage
       - run: bun run build
       - uses: actions/upload-artifact@v6
         with:

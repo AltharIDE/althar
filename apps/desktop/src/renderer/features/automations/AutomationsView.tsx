@@ -1,7 +1,13 @@
 import { Problem } from '@althar/ui/primitives'
 import { useEffect, useState } from 'react'
 
-import type { AgentStatus, AutomationDefinition, AutomationStep, AutomationSummary } from '@althar/contracts'
+import type {
+  AgentStatus,
+  AutomationDefinition,
+  AutomationStep,
+  HeardAutomationDefinition,
+  HeardAutomationSummary,
+} from '@althar/contracts'
 import { type AutomationLimit, AutomationPage, Automations, type AutomationTile } from '@althar/ui/screens'
 
 import { platform } from '../../shared/words/device'
@@ -15,7 +21,9 @@ import {
   activeRun,
   endsInPullRequest,
   inOrder,
+  knownDefinition,
   LATE,
+  limitWords,
   markOf,
   minuteChoices,
   REVIEW_SCOPE,
@@ -49,7 +57,7 @@ export const text = {
 const opensAtLogin = platform === 'darwin' || platform === 'win32'
 
 /** One automation as its card on the tab. */
-const tileOf = (one: AutomationSummary, allPaused: boolean, now: Date): AutomationTile => {
+const tileOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date): AutomationTile => {
   const standing = standingOf(one, allPaused, now)
   return {
     id: one.id,
@@ -64,11 +72,27 @@ const tileOf = (one: AutomationSummary, allPaused: boolean, now: Date): Automati
   }
 }
 
+/** Whether its reviews post themselves, and the way to say so. */
+interface Posts {
+  readonly on: boolean
+  readonly set: (on: boolean) => void
+}
+
+/** Its reviews posting themselves: a switch of its own, not a change to its definition. */
+const postsLimit = (posts: Posts): AutomationLimit => ({
+  id: 'posts',
+  kind: 'switch',
+  title: words.postsReviews,
+  note: words.postsReviewsNote,
+  on: posts.on,
+  onChange: posts.set,
+})
+
 /** Its limits, as its page shows them: each change is the whole definition again; its reviews posting themselves only once it is made. */
 const limitsOf = (
   definition: AutomationDefinition,
   change: (definition: AutomationDefinition) => void,
-  posts?: { readonly on: boolean; readonly set: (on: boolean) => void },
+  posts?: Posts,
 ): ReadonlyArray<AutomationLimit> => [
   ...(definition.work.kind === 'review'
     ? [
@@ -91,18 +115,7 @@ const limitsOf = (
     on: definition.allowEverything,
     onChange: (on) => change({ ...definition, allowEverything: on }),
   },
-  ...(definition.work.kind === 'review' && posts !== undefined
-    ? [
-        {
-          id: 'posts',
-          kind: 'switch' as const,
-          title: words.postsReviews,
-          note: words.postsReviewsNote,
-          on: posts.on,
-          onChange: posts.set,
-        },
-      ]
-    : []),
+  ...(definition.work.kind === 'review' && posts !== undefined ? [postsLimit(posts)] : []),
   {
     id: 'minutes',
     kind: 'select',
@@ -126,6 +139,16 @@ const limitsOf = (
     ? [{ id: 'pullRequests', kind: 'words' as const, title: words.pullRequests, words: words.pullRequestsWords }]
     : []),
 ]
+
+/**
+ * Its limits where none of them can be changed here, on a schedule this window doesn't know: each said as the card's
+ * foldout says it, and its reviews posting themselves, which still can, right after Allow everything as above.
+ */
+const limitsSaid = (definition: HeardAutomationDefinition, posts: Posts): ReadonlyArray<AutomationLimit> =>
+  limitWords(definition).flatMap(([title, said]): ReadonlyArray<AutomationLimit> => [
+    { id: title, kind: 'words', title, words: said },
+    ...(title === words.allowEverything && definition.work.kind === 'review' ? [postsLimit(posts)] : []),
+  ])
 
 /** The tab: its automations as cards, the one that paused itself first; pausing them all; where they run. */
 function Tab({ model, onOpen, onNew }: { model: AutomationsModel; onOpen: (id: string) => void; onNew: (starter?: string) => void }) {
@@ -191,6 +214,9 @@ function Page({
     )
   const standing = standingOf(view, view.allPaused, now)
   const definition = view.definition
+  // On a schedule this window doesn't know, nothing of it is changed here: each change is the whole definition again.
+  const known = knownDefinition(definition)
+  const posts = { on: view.postsReviews, set: model.setPostsReviews }
   const currentTask = activeRun(view.runs)?.task
   return (
     <AutomationPage
@@ -206,7 +232,9 @@ function Page({
       {...(currentTask == null ? {} : { onOpenCurrentRun: () => onTask(currentTask.threadId) })}
       onTryOnce={model.runNow}
       onTurnOn={model.turnOn}
-      onRename={(name) => model.change({ ...definition, name })}
+      {...(known === null
+        ? { text: { doesNote: words.unknownScheduleNote } }
+        : { onRename: (name: string) => model.change({ ...known, name }) })}
       onDelete={onDelete}
       onBack={onBack}
       {...(view.state === 'paused' && view.pausedBy === 'itself' ? { pausedItself: view.pauseReason ?? text.why } : {})}
@@ -222,7 +250,7 @@ function Page({
           editsPrompt
         />
       }
-      limits={limitsOf(definition, model.change, { on: view.postsReviews, set: model.setPostsReviews })}
+      limits={known === null ? limitsSaid(definition, posts) : limitsOf(known, model.change, posts)}
       runs={view.runs.map((run) => ({ ...markOf(run, now), opens: run.task !== null }))}
       onOpenRun={(id) => {
         const task = view.runs.find((run) => run.id === id)?.task

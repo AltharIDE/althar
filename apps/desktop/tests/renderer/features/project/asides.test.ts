@@ -2,10 +2,11 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type BoardSnapshot, type BoardTask, type PlanStep } from '@althar/contracts'
+import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask, isAside, type PlanStep } from '@althar/contracts'
 
 import type { Client } from '../../../../src/renderer/data/client'
-import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides } from '../../../../src/renderer/features/project/Asides'
+import { lanesOf } from '../../../../src/renderer/features/board/lanes'
+import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
 import { fakeClient } from '../../../fixtures'
 import { makeQueryClient } from '../../../../src/renderer/data/reads'
 
@@ -85,13 +86,14 @@ const useScreen = (client: Client, props: { board: BoardSnapshot; lead: PlanStep
   const [cache] = useState(makeQueryClient)
   const moves = useAsideMoves(client, props.board, 'p1')
   const tasks = moves.over?.tasks ?? []
-  const scratch = tasks.filter((task) => task.scratch === true && task.phase !== 'settled')
+  // Scratch as its lanes have it: an aside that waits on the person is under Needs you instead.
+  const scratch = tasks.filter(isAside)
   const asides = useAsides({ client, cache, projectId: 'p1', lead: props.lead, scratch, tasks, moves })
   return {
     moves,
     asides,
     scratch,
-    pills: asidesOf(scratch, NOW, {
+    pills: asidesOf(withOpenAside(scratch, asides.open, tasks), NOW, {
       open: asides.open.kind === 'coordinator' ? null : asides.open.taskId,
       first: asides.first,
       ...(asides.title === undefined ? {} : { title: asides.title }),
@@ -176,13 +178,34 @@ describe('moves on asides', () => {
   })
 
   it('brings one back with why where the runtime answered without settling it, by a read of the board after its answer', async () => {
-    const retry = boardTask({ taskId: 'a2', title: 'Retry', latest: { at: ago(0), by: 'lead', said: 'Twice.' } })
+    const retry = boardTask({ taskId: 'a2', title: 'Retry', state: 'open', latest: { at: ago(0), by: 'lead', said: 'Twice.' } })
     const { client } = fakeClient({ getBoard: vi.fn(async () => boardOf([retry])) })
     const { result } = renderHook(() => useScreen(client, { board: boardOf([retry]), lead: LEAD }))
     act(() => result.current.asides.clear(['a2']))
     expect(result.current.pills).toEqual([])
     await waitFor(() => expect(result.current.moves.failed).toBe('Couldn’t clear “Retry”. Something of it is still open.'))
     expect(result.current.pills.map((pill) => pill.id)).toEqual(['a2'])
+  })
+
+  it('keeps one cleared where the board read after the answer has it settled but its card not worked out again yet', async () => {
+    const retry = boardTask({ taskId: 'a2', title: 'Retry', state: 'open', phase: 'running' })
+    // Its card as the board worked it out as it settled, its lead not yet stopped: at work, though the task is done.
+    const getBoard = vi.fn(async () => boardOf([{ ...retry, state: 'done', settledAt: '2026-11-11T11:30:00.000Z' }]))
+    const { client } = fakeClient({ getBoard })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([retry]) },
+    })
+    act(() => result.current.asides.clear(['a2']))
+    await waitFor(() => expect(getBoard).toHaveBeenCalled())
+    // Its read answered: nothing says it failed, and it stays gone until the board works its card out again, settled.
+    await act(async () => {
+      await getBoard.mock.results[0]?.value
+    })
+    expect(result.current.moves.failed).toBeNull()
+    expect(result.current.pills).toEqual([])
+    rerender({ board: boardOf([{ ...retry, state: 'done', phase: 'settled' }]) })
+    expect(result.current.moves.moving.size).toBe(0)
+    expect(result.current.pills).toEqual([])
   })
 
   it('leaves two cleared whose reads of the board overlap: neither comes back, and no line says so', async () => {
@@ -207,6 +230,40 @@ describe('moves on asides', () => {
     expect(result.current.moves.failed).toBeNull()
   })
 
+  it('holds one cleared before it began, waiting for its checkout, at once: Up next, its card gone, as the runtime holds it', async () => {
+    const { client } = fakeClient()
+    // One waits for a file git won't switch over; the other's card asks the person about its checkout.
+    const waits = boardTask({
+      taskId: 'a1',
+      title: 'Fix the login',
+      phase: 'running',
+      waitsForCheckout: { why: 'changes', repository: 'app', overwrites: ['README.md'] },
+    })
+    const asks = boardTask({ taskId: 'a2', title: 'Retry', phase: 'waiting' })
+    const card = { id: 'c2', kind: 'checkout', taskId: 'a2' } as BoardCall
+    const board: BoardSnapshot = { ...boardOf([waits, asks]), calls: [card] }
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board },
+    })
+    act(() => result.current.asides.clear(['a1', 'a2']))
+    // Pressed: off the pills, held Up next, and the card that asked is gone with it, in the same frame.
+    expect(result.current.pills).toEqual([])
+    const over = result.current.moves.over as BoardSnapshot
+    expect(over.calls).toEqual([])
+    const lanes = lanesOf(over)
+    expect(lanes.next.map((task) => task.taskId)).toEqual(['a1', 'a2'])
+    expect(lanes.next.map((task) => task.phase)).toEqual(['held', 'held'])
+    expect(lanes.next.every((task) => task.waitsForCheckout == null)).toBe(true)
+    expect(lanes.paused).toBe(0)
+    expect(lanes.calls).toEqual([])
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
+    // The board says so: held and off Scratch, the board's again.
+    await act(async () => rerender({ board: boardOf([waits, asks].map((task) => ({ ...task, scratch: false, phase: 'held' as const }))) }))
+    expect(result.current.moves.moving.size).toBe(0)
+    expect(lanesOf(result.current.moves.over as BoardSnapshot).next.map((task) => task.taskId)).toEqual(['a1', 'a2'])
+    expect(result.current.moves.failed).toBeNull()
+  })
+
   it('makes one a task at once: it is on the board as work, off the pills, and the pane is the coordinator’s', () => {
     const { client } = fakeClient()
     const { result } = renderHook(() => useScreen(client, { board: boardOf([said]), lead: LEAD }))
@@ -216,6 +273,42 @@ describe('moves on asides', () => {
     expect(result.current.pills).toEqual([])
     expect(result.current.asides.open.kind).toBe('coordinator')
     expect(result.current.moves.over?.tasks.find((task) => task.taskId === 'a1')).not.toHaveProperty('scratch')
+  })
+
+  it.each(['clear', 'task'] as const)(
+    'moves the open one that waits on the person at once (%s), though the board has it under Needs you rather than on Scratch',
+    (move) => {
+      const { client } = fakeClient()
+      const waiting = { ...said, phase: 'waiting' as const }
+      const { result } = renderHook(() => useScreen(client, { board: boardOf([waiting]), lead: LEAD }))
+      act(() => result.current.asides.pick('a1'))
+      expect(result.current.scratch).toEqual([])
+      expect(result.current.pills.map((pill) => pill.id)).toEqual(['a1'])
+      expect(result.current.asides.movable).toBe(true)
+      act(() => (move === 'clear' ? result.current.asides.clear(['a1']) : result.current.asides.makeTask('a1')))
+      if (move === 'clear') expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
+      else expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
+      expect(result.current.pills).toEqual([])
+      expect(result.current.asides.open.kind).toBe('coordinator')
+    },
+  )
+
+  it('offers Make it a task on the one just sent only once the board has it, so its press always puts a card there', async () => {
+    const { client } = fakeClient({ startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-n1' }) as never) })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    await act(async () => void (await result.current.asides.say('Hi')))
+    // Open, its thread read, before the board has read it: its pill shows, and nothing of it is there to move yet.
+    expect(result.current.asides.open).toMatchObject({ kind: 'aside', taskId: id })
+    expect(result.current.asides.movable).toBe(false)
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Hi', phase: 'running' })]) })
+    expect(result.current.asides.movable).toBe(true)
+    act(() => result.current.asides.makeTask(id))
+    expect(client.shelveTask).toHaveBeenCalledWith({ taskId: id, shelf: null })
+    expect(result.current.moves.over?.tasks.find((task) => task.taskId === id)).not.toHaveProperty('scratch')
   })
 
   it('never brings back a blank pill for the one just sent, once it is cleared or made a task', async () => {

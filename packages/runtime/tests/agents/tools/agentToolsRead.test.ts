@@ -8,6 +8,7 @@ import { SqlClient } from 'effect/sql'
 
 import { agentTools, commandEnv, runIn, serversFor, setToolRoles } from '../../../src/agents/tools/agentTools'
 import { turnOn } from '../../../src/agents/tools/mcpSync'
+import { checkSetup } from '../../../src/agents/tools/setupHealth'
 import { fakeAgents, homeWith } from '../../support/agentHome'
 import { runtime } from '../../support/support'
 
@@ -105,6 +106,7 @@ describe('the person’s servers a session is given', () => {
       const tools = yield* agentTools(null)
       assert.strictEqual(tools.enabled, false)
       assert.deepStrictEqual(tools.servers, [])
+      assert.deepStrictEqual(tools.setup, [])
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
 })
@@ -120,7 +122,17 @@ describe('what Settings reads', () => {
     skills(join('.claude', 'skills'), 'bare', 'no frontmatter at all\n')
     skills(join('.claude', 'skills'), 'notes', 'one version\n')
     skills(join('.agents', 'skills'), 'notes', 'another version\n')
+    // Frontmatter Claude Code can't read: it loads the skill without what that sets.
+    skills(join('.claude', 'skills'), 'odd', '---\nname: odd\n\tdescription: x\n---\n')
+    // Only in Codex's folder, its tile shows that file.
+    skills(join('.agents', 'skills'), 'solo', 'no frontmatter either\n')
+    // Codex's home's own folder, which no tile is of: one broken alone, and one beside a healthy one of the same name.
+    skills(join('.codex', 'skills'), 'lonely', '---\nname: lonely\n---\n')
+    skills(join('.agents', 'skills'), 'twin', '---\nname: twin\ndescription: Fine.\n---\n')
+    skills(join('.codex', 'skills'), 'twin', '---\nname: twin\n---\n')
     return Effect.gen(function* () {
+      // What Settings shows is what the last check found: no agent is asked here, so Althar reads the files alone.
+      yield* Effect.promise(() => checkSetup({ homeDir: home, env, folder, now: () => new Date().toISOString() }, async () => undefined))
       const tools = yield* agentTools('project-a')
       assert.strictEqual(tools.enabled, true)
       const settle = tools.serverSync.settle
@@ -148,6 +160,36 @@ describe('what Settings reads', () => {
           ['bare', ''],
           ['design-review', 'Reviews a design against DESIGN.md'],
           ['notes', ''],
+          ['odd', ''],
+          ['solo', ''],
+          ['twin', 'Fine.'],
+        ],
+      )
+      // Codex leaves out a skill with no frontmatter, which Claude Code loads: the tile of that file says why. A tile
+      // is of the one file it shows: `notes` shows Claude Code's copy, which loads, so Codex's broken copy isn't put
+      // on it; nor is the healthy twin's tile marked for the broken one of its name elsewhere.
+      assert.deepStrictEqual(
+        tools.skills.map((one) => [one.name, one.home, one.failed === null ? null : { ...one.failed, at: 'when' }]),
+        [
+          ['bare', '~/.claude/skills/bare', null],
+          ['design-review', '~/.claude/skills/design-review', null],
+          ['notes', '~/.claude/skills/notes', null],
+          [
+            'odd',
+            '~/.claude/skills/odd',
+            { agent: null, why: 'Its frontmatter can’t be read, so Claude Code ignores what it sets.', at: 'when', loads: true },
+          ],
+          ['solo', '~/.agents/skills/solo', { agent: null, why: 'It has no frontmatter, so Codex leaves it out.', at: 'when' }],
+          ['twin', '~/.agents/skills/twin', null],
+        ],
+      )
+      // A skill's is on the tile of its file; one of a file no tile shows is listed with the rest of the setup, by its file.
+      assert.deepStrictEqual(
+        tools.setup?.map((one) => [one.kind, one.name, one.where]),
+        [
+          ['skill', 'notes', '~/.agents/skills/notes/SKILL.md'],
+          ['skill', 'lonely', '~/.codex/skills/lonely/SKILL.md'],
+          ['skill', 'twin', '~/.codex/skills/twin/SKILL.md'],
         ],
       )
       assert.deepStrictEqual(tools.skillSync.settle, [

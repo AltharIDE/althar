@@ -42,8 +42,10 @@ describe.each([
     const held =
       "const fs = require('node:fs'); const gate = process.argv[1]; const timer = setInterval(() => fs.existsSync(gate) && (clearInterval(timer), process.exit(0)), 20); process.send('ready')"
     // A detached child can outlive its parent on Windows too. Its IPC receipt proves it really holds the inherited pipes.
+    // What it marks is written beside the mark and moved onto it, so the mark is there only once it is whole: written in
+    // place, it was there, empty, before what was written in it (#1364).
     const command =
-      "const fs = require('node:fs'); const { spawn } = require('node:child_process'); const [, held, gate, mark] = process.argv; const child = spawn(process.execPath, ['-e', held, gate], { detached: true, windowsHide: true, stdio: ['ignore', 1, 2, 'ipc'] }); child.once('message', () => { fs.writeFileSync(mark, JSON.stringify({ root: process.pid, child: child.pid })); child.disconnect(); child.unref(); process.exit(0) }); child.once('error', error => { fs.writeFileSync(mark, JSON.stringify({ error: error.message })); process.exit(1) })"
+      "const fs = require('node:fs'); const { spawn } = require('node:child_process'); const [, held, gate, mark] = process.argv; const say = what => { fs.writeFileSync(mark + '.part', JSON.stringify(what)); fs.renameSync(mark + '.part', mark) }; const child = spawn(process.execPath, ['-e', held, gate], { detached: true, windowsHide: true, stdio: ['ignore', 1, 2, 'ipc'] }); child.once('message', () => { say({ root: process.pid, child: child.pid }); child.disconnect(); child.unref(); process.exit(0) }); child.once('error', error => { say({ error: error.message }); process.exit(1) })"
     let child: number | undefined
     const running = start({
       command: process.execPath,

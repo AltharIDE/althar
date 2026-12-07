@@ -10,6 +10,7 @@ import {
   writes,
   onlyRedirects,
   unwrap,
+  unwrapped,
   redirectsLast,
   readsWeb,
 } from './shellCommands'
@@ -296,7 +297,7 @@ const GIT_TAG_WITH_VALUE = /^(--sort|--format|--points-at)$/
 const gitTagReason = (args: ReadonlyArray<string>): string | undefined => {
   let operands = 0
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
+    const arg = args[index]!
     if (arg === '--') {
       operands += args.length - index - 1
       break
@@ -317,20 +318,20 @@ const gitTagReason = (args: ReadonlyArray<string>): string | undefined => {
 const flagsReason = (program: string, flags: Flags, args: ReadonlyArray<string>): string | undefined => {
   let operands = 0
   for (let index = 0; index < args.length; index += 1) {
-    const word = args[index] ?? ''
+    const word = args[index]!
     if (word === '--') {
       operands += args.length - index - 1
       break
     }
     if (word.startsWith('--')) {
-      const name = word.split('=')[0] ?? word
+      const name = word.split('=')[0]!
       if (!(flags.long ?? []).includes(name)) return `\`${program} ${name}\` isn't among the flags a reader may use.`
       if ((flags.longWithValue ?? []).includes(name) && !word.includes('=')) index += 1
       continue
     }
     if (word.startsWith('-') && word.length > 1 && !/^-\d/.test(word)) {
       for (let at = 1; at < word.length; at += 1) {
-        const letter = word[at] ?? ''
+        const letter = word[at]!
         if ((flags.shortWithValue ?? '').includes(letter)) {
           if (at === word.length - 1) index += 1
           break
@@ -485,8 +486,8 @@ const AWK_FLAGS = /^(-F.*|-v.*|--)$/
 /** Why an `awk` command would write a file or run a command, or nothing where its program only prints what it reads. */
 const awkReason = (args: ReadonlyArray<string>): string | undefined => {
   let at = 0
-  for (; at < args.length && (args[at] ?? '').startsWith('-'); at += 1) {
-    const flag = args[at] ?? ''
+  for (; at < args.length && args[at]!.startsWith('-'); at += 1) {
+    const flag = args[at]!
     if (!AWK_FLAGS.test(flag)) return `\`awk ${flag}\` reads its program from a file or loads more, and this role only reads.`
     if (flag === '--') {
       at += 1
@@ -567,7 +568,7 @@ const GIT_LIST_LAYOUT = /^(--format|--sort|--points-at|--column)(=.*)?$/
 const onlyLists = (subcommand: string, args: ReadonlyArray<string>): boolean => {
   const laidOut = subcommand === 'branch'
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
+    const arg = args[index]!
     // `show` is a subcommand of `git remote`'s; to `git branch` or `git tag` it is the name of one to make.
     if (GIT_LIST_FLAGS.has(arg) || (arg === 'show' && subcommand === 'remote')) continue
     if (!laidOut) return false
@@ -614,7 +615,7 @@ const gitReason = (words: ReadonlyArray<string>, trusted: Trust): string | undef
   if (call === undefined) return undefined
   const before = words.slice(1, words.indexOf(call.subcommand, 1))
   for (let index = 0; index < before.length; index += 1) {
-    const word = before[index] ?? ''
+    const word = before[index]!
     if (!GIT_GLOBAL_LOOKS.test(word)) return `\`git ${word}\` can set git's config or run a program, and this role only reads.`
     if (word === '-C') index += 1
   }
@@ -690,7 +691,7 @@ const DIGIT_RUNS = new Set(['[0-9]+', '[[:digit:]]+', '[0-9][0-9]*', '[[:digit:]
 
 /** A command's words without its redirects and what they name: `wc -l < notes.md` is `wc -l`. */
 const withoutAnyRedirects = (words: ReadonlyArray<string>, operators: ReadonlySet<number>): ReadonlyArray<string> =>
-  words.filter((word, index) => !operators.has(index) && !(operators.has(index - 1) && REDIRECTS.includes(words[index - 1] ?? '')))
+  words.filter((word, index) => !operators.has(index) && !(operators.has(index - 1) && REDIRECTS.includes(words[index - 1]!)))
 
 /**
  * Whether a command prints only digits, with spaces or new lines between,
@@ -702,10 +703,10 @@ const printsDigits = (words: ReadonlyArray<string>): boolean => {
   const flags = args.filter((arg) => arg.startsWith('-'))
   const operands = args.filter((arg) => !arg.startsWith('-'))
   if (program === 'wc') return operands.length === 0 && flags.every((flag) => /^-[lcwm]+$/.test(flag))
-  if (program === 'tr') return args.length === 2 && /^-(cd|dc)$/.test(args[0] ?? '') && ['0-9', '[:digit:]'].includes(args[1] ?? '')
+  if (program === 'tr') return args.length === 2 && /^-(cd|dc)$/.test(args[0]!) && ['0-9', '[:digit:]'].includes(args[1]!)
   if (program !== 'grep' || operands.length !== 1 || !flags.every((flag) => /^-[oxE]+$/.test(flag))) return false
   const letters = flags.join('')
-  const pattern = operands[0] ?? ''
+  const pattern = operands[0]!
   const anchored = pattern.startsWith('^') && pattern.endsWith('$')
   const run = anchored ? pattern.slice(1, -1) : pattern
   // `+` repeats only in an extended pattern; in a basic one it is a `+` to match.
@@ -729,10 +730,10 @@ const keepsLines = (words: ReadonlyArray<string>): boolean => {
 const numbersOnly = (script: string): boolean => {
   const { commands, ends, operators, opaque, grouped, evaluated } = splitCommandLine(script)
   if (opaque || grouped || evaluated || commands.length === 0 || ends.slice(0, -1).some((end) => end !== '|')) return false
-  const stages = commands.map((words, index) => withoutAnyRedirects(words, operators[index] ?? new Set()))
+  const stages = commands.map((words, index) => withoutAnyRedirects(words, operators[index]!))
   let last = stages.length - 1
-  while (last > 0 && keepsLines(stages[last] ?? [])) last -= 1
-  const producer = stages[last] ?? []
+  while (last > 0 && keepsLines(stages[last]!)) last -= 1
+  const producer = stages[last]!
   if (printsDigits(producer)) return true
   return stages.length === 1 && producer[0] === 'git' && producer[1] === 'rev-list' && producer.includes('--count') && namesOnly(script)
 }
@@ -741,7 +742,7 @@ const numbersOnly = (script: string): boolean => {
 const closingOf = (text: string, from: number): number => {
   let depth = 1
   for (let index = from; index < text.length; index += 1) {
-    const char = text[index] ?? ''
+    const char = text[index]!
     if (char === '\\') index += 1
     else if (char === "'") {
       const close = text.indexOf("'", index + 1)
@@ -777,7 +778,7 @@ const substitutionsIn = (
   let out = ''
   let quoted = false
   for (let index = 0; index < text.length; index += 1) {
-    const char = text[index] ?? ''
+    const char = text[index]!
     if (char === '\\') {
       out += text.slice(index, index + 2)
       index += 1
@@ -942,7 +943,7 @@ const HEAD_WORDS = new Set([...SHELL_KEYWORDS, 'fi', 'done', '}'])
  */
 const setsOf = (bare: ReadonlyArray<string>): Sets | undefined => {
   let index = 0
-  while (index < bare.length && HEAD_WORDS.has(bare[index] ?? '')) index += 1
+  while (index < bare.length && HEAD_WORDS.has(bare[index]!)) index += 1
   const rest = bare.slice(index)
   if (rest.length === 0) return { _tag: 'keywords' }
   const [first = '', name = '', inWord, ...words] = rest
@@ -957,8 +958,8 @@ const setsOf = (bare: ReadonlyArray<string>): Sets | undefined => {
     return names.length > 0 && names.every(settable) ? { _tag: 'read', names } : undefined
   }
   const pairs = rest.map((word) => /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(word))
-  if (pairs.every((pair) => pair !== null && settable(pair[1] ?? '')))
-    return { _tag: 'assign', pairs: pairs.map((pair) => [pair?.[1] ?? '', pair?.[2] ?? ''] as const) }
+  if (pairs.every((pair): pair is RegExpExecArray => pair !== null && settable(pair[1]!)))
+    return { _tag: 'assign', pairs: pairs.map(([, name, value]) => [name!, value!] as const) }
   return undefined
 }
 
@@ -999,7 +1000,7 @@ const usesIn = (text: string): ReadonlyArray<Use> => {
   const uses: Array<Use> = []
   let quoted = false
   for (let index = 0; index < text.length; index += 1) {
-    const char = text[index] ?? ''
+    const char = text[index]!
     if (char === '\\') index += 1
     else if (char === "'" && !quoted) {
       const close = text.indexOf("'", index + 1)
@@ -1013,7 +1014,7 @@ const usesIn = (text: string): ReadonlyArray<Use> => {
       const found = /^\{([A-Za-z_][A-Za-z0-9_]*)\}|^([A-Za-z_][A-Za-z0-9_]*)/.exec(text.slice(index + 1))
       if (found === null) continue
       const to = index + 1 + found[0].length
-      uses.push({ from: index, to, name: found[1] ?? found[2] ?? '', quoted })
+      uses.push({ from: index, to, name: found[1] ?? found[2]!, quoted })
       index = to - 1
     }
   }
@@ -1032,7 +1033,7 @@ const MOST_VARIANTS = 64
 const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyArray<string> | string => {
   const text = withoutQuotedHeredocs(line)
   const { commands, ends, operators, starts } = splitCommandLine(text)
-  const bare = commands.map((written, at) => withoutAnyRedirects(written, operators[at] ?? new Set()))
+  const bare = commands.map((written, at) => withoutAnyRedirects(written, operators[at]!))
   /** Each loop's first and last command, `for`, `while` or `until` to its `done`: what it runs again. */
   const loops: Array<readonly [number, number]> = []
   const blocks: Array<number | undefined> = []
@@ -1068,9 +1069,11 @@ const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyAr
     const sure = seen.some(({ sure: range }) => range !== undefined && at > range[0] && at <= range[1])
     return sure || values.includes(OUTPUT) ? values : [...values, OUTPUT]
   }
+  /** What a stand-in for the line's arithmetic works out; none for any other word, one spelled as a stand-in the line hasn't too. */
   const arithmeticAt = (word: string, at: number) => {
     const number = ARITHMETIC_STAND_IN.exec(word)?.[1]
-    return number === undefined ? undefined : (arithmeticReason(arithmetic[Number(number)] ?? '', (name) => valuesAt(name, at)) ?? NUMBER)
+    const expression = number === undefined ? undefined : arithmetic[Number(number)]
+    return expression === undefined ? undefined : (arithmeticReason(expression, (name) => valuesAt(name, at)) ?? NUMBER)
   }
   /** What a word holds once the shell has expanded it, as `valuesAt` says it; or why that can't be told. */
   const valuesOfWord = (word: string, at: number): ReadonlyArray<string> | string => {
@@ -1096,7 +1099,7 @@ const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyAr
     const sets = setsOf(words)
     if (sets === undefined || sets._tag === 'keywords') continue
     // Set where it surely runs, for every command after: not in a block, after `&&` or `||`, or on a side of a pipe or in the background.
-    const plain = open.length === 0 && ['', ';', '\n'].includes(ends[at - 1] ?? '') && !['|', '&'].includes(ends[at] ?? '')
+    const plain = open.length === 0 && ['', ';', '\n'].includes(ends[at - 1] ?? '') && !['|', '&'].includes(ends[at]!)
     const after: readonly [number, number] | undefined = plain ? [at, Number.POSITIVE_INFINITY] : undefined
     if (sets._tag === 'for') {
       const values: Array<string> = []
@@ -1143,7 +1146,8 @@ const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyAr
     groups.set(key, group)
   }
   const unread = "Althar can't tell what this `$((…))` works out, and this role only reads."
-  if (bindings.length === 0 && groups.size === 0) return line.includes('ALTHAR_ARITH') ? unread : [line]
+  // What a quoted heredoc holds is text, read as no arithmetic.
+  if (bindings.length === 0 && groups.size === 0) return text.includes('ALTHAR_ARITH') ? unread : [line]
   const all = [...groups.values()]
   if (all.reduce((count, group) => count * group.values.length, 1) > MOST_VARIANTS)
     return "This line's variables may hold more values than Althar reads through; run it in parts, as this role only reads."
@@ -1170,7 +1174,7 @@ const SED_OUTPUT =
 /** Why one command would change something or run another program, or nothing when it only looks. */
 export const readerWordsReason = (words: ReadonlyArray<string>, trusted: Trust = false): string | undefined => {
   const named = words[0] ?? ''
-  const program = named.split('/').at(-1) ?? ''
+  const program = named.slice(named.lastIndexOf('/') + 1)
   const written = writes(words).filter((target) => target !== '/dev/null')
   if (written.length > 0) return `It would write to ${written[0]}, and this role only reads.`
   // Where a shell's output goes, thrown away.
@@ -1232,7 +1236,7 @@ const SHELLS = /^(ba|z|da|k)?sh$/
  * are only that.
  */
 const readerLaunchReason = (words: ReadonlyArray<string>): string | undefined => {
-  const before = words.slice(0, words.length - unwrap(words).length)
+  const before = words.slice(0, unwrapped(words).from)
   for (const [index, word] of before.entries()) {
     const set = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word)?.[1]
     if (set !== undefined) return `Setting ${set} for a command can change what it runs, and this role only reads.`
@@ -1259,9 +1263,9 @@ const readerLaunchReason = (words: ReadonlyArray<string>): string | undefined =>
  */
 const readerCommandReason = (
   text: string,
-  trusted: Trust = false,
+  trusted: Trust,
   // How a shell's script is read: a trusted reader's as a line of its own, its variables and loops with it.
-  scriptReason: (text: string) => string | undefined = (inner) => readerCommandReason(inner, trusted),
+  scriptReason: (text: string) => string | undefined,
 ): string | undefined => {
   const { commands, operators, expanded, opaque, grouped, evaluated, substituted } = splitCommandLine(text)
   // Only outside quotes: inside them `<(` is text. A trusted reader's are read before this, as `$(…)` is (`substitutionsIn`).
@@ -1273,20 +1277,20 @@ const readerCommandReason = (
     return 'An expansion such as `${X:=…}`, `$[…]` or `$a[…]` can set a variable or work out arithmetic, which changes what runs; name a variable plainly, as `$X`, as this role only reads.'
   for (const [index, written] of commands.entries()) {
     // Redirects after the rest, as the shell reads them: `> /dev/null security …` runs `security`.
-    const { words, at: movedTo } = redirectsLast(written, operators[index] ?? new Set())
+    const { words, at: movedTo } = redirectsLast(written, operators[index]!)
     // A trusted reader's `for`, `read`, assignment or closing keyword runs nothing; `variantsOf` read what it sets.
-    if (trusted && setsOf(withoutAnyRedirects(written, operators[index] ?? new Set())) !== undefined) {
+    if (trusted && setsOf(withoutAnyRedirects(written, operators[index]!)) !== undefined) {
       const targets = writes(words).filter((target) => target !== '/dev/null')
       if (targets.length > 0) return `It would write to ${targets[0]}, and this role only reads.`
       continue
     }
     const launched = readerLaunchReason(words)
     if (launched !== undefined) return launched
+    const run = unwrapped(words)
     // A wrapper alone runs nothing else: `env` prints the environment.
-    const inner = unwrap(words).length === 0 ? words : unwrap(words)
-    const dropped = words.length - inner.length
+    const { words: inner, from } = run.words.length === 0 ? { words, from: 0 } : run
     const [named = '', ...args] = inner
-    const program = named.split('/').at(-1) ?? ''
+    const program = named.slice(named.lastIndexOf('/') + 1)
     const script = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg))
     if (SHELLS.test(program) && script !== -1 && args[script + 1] !== undefined) {
       // A shell may only be started plainly (`bash -lc`): `-i`, `--rcfile` and the like have it read a file of its own first.
@@ -1296,7 +1300,7 @@ const readerCommandReason = (
       if (option !== undefined) return `\`${program} ${option}\` has the shell read or run more than its script, and this role only reads.`
       const written = writes(inner).filter((target) => target !== '/dev/null')
       if (written.length > 0) return `It would write to ${written[0]}, and this role only reads.`
-      const reason = scriptReason(args[script + 1] ?? '')
+      const reason = scriptReason(args[script + 1]!)
       if (reason !== undefined) return reason
       continue
     }
@@ -1304,21 +1308,13 @@ const readerCommandReason = (
     const reads = READS[program] ?? (trusted ? TRUSTED_READS[program] : undefined)
     if (reads !== undefined && reads !== 'any') {
       const ends = inner.indexOf('--')
-      const at = [...(expanded[index] ?? [])]
-        .map((each) => (movedTo.get(each) ?? each) - dropped)
-        .find(
-          (each) =>
-            each >= 1 && (ends === -1 || each < ends) && !REDIRECTS.includes(inner[each - 1] ?? '') && !onlyNames(inner[each] ?? ''),
-        )
+      const at = [...expanded[index]!]
+        .map((each) => movedTo.get(each)! - from)
+        .find((each) => each >= 1 && (ends === -1 || each < ends) && !REDIRECTS.includes(inner[each - 1]!) && !onlyNames(inner[each]!))
       // As `sed`'s script it is worse than a flag; digits alone are neither.
-      if (
-        at !== undefined &&
-        program === 'sed' &&
-        at === 1 + args.findIndex((arg) => !arg.startsWith('-')) &&
-        SUBSTITUTED.test(inner[at] ?? '')
-      )
+      if (at !== undefined && program === 'sed' && at === 1 + args.findIndex((arg) => !arg.startsWith('-')) && SUBSTITUTED.test(inner[at]!))
         return SED_OUTPUT
-      if (at !== undefined && SUBSTITUTED.test(inner[at] ?? ''))
+      if (at !== undefined && SUBSTITUTED.test(inner[at]!))
         return `What \`$(…)\` prints, or a variable set from it, could start with a dash, which \`${program}\` would take for a flag: run it on its own and name what it prints, or put it after \`--\`, as this role only reads.`
       if (at !== undefined)
         return `The shell would expand \`${inner[at]}\`, which \`${program}\` could take for a flag where a file's name starts with a dash; quote it or name the files, as this role only reads.`

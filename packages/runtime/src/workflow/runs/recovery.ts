@@ -12,7 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import { NotConnected } from '../../connections/connections'
 import type { Connectivity } from '../../connections/connectivity'
-import { envelope } from '../../store/records/envelope'
+import { type DecisionSender, decidedFrom, envelope } from '../../store/records/envelope'
 import { causeGone, causeKnown } from '../../agents/installs/startCause'
 import {
   AttentionClosed,
@@ -316,6 +316,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       readonly attentionId: string
       readonly answer: StuckAnswer
       readonly sender?: MessageSender | undefined
+      readonly from?: DecisionSender
     }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -373,6 +374,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                       ? 'Wait for the reset'
                       : 'Abandon',
               decidedByActorId: input.envelope.actorId,
+              ...decidedFrom(input.from ?? input.sender, input.envelope),
               decidedAt: at,
             })}`
             yield* fact({

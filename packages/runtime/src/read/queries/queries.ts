@@ -33,6 +33,7 @@ import { type ThreadChange, feedReads } from './feed'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
+import { linkReads } from './links'
 import { taskReads } from './tasks'
 import { threadReads } from './thread'
 
@@ -112,6 +113,8 @@ export class Queries extends Context.Service<
      * its card out, and the calls that wait. What the Dock's badge and the notifications go by; it works no card out.
      */
     readonly waiting: Effect.Effect<Waiting, unknown>
+    /** The projects a link names, newest first: the one whose id it is, else each with the repository it names (links.ts). */
+    projectsNamed(named: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
     /** The project's coordinator thread, with the newest `limit` items before `before`. */
     coordinator(
       projectId: string,
@@ -141,6 +144,7 @@ export class Queries extends Context.Service<
         card: cards.card,
         ...boardReads(kit, cards),
         ...homeReads(kit, cards),
+        ...linkReads(kit),
         ...feedReads(kit),
       })
     }),

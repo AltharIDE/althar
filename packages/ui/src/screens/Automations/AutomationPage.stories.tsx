@@ -362,6 +362,53 @@ export const PausedItself: Story = {
   },
 }
 
+/**
+ * On a schedule of a kind a newer Althar has, which this one doesn't know: said so under When, and nothing of what it does
+ * changes here, as each change sends the whole of it. Why, and how, said under What it does. Its limits in words, its
+ * reviews posting themselves still a switch; run now, turn off and delete as any.
+ */
+export const ANewerKindOfSchedule: Story = {
+  args: { onRunNow: fn(), onSwitch: fn(), onDelete: fn() },
+  render: (args) => (
+    <AutomationPage
+      {...args}
+      name="Monthly changelog"
+      status="Runs next on 1 Jan at 9:00"
+      text={{ doesNote: 'Update this Althar to change it.' }}
+      card={
+        <AutomationCard
+          name="Monthly changelog"
+          project={PROJECT}
+          prompt="Write up what merged last month as a changelog entry, in our usual voice."
+          stage="kept"
+          when={[{ value: 'own', label: 'A newer kind of schedule' }]}
+          whenValue="own"
+          next="on 1 Jan at 9:00"
+          picker={() => 'Claude Opus 5'}
+          ends={ENDS}
+          endsValue="none"
+        />
+      }
+      limits={[
+        { id: 'all', kind: 'words', title: 'Allow everything', words: 'On. Never pushes to the default branch or merges.' },
+        { id: 'stops', kind: 'words', title: 'Stops after', words: '45 minutes' },
+        { id: 'asleep', kind: 'words', title: 'If the Mac is asleep', words: 'Run once when it’s back, if it’s not too late' },
+      ]}
+      runs={[{ id: 'm1', state: AutomationRunState.Made, at: '1 Dec 9:00', words: 'Changelog for November', opens: true }]}
+      onOpenRun={fn()}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('A newer kind of schedule')).toBeInTheDocument()
+    await expect(c.getByText('Update this Althar to change it.')).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: /A newer kind of schedule/ })).toBeNull()
+    await expect(c.queryByRole('button', { name: 'Edit' })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Run now' }))
+    await expect(args.onRunNow).toHaveBeenCalled()
+  },
+}
+
 /** Saved, not turned on yet: try it once, or turn it on. */
 export const Proposed: Story = {
   args: { proposed: true, on: false, status: 'Off until you turn it on', statusTone: 'off', onTryOnce: fn(), onTurnOn: fn(), runs: [] },

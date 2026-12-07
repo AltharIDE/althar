@@ -70,7 +70,7 @@ import { join, dirname, resolve } from 'node:path'
 
 /** Visible irreversible code-host actions. Unknown operations run (ADR-097). */
 const hostKinds = (words: ReadonlyArray<string>): ReadonlyArray<Kept> => {
-  const program = (words[0] ?? '').split('/').at(-1)
+  const program = words[0]!.split('/').at(-1)
   if (program !== 'gh' && program !== 'glab') return []
   const args = words
     .slice(1)
@@ -383,7 +383,7 @@ const deploys = (words: ReadonlyArray<string>): boolean => {
  * `dd of=`. Not `>>`, `touch`, `mkdir` or `chmod`, which keep it.
  */
 const overwrites = (words: ReadonlyArray<string>, where: Places, cwd: string): ReadonlyArray<string> => {
-  const program = (words[0] ?? '').split('/').at(-1) ?? ''
+  const program = words[0]!.slice(words[0]!.lastIndexOf('/') + 1)
   const operands = operandsOf(words)
   const { sources, target } = copied(words)
   const { paths } = where.system
@@ -397,11 +397,10 @@ const overwrites = (words: ReadonlyArray<string>, where: Places, cwd: string): R
         )
       : [into]
   return [
-    ...words.flatMap((word, index) =>
-      ['>', '&>', '2>'].includes(word) && words[index + 1] !== undefined && !(words[index + 1] ?? '').startsWith('&')
-        ? [words[index + 1] ?? '']
-        : [],
-    ),
+    ...words.flatMap((word, index) => {
+      const into = words[index + 1]
+      return ['>', '&>', '2>'].includes(word) && into !== undefined && !into.startsWith('&') ? [into] : []
+    }),
     ...words.flatMap((word) => (word.startsWith('of=') ? [word.slice(3)] : [])),
     ...(program === 'truncate' || (program === 'tee' && !hasFlag(words.slice(1), '-a', '--append')) ? operands : []),
     ...(WRITES_LAST.includes(program) && target !== undefined ? landing(target) : []),
@@ -415,7 +414,7 @@ const overwrites = (words: ReadonlyArray<string>, where: Places, cwd: string): R
  * from, and what `rsync --delete` or `--remove-source-files` removes.
  */
 const removes = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const program = (words[0] ?? '').split('/').at(-1) ?? ''
+  const program = words[0]!.slice(words[0]!.lastIndexOf('/') + 1)
   const operands = operandsOf(words)
   if (['rm', 'rmdir', 'unlink', 'shred', 'rimraf', 'trash'].includes(program)) return operands
   if (program === 'mv') return copied(words).sources
@@ -432,8 +431,8 @@ const removes = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
           ['-exec', '-execdir', '-ok', '-okdir'].includes(word) && /(^|\/)(rm|rmdir|unlink|shred)$/.test(words[index + 1] ?? ''),
       )
     if (!deletes) return []
-    const from = words.slice(1).findIndex((word) => word.startsWith('-') || word === '(' || word === '!')
-    const roots = from === -1 ? words.slice(1) : words.slice(1, from + 1)
+    // Its folders come before its first test or action, `-delete` or `-exec` among them.
+    const roots = words.slice(1, 1 + words.slice(1).findIndex((word) => word.startsWith('-') || word === '(' || word === '!'))
     return roots.length === 0 ? ['.'] : roots
   }
   return []
@@ -633,7 +632,7 @@ const CHECKOUT_SWITCHES =
 const onlySwitches = (args: ReadonlyArray<string>, isPath: (name: string) => boolean): boolean => {
   const names: Array<string> = []
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
+    const arg = args[index]!
     if (['-b', '-B', '--orphan'].includes(arg)) index += 1
     else if (arg !== '-' && arg.startsWith('-')) {
       if (!CHECKOUT_SWITCHES.test(arg)) return false
@@ -949,16 +948,11 @@ const gitReadsElsewhere = (subcommand: string, args: ReadonlyArray<string>): boo
   if (subcommand === 'worktree') return words[0] === 'list'
   // `git stash` with no arguments saves the working tree; only its listing forms read.
   if (subcommand === 'stash') return ['list', 'show'].includes(words[0] ?? '')
-  if (subcommand === 'notes') return words.length === 0 || ['list', 'show'].includes(words[0] ?? '')
-  if (subcommand === 'submodule') return words.length === 0 || ['status', 'summary'].includes(words[0] ?? '')
-  if (subcommand === 'bisect') return words.length === 0 || ['log', 'view'].includes(words[0] ?? '')
+  if (subcommand === 'notes') return words.length === 0 || ['list', 'show'].includes(words[0]!)
+  if (subcommand === 'submodule') return words.length === 0 || ['status', 'summary'].includes(words[0]!)
+  if (subcommand === 'bisect') return words.length === 0 || ['log', 'view'].includes(words[0]!)
   if (subcommand === 'replace') return flags.some((flag) => ['-l', '--list'].includes(flag))
-  if (subcommand === 'remote')
-    return (
-      words.length === 0 ||
-      ['show', 'get-url'].includes(words[0] ?? '') ||
-      (flags.some((flag) => ['-v', '--verbose'].includes(flag)) && words.length === 0)
-    )
+  if (subcommand === 'remote') return words.length === 0 || ['show', 'get-url'].includes(words[0]!)
   if (subcommand === 'branch')
     return (
       (words.length === 0 && !flags.some((flag) => /^-(d|D|m|M|c|C|f)$/.test(flag))) ||
@@ -1062,7 +1056,7 @@ const commandRule = (text: string, rules: ProjectRuleSet['commands'], system: Sy
       : exactly(rule)
         ? text.trim() === rule.pattern
         : commands.some((words) => startsAs(rule.pattern, words)) ||
-          (opaque && namesProgram(withoutQuotedHeredocs(text), rule.pattern.trim().split(/\s+/)[0] ?? '')),
+          (opaque && namesProgram(withoutQuotedHeredocs(text), rule.pattern.trim().split(/\s+/)[0]!)),
   )
   return met.find((rule) => rule.decision === 'never') ?? met[0]
 }
@@ -1093,8 +1087,9 @@ const allowedBy = (
   const rules = project.commands.filter((rule) => rule.decision === 'allow')
   if (rules.length === 0 && project.allow.length === 0) return undefined
   const byKinds = (kinds: ReadonlyArray<Kept>): ReadonlyArray<AllowRule> | undefined =>
-    kinds.length > 0 && kinds.every((each) => each.rule !== 'unclear' && project.allow.includes(each.rule))
-      ? kinds.flatMap((each) => (each.rule === 'unclear' ? [] : [{ kind: each.rule }]))
+    kinds.length > 0 &&
+    kinds.every((each): each is Kept & { readonly rule: RuleId } => each.rule !== 'unclear' && project.allow.includes(each.rule))
+      ? kinds.map((each) => ({ kind: each.rule }))
       : undefined
   if (request.kind !== 'execute' && request.kind !== 'other') return byKinds(found)
   const text = networkHostOf(request) ?? commandOf(request)
@@ -1438,7 +1433,7 @@ export const gitRunsOf = (command: string, context: RuleContext): ReadonlyArray<
 /** The remote a push names: `--repo`'s, or its first word that isn't an option. */
 const pushRemoteOf = (args: ReadonlyArray<string>): string | undefined => {
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
+    const arg = args[index]!
     if (arg.startsWith('--repo=')) return arg.slice('--repo='.length)
     if (arg === '--repo') return args[index + 1]
     if (PUSH_OPTIONS_WITH_VALUE.includes(arg)) index += 1

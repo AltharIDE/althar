@@ -1041,12 +1041,25 @@ export const addReadCopy = (repository: string, path: string, commit: string, re
     }).pipe(Effect.tapError(() => cleanUp(path, 'a read copy that was never finished')))
   })
 
+/** Paths as git lists them with `-z`: each as it is, never quoted, whatever characters it has. */
+const pathsOf = (said: string) =>
+  said
+    .split('\0')
+    .filter((path) => path !== '')
+    .toSorted()
+
+/** The files git tracks that the worktree hasn't committed: changed, staged or deleted; by path, sorted. */
+export const changedFiles = (cwd: string) => Effect.map(gitExactly(cwd, 'diff', '--name-only', '-z', 'HEAD'), pathsOf)
+
+/** The files git doesn't track in the worktree, ignored files aside; by path, sorted. */
+export const untrackedFiles = (cwd: string) => Effect.map(gitExactly(cwd, 'ls-files', '-z', '--others', '--exclude-standard'), pathsOf)
+
 /** The files the worktree hasn't committed, changed, new or deleted, ignored files aside; by path, sorted. */
 export const uncommittedFiles = (cwd: string) =>
   Effect.gen(function* () {
-    const changed = yield* git(cwd, '-c', 'core.quotePath=false', 'diff', '--name-only', 'HEAD')
-    const added = yield* git(cwd, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard')
-    return [...new Set([...changed.split('\n'), ...added.split('\n')].filter((path) => path !== ''))].toSorted()
+    const changed = yield* changedFiles(cwd)
+    const added = yield* untrackedFiles(cwd)
+    return [...new Set([...changed, ...added])].toSorted()
   })
 
 /** A commit by its full id. */

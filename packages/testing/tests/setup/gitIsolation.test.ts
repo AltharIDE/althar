@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test'
 
 import { realPath, removeTreeSync } from '../../src/setup/files'
-import { gitCeiling, identify, isOwnRepository, setConfig } from '../../src/setup/git'
+import { gitCeiling, identify, isolateGit, isOwnRepository, setConfig } from '../../src/setup/git'
 
 const fixture = join(import.meta.dirname, '../fixtures/leak.fixture.ts')
 
@@ -121,5 +121,18 @@ describe('configuring a test repository', () => {
   test('keeps git above the temporary folder out of reach in every test', () => {
     expect(process.env.GIT_CEILING_DIRECTORIES?.split(delimiter)).toContain(realPath(tmpdir()))
     expect(gitCeiling(sandbox)).toBe(sandbox)
+  })
+
+  test('lists both spellings of a temporary folder reached through a link, and keeps a ceiling set already', () => {
+    const link = join(sandbox, 'link')
+    // A junction on Windows, which needs no right to make links.
+    symlinkSync(main, link, 'junction')
+    expect(gitCeiling(link)).toBe(`${link}${delimiter}${main}`)
+    const set = { GIT_CEILING_DIRECTORIES: join(sandbox, 'above') }
+    isolateGit(set)
+    expect(set.GIT_CEILING_DIRECTORIES).toBe(`${gitCeiling()}${delimiter}${join(sandbox, 'above')}`)
+    const empty = { GIT_CEILING_DIRECTORIES: '' }
+    isolateGit(empty)
+    expect(empty.GIT_CEILING_DIRECTORIES).toBe(gitCeiling())
   })
 })

@@ -72,6 +72,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     update: () => false,
     cancelUpdate: () => false,
     updateOf: () => undefined,
+    refusedFor: () => undefined,
     retryUpdate: () => undefined,
     stopRun: () => false,
     keepRuns: () => undefined,

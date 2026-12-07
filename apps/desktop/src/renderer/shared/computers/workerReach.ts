@@ -247,11 +247,13 @@ export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false
  */
 export const awayViewOf = (
   words: ReachWords,
-  { never, since, found, checking, checkedAt }: AwayFacts,
+  { never, since, found, checking, checkedAt, behind }: AwayFacts,
   now: Date = new Date(),
 ): WorkerReachView => {
   const note = checkedAt === undefined ? {} : { note: `Checked at ${clock(checkedAt, now)}` }
   const asked = checking === true ? { checking: true } : {}
+  // Turned away for its release: it reaches its home, which says why; only another home's having it since says more.
+  if (behind !== undefined && found?.kind !== 'elsewhere') return { ...behindViewOf(words, behind), ...note, ...asked }
   if (found?.kind === 'reach') return { ...reachViewOf(found.reach, words, never), ...note, ...asked }
   const ways = waysBack(words.home, words.addresses ?? [], words.name)
   if (found?.kind === 'elsewhere')
@@ -299,17 +301,43 @@ export interface AwayFacts {
   readonly checking?: boolean | undefined
   /** When it was last asked, ISO 8601. */
   readonly checkedAt?: string | undefined
+  /** Its home turns it away for the Althar it runs: the one of the two to update, where the home says. */
+  readonly behind?: 'worker' | 'home' | undefined
 }
 
-/** The facts the home gives of a worker that isn't connected: whether it ever has, and since when it hasn't. */
-export const awayFactsOf = (worker: Pick<HomeWorker, 'seen'>): Pick<AwayFacts, 'never' | 'since'> => ({
+/**
+ * The facts the home gives of a worker that isn't connected: whether it ever has, since when it hasn't, and which of the
+ * two to update where it turned the worker away for its release, where it names one this window knows.
+ */
+export const awayFactsOf = (worker: Pick<HomeWorker, 'seen' | 'behind'>): Pick<AwayFacts, 'never' | 'since' | 'behind'> => ({
   never: worker.seen === null,
   ...(worker.seen?.leftAt === undefined ? {} : { since: worker.seen.leftAt }),
+  ...(worker.behind === undefined || worker.behind === 'unknown' ? {} : { behind: worker.behind }),
 })
 
+/** One its home turns away for the Althar it runs, by which of the two to update: what, and the update that lets it in. */
+const behindViewOf = ({ name, home }: ReachWords, behind: 'worker' | 'home'): WorkerReachView =>
+  behind === 'worker'
+    ? {
+        title: `${name} needs updating`,
+        line: `It runs an older Althar than ${home} can talk to.`,
+        tone: 'failed',
+        ways: [{ title: `Update ${name}`, body: 'It updates itself within the hour, or the way it was set up, and connects once it has.' }],
+      }
+    : {
+        title: `Althar on ${home} needs updating`,
+        line: `${name} runs a newer Althar than ${home} can talk to.`,
+        tone: 'failed',
+        ways: [{ title: `Update Althar on ${home}`, body: `${name} connects once it has.` }],
+      }
+
 /** The line under Never connected or Offline, on its row: why in a few words, or since when. */
-export const awayLineOf = (home: string, { never, since, found }: AwayFacts, now: Date = new Date()): string | undefined => {
+export const awayLineOf = (home: string, { never, since, found, behind }: AwayFacts, now: Date = new Date()): string | undefined => {
   if (found?.kind === 'elsewhere') return 'Added to another home'
+  if (behind !== undefined) {
+    const update = behind === 'worker' ? 'Update it to connect' : `Update Althar on ${home} to connect`
+    return since === undefined ? update : `Since ${clock(since, now)} · ${update}`
+  }
   const cant = found?.kind === 'reach' && !reaches(found.reach)
   if (never) return cant ? `Can’t reach ${home}` : `Hasn’t connected to ${home}`
   if (since === undefined) return cant ? `Can’t reach ${home}` : undefined

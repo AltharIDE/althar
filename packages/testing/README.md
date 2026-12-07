@@ -66,6 +66,7 @@ Tests mirror the folders; `e2eImports.test.ts`, `lintRules.test.ts` and `structu
 ```sh
 bun run check
 bun run test
+bun run test:coverage   # the same, with the coverage gate: 90% of lines and branches, of src/, lint/ and scripts/
 ```
 
 `src/ci/select.ts` is what CI runs for a change: the workflows `harness`, `desktop`, `ui` and `windows` plan with it, and run its plan ([Changes and CI](../../DEVELOPMENT.md#changes-and-ci)). In the merge queue, `queuePlan` runs only what each entry and what landed beneath it since it branched both reach. Windows runs affected unit tests for changes to the runtime, adapters, connectors, persistence, skills, CLI and the desktop host, including on drafts. On a ready pull request, not in the queue, `harness` gates the coverage of each package the change touches that has a `test:coverage` (`gated`), and leaves its selected tests to that job (`covered`). Renderer-only work and docs do not start Windows unit jobs; shared tooling starts the whole set. `tests/ci/select.test.ts` checks the plan for example changes in a small repository shaped like this one, and that every import in this one leads to a file or a package it depends on, so none goes unseen.

@@ -172,4 +172,12 @@ mod tests {
         assert!(Permission::TasksSteer.info().qualified);
         assert!(!Permission::OrgView.info().word);
     }
+
+    #[test]
+    fn writes_a_permission_by_its_name() {
+        assert_eq!(
+            serde_json::to_string(&[Permission::TasksRun, Permission::OrgSecretsManage]).unwrap(),
+            r#"["tasks.run","org.secrets.manage"]"#
+        );
+    }
 }

@@ -137,6 +137,8 @@ const EVERYTHING =
 const PACKAGE_WIDE = /^(?:package\.json|[^/]*\.config\.[cm]?ts|tsconfig[^/]*\.json|tests\/setup\.tsx?|(?:.*\/)?fixtures(?:\/|\.tsx?$))/
 /** Read by no tool that checks or tests, unless a test reads it by its path. */
 const INERT = /\.md$/
+/** Code of no package's that @althar/testing's tests read, and its coverage measures: the lint rules and the root's scripts. */
+const MEASURED_BY_TESTING = /^(?:lint|scripts)\//
 
 const TEST = /^(?:(?:packages|apps)\/[^/]+|brand)\/(?:tests|src)\/.+\.test\.tsx?$/
 /* Tests that drive real agents or real accounts, which CI doesn't have (as in stress.ts). */
@@ -616,7 +618,8 @@ export const repository = (root = '.'): Repository => ({
  * The packages a plan reaches that gate on their coverage, with a `test:coverage` of their own, and that the change
  * itself touches: on a ready pull request, each runs its whole suite with coverage in a job of its own (harness.yml), as
  * post-merge.yml does. A package only reached, through what it imports or the lockfile, measures as it did: its own code
- * and tests didn't change. Not the runtime, whose coverage runs in parts of its own.
+ * and tests didn't change. Not the runtime, whose coverage runs in parts of its own. A lint rule or a root script is
+ * @althar/testing's to measure, where its tests are.
  */
 export const gated = (jobs: ReadonlyArray<Job>, repo: Repository, changed: ReadonlyArray<string>): ReadonlyArray<string> =>
   [
@@ -629,7 +632,7 @@ export const gated = (jobs: ReadonlyArray<Job>, repo: Repository, changed: Reado
   ].filter(
     (dir) =>
       dir !== 'packages/runtime' &&
-      changed.some((path) => path.startsWith(`${dir}/`)) &&
+      changed.some((path) => path.startsWith(`${dir}/`) || (dir === 'packages/testing' && MEASURED_BY_TESTING.test(path))) &&
       manifest(repo, `${dir}/package.json`).scripts?.['test:coverage'] !== undefined,
   )
 
@@ -690,12 +693,18 @@ export const batches = (
   return found
 }
 
+/** Runs Bun with these arguments in a package's folder, and gives its exit status. */
+type RunsBun = (args: ReadonlyArray<string>, cwd: string) => number | null
+
+const bun: RunsBun = (args, cwd) => spawnSync('bun', args, { cwd, stdio: 'inherit' }).status
+
 /**
- * Runs each part's checks and tests, every part even when one before it fails, so a run says all that broke. Tests
- * are named by file or folder (`batches`), and a part of a split package runs its share of them (`--shard`).
+ * Runs each part's checks and tests, every part even when one before it fails, so a run says all that broke; whether
+ * all passed. Tests are named by file or folder (`batches`), and a part of a split package runs its share of them
+ * (`--shard`).
  */
-const run = (jobs: ReadonlyArray<Job>) => {
-  const tests = repository().files.filter(isTest)
+const run = (jobs: ReadonlyArray<Job>, repo: Repository, runs: RunsBun): boolean => {
+  const tests = repo.files.filter(isTest)
   const failed = jobs
     .flatMap((job) => job.parts)
     .filter((part) => {
@@ -710,14 +719,12 @@ const run = (jobs: ReadonlyArray<Job>) => {
               tests.filter((file) => file.startsWith(`${part.dir}/`)).map((file) => file.slice(part.dir.length + 1)),
             ).map((batch) => ['run', 'test', '--passWithNoTests', ...shard, ...batch])),
       ]
-      const statuses = steps.map((args) => spawnSync('bun', args, { cwd: part.dir, stdio: 'inherit' }).status)
+      const statuses = steps.map((args) => runs(args, part.dir))
       process.stdout.write('::endgroup::\n')
       return statuses.some((status) => status !== 0)
     })
-  if (failed.length > 0) {
-    process.stdout.write(`::error::Failed: ${failed.map((part) => part.dir).join(' ')}\n`)
-    process.exit(1)
-  }
+  if (failed.length > 0) process.stdout.write(`::error::Failed: ${failed.map((part) => part.dir).join(' ')}\n`)
+  return failed.length === 0
 }
 
 /** The entries queue-entries.py wrote, or none when it wrote nothing that reads as them. */
@@ -735,29 +742,23 @@ export const queueEntries = (path: string): ReadonlyArray<Entry> | undefined => 
   }
 }
 
-/* Run by its path, not imported (stress.ts and queue-gate.py import it). */
-const main = (process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/select.ts')
-const [mode, workflow, list] = main ? process.argv.slice(2) : []
-const output = process.env.GITHUB_OUTPUT
-if (
-  mode === 'plan' &&
-  (workflow === 'harness' || workflow === 'desktop' || workflow === 'ui' || workflow === 'windows') &&
-  list !== undefined &&
-  output !== undefined
-) {
+/**
+ * Writes a workflow's plan for the change in the file `list`, a path a line, to the file `output` (GITHUB_OUTPUT), and
+ * what it runs and why to the job's summary and log.
+ */
+const writePlan = (workflow: Workflow, list: string, output: string, repo: Repository, env: NodeJS.ProcessEnv) => {
   const changed = readFileSync(list, 'utf8')
     .split('\n')
     .filter((line) => line.trim() !== '')
-  const repo = repository()
   // In the merge queue, each entry's own share (queuePlan), when .github/scripts/queue-entries.py could say what it is;
   // when it couldn't, everything the group changes against main, as a pull request's.
-  const at = process.env.QUEUE_ENTRIES
+  const at = env.QUEUE_ENTRIES
   const entries = at === undefined || at === '' ? undefined : queueEntries(at)
   const planned =
-    entries === undefined ? plan(changed, repo, workflow, { draft: process.env.DRAFT === 'true' }) : queuePlan(entries, repo, workflow)
+    entries === undefined ? plan(changed, repo, workflow, { draft: env.DRAFT === 'true' }) : queuePlan(entries, repo, workflow)
   const runtime = planned.jobs.some((job) => job.parts.some((part) => part.dir === 'packages/runtime'))
   // On a ready pull request, not in the queue, harness measures the coverage of each package the change touches.
-  const measured = workflow === 'harness' && process.env.COVERAGE === 'true'
+  const measured = workflow === 'harness' && env.COVERAGE === 'true'
   const coverage = measured ? gated(planned.jobs, repo, changed) : []
   const runtimeCovered = measured && runtime
   const jobs = covered(planned.jobs, [...(runtimeCovered ? ['packages/runtime'] : []), ...coverage])
@@ -786,10 +787,32 @@ if (
       : []),
     '',
   ]
-  if (process.env.GITHUB_STEP_SUMMARY !== undefined) appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'))
+  if (env.GITHUB_STEP_SUMMARY !== undefined) appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n'))
   process.stdout.write(`${lines.join('\n')}\n`)
 }
-if (mode === 'run' && process.env.PLAN !== undefined) {
-  const jobs = JSON.parse(process.env.PLAN) as Job | ReadonlyArray<Job>
-  run(Array.isArray(jobs) ? jobs : [jobs as Job])
+
+/**
+ * What `bun select.ts` does with its arguments, in the environment its step gives it, as the file's comment says:
+ * `plan <workflow> <changed>` writes the plan where GITHUB_OUTPUT says, and `run` runs the jobs in PLAN, one of a
+ * matrix or all of them. Whether they passed; anything else runs nothing.
+ */
+export const command = (
+  [mode, workflow, list]: ReadonlyArray<string>,
+  env = process.env,
+  repo: () => Repository = repository,
+  runs: RunsBun = bun,
+): boolean => {
+  const output = env.GITHUB_OUTPUT
+  if (
+    mode === 'plan' &&
+    (workflow === 'harness' || workflow === 'desktop' || workflow === 'ui' || workflow === 'windows') &&
+    list !== undefined &&
+    output !== undefined
+  )
+    writePlan(workflow, list, output, repo(), env)
+  if (mode === 'run' && env.PLAN !== undefined) return run([JSON.parse(env.PLAN) as Job | ReadonlyArray<Job>].flat(), repo(), runs)
+  return true
 }
+
+/* Run by its path, not imported (tend.ts and queue-gate.py import it). */
+if ((process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/select.ts') && !command(process.argv.slice(2))) process.exit(1)

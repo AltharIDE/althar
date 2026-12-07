@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { ALL_PAUSED, AUTOMATIONS, MORNING_REVIEW, NIGHTLY_BUMP, STARTERS, WEEKLY_E2E } from '../../fixtures/work/automations'
+import { AutomationRunState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { Automations } from './Automations'
 
@@ -133,6 +134,30 @@ export const NoneYet: Story = {
     await expect(args.onNew).toHaveBeenLastCalledWith('pullRequests')
     await userEvent.click(c.getByRole('button', { name: 'New automation' }))
     await expect(args.onNew).toHaveBeenLastCalledWith()
+  },
+}
+
+/** One on a schedule of a kind a newer Althar has, which this one doesn't know: said so, in its place, and the rest of its card as any. */
+export const ANewerKindOfSchedule: Story = {
+  args: {
+    automations: [
+      {
+        id: 'auto_monthly',
+        name: 'Monthly changelog',
+        when: 'A newer kind of schedule',
+        standing: 'Next on 1 Jan 9:00',
+        tone: 'quiet',
+        paused: false,
+        prompt: 'Write up what merged last month as a changelog entry, in our usual voice.',
+        runs: [{ id: 'm1', state: AutomationRunState.Made, at: '1 Dec 9:00', words: 'Changelog for November' }],
+      },
+      MORNING_REVIEW,
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('A newer kind of schedule')).toBeInTheDocument()
+    await expect(c.getByText('Every weekday at 9:00')).toBeInTheDocument()
   },
 }
 

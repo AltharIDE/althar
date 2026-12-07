@@ -22,7 +22,15 @@ import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { callTool, notices, onTestClock, repository, runtime, until } from '../../support/support'
 import { knownModels } from '../../support/knownModels'
 
-const withQueries = (...args: Parameters<typeof runtime>) => Queries.layer.pipe(Layer.provideMerge(runtime(...args)))
+/**
+ * The runtime, its search index looking for what changed once a minute, not every 300 milliseconds: a test here moves its
+ * clock on by an hour, and each look in it would be run, though none here searches.
+ */
+const withQueries = (
+  database?: Parameters<typeof runtime>[0],
+  options?: Parameters<typeof runtime>[1],
+  more: Parameters<typeof runtime>[2] = {},
+) => Queries.layer.pipe(Layer.provideMerge(runtime(database, options, { finderEvery: Duration.minutes(1), ...more })))
 
 const opened = Effect.gen(function* () {
   yield* knownModels

@@ -966,11 +966,13 @@ never under running work.
 
 ## Memory and where things live
 
-- [ ] **Where memory lives, including review instructions.** Everything in
-  the repo (`.althar/review.md`, rules) is reviewable, diffable and travels
-  with the code, but it is crude, and not everything belongs in git. The
-  alternative is Althar's own project store. Maybe a mix: instructions in
-  the repo, learned context in the store. This needs its own conversation.
+- [x] **Where memory lives, including review instructions.** Settled on 6
+  December 2026 as a mix. A team's instructions live in the repository:
+  `REVIEW.md` and `.althar/review.md`, read from its default branch, go to
+  every reviewer
+  ([reviews](decisions/reviews.md#the-repositorys-review-instructions)).
+  What Althar learns from the person lives in its store, as the project's
+  notes ([the coordinator](decisions/coordinator.md#the-projects-notes)).
 - [ ] **When a dismissal reaches `review.md`.** At dismissal, or once the
   knowledge candidate is accepted? Leaning: once accepted, with the line shown
   as pending until then.

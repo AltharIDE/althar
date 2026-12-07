@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { unmeasured } from '../../src/quarantine/workflows'
+import { describe, expect, it, vi } from 'vite-plus/test'
+
+import { check, unmeasured } from '../../src/quarantine/workflows'
+import { removeTreeSync } from '../../src/setup/files'
 
 const quarantine = { uses: './.github/actions/flaky/quarantine' }
 
@@ -34,5 +39,32 @@ describe('the workflows', () => {
         'empty.yml': {},
       }),
     ).toEqual([])
+  })
+
+  it('checks every workflow in the folder, failing the queue on each job that would let a lapsed test fall out of its measurement', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-workflows-'))
+    const out: Array<string> = []
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk))
+      return true
+    })
+    try {
+      // JSON is YAML too: written so, Node reads them, where queue.yml runs this with Bun's YAML.
+      const workflow = (lapsed?: string) =>
+        JSON.stringify({ jobs: { coverage: { steps: [{ ...quarantine, with: { lapsed } }, { run: 'bun run test:coverage' }] } } })
+      writeFileSync(join(dir, 'harness.yml'), workflow('skip'))
+      writeFileSync(join(dir, 'ui.yml'), JSON.stringify({ jobs: { unit: { steps: [quarantine, { run: 'bun run test' }] } } }))
+      writeFileSync(join(dir, 'README.md'), '# Workflows')
+      expect(check(dir, JSON.parse)).toBe(false)
+      expect(out).toEqual([
+        '::error::harness.yml: coverage measures coverage and reads the quarantine without `lapsed: run`: a lapsed test would be skipped there, and what it covers fall out of the measurement.\n',
+      ])
+      writeFileSync(join(dir, 'harness.yml'), workflow('run'))
+      expect(check(dir, JSON.parse)).toBe(true)
+      expect(out.at(-1)).toBe('Every job that measures coverage runs its lapsed tests (2 workflows).\n')
+    } finally {
+      write.mockRestore()
+      removeTreeSync(dir)
+    }
   })
 })

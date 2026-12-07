@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
@@ -22,6 +23,9 @@ const rule = async (file: string, name: string) =>
 
 const pressAtOnce = await rule('press.js', 'pressAtOnce')
 const offTheThread = await rule('thread.js', 'offTheThread')
+const oneClock = await rule('clock.js', 'oneClock')
+const oneRemoval = await rule('removal.js', 'oneRemoval')
+const exportedWhereMade = await rule('exports.js', 'exportedWhereMade')
 const testTime = await rule('budget.js', 'testTime')
 const specTime = await rule('budget.js', 'specTime')
 const systemKeys = await rule('keys.js', 'systemKeys')
@@ -32,6 +36,25 @@ const statusWords = await rule('words.js', 'statusWords')
 const noHostNames = await rule('hosts.js', 'noHostNames')
 const noAgentIds = await rule('agents.js', 'noAgentIds')
 const layers = await rule('layers.js', 'layers')
+
+describe('the plugin', () => {
+  it('has every rule lint/ makes, by each name vite.config.ts turns one on by', async () => {
+    const { default: plugin } = (await import(new URL('../../../lint/althar.js', import.meta.url).href)) as {
+      default: { rules: Record<string, unknown> }
+    }
+    const files = readdirSync(new URL('../../../lint/', import.meta.url)).filter((file) => file !== 'althar.js')
+    const made = (
+      await Promise.all(files.map(async (file) => Object.values(await import(new URL(`../../../lint/${file}`, import.meta.url).href))))
+    )
+      .flat()
+      .filter((value) => typeof value === 'object' && value !== null && 'create' in value)
+    expect(made.filter((one) => !Object.values(plugin.rules).includes(one))).toEqual([])
+    const config = readFileSync(new URL('../../../vite.config.ts', import.meta.url), 'utf8')
+    const named = [...new Set([...config.matchAll(/'althar\/([a-z-]+)'/g)].map(([, name]) => name!))]
+    expect(named.filter((name) => !(name in plugin.rules))).toEqual([])
+    expect(Object.keys(plugin.rules).filter((name) => !named.includes(name))).toEqual([])
+  })
+})
 
 const tsx = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'tsx' } } })
 const ts = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } })
@@ -95,6 +118,13 @@ check(tsx, 'press-at-once', pressAtOnce, {
     ),
     // A `.then` that only gives the answer back as a value leaves it, as `() => undefined` does.
     component(`<Button onClick={() => { setBusy(true); void model.save().then(() => null, (failure) => setError(failure)) }} />`),
+    // What it declares first, given nothing yet, does nothing.
+    component(`<Button onClick={() => { let saved; close(); void model.save().then((answer) => { saved = answer }) }} />`),
+    // A call by what it computes is what it does first, which it can't see to be a wait.
+    component(`<Button onClick={async () => { handlers[kind](); await model.save() }} />`),
+    component(`<Button onClick={async () => { pick(kind)(); await model.save() }} />`),
+    // Only an `on…` handler is a press.
+    component(`<Input value={text} title={model.save().then(String)} onChange={(event) => setText(event.target.value)} />`),
   ],
   invalid: [
     { code: component(`<Button onClick={() => void model.markDone().then(close)} />`), errors: [{ messageId: 'waits' }] },
@@ -186,6 +216,20 @@ check(tsx, 'press-at-once', pressAtOnce, {
         `  const go = () => { model.hide(); return model.save() }`,
       ),
       errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // A guard that waits to know whether to go on, and a value kept from a wait, wait all the same.
+    {
+      code: component(`<Button onClick={async () => { if (!(await model.allowed())) return; close() }} />`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    {
+      code: component(`<Button onClick={async () => { saved = await model.save(); close() }} />`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // What it is given, taken apart, is given all the same.
+    {
+      code: component(`<Input onCommit={({ target }) => void model.save(target.value).then(close)} />`),
+      errors: [{ messageId: 'waits', data: { name: 'onCommit', how: '.then' } }],
     },
   ],
 })
@@ -301,6 +345,24 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
       ),
       errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
     },
+    // Nor does one given nothing to show.
+    {
+      code: viewModel(`{ remove: () => void press({ send: () => client.remove(id), back: fail }) }`, `  const press = usePress()`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    // A model behind a check, or said to be of a type, and one returned as the hook is written.
+    {
+      code: viewModel(`read !== undefined && { pause: () => client.pause(id).finally(read) }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'pause', how: '.finally' } }],
+    },
+    {
+      code: viewModel(`{ remove: async () => { await client.remove(id); close() } } satisfies ThingModel`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'await' } }],
+    },
+    {
+      code: `export const useThing = (client) => ({ start: async () => { await client.start(); open() } })`,
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'start', how: 'await' } }],
+    },
     // A function that shows only what it is given, given nothing to show.
     {
       code: viewModel(`{ compact: () => act(() => client.compact(id)) }`, `  const press = usePress()\n${ACT}`),
@@ -350,6 +412,8 @@ check(ts, 'off-the-thread', offTheThread, {
     `import { cp } from 'node:fs/promises'\nawait cp('a', 'b', { recursive: true })`,
     // Another function of the same name, not the one imported.
     `import { execSync as run } from 'node:child_process'\nconst later = (run) => run()`,
+    // What it can't name: a member or a key it computes, and a call of what a call gives.
+    `import cp from 'node:child_process'\ncp[method]('git')\nconst { [method]: run } = cp\nrun('git')\nconst found = pick(runners)('git')`,
   ],
   invalid: [
     {
@@ -379,6 +443,104 @@ check(ts, 'off-the-thread', offTheThread, {
         { messageId: 'holds', data: { name: 'cpSync', what: 'a recursive copy' } },
       ],
     },
+    // Named as a string, imported or taken out, beside others taken out with it.
+    {
+      code: `import { 'execSync' as run } from 'node:child_process'\nrun('git status')`,
+      errors: [{ messageId: 'holds', data: { name: 'execSync', what: 'a child process' } }],
+    },
+    {
+      code: `import cp from 'node:child_process'\nconst { 'spawnSync': probe, execFile, ...rest } = cp\nprobe('bwrap')`,
+      errors: [{ messageId: 'holds', data: { name: 'spawnSync', what: 'a child process' } }],
+    },
+    {
+      code: `import fs from 'node:fs'\nconst { ['cpSync']: copy } = fs\ncopy('a', 'b')`,
+      errors: [{ messageId: 'holds', data: { name: 'cpSync', what: 'a recursive copy' } }],
+    },
+  ],
+})
+
+check(ts, 'one-clock', oneClock, {
+  valid: [
+    // The time and the waits through Effect's Clock, which a test moves.
+    `const read = Effect.gen(function* () { const at = yield* Clock.currentTimeMillis; const now = yield* DateTime.now })`,
+    `const later = Effect.sleep('1 second').pipe(Effect.andThen(read))`,
+    // A date of a time given, read or parsed, is no clock.
+    `const day = new Date(at)`,
+    `const at = Date.parse(text)`,
+    // Another object's timers and members, and a member named by what it reads.
+    `globalThis.queueMicrotask(next)`,
+    `const read = clocks[which]()`,
+    `scheduler.setTimeout(next)`,
+  ],
+  invalid: [
+    { code: `const at = Date.now()`, errors: [{ messageId: 'read', data: { read: 'Date.now', instead: 'Clock.currentTimeMillis' } }] },
+    { code: `const at = Date['now']()`, errors: [{ messageId: 'read', data: { read: 'Date.now', instead: 'Clock.currentTimeMillis' } }] },
+    {
+      code: `const started = performance.now()`,
+      errors: [{ messageId: 'read', data: { read: 'performance.now', instead: 'Clock.currentTimeMillis' } }],
+    },
+    {
+      code: `const now = DateTime.nowUnsafe()`,
+      errors: [{ messageId: 'read', data: { read: 'DateTime.nowUnsafe', instead: 'DateTime.now' } }],
+    },
+    { code: `const now = new Date()`, errors: [{ messageId: 'now', data: { read: 'new Date()' } }] },
+    { code: `const now = Date()`, errors: [{ messageId: 'now', data: { read: 'Date()' } }] },
+    { code: `setTimeout(done, 100)`, errors: [{ messageId: 'timer', data: { read: 'setTimeout', instead: 'Effect.sleep' } }] },
+    {
+      code: `const ticking = setInterval(tick, 1000)`,
+      errors: [{ messageId: 'timer', data: { read: 'setInterval', instead: 'Schedule' } }],
+    },
+    // Read off the global object, by either of its names.
+    { code: `globalThis.setTimeout(done, 100)`, errors: [{ messageId: 'timer', data: { read: 'setTimeout', instead: 'Effect.sleep' } }] },
+    { code: `window.setInterval(tick, 1000)`, errors: [{ messageId: 'timer', data: { read: 'setInterval', instead: 'Schedule' } }] },
+  ],
+})
+
+check(ts, 'one-removal', oneRemoval, {
+  valid: [
+    // The two helpers, retried and saying what stayed.
+    `import { cleanUp, removeFully } from '@althar/provider-adapters'\nconst cleared = cleanUp(folder, 'where an agent was asked its models')\nconst removed = removeFully(worktree)`,
+    // What else node:fs/promises has, and an `rm` of another module's or object's.
+    `import { readFile, unlink } from 'node:fs/promises'\nawait readFile(path)\nawait unlink(path)`,
+    `import { rm } from './rows'\nrm(row)`,
+    `import { rm as remove } from './rows'\nremove(row)`,
+    `rows.rm(row)`,
+    `import * as fs from 'node:fs'\nfs.unlinkSync(path)`,
+    `fs[method](path)`,
+    `const removed = pick(removers)(folder)`,
+  ],
+  invalid: [
+    {
+      code: `import { rmSync } from 'node:fs'\nrmSync(folder, { recursive: true })`,
+      errors: [{ messageId: 'remove', data: { name: 'rmSync' } }],
+    },
+    { code: `import fs from 'node:fs'\nfs.rmdirSync(folder)`, errors: [{ messageId: 'remove', data: { name: 'rmdirSync' } }] },
+    { code: `fs['rmSync'](folder)`, errors: [{ messageId: 'remove', data: { name: 'rmSync' } }] },
+    // From node:fs/promises, by the name it is imported as.
+    {
+      code: `import { rm } from 'node:fs/promises'\nawait rm(folder, { recursive: true })`,
+      errors: [{ messageId: 'remove', data: { name: 'rm' } }],
+    },
+    { code: `import { rmdir as drop } from 'fs/promises'\nawait drop(folder)`, errors: [{ messageId: 'remove', data: { name: 'drop' } }] },
+    {
+      code: `import { 'rm' as remove } from 'node:fs/promises'\nawait remove(folder)`,
+      errors: [{ messageId: 'remove', data: { name: 'remove' } }],
+    },
+    // Or through the module, as node:fs's `promises` or node:fs/promises itself, by whatever name.
+    { code: `import fs from 'node:fs'\nawait fs.promises.rm(folder)`, errors: [{ messageId: 'remove', data: { name: 'rm' } }] },
+    {
+      code: `import { promises } from 'node:fs'\nawait promises.rmdir(folder)`,
+      errors: [{ messageId: 'remove', data: { name: 'rmdir' } }],
+    },
+    {
+      code: `import { promises as files } from 'node:fs'\nawait files.rm(folder)`,
+      errors: [{ messageId: 'remove', data: { name: 'rm' } }],
+    },
+    {
+      code: `import * as fs from 'node:fs/promises'\nawait fs.rm(folder, { recursive: true, force: true })`,
+      errors: [{ messageId: 'remove', data: { name: 'rm' } }],
+    },
+    { code: `import files from 'fs/promises'\nawait files['rmdir'](folder)`, errors: [{ messageId: 'remove', data: { name: 'rmdir' } }] },
   ],
 })
 
@@ -393,6 +555,8 @@ check(ts, 'test-time', testTime, {
     `await screen.findByText('Ready')`,
     `await waitFor(() => expect(row).toBeVisible())`,
     `for (let index = 0; index < 3; index++) rows.push(index)`,
+    // A function called where it is made is no test.
+    `await (async () => { await until(read, (value) => value > 0) })()`,
   ],
   invalid: [
     { code: `it('reads the store', () => {}, 30_000)`, errors: [{ messageId: 'own', data: { what: 'A test', time: '30_000' } }] },
@@ -427,6 +591,7 @@ check(ts, 'spec-time', specTime, {
   invalid: [
     { code: `await expect(page.getByText('Ready')).toBeVisible({ timeout: 10_000 })`, errors: [{ messageId: 'own' }] },
     { code: `test.use({ actionTimeout: 5000 })`, errors: [{ messageId: 'own' }] },
+    { code: `test.use({ 'navigationTimeout': 5000, [option]: 1 })`, errors: [{ messageId: 'own' }] },
     { code: `await page.waitForTimeout(500)`, errors: [{ messageId: 'sleep' }] },
     { code: `test.setTimeout(120_000)`, errors: [{ messageId: 'test' }] },
     { code: `test.info().setTimeout(120_000)`, errors: [{ messageId: 'test' }] },
@@ -443,7 +608,13 @@ check(ts, 'spec-time', specTime, {
 
 check(ts, 'system-keys', systemKeys, {
   valid: [`await page.keyboard.press('ControlOrMeta+n')`, `await page.keyboard.press('Enter')`, `await input.press('Shift+Tab')`],
-  invalid: [{ code: `await page.keyboard.press('Meta+n')`, errors: [{ messageId: 'mac', data: { key: 'Meta+n', rest: 'n' } }] }],
+  invalid: [
+    { code: `await page.keyboard.press('Meta+n')`, errors: [{ messageId: 'mac', data: { key: 'Meta+n', rest: 'n' } }] },
+    {
+      code: `await page.keyboard['press']('Meta+Shift+p')`,
+      errors: [{ messageId: 'mac', data: { key: 'Meta+Shift+p', rest: 'Shift+p' } }],
+    },
+  ],
 })
 
 // Relative to now, as a test's future dates must be.
@@ -792,6 +963,13 @@ check(tsx, 'layers, in the kit', layers, {
     { filename: kit('outputs/LineComments/LineComments.tsx'), code: `import type { DiffLine } from '../../thread/Diff/Diff'` },
     // An import the table lists, with why.
     { filename: kit('thread/CheckoutAsk/CheckoutAsk.tsx'), code: `import { FileChips } from '../../board/BoardCard/Chips'` },
+    // A module loaded by a name it is given, what lies outside the table's folder, and a file of no table's.
+    { filename: kit('thread/Step/Step.tsx'), code: `const load = (name) => import(name)` },
+    { filename: kit('lib/cx.ts'), code: `import { version } from '../../package.json'` },
+    {
+      filename: '/work/apps/desktop/src/renderer/main.tsx',
+      code: `import { Composer } from '../../../../packages/ui/src/composer/Composer/Composer'`,
+    },
   ],
   invalid: [
     // Across the parts' areas, which take a slot instead.
@@ -843,11 +1021,64 @@ check(tsx, 'layers, in the kit', layers, {
       code: `export { Icon } from '../foundations/Icon/Icon'`,
       errors: [{ messageId: 'upward', data: { path: 'lib/cx.ts', from: 'lib', target: 'foundations/Icon/Icon.tsx', to: 'foundations' } }],
     },
+    // Loaded when it is used, it is loaded all the same.
+    {
+      filename: kit('lib/cx.ts'),
+      code: `const icon = () => import('../foundations/Icon/Icon')`,
+      errors: [{ messageId: 'upward', data: { path: 'lib/cx.ts', from: 'lib', target: 'foundations/Icon/Icon.tsx', to: 'foundations' } }],
+    },
     // A module the table doesn't place: a new area picks its layer.
     {
       filename: kit('widgets/Gadget/Gadget.tsx'),
       code: `export const n = 1`,
       errors: [{ messageId: 'unplaced', data: { path: 'widgets/Gadget/Gadget.tsx', table: 'packages/ui/layers.js' } }],
+    },
+  ],
+})
+
+check(ts, 'exported-where-made', exportedWhereMade, {
+  valid: [
+    `export const made = 1`,
+    `import { made } from './made'\nexport const more = made + 1`,
+    `import { made } from './made'\nconst kept = made\nexport { kept }`,
+    `const kept = 1\nexport { kept as alsoKept }`,
+    `import type { Made } from './made'\nexport type Kept = Made`,
+    `const kept = 1\nexport default kept`,
+    `export default function made() {}`,
+    // An index.ts is a package's or a folder's entry: it passes on what its modules make.
+    {
+      filename: '/work/packages/runtime/src/index.ts',
+      code: `export { Sessions } from './sessions/sessions'\nexport * from './kit/errors/errors'`,
+    },
+    { filename: '/work/packages/ui/src/thread/index.tsx', code: `export * from './Step/Step'` },
+  ],
+  invalid: [
+    { code: `export { made } from './made'`, errors: [{ messageId: 'from', data: { name: 'made', source: './made' } }] },
+    { code: `export { made as again } from './made'`, errors: [{ messageId: 'from', data: { name: 'again', source: './made' } }] },
+    {
+      code: `export { made as 'made here' } from './made'`,
+      errors: [{ messageId: 'from', data: { name: 'made here', source: './made' } }],
+    },
+    { code: `export type { Made } from './made'`, errors: [{ messageId: 'from', data: { name: 'Made', source: './made' } }] },
+    { code: `export * from './made'`, errors: [{ messageId: 'from', data: { name: '*', source: './made' } }] },
+    { code: `export * as Made from './made'`, errors: [{ messageId: 'from', data: { name: 'Made', source: './made' } }] },
+    { code: `export { pictureType } from '@althar/contracts'`, errors: [{ messageId: 'from' }] },
+    // A file named index that isn't one is a module like any.
+    {
+      filename: '/work/packages/runtime/src/read/reindex.ts',
+      code: `export * from './made'`,
+      errors: [{ messageId: 'from', data: { name: '*', source: './made' } }],
+    },
+    {
+      code: `import { made, type Made } from './made'\nexport { made, type Made }`,
+      errors: [
+        { messageId: 'imported', data: { name: 'made', source: './made' } },
+        { messageId: 'imported', data: { name: 'Made', source: './made' } },
+      ],
+    },
+    {
+      code: `import made from './made'\nexport default made`,
+      errors: [{ messageId: 'imported', data: { name: 'default', source: './made' } }],
     },
   ],
 })
@@ -876,7 +1107,9 @@ const TABLES = [
       { path: 'misc', purpose: '' },
     ],
   }),
-  tableOf({ root: 'packages/old/src', file: 'packages/old/structure.js', exempt: true, entries: [], folders: [] }),
+  // An exempt table need say nothing else.
+  tableOf({ root: 'packages/old/src', file: 'packages/old/structure.js', exempt: true }),
+  tableOf({ root: 'packages/flat/src', file: 'packages/flat/structure.js', entries: [{ path: 'index.ts', purpose: 'Everything' }] }),
   // A layers table, by folder, as the runtime's will be once it is moved.
   tableOf({
     root: 'packages/runtime/src',
@@ -885,6 +1118,7 @@ const TABLES = [
       { name: 'api', modules: ['index.ts', 'host.ts', { path: 'api/**', cap: 30, why: WHY }] },
       { name: 'workflow', modules: ['workflow/**'] },
       { name: 'agents · policy', areas: { agents: ['agents/**'], policy: ['policy/**'] } },
+      { name: 'kit', modules: ['kit/clock.ts'] },
     ],
     exceptions: [],
   }),
@@ -899,6 +1133,7 @@ const FILES: Record<string, number> = {
   '/work/packages/kit/src/loose': 25,
   '/work/packages/runtime/src/api': 31,
   '/work/packages/runtime/src/workflow/runs': 20,
+  '/work/packages/flat/src': 21,
 }
 const structure = structureRule({ root: '/work', tables: TABLES, count: (folder: string) => FILES[folder] ?? 0 })
 /** The folders that hold a component's file, named after one or a family, as the disk holds them. */
@@ -919,10 +1154,11 @@ check(ts, 'structure', structure, {
     { filename: at('packages/kit/src/parts/big/Big.stories.tsx'), code: 'export {}' },
     // A folder within the cap its table gives it, with why.
     { filename: at('packages/kit/src/api/sessions.ts'), code: 'export {}' },
-    // A layers table by folder: its entries, and its layers' and areas' folders.
+    // A layers table by folder: its entries, its layers' and areas' folders, and the folder of a module it names.
     { filename: at('packages/runtime/src/host.ts'), code: 'export {}' },
     { filename: at('packages/runtime/src/workflow/runs/runs.ts'), code: 'export {}' },
     { filename: at('packages/runtime/src/agents/accounts.ts'), code: 'export {}' },
+    { filename: at('packages/runtime/src/kit/clock.ts'), code: 'export {}' },
     // An exempt package, a package's tests, a file of no package, and one outside the repository.
     { filename: at('packages/old/src/Flat-File.ts'), code: 'export {}' },
     { filename: at('packages/kit/tests/parts.test.ts'), code: 'export {}' },
@@ -970,6 +1206,12 @@ check(ts, 'structure', structure, {
         { messageId: 'crowded', data: { folder: 'packages/runtime/src/api', count: 31, cap: 30, table: 'packages/runtime/layers.js' } },
       ],
     },
+    // A root of entries alone is crowded past twenty too.
+    {
+      filename: at('packages/flat/src/index.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'crowded', data: { folder: 'packages/flat/src', count: 21, cap: 20, table: 'packages/flat/structure.js' } }],
+    },
     {
       filename: at('packages/runtime/src/Sessions.ts'),
       code: 'export {}',
@@ -1014,6 +1256,20 @@ check(tsx, 'file-names', fileNames, {
     },
     // A camelCase function that returns JSX renders a part; it isn't a component.
     { filename: at('packages/kit/src/parts/noteLinks.tsx'), code: 'export const linkedWords = (text) => <span>{text}</span>' },
+    // Exported by name, past a type's; one with no name that returns JSX where it shows anything; and one cast as a type.
+    {
+      filename: at('packages/kit/src/parts/Rows.tsx'),
+      code: 'type RowsProps = {}\nconst Rows = () => <div />\nexport { type RowsProps, Rows }',
+    },
+    {
+      filename: at('packages/kit/src/parts/Shown.tsx'),
+      code: 'export default function ({ shown }) { if (!shown) return; return [<p key="a" />] }',
+    },
+    { filename: at('packages/kit/src/parts/View.tsx'), code: 'const View = () => <div />\nexport default View as ComponentType' },
+    { filename: at('packages/kit/src/parts/Grid.tsx'), code: 'export const Grid = (() => <div />) satisfies FC' },
+    // JSX made in a function of its own isn't what a function returns, and a component passed on is its own file's to name.
+    { filename: at('packages/kit/src/parts/render.tsx'), code: 'export default function () { const row = () => <p />; return null }' },
+    { filename: at('packages/kit/src/parts/cards.tsx'), code: "import { Card } from './Card'\nexport { Card }" },
     // A component that returns what its children make, and one after the words it shows.
     { filename: at('packages/kit/src/parts/Now.tsx'), code: 'export function Now({ children }) { return children(1) }' },
     {
@@ -1046,9 +1302,10 @@ check(tsx, 'file-names', fileNames, {
     { filename: at('packages/kit/src/parts/ClearChat/clearing.ts'), code: 'export const clearing = 1' },
     { filename: at('packages/kit/tests/parts/TaskCard/TaskCard.test.tsx'), code: 'export {}' },
     { filename: at('packages/kit/tests/parts/ClearChat/clearing.test.ts'), code: 'export {}' },
-    // An exempt package, and a file of no package.
+    // An exempt package, a file of no package, and one outside the repository.
     { filename: at('packages/old/src/Bad-Name/Sessions.ts'), code: 'export {}' },
     { filename: at('scripts/structure/move.ts'), code: 'export {}' },
+    { filename: '/elsewhere/tools/checkNames.ts', code: 'export {}' },
   ],
   invalid: [
     {
@@ -1071,6 +1328,22 @@ check(tsx, 'file-names', fileNames, {
       code: 'const Inner = () => <div />\nexport default memo(Inner)',
       errors: [{ messageId: 'component', data: { name: 'inner.tsx', main: 'its default export', suggested: 'Inner.tsx' } }],
     },
+    {
+      filename: at('packages/kit/src/parts/lanes.tsx'),
+      code: 'const Lanes = () => <div />\nexport { Lanes as default }',
+      errors: [{ messageId: 'component', data: { name: 'lanes.tsx', main: 'its default export', suggested: 'Lanes.tsx' } }],
+    },
+    {
+      filename: at('packages/kit/src/parts/shown.tsx'),
+      code: 'export default memo(({ shown }) => (shown ? <div /> : null))',
+      errors: [{ messageId: 'component', data: { name: 'shown.tsx', main: 'its default export', suggested: 'Shown.tsx' } }],
+    },
+    // A class that isn't React's is no component.
+    {
+      filename: at('packages/kit/src/parts/Store.tsx'),
+      code: 'export class Store {}',
+      errors: [{ messageId: 'notComponent', data: { name: 'Store.tsx', main: 'Store', suggested: 'store.tsx' } }],
+    },
     // Named after its first component, where none is named as the file.
     {
       filename: at('packages/kit/src/parts/services.tsx'),
@@ -1091,6 +1364,11 @@ check(tsx, 'file-names', fileNames, {
       filename: at('packages/kit/e2e/terminal-bar.spec.ts'),
       code: 'export {}',
       errors: [{ messageId: 'role', data: { name: 'terminal-bar.spec.ts', suggested: 'terminalBar.spec.ts' } }],
+    },
+    {
+      filename: at('packages/kit/src/parts/TaskCard.thread-view.stories.tsx'),
+      code: 'export default {}',
+      errors: [{ messageId: 'role', data: { name: 'TaskCard.thread-view.stories.tsx', suggested: 'TaskCard.threadView.stories.tsx' } }],
     },
     // Folders in PascalCase with no component of their names.
     {
@@ -1124,6 +1402,44 @@ check(tsx, 'file-names', fileNames, {
         { messageId: 'folder', data: { folder: 'Thread', path: 'packages/kit/src/Thread/Shell/index.ts', suggested: 'thread' } },
         { messageId: 'folder', data: { folder: 'Shell', path: 'packages/kit/src/Thread/Shell/index.ts', suggested: 'shell' } },
       ],
+    },
+  ],
+})
+
+/** The two rules as lint runs them: over the repository's own tables, counting and finding files on its disk. */
+const repositoryStructure = await rule('structure.js', 'structure')
+const repositoryNames = await rule('names.js', 'fileNames')
+
+/** A file of this repository, by its path from the root. */
+const here = (path: string) => join(import.meta.dirname, '../../..', path)
+
+check(ts, 'structure, on the disk', repositoryStructure, {
+  valid: [
+    // A folder that holds what it does on the disk, and one not made yet.
+    { filename: here('packages/testing/src/ci/select.ts'), code: 'export {}' },
+    { filename: here('packages/testing/src/ci/later/plan.ts'), code: 'export {}' },
+  ],
+  invalid: [
+    {
+      filename: here('packages/testing/src/later/plan.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'unnamed', data: { path: 'later/plan.ts', folder: 'later', table: 'packages/testing/structure.js' } }],
+    },
+  ],
+})
+
+check(tsx, 'file-names, on the disk', repositoryNames, {
+  valid: [
+    // A component's folder, after the component the disk has in it, and a test's folder that mirrors it.
+    { filename: here('packages/ui/src/thread/Step/Step.tsx'), code: 'export function Step() { return <div /> }' },
+    { filename: here('packages/ui/tests/thread/Step/Step.test.tsx'), code: 'export {}' },
+  ],
+  invalid: [
+    // One in PascalCase with no component of its name there.
+    {
+      filename: here('packages/ui/src/thread/Steps/steps.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'folder', data: { folder: 'Steps', path: 'packages/ui/src/thread/Steps/steps.ts', suggested: 'steps' } }],
     },
   ],
 })
