@@ -35,6 +35,233 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.12.0',
+    date: '2026-12-14',
+    title: 'Another computer’s home, as your own',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Remote homes: a window on a home on another computer works as this computer’s own, from renaming a task to every setting of the home and its projects.',
+      },
+      {
+        kind: 'new',
+        text: 'Switch homes in place: go to another home in the same window, and the one you left waits behind it as it was.',
+      },
+      {
+        kind: 'new',
+        text: 'Your editor on a home’s files: open a remote home’s task folder or file in VS Code, Cursor, Windsurf or Zed here, over SSH.',
+      },
+      {
+        kind: 'new',
+        text: 'Several tasks on a worker: set how many each runs at once, as you do for a home.',
+      },
+      {
+        kind: 'new',
+        text: 'Every agent on a worker: it runs every agent this computer does, and a step that can’t start there goes to the next model ready.',
+      },
+      {
+        kind: 'new',
+        text: 'A lead on a worker carries on through a dropped connection, its conversation whole.',
+      },
+      {
+        kind: 'new',
+        text: 'Previews from workers: a run on a worker opens beside the conversation, at its address.',
+      },
+      {
+        kind: 'new',
+        text: 'Your own instructions for the coordinator and every lead: for all projects in Settings, or for one in its settings.',
+      },
+      {
+        kind: 'new',
+        text: 'Quote what an agent said: select its words and press Quote, or Q, to put them in the composer.',
+      },
+      {
+        kind: 'new',
+        text: 'A CSV or TSV a task hands back opens as a table in the side panel.',
+      },
+      {
+        kind: 'new',
+        text: 'A lead can ask a helper that has finished something more, where it worked.',
+      },
+      {
+        kind: 'new',
+        text: 'Teardown beside setup: run as each task’s folder goes, to stop what the setup started.',
+      },
+      {
+        kind: 'new',
+        text: 'Reviewers follow your repository’s REVIEW.md, from its default branch.',
+      },
+      {
+        kind: 'new',
+        text: 'When a bot is fixing a pull request’s failed checks, its lead waits for it first.',
+      },
+      {
+        kind: 'new',
+        text: 'Turn an agent off, and no work goes to it; or remove one of its accounts.',
+      },
+      {
+        kind: 'new',
+        text: '“When the work is done” offers keeping it on this computer, for Ship to push later.',
+      },
+      {
+        kind: 'new',
+        text: 'An `althar://new` link opens a project with a task drafted in its composer.',
+      },
+      {
+        kind: 'new',
+        text: 'The command line reaches Althar while it’s open, unless you turn it off in Settings.',
+      },
+      {
+        kind: 'new',
+        text: 'Plan usage shows Copilot CLI’s premium requests.',
+      },
+      {
+        kind: 'new',
+        text: 'Six Christmas app icons in Settings, until 15 January.',
+      },
+      {
+        kind: 'improved',
+        text: 'A worker updates once its tasks are done, and a home keeps workers a version behind it.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task on a worker gets main from its home to settle a conflict.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task waiting for room on this computer offers Runs on, to start it on a worker.',
+      },
+      {
+        kind: 'improved',
+        text: 'A worker’s preview opens a dev server listening on every address, and says why where it can’t.',
+      },
+      {
+        kind: 'improved',
+        text: 'Agents on a Linux home run with what a terminal there has, so MCP servers started with npx or uvx work.',
+      },
+      {
+        kind: 'improved',
+        text: 'A finished task’s folder goes as it finishes, and a disk without room is said plainly.',
+      },
+      {
+        kind: 'improved',
+        text: 'Tasks open, switch and scroll back sooner.',
+      },
+      {
+        kind: 'improved',
+        text: 'Needs you shows only what needs you, and says what.',
+      },
+      {
+        kind: 'improved',
+        text: 'A change’s card says whether its checks passed on the first push or after a few fixes.',
+      },
+      {
+        kind: 'improved',
+        text: 'Settings says which of your Claude Code and Codex skills, hooks and plugins don’t load.',
+      },
+      {
+        kind: 'improved',
+        text: 'A merge queue’s send-back names the jobs and tests that failed, and the lead puts it back on your word.',
+      },
+      {
+        kind: 'improved',
+        text: 'A refused merge says your code host’s reason.',
+      },
+      {
+        kind: 'improved',
+        text: 'Merge when checks pass is on a task’s Change card too.',
+      },
+      {
+        kind: 'improved',
+        text: 'A plan’s reviewer stays as planned, and Althar never picks one that’s signed out.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task follows the pull request its fork’s branch went to upstream.',
+      },
+      {
+        kind: 'improved',
+        text: 'The coordinator reads your code host’s branches, fresh after every merge or push.',
+      },
+      {
+        kind: 'improved',
+        text: 'An answer given from another device says which.',
+      },
+      {
+        kind: 'improved',
+        text: 'Add a removed project’s folder again, and the project returns as you left it.',
+      },
+      {
+        kind: 'improved',
+        text: 'Connect Trello by signing in in your browser.',
+      },
+      {
+        kind: 'improved',
+        text: 'Closing the last window keeps Althar working in the tray on Windows and Linux.',
+      },
+      {
+        kind: 'improved',
+        text: 'Undo in the composer brings back an attachment you took off.',
+      },
+      {
+        kind: 'improved',
+        text: 'A tab’s dot turns into its × as you hover it.',
+      },
+      {
+        kind: 'improved',
+        text: 'The terminal bar opens with nothing running, to start a terminal.',
+      },
+      {
+        kind: 'improved',
+        text: 'Make it a task works every time, and opens the task.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Codex reviewers’ reports reach Althar again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Untracked files no longer hold a Local task before it starts.',
+      },
+      {
+        kind: 'fixed',
+        text: 'What a finished turn left running no longer holds a task in Up next.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A check that failed waiting on others runs again once they pass.',
+      },
+      {
+        kind: 'fixed',
+        text: 'An artifact’s chat writes its own folder without asking.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Saving an artifact to a repository with no commits works.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Back from a task returns where you came from.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Needs you’s card for an artifact says what it asks.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A missing MCP server on a worker is said once, quietly.',
+      },
+      {
+        kind: 'fixed',
+        text: 'An errand whose goal was met another way closes rather than reminding you.',
+      },
+      {
+        kind: 'fixed',
+        text: 'OpenCode’s plan usage is read for the right account.',
+      },
+    ],
+  },
+  {
     version: '0.11.0',
     date: '2026-11-29',
     title: 'Introducing Althar Design',
