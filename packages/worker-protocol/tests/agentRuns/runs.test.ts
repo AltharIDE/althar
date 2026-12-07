@@ -343,11 +343,14 @@ describe('a start', () => {
     }
   })
 
-  it('is refused where the ledger has the workspace in another run', async () => {
+  // Its own earlier run there not ended yet: the start waits for it as for a busy worker, never failing on its predecessor.
+  it('waits where the ledger has the workspace in another run, as for a busy worker', async () => {
     const { pool, outstanding } = home()
     connect(pool)
     outstanding.push({ ...placement, runId: `war_${'2'.repeat(32)}` })
-    await expect(pool.start(workerId, placement)).rejects.toThrow('A previous run still owns this worker or workspace.')
+    const error = await pool.start(workerId, placement).catch((refused: unknown) => refused)
+    expect(isWorkerBusy(error)).toBe(true)
+    expect((error as Error).message).toBe('An earlier run of this task there hasn’t ended yet. It starts once that has.')
   })
 
   it('sends a set of repositories each with its own folder, and the setup each runs', async () => {

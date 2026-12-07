@@ -93,6 +93,11 @@ describe('moving a task to another place', () => {
       const ask = (retry: boolean) => Effect.flip(task.place({ taskId: task.taskId, to: 'wrk_gone', retry, actorId: task.actorId }))
       yield* ask(false)
       assert.lengthOf(yield* moves, 0)
+      // Tried again as a move to it waits, as the checkouts' look tries only one that waits: one called off is left be.
+      const sql = yield* SqlClient.SqlClient
+      const waiting = JSON.stringify({ to: 'wrk_gone', why: 'Moves to wrk_gone once its lead’s turn ends.' })
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.movingTo', json(${waiting}))
+        WHERE task_id = ${task.taskId} AND state = 'accepted'`
       yield* ask(true)
       assert.match((yield* moves)[0] ?? '', /^Didn’t move to .+: /)
       assert.isUndefined(yield* placingOf(task.taskId))
