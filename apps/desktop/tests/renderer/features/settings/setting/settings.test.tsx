@@ -1185,6 +1185,8 @@ describe('the Settings tab', () => {
     expect(await screen.findByRole('switch', { name: 'Show how hard studio works' })).toBeTruthy()
     expect(screen.queryByText('Agents at once')).toBeNull()
     expect(screen.queryByRole('switch', { name: /Pause all automations/ })).toBeNull()
+    // Nor the command line's switch: it reaches this computer's runtime, not the home's.
+    expect(screen.queryByRole('switch', { name: 'Let the command line reach Althar' })).toBeNull()
   })
 
   it('on an older home, shows its own settings as they stand under one strip with its update', async () => {
@@ -1812,6 +1814,28 @@ describe('the Settings tab', () => {
     expect(await alert()).toBe('That couldn’t be kept. Try again.')
     await waitFor(() => expect(vi.mocked(client.getSettings).mock.calls.length).toBeGreaterThan(reads))
     await waitFor(() => expect(paused.getAttribute('aria-checked')).toBe('false'))
+  })
+
+  it('lets the command line reach Althar until the person turns it off, and keeps their choice', async () => {
+    const host = fakeHost()
+    const { client } = fakeClient()
+    withServices(<Settings at="this-mac" />, client, host)
+    const page = screen.getByRole('main')
+    const line = await within(page).findByRole('switch', { name: 'Let the command line reach Althar' })
+    expect(line.getAttribute('aria-checked')).toBe('true')
+    expect(within(page).getByText('So can anything else running as you, agents too. None of it can speak for you.')).toBeTruthy()
+    await userEvent.click(line)
+    expect(host.setPreference).toHaveBeenLastCalledWith('commandLine', false)
+    await waitFor(() => expect(line.getAttribute('aria-checked')).toBe('false'))
+    cleanup()
+    // Turned off before, it shows off.
+    withServices(
+      <Settings at="this-mac" />,
+      fakeClient().client,
+      fakeHost({ preferences: vi.fn(async () => ({ ...DEFAULT_PREFERENCES, commandLine: false })) }),
+    )
+    const kept = await within(screen.getByRole('main')).findByRole('switch', { name: 'Let the command line reach Althar' })
+    await waitFor(() => expect(kept.getAttribute('aria-checked')).toBe('false'))
   })
 
   it('says when a number of agents at once can’t be kept, and shows what was kept', async () => {

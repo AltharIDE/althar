@@ -19,6 +19,13 @@ export const LocalApiEndpoint = Schema.Struct({
 export type LocalApiEndpoint = typeof LocalApiEndpoint.Type
 const unsafe = () =>
   transportError('UnsafeEndpoint', 'The private API descriptor is missing or unsafe. Check the profile and host service.')
+/** No descriptor at all: nothing listens on the profile, as where the desktop doesn't let the command line in, or a home's service is stopped. */
+const notListening = () =>
+  transportError(
+    'UnsafeEndpoint',
+    'Althar isn’t listening on this profile. Open Althar and turn on Let the command line reach Althar in Settings › Work on this computer, or start the home’s service.',
+  )
+const missing = (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 export const readLocalEndpoint = (profile: string, expectedHome?: string) =>
   Effect.tryPromise({
     try: async () => {
@@ -62,5 +69,5 @@ export const readLocalEndpoint = (profile: string, expectedHome?: string) =>
         throw transportError('HomeMismatch', 'This profile belongs to a different Althar home. Check its identity before reconnecting.')
       return endpoint
     },
-    catch: (error) => (error instanceof TransportError ? error : unsafe()),
+    catch: (error) => (error instanceof TransportError ? error : missing(error) ? notListening() : unsafe()),
   })

@@ -190,6 +190,7 @@ const preferences = holdPreferences({
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
     if (key === 'showLoad') runtime.meter()
+    if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
   },
 })

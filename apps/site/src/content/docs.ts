@@ -830,6 +830,9 @@ export const HOMES: DocPage = {
         {
           p: '**Open Althar at login** starts it with no window on a Mac and on Windows, so automations run. **Keep this computer awake while work runs**, in **Settings › Work on this computer**, stops idle sleep, though not on battery unless you say so. Closing a laptop’s lid still sleeps it, and that stops every agent.',
         },
+        {
+          p: 'While Althar is open, the command line reaches its home here through a private socket only your user can open. So can anything else running as you, agents included, and none of it can speak for you. Turn off **Let the command line reach Althar**, in the same section, to close it.',
+        },
       ],
     },
     {

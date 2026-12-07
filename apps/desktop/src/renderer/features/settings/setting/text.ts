@@ -76,6 +76,9 @@ export const text = {
   loadTitle: (where: string) => `Show how hard ${where} works`,
   atLoginTitle: 'Open Althar at login, in the background',
   atLoginNote: 'Off, automations run only while Althar is open.',
+  /** The command line's private socket (ADR-048): what else reaches it, and what none of it can do. */
+  commandLineTitle: 'Let the command line reach Althar',
+  commandLineNote: 'So can anything else running as you, agents too. None of it can speak for you.',
   pauseAllTitle: 'Pause all automations',
   pauseAllNote: 'Runs under way finish.',
   /* Tasks. */
