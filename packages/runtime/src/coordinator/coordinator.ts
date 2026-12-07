@@ -142,9 +142,6 @@ import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
-/** How many drafts of turns that are over each coordinator thread keeps the tasks of, for a Hold from a window behind. */
-const ENDED_DRAFTS_KEPT = 50
-
 /**
  * How many tasks a lead may start (ADR-097): in one turn, and from its task in all. Beyond them it says what else it would
  * start in its report, for the person or the coordinator.
@@ -1233,11 +1230,11 @@ export class Coordinator extends Context.Service<
        * the draft_task handler and the calls' events, on fibers of their own, never undo each other's.
        */
       const draftsBy = new Map<string, Drafts>()
-      /*
-       * The tasks of drafts whose turn is over, by thread and draft key: a window behind may still show such a draft as it
-       * was before its task was made, and Hold from it holds that task. The latest few of each thread.
+      /**
+       * The task each draft of a thread's last turn became, by its key, kept once the turn is over and its drafts go: a
+       * window hears they went a moment later, and Hold pressed on one meanwhile still holds the task's plan (`holdDraft`).
        */
-      const endedDrafts = new Map<string, Map<string, string>>()
+      const draftedBy = new Map<string, ReadonlyMap<string, string>>()
       const coordinatorProjects = new Map<string, string | null>()
       const coordinatorProject = (threadId: string) =>
         Effect.gen(function* () {
@@ -1262,10 +1259,6 @@ export class Coordinator extends Context.Service<
           if (event._tag === 'TurnEnded') {
             const drafts = draftsBy.get(event.threadId)
             if (drafts === undefined) return
-            const ended = endedDrafts.get(event.threadId) ?? new Map<string, string>()
-            for (const draft of drafts.drafts) if (draft.taskId !== null) ended.set(draft.key, draft.taskId)
-            for (const key of [...ended.keys()].slice(0, Math.max(0, ended.size - ENDED_DRAFTS_KEPT))) ended.delete(key)
-            endedDrafts.set(event.threadId, ended)
             // A draft whose plan never came keeps its card in the thread once its live one goes: it says it has no plan, or
             // that it was discarded, and offers to plan or discard it. Posted with the draft (`card`), so a restart has it too;
             // read again first here, as what happens now, so the thread is never without it.
@@ -1273,6 +1266,8 @@ export class Coordinator extends Context.Service<
             if (projectId !== null)
               for (const draft of drafts.drafts)
                 if (draft.taskId !== null && !draft.planned) yield* postCard(projectId as ProjectId, draft.taskId)
+            const ended = draftsBy.get(event.threadId)?.drafts ?? []
+            draftedBy.set(event.threadId, new Map(ended.flatMap((draft) => (draft.taskId === null ? [] : [[draft.key, draft.taskId]]))))
             yield* redraft(event.threadId, turnEnded)
             return
           }
@@ -1424,10 +1419,13 @@ export class Coordinator extends Context.Service<
       const holdDraft = (threadId: string, key: string, actorId: ActorId, task?: string) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
-          // Its task as the window knew it, or as the draft had it once its turn was over: the turn that drafted it can end,
-          // and its drafts go, before Hold comes, from a card drawn before or after its task was made.
+          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds; or the
+          // task the window knew it as, where the home has let that go too (turns later, or after a restart).
           const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
-          const taskId = live?.taskId ?? task ?? endedDrafts.get(threadId)?.get(key) ?? (key.startsWith('task:') ? key.slice(5) : null)
+          const taskId =
+            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ??
+            task ??
+            (key.startsWith('task:') ? key.slice(5) : null)
           // Neither being drafted nor drafted: nothing to hold, which the window is told, so it shows the card as it was.
           if (taskId === null) return live === undefined ? yield* new NotFound({ kind: 'draft', id: key }) : undefined
           heldTasks.add(taskId)
