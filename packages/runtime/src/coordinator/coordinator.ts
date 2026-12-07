@@ -116,6 +116,7 @@ import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
+import { upNextWords } from './upNextWords'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -841,6 +842,7 @@ export class Coordinator extends Context.Service<
               ? [`Where it stands: ${NO_PLAN_YET}. It has no plan, so nothing starts it.`]
               : []),
             ...(access.role === 'coordinator' ? [] : [yield* leadsRead(access, task, found)]),
+            yield* provide(upNextWords({ id: task.id, projectId: access.projectId })),
             task.description === '' ? '' : task.description,
             built === null ? '' : `What it built, as its lead says it now stands:\n${built}`,
             unverified.length === 0 ? '' : `What its lead couldn't show working:\n${unverified.map((line) => `- ${line}`).join('\n')}`,
@@ -2938,7 +2940,7 @@ export class Coordinator extends Context.Service<
         name: 'read_task',
         roles: ['coordinator', 'lead', 'reviewer'],
         description:
-          "A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; and what its review found. It only reads.",
+          "A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; what its review found; and, while it waits in Up next, where it stands there, what it waits for and what holds that place. It only reads.",
         input: named,
         decode: Named,
         call: (asked, access) => readTask(access, asked),
