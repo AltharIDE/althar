@@ -122,6 +122,9 @@ describe('a week’s share', () => {
     const stretch = 4 * LONG_STRETCH
     const took = tookOf([week(0, 40), week(stretch, 48)], [turn(0, stretch / 4, 500)])
     assert.closeTo(took ?? 0, 2, 1e-9)
+    // Turns that ran at once count their time once.
+    const together = tookOf([week(0, 40), week(stretch, 48)], [turn(0, stretch / 4, 500), turn(stretch / 8, stretch / 4 - 1, 500)])
+    assert.closeTo(together ?? 0, 2, 1e-9)
   })
 
   it('puts all of a rise on a task that ran after a quiet stretch, from the reading just before it', () => {

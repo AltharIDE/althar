@@ -347,6 +347,17 @@ on the repository a fork sends its pull requests to.
   Publishing opens nothing new for an attached pull request.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
+- **Where its work went upstream:** when a task's pull request on its fork
+  closes, Althar asks the host for the open pull requests from the same
+  branch on the fork into the repository the fork came from, as when the
+  work went there by hand. Where there is exactly one, and the task's branch
+  already has its head, the task follows it as if attached, and its thread
+  says so in a line ("Following PR #12 on meridian/api, from the same
+  branch"). None, or several, and nothing changes: the person attaches one.
+  The look is owed with the close, in the transaction that saves it, so a
+  restart looks again; where the host couldn't answer, it looks again a few
+  times, waiting longer each time. One the task follows already is left as
+  it is, and one another task follows stays that task's, with no line.
 - From the task's menu (Attach a pull request…), or with
   `attach_pull_request`. `draft_task` takes a pull request, so a task
   drafted to answer a review starts on its head. `find_pull_requests` lists
@@ -818,6 +829,10 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 7 Dec 2026: a task whose pull request on its fork closed follows the one
+  pull request open from the same branch into the repository the fork came
+  from, as if attached; none or several, and the person attaches one
+  (DEV-169).
 - 1 Dec 2026: Trello signs in by OAuth 2.0 with PKCE, through Althar's own
   app (a public, non-Power-Up client), where a build has its id; the
   Power-Up key and token stay beside it, and alone without one.

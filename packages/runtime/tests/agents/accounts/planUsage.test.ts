@@ -74,6 +74,9 @@ const withUsage = (
       ...(more.perUse === undefined ? {} : { perUse: more.perUse }),
       ...(more.signedOut === undefined ? {} : { signedOut: more.signedOut }),
       ...(more.agents === undefined ? {} : { agents: more.agents }),
+      // Its search index looks for what changed once a minute, not every 300 milliseconds: these tests move their clock on,
+      // by hours at a time, and each look in them would run.
+      finderEvery: Duration.minutes(1),
       usage: {
         every: more.every ?? Duration.zero,
         kept: Duration.zero,

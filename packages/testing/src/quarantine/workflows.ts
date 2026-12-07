@@ -41,24 +41,25 @@ export const unmeasured = (workflows: Readonly<Record<string, Workflow>>): Reado
     }),
   )
 
-const main = (process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/workflows.ts')
-
-if (main && process.argv[2] === 'check') {
-  const folder = join(import.meta.dirname, '../../../../.github/workflows')
-  // Bun reads YAML itself, as queue.yml does: the check needs no install.
-  const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse: (text: string) => Workflow } } }).Bun
+/** Checks the workflows in `folder`, each read with `parse`, saying each job `unmeasured` names as an error: whether none is. */
+export const check = (folder: string, parse: (text: string) => Workflow): boolean => {
   const workflows = Object.fromEntries(
     readdirSync(folder)
       .filter((name) => name.endsWith('.yml'))
-      .map((name) => [name, YAML.parse(readFileSync(join(folder, name), 'utf8'))]),
+      .map((name) => [name, parse(readFileSync(join(folder, name), 'utf8'))]),
   )
   const missing = unmeasured(workflows)
-  if (missing.length > 0) {
-    for (const job of missing)
-      process.stdout.write(
-        `::error::${job} measures coverage and reads the quarantine without \`lapsed: run\`: a lapsed test would be skipped there, and what it covers fall out of the measurement.\n`,
-      )
-    process.exit(1)
-  }
-  process.stdout.write(`Every job that measures coverage runs its lapsed tests (${Object.keys(workflows).length} workflows).\n`)
+  for (const job of missing)
+    process.stdout.write(
+      `::error::${job} measures coverage and reads the quarantine without \`lapsed: run\`: a lapsed test would be skipped there, and what it covers fall out of the measurement.\n`,
+    )
+  if (missing.length === 0)
+    process.stdout.write(`Every job that measures coverage runs its lapsed tests (${Object.keys(workflows).length} workflows).\n`)
+  return missing.length === 0
+}
+
+if ((process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/workflows.ts') && process.argv[2] === 'check') {
+  // Bun reads YAML itself, as queue.yml does: the check needs no install.
+  const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse: (text: string) => Workflow } } }).Bun
+  if (!check(join(import.meta.dirname, '../../../../.github/workflows'), YAML.parse)) process.exit(1)
 }
