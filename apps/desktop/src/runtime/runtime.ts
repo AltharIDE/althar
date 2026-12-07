@@ -18,7 +18,8 @@ import { editorsHere, openInEditor } from './editors'
 import { runtimeFacts, runtimeNames } from './facts'
 import { agentsLog, stdoutLogger } from './logging'
 import { type Device, deviceHere } from './onDevice'
-import { phonesIn } from './phones'
+import { phonesIn, tlsHere } from './phones'
+import { relayCloudOf, relayIn } from './relay'
 import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
 import { computerWith } from './computer'
@@ -363,6 +364,8 @@ const program = Effect.gen(function* () {
     .pipe(Effect.catch((error) => Effect.as(Effect.logWarning('The worker listener could not start', error.message), undefined)))
   // Phones reach This Mac's home once the person lets them in (Settings › Computers), and again after a restart.
   yield* phonesIn(profile, host).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
+  // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
+  yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`, workerHome.inject)
   isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).

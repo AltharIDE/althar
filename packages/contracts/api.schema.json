@@ -10290,6 +10290,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["RelayRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsaved", "key"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsaved", "key"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["PairingRefused"],
               "type": "string"
             },
@@ -11792,6 +11821,7 @@
                       "DeviceRefused",
                       "ConnectionRefused",
                       "PhonesRefused",
+                      "RelayRefused",
                       "PairingRefused",
                       "ApprovalRefused",
                       "OpenElsewhere",
@@ -20658,6 +20688,24 @@
       "maxLength": 253,
       "type": "string"
     },
+    "RelayMissed": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "name", "at"],
+      "type": "object"
+    },
     "RelayNames": {
       "items": {
         "$ref": "#/$defs/RelayHomeName"
@@ -20665,6 +20713,92 @@
       "maxItems": 8,
       "minItems": 1,
       "type": "array"
+    },
+    "RelayReach": {
+      "additionalProperties": true,
+      "properties": {
+        "missed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayMissed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/RelayReachState"
+        },
+        "switchable": {
+          "type": "boolean"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayStoppedWhy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["switchable", "on", "state"],
+      "type": "object"
+    },
+    "RelayReachState": {
+      "anyOf": [
+        {
+          "enum": ["off", "connecting", "on", "signed_out", "copied", "stopped"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["off", "connecting", "on", "signed_out", "copied", "stopped"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RelayStoppedWhy": {
+      "anyOf": [
+        {
+          "enum": ["lapsed", "removed"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["lapsed", "removed"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RelayWorkerName": {
+      "maxLength": 253,
+      "type": "string"
     },
     "RepositoryConventions": {
       "additionalProperties": true,
@@ -28987,6 +29121,20 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
+        "relays": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RelayWorkerName"
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "serverName": {
           "type": "string"
         },
@@ -32634,6 +32782,23 @@
         ]
       }
     },
+    "GetRelayReach": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
+      }
+    },
     "GetRepositories": {
       "admin": false,
       "error": {
@@ -34848,6 +35013,28 @@
         "$ref": "#/$defs/PlaceOutcome"
       }
     },
+    "NewRelayKey": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
+      }
+    },
     "OpenChange": {
       "admin": false,
       "error": {
@@ -36650,6 +36837,33 @@
         "type": "object"
       },
       "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "ReportUnreached": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "at": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "at"],
+        "type": "object"
+      },
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -38551,6 +38765,31 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "SetRelayReach": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "on"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
       }
     },
     "SetRepository": {

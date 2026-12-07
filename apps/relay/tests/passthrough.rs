@@ -1,5 +1,5 @@
-//! A client reaching its home through one node: the bytes both ways, what the home is told about the client, and
-//! the answers a client gets when the node won't carry it.
+//! A client reaching its home through one node, by the home's name for its API or for its workers: the bytes both
+//! ways, what the home is told about the client, and the answers a client gets when the node won't carry it.
 
 mod common;
 
@@ -45,25 +45,16 @@ async fn a_client_reaches_its_home_end_to_end_with_the_homes_own_tls() {
     assert!(echo_round(&mut stream, b"hello, home").await);
     assert!(echo_round(&mut stream, &vec![42u8; 100_000]).await);
 
-    let Some(headers) = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+    let Some(opened) = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
         .await
         .ok()
         .flatten()
     else {
         panic!("the home saw the stream");
     };
-    assert_eq!(
-        headers
-            .get("althar-client")
-            .and_then(|value| value.to_str().ok()),
-        Some("127.0.0.1")
-    );
-    assert_eq!(
-        headers
-            .get("althar-relay-node")
-            .and_then(|value| value.to_str().ok()),
-        Some("eu-1")
-    );
+    assert_eq!(opened.authority, format!("{}:443", home_name("eu")));
+    assert_eq!(opened.header("althar-client"), Some("127.0.0.1"));
+    assert_eq!(opened.header("althar-relay-node"), Some("eu-1"));
 
     // The client half-closes; the home's echo ends, and the stream closes cleanly.
     assert!(stream.shutdown().await.is_ok());
@@ -84,14 +75,60 @@ async fn a_client_reaches_its_home_end_to_end_with_the_homes_own_tls() {
 }
 
 #[tokio::test]
+async fn a_worker_reaches_its_home_by_the_homes_name_for_its_workers() {
+    let world = World::new();
+    let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
+    let mut home = linked(&world, &node, HomeOptions::default()).await;
+    // A name in any case is the same name; the home is told it as the relay writes it, in lower case.
+    for name in [workers_name("eu"), workers_name("eu").to_ascii_uppercase()] {
+        let stream = client(&world, node.public, &name, &[b"h2"], None).await;
+        let Ok(mut stream) = stream else {
+            panic!("{name} reaches the home: {:?}", stream.err());
+        };
+        assert!(echo_round(&mut stream, b"hello, home, from a worker").await);
+        let Some(opened) = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+            .await
+            .ok()
+            .flatten()
+        else {
+            panic!("the home saw the stream");
+        };
+        // The same link as the home's API, told the door the worker asked for.
+        assert_eq!(opened.authority, format!("{}:443", workers_name("eu")));
+        assert_eq!(opened.header("althar-client"), Some("127.0.0.1"));
+        assert_eq!(opened.header("althar-relay-node"), Some("eu-1"));
+    }
+    assert!(reaches_home(&world, node.public, "eu").await);
+    let opened = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+        .await
+        .ok()
+        .flatten();
+    assert_eq!(
+        opened.map(|opened| opened.authority),
+        Some(format!("{}:443", home_name("eu")))
+    );
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.metric("althar_relay_streams_opened_total{result=\"spliced\"}")
+                .await
+                == Some(3.0)
+        })
+        .await
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_or_unlinked_home_reads_as_an_unrecognized_name() {
     let world = World::new();
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
     let other = format!("h-{}.eu.{DOMAIN}", "ab".repeat(16));
     for name in [
         home_name("eu"),
+        workers_name("eu"),
         other,
+        format!("w-{}.eu.{DOMAIN}", "ab".repeat(16)),
         format!("h-{}.na.{DOMAIN}", home_id().hex()),
+        workers_name("na"),
         "example.com".into(),
     ] {
         let error = client(&world, node.public, &name, &[b"h2"], None)
@@ -122,19 +159,19 @@ async fn a_protocol_other_than_the_homes_https_is_refused() {
     let world = World::new();
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
     let _home = linked(&world, &node, HomeOptions::default()).await;
-    for alpn in [
-        &[&b"acme-tls/1"[..]][..],
-        &[b"h2", b"acme-tls/1"],
-        &[b"althar-link/1"],
-    ] {
-        let error = client(&world, node.public, &home_name("eu"), alpn, None)
-            .await
-            .err();
-        assert_eq!(
-            error.as_ref().and_then(alert_of),
-            Some(AlertDescription::NoApplicationProtocol),
-            "{alpn:?}: {error:?}"
-        );
+    for name in [home_name("eu"), workers_name("eu")] {
+        for alpn in [
+            &[&b"acme-tls/1"[..]][..],
+            &[b"h2", b"acme-tls/1"],
+            &[b"althar-link/1"],
+        ] {
+            let error = client(&world, node.public, &name, alpn, None).await.err();
+            assert_eq!(
+                error.as_ref().and_then(alert_of),
+                Some(AlertDescription::NoApplicationProtocol),
+                "{name} {alpn:?}: {error:?}"
+            );
+        }
     }
     // No ALPN at all is the home's business.
     let stream = client(&world, node.public, &home_name("eu"), &[], None).await;
@@ -199,15 +236,14 @@ async fn with_proxy_protocol_required_the_header_names_the_client_and_nothing_el
         );
     };
     assert!(echo_round(&mut stream, b"through the balancer").await);
-    let headers = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+    let opened = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
         .await
         .ok()
         .flatten();
     assert_eq!(
-        headers
+        opened
             .as_ref()
-            .and_then(|headers| headers.get("althar-client"))
-            .and_then(|value| value.to_str().ok()),
+            .and_then(|opened| opened.header("althar-client")),
         Some("203.0.113.9")
     );
     // Without the header, the connection is closed without a word.

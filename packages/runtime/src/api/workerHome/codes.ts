@@ -32,6 +32,8 @@ export interface WorkerGrant {
   readonly port: number
   /** Where the worker may reach the home, `host:port`, best first. */
   readonly addresses: ReadonlyArray<string>
+  /** The home's names for its workers at Althar's relay, where none of those answers: given where its relay is on. */
+  readonly relays?: ReadonlyArray<string> | undefined
 }
 
 export const keyFingerprint = (publicKey: Uint8Array) => workerKeyFingerprint(publicKey)

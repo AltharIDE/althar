@@ -43,10 +43,12 @@ async fn new_connections_per_home_and_client_are_limited() {
     assert!(reaches_home(&world, node.public, "eu").await);
     assert!(reaches_home(&world, node.public, "eu").await);
     assert!(closed_silently(&world, &node, &home_name("eu")).await);
+    // The home's name for its workers is the same home's, and counts with it.
+    assert!(closed_silently(&world, &node, &workers_name("eu")).await);
     assert_eq!(
         node.metric("althar_relay_connections_total{outcome=\"limited\"}")
             .await,
-        Some(1.0)
+        Some(2.0)
     );
     // The limit is the home's: other names aren't held to it.
     let error = client(

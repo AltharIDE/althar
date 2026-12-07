@@ -162,6 +162,7 @@ const newerWorker = () => {
     connect: () => assert.fail('No transport fixture needed'),
     connectPreview: () => assert.fail('No transport fixture needed'),
     wantAgents: () => {},
+    relayNames: () => {},
     keepRuns: (handlers) => {
       kept = handlers
     },
