@@ -17,9 +17,11 @@ import {
   type CheckoutConsent,
   checkoutKey,
   giveBackSpot,
+  holderOf,
   localTakenFor,
   place,
   type Placed,
+  placeBroughtBack,
   spotsOf,
 } from '../../../src/workspace/worktrees/local'
 import { Policies } from '../../../src/policy/policies'
@@ -514,6 +516,7 @@ describe('a task working Local', () => {
 
   it.live('lets a removed project’s checkout go as it is where it has changes, and the next task asks about them', () => {
     const root = repository()
+    const other = repository()
     return Effect.gen(function* () {
       const removed = yield* opened(root)
       const first = yield* drafted(removed, 'Dark mode')
@@ -531,11 +534,65 @@ describe('a task working Local', () => {
       assert.strictEqual(yield* giveBackSpot(yield* spotOf(first.taskId)), 'back')
       assert.strictEqual(branchOf(root), held)
 
-      const second = yield* drafted(yield* opened(root), 'Fix the login')
+      // The next task, of another project that added the folder: opened as a project of its own, it would bring the removed one back.
+      const again = yield* opened(other)
+      yield* (yield* Projects).addRepositories(again, root)
+      const second = yield* drafted(again, 'Fix the login', 'checkout', [basename(root)])
       assert.isNull(yield* localTakenFor(second.taskId))
       const asked = yield* place(second.taskId, 'checkout')
       assert.deepInclude(asked.kind === 'asks' ? asked.ask : {}, { holdup: 'changes', branch: held, files: ['README.md'] })
       assert.strictEqual(branchOf(root), held)
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('places a removed project’s task again as the project comes back: in a worktree where its checkout went back', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const removed = yield* opened(root)
+      const first = yield* drafted(removed, 'Dark mode')
+      yield* place(first.taskId, 'checkout')
+      const held = (yield* spotOf(first.taskId)).branch
+      yield* (yield* Projects).remove(removed)
+      assert.strictEqual(yield* giveBackSpot(yield* spotOf(first.taskId)), 'back')
+      assert.strictEqual(branchOf(root), 'main')
+
+      // Its folder added again, the project is back; as its lead would start, the task carries on beside the checkout.
+      assert.strictEqual(yield* opened(root), removed)
+      assert.isTrue(yield* placeBroughtBack(first.taskId))
+      const spot = yield* spotOf(first.taskId)
+      assert.deepInclude(spot, { kind: null, branch: held, returnedAt: null })
+      assert.notStrictEqual(spot.path, root)
+      assert.strictEqual(branchOf(spot.path), held)
+      assert.strictEqual(branchOf(root), 'main')
+      assert.isNull(yield* holderOf(root, 'another'))
+      assert.deepInclude((yield* notices(first.threadId)).at(-1), {
+        title: `${basename(root)}: carries on in a worktree`,
+        description: `On ${held}, as your checkout went back when the project was removed.`,
+      })
+      // Placed once: its lead starting again changes nothing.
+      assert.isFalse(yield* placeBroughtBack(first.taskId))
+      assert.strictEqual((yield* spotOf(first.taskId)).path, spot.path)
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('places a removed project’s task again as the project comes back: in the checkout where it was let go on its branch', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const removed = yield* opened(root)
+      const first = yield* drafted(removed, 'Dark mode')
+      yield* place(first.taskId, 'checkout')
+      const held = (yield* spotOf(first.taskId)).branch
+      writeFileSync(join(root, 'README.md'), '# Its last edit\n')
+      yield* (yield* Projects).remove(removed)
+      assert.strictEqual(yield* giveBackSpot(yield* spotOf(first.taskId)), 'left')
+
+      // Still on its branch, with its changes: the checkout is the task's again, as it was before the project was removed.
+      assert.strictEqual(yield* opened(root), removed)
+      assert.isFalse(yield* placeBroughtBack(first.taskId))
+      assert.deepInclude(yield* spotOf(first.taskId), { kind: 'checkout', path: root, branch: held, returnedAt: null })
+      assert.deepInclude(yield* holderOf(root, 'another'), { taskId: first.taskId })
+      assert.strictEqual(branchOf(root), held)
+      assert.include(git(root, 'status', '--porcelain'), 'README.md')
     }).pipe(Effect.provide(byHand()))
   })
 

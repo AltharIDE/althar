@@ -231,6 +231,7 @@ describe('a new project from a folder', () => {
       grant: 'grant_files',
       name: 'Tidepool',
       projectId: draft.id,
+      bringBack: true,
       ink: inkFor(draft.id, ['teal']),
       repositories: [{ grant: 'grant_files', path: '/Users/me/code/tidepool' }],
     })

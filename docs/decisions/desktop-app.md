@@ -95,14 +95,23 @@ where people keep code. Each is read as it is added, and what reading found
   the folder, and the project is theirs as they left it. It comes back under
   its own id, name, ink and settings, with its conversation, its tasks and
   their threads and worktrees; the tab opens on it, and what was typed or
-  picked for a new one (its name, its ink, a tracker) goes unused. What
-  removing it ended stays ended: its runs, plans and calls. Its conversation
+  picked for a new one (its name, its ink, a tracker) goes unused. Only
+  where its code lives is done before Create brings it back: a folder with
+  no remote is put on the code host picked, under the name typed. What
+  removing it ended stays ended: its runs, plans and calls. What was held
+  back only while it was gone starts again: its automations that were on
+  run, and its finished tasks' folders go on the wait the person chose. A
+  Local task whose checkout went back as it was removed carries on in a
+  worktree of its own on its branch as its lead next starts, or in the
+  checkout where that is still on its branch. Its conversation
   says so once, in a line across it, as Althar's own lines are: "Back in
   Althar: you added its folder again." "Back in Althar" answers "Remove from
   Althar", the words removing it used, and "back" is what a task's folder
   coming back says ("Folder back from its branch"); the rest says why it is
   back rather than what came back, which the board and the conversation
-  show (DEV-108).
+  show (DEV-108). A project made on purpose comes back only where the window
+  says it follows one that does (`bringBack`): an earlier release's window,
+  on a newer home, gets the new project it asked for, as it always did.
 - **The draft is the window's, for this launch,** never stored. Closing the
   tab or Escape makes nothing; once made, the tab becomes the project's.
 

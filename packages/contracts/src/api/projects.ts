@@ -582,7 +582,10 @@ export const ProjectsApi = RpcGroup.make(
    * folder is another project's already; with `ink`, in the ink the person
    * chose, otherwise the runtime's pick (`inkFor`). A folder that was a
    * project removed from Althar, and is no other's now, brings that project
-   * back as it was, under its own id and name, made on purpose or not.
+   * back as it was, under its own id and name; made on purpose, only with
+   * `bringBack`, which a window sends that follows the project that comes
+   * back. An older window's, without it, makes the project it asked for, as
+   * it always did, so it never gets another id than the one it gave.
    */
   command(
     'OpenProject',
@@ -591,6 +594,7 @@ export const ProjectsApi = RpcGroup.make(
       name: Schema.optional(Schema.String),
       repositories: Schema.optional(Schema.Array(Schema.Struct({ grant: Schema.String, path: Schema.String }))),
       projectId: Schema.optional(NewProjectId),
+      bringBack: Schema.optional(Schema.Boolean),
       ink: Schema.optional(ProjectInk),
     },
     ProjectSummary,

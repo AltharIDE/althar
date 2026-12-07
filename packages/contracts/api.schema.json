@@ -35436,6 +35436,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "bringBack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },

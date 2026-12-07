@@ -653,11 +653,12 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           grant: first.grant,
           name,
           projectId: at.id,
+          // A project removed from Althar whose folder this was comes back instead, under its own id, as it was: the draft is
+          // made into it, and its own tracker stays.
+          bringBack: true,
           ink,
           repositories: kept.map(({ grant, path }) => ({ grant, path })),
         })
-        // A project removed from Althar whose folder this was comes back instead, under its own id, as it was: the draft is
-        // made into it, and its own tracker stays.
         const back = made.id !== at.id
         if (back) store.change(at.id, (now) => ({ ...now, made: true }))
 

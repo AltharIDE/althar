@@ -2563,6 +2563,7 @@ describe('a project’s menu, through the API', () => {
           grant: yield* grant(folder),
           name: 'Refunds again',
           projectId: `proj_${'3'.repeat(32)}`,
+          bringBack: true,
           ink: 'umber',
         })
         assert.deepStrictEqual([back.id, back.name, back.ink], [project.id, 'Refunds', 'rose'])
@@ -2599,12 +2600,22 @@ describe('a project’s menu, through the API', () => {
         assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
         assert.strictEqual(yield* said, 2)
         assert.lengthOf((yield* client.ListProjects()).projects, 1)
+
+        // An older window, which doesn't follow a project that comes back, gets the project it made on purpose, under its id.
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+        const made = `proj_${'4'.repeat(32)}`
+        const older = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder), name: 'Payments', projectId: made })
+        assert.deepStrictEqual([older.id, older.name], [made, 'Payments'])
+        assert.deepStrictEqual(
+          (yield* client.ListProjects()).projects.map((summary) => summary.id),
+          [made],
+        )
       }),
     ),
   )
 
   it.live.skipIf(process.platform === 'win32')(
-    'removes a project whose task works Local: its checkout goes back to its branch once its lead, and the server it left, have stopped',
+    'removes a project whose task works Local: its checkout goes back once its lead and its server have stopped, and brought back, the task carries on in a worktree',
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -2663,6 +2674,15 @@ describe('a project’s menu, through the API', () => {
           assert.strictEqual(execFileSync('git', ['-C', root, 'branch', '--list', taken], { encoding: 'utf8' }).trim(), taken)
           const again = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(root) })
           assert.strictEqual(again.id, project.id)
+          assert.strictEqual(yield* branchOf, 'main')
+          // Told to carry on, its lead starts in a worktree of its own, on its branch: never in the checkout, which stays on main.
+          yield* client.Send({ commandId: commandId(), threadId, body: 'Carry on.', disposition: 'after_current' })
+          yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          const carried = yield* until(client.GetThread({ threadId }), (thread) => thread.session?.turnRunning === true)
+          const worktree = carried.task.worktree ?? ''
+          assert.notStrictEqual(worktree, root)
+          assert.isNotTrue(carried.task.local)
+          assert.strictEqual(execFileSync('git', ['-C', worktree, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), taken)
           assert.strictEqual(yield* branchOf, 'main')
         }),
       ),
