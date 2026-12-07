@@ -2,6 +2,7 @@ import { status } from '@grpc/grpc-js'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ANY_PROJECT, makeAgentWorkerPool, unreadyOf } from '../../src/agentRuns/agentRuns.ts'
+import { WORKER_VERSION_REFUSED } from '../../src/handshake/handshake.ts'
 import { Call, connect, ended, home, homeId, kinds, last, memoryLedger, projectId, send, workerId, type Hello } from './worker.ts'
 
 /*
@@ -85,11 +86,12 @@ describe('a worker’s hello', () => {
       expect(pool.connected()).toEqual([])
       return ended(call)
     }
-    const identity = [{ code: status.PERMISSION_DENIED, message: 'The worker identity or protocol version did not match.' }]
+    const identity = [{ code: status.PERMISSION_DENIED, message: 'The worker identity did not match.' }]
     const invalid = [{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid agent capabilities.' }]
     expect(refused({}, () => undefined)).toEqual([{ code: status.UNAUTHENTICATED, message: 'The worker certificate is not enrolled.' }])
     expect(refused({ workerId: `wrk_${'8'.repeat(32)}` })).toEqual(identity)
-    expect(refused({ version: 2 })).toEqual(identity)
+    // A worker ahead of its home is told the home is the one to update (versions.test.ts says the rest).
+    expect(refused({ version: 2 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
     expect(refused({ capabilities: [] })).toEqual(invalid)
     expect(
       refused({
@@ -131,7 +133,7 @@ describe('a worker’s hello', () => {
     const call = new Call()
     pool.connect(call as never, homeId, () => workerId)
     send(call, { case: 'heartbeat', value: { sequence: 1 } })
-    expect(ended(call)).toEqual([{ code: status.PERMISSION_DENIED, message: 'The worker identity or protocol version did not match.' }])
+    expect(ended(call)).toEqual([{ code: status.PERMISSION_DENIED, message: 'The worker identity did not match.' }])
   })
 
   it('opens one stream for an older worker, and one beside each at work for one that runs tasks side by side', () => {
