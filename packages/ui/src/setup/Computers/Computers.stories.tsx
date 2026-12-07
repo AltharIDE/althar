@@ -154,6 +154,54 @@ export const OfflineAskedNothing: Story = {
   },
 }
 
+/** Turned away by their home for the Althar they run: which of the two to update, in each one's line. */
+export const TurnedAway: Story = {
+  args: {
+    workers: {
+      enabled: true,
+      list: [
+        { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41 · Update it to connect' } },
+        { ...WORKER_NEVER, away: { never: true, line: 'Update This Mac to connect' } },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByText('Since Fri 09:41 · Update it to connect')).toBeVisible()
+    await expect(page.getByText('Update This Mac to connect')).toBeVisible()
+  },
+}
+
+/** One opened out: what to update at the head of its view. */
+export const TurnedAwayOpened: Story = {
+  args: {
+    opened: WORKER_OFFLINE.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_OFFLINE,
+          away: {
+            line: 'Since Fri 09:41 · Update it to connect',
+            reach: {
+              title: 'Linux worker 0fc47e needs updating',
+              line: 'It runs an Althar too old for This Mac’s, so This Mac turns it away.',
+              tone: 'failed',
+              ways: [
+                {
+                  title: 'Update Linux worker 0fc47e',
+                  body: 'It updates itself within the hour, or the way it was set up, and connects once it has.',
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  },
+}
+export const TurnedAwayOpenedDark: Story = { ...TurnedAwayOpened, globals: { theme: 'dark' } }
+
 /** The home opened out: its readings beside its memory and its workers, then its Agents at once. */
 export const HomeOpened: Story = { args: { opened: HOME, home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } } }
 

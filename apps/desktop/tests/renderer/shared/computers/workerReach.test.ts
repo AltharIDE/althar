@@ -162,6 +162,21 @@ describe('why a worker isn’t connected, where it can’t be asked', () => {
     expect(view.line).toContain('Its release can’t say what it tried')
   })
 
+  it('says which of it and its home to update where the home turns it away for its release, whatever SSH found', () => {
+    expect(awayFactsOf({ seen: null, behind: 'home' })).toEqual({ never: true, behind: 'home' })
+    const old = awayViewOf(words, { never: false, behind: 'worker', found: { kind: 'reach', reach: found() } }, NOON)
+    expect(old).toMatchObject({ title: 'hermes-box needs updating', tone: 'failed' })
+    expect(old.line).toBe('It runs an Althar too old for This Mac’s, so This Mac turns it away.')
+    expect(old.ways.map((one) => one.title)).toEqual(['Update hermes-box'])
+    const ahead = awayViewOf(words, { never: true, behind: 'home' }, NOON)
+    expect(ahead).toMatchObject({ title: 'This Mac needs updating', line: 'hermes-box runs a newer Althar than This Mac can talk to.' })
+    expect(ahead.ways.map((one) => one.title)).toEqual(['Update Althar on This Mac'])
+    // Added to another home since, that says more.
+    expect(awayViewOf(words, { never: false, behind: 'worker', found: { kind: 'elsewhere' } }, NOON).title).toBe(
+      'hermes-box belongs to another home now',
+    )
+  })
+
   it('carries what it found, when it was asked, and that it is being asked again', () => {
     const view = awayViewOf(
       words,
@@ -183,6 +198,12 @@ describe('the line on its row', () => {
       /· Can’t reach This Mac$/u,
     )
     expect(awayLineOf('This Mac', { never: false }, NOON)).toBeUndefined()
+  })
+
+  it('says which side to update where its home turns it away for its release', () => {
+    const since = new Date(2026, 10, 27, 9, 41).toISOString()
+    expect(awayLineOf('This Mac', { never: true, behind: 'worker' }, NOON)).toBe('Update it to connect')
+    expect(awayLineOf('This Mac', { never: false, since, behind: 'home' }, NOON)).toMatch(/^Since 9:41.* · Update This Mac to connect$/u)
   })
 })
 

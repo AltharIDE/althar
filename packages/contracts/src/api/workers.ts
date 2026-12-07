@@ -163,6 +163,12 @@ export const HomeWorker = Schema.Struct({
   release: Schema.optionalKey(Schema.String),
   /** It updates when its home asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
   updatesOnRequest: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Of it and its home, the one to update for the protocol they speak, where one is: connected, the worker, a version
+   * behind its home, which serves it all the same; not, the one whose version keeps it from connecting. None from an
+   * older home.
+   */
+  behind: Schema.optionalKey(Schema.Literals(['worker', 'home'])),
   /** Where an update the person asked of it stands, where one was. */
   update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */

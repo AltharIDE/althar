@@ -53,7 +53,8 @@ import {
  * - `update`: its timer's, hourly: a newer signed worker release, from where the home's come from, verified, unpacked
  *   and switched to while the worker runs no task, and the worker started again on it; and its check again. One that
  *   knows it comes as its base, without the agents' own programs, and readies those of the agents signed in here by its
- *   own commands (`prepare`) before the worker moves to it.
+ *   own commands (`prepare`) before the worker moves to it. A task that started while it got the release keeps it from
+ *   switching: the release stays unpacked, and a later update, once no task runs, switches to it without getting it again.
  * - `prepare`: the programs of the agents signed in here, for this release: each adopted or downloaded.
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (worker/workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
@@ -824,7 +825,8 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     if (!(await busy())) await check(out).catch(() => undefined)
     return
   }
-  if (await busy()) return say(out, { step: 'update', state: 'waiting', version: verified.manifest.version })
+  const waiting = () => say(out, { step: 'update', state: 'waiting', version: verified.manifest.version })
+  if (await busy()) return waiting()
   // A release that knows it comes as its base, without the agents' own programs: those of the agents signed in here are
   // readied by its own commands before the worker moves to it (`prepare`). One from before comes whole.
   const first = verified.manifest.base ?? {
@@ -833,32 +835,50 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     unpackedBytes: verified.manifest.unpackedBytes,
   }
   const target = join(program, `bundle-${first.sha256}`)
-  const scratch = join(program, `.update-${process.pid}`)
-  await fs.rm(scratch, { recursive: true, force: true })
-  await privateDirectory(scratch, true)
-  try {
-    await downloadRelease(first, join(scratch, 'release.tar.gz'), fetcher)
-    await extractRelease(join(scratch, 'release.tar.gz'), join(scratch, 'release'), first)
-    await fs.rm(join(scratch, 'release.tar.gz'))
-    await fs.writeFile(join(scratch, 'release', '.manifest'), bytes, { mode: 0o600 })
-    await fs.writeFile(join(scratch, 'release', '.release-key'), `${keys[0]}\n`, { mode: 0o600 })
+  const readied = async (release: string) => {
     try {
-      await system.prepare(join(scratch, 'release'))
+      await system.prepare(release)
+      return true
     } catch {
       // Not moved to: the worker runs on as it was, and tries again at its next check.
-      return say(out, {
+      say(out, {
         step: 'update',
         state: 'failed',
         code: 'NotReady',
         version: verified.manifest.version,
         message: 'The agents signed in here couldn’t be readied for the new release. The worker runs on as it was.',
       })
+      return false
     }
-    await fs.rm(target, { recursive: true, force: true })
-    await fs.rename(join(scratch, 'release'), target)
-  } finally {
-    await fs.rm(scratch, { recursive: true, force: true })
   }
+  // Got and unpacked by an update a task kept from switching to it (below): it's there whole, as a release only comes to
+  // its folder once it is, and is readied again, for an agent signed in since.
+  const staged = await fs.stat(target).then(
+    (stat) => stat.isDirectory(),
+    () => false,
+  )
+  if (staged) {
+    if (!(await readied(target))) return
+  } else {
+    const scratch = join(program, `.update-${process.pid}`)
+    await fs.rm(scratch, { recursive: true, force: true })
+    await privateDirectory(scratch, true)
+    try {
+      await downloadRelease(first, join(scratch, 'release.tar.gz'), fetcher)
+      await extractRelease(join(scratch, 'release.tar.gz'), join(scratch, 'release'), first)
+      await fs.rm(join(scratch, 'release.tar.gz'))
+      await fs.writeFile(join(scratch, 'release', '.manifest'), bytes, { mode: 0o600 })
+      await fs.writeFile(join(scratch, 'release', '.release-key'), `${keys[0]}\n`, { mode: 0o600 })
+      if (!(await readied(join(scratch, 'release')))) return
+      await fs.rm(target, { recursive: true, force: true })
+      await fs.rename(join(scratch, 'release'), target)
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true })
+    }
+  }
+  // Getting it took a while, and its home may have started a task here meanwhile: the worker isn't started again under
+  // it. The release stays unpacked, for an update once the worker is free.
+  if (await busy()) return waiting()
   await pointAt(program, target)
   await writePrivate(join(workerFolder(), 'release'), `${verified.manifest.version}\n`, true)
   await writeAgents(workerFolder(), join(program, 'current'))

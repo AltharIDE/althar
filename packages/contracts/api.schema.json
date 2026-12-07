@@ -15537,6 +15537,10 @@
         "atOnce": {
           "$ref": "#/$defs/AgentsAtOnce"
         },
+        "behind": {
+          "enum": ["worker", "home"],
+          "type": "string"
+        },
         "busy": {
           "type": "boolean"
         },
