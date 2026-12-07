@@ -1,4 +1,4 @@
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { ProjectId, WorksIn } from '@althar/domain'
 import { Effect } from 'effect'
@@ -450,17 +450,37 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         LEAD_PLANS_FROM_PRESETS,
         // The person's decisions the code doesn't show, which the coordinator keeps: whether issues are filed at once among them.
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
-        // Its helpers at work (ADR-087): a handed-over lead knows of them, and that their results come as new turns.
+        // Its helpers at work (ADR-087): a handed-over lead knows of them, and that their results come as new turns; and those
+        // done and kept, which it can ask more, with where each one's last answer is kept whole, as their news said.
         ...(yield* Effect.map(
-          sql<{ name: string; change: string | null }>`
-                SELECT h.name, w.name AS change FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
-                WHERE h.task_id = ${thread.taskId} AND h.state = 'working' ORDER BY h.started_at`,
-          (working) =>
-            working.length === 0
-              ? []
-              : [
-                  `Your helpers at work, each on a change it was handed, the only one writing there until it reports; their results come to you as new turns, so don't wait or poll: ${working.map((one) => `"${one.name}" on ${one.change ?? 'the task’s change'}`).join(', ')}. stop_helper stops one.`,
-                ],
+          sql<{ id: string; name: string; state: string; change: string | null; copy: number; asks: number; scratch: string | null }>`
+                SELECT h.id, h.name, h.state, w.name AS change, h.copy_path IS NOT NULL AS copy, h.asks,
+                  (SELECT l.path FROM workspaces l WHERE l.task_id = h.task_id AND l.access = 'write' AND l.state = 'ready'
+                    ORDER BY l.created_at LIMIT 1) AS scratch
+                FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
+                WHERE h.task_id = ${thread.taskId} AND (h.state = 'working' OR h.state = 'done' AND h.let_go_at IS NULL)
+                ORDER BY h.started_at`,
+          (helpers) => {
+            const working = helpers.filter((one) => one.state === 'working')
+            const kept = helpers.filter((one) => one.state === 'done')
+            // Named as coordinator/helpers.ts names it (`resultFile`): its first result, then each answer it was asked for.
+            const answer = (one: (typeof kept)[number]) =>
+              one.scratch === null
+                ? ''
+                : `, its last answer whole in ${join(scratchOf(one.scratch), 'helpers', `${one.id}${one.asks === 0 ? '' : `-${one.asks + 1}`}.md`)}`
+            return [
+              ...(working.length === 0
+                ? []
+                : [
+                    `Your helpers at work, each on a change it was handed, the only one writing there until it reports; their results come to you as new turns, so don't wait or poll: ${working.map((one) => `"${one.name}" on ${one.change ?? 'the task’s change'}`).join(', ')}. stop_helper stops one.`,
+                  ]),
+              ...(kept.length === 0
+                ? []
+                : [
+                    `Your helpers that have ended, kept until this task settles, which ask_helper asks more: ${kept.map((one) => `"${one.name}" ${one.copy === 1 ? 'in a copy of' : 'on'} ${one.change ?? 'the task’s change'}${answer(one)}`).join('; ')}. stop_helper lets one go.`,
+                  ]),
+            ]
+          },
         )),
         // Several changes (a task is a conversation plus parts): each its own worktree and branch, named, side by side.
         changes

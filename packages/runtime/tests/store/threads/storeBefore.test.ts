@@ -30,6 +30,7 @@ import { repository, runtime, tick } from '../../support/support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'ALTER TABLE helpers DROP COLUMN unanswered',
   'ALTER TABLE helpers DROP COLUMN let_go_at',
   'ALTER TABLE helpers DROP COLUMN asked_at',
   'ALTER TABLE helpers DROP COLUMN asks',

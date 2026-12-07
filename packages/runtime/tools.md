@@ -641,7 +641,7 @@ Approves what a run on a tag waits on, on the person's word: GitHub's environmen
 
 ### ask_helper
 
-Asks one of your helpers that has ended more, by its name: why it did something, or more of the same ("now the other table"). It goes on from what it read and did, where it worked (its change’s worktree, or its copy as it left it), so say only what is new. Its answer comes to you as a new turn, as its result did; don’t wait or poll for it. A helper that ended is kept until this task settles; one stopped, or that couldn’t go on, can’t be asked: start another. Each ask is at work as a helper is, among the four at once and the ten at work or waiting, for an hour.
+Asks one of your helpers that has ended more, by its name: why it did something, or more of the same ("now the other table"). It goes on from what it read and did, where it worked (its change’s worktree, or its copy as it left it), so say only what is new. Its answer comes to you as a new turn, as its result did; don’t wait or poll for it. A helper that ended is kept until this task settles or stop_helper lets it go, even one that couldn’t answer what you asked; one stopped, or that couldn’t go on, can’t be asked: start another. Each ask is at work as a helper is, among the four at once and the ten at work or waiting, for an hour.
 
 ```json
 {
@@ -6963,7 +6963,7 @@ Stops a task following one of its pull requests, by its link, as its card does: 
 
 ### stop_helper
 
-Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again.
+Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again. One that ended, kept to be asked more, is let go: its agent and its copy go, and it can’t be asked any more.
 
 ```json
 {

@@ -19,6 +19,7 @@ import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import { Sessions } from '../../src/sessions/sessions'
 import { Tasks } from '../../src/workflow/tasks/tasks'
+import { canUndoTask } from '../../src/sessions/turns/undo'
 import * as Runtime from '../../src/runtime'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import {
@@ -599,8 +600,26 @@ describe('a lead’s helpers', () => {
 const helperNamed = (taskId: string, name: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
-    (sql) => sql<{ id: string; threadId: string; state: string; asks: number; copyPath: string | null; letGoAt: string | null }>`
-      SELECT id, thread_id, state, asks, copy_path, let_go_at FROM helpers WHERE task_id = ${taskId} AND name = ${name}`,
+    (sql) => sql<{
+      id: string
+      threadId: string
+      state: string
+      asks: number
+      askedAt: string | null
+      endedAt: string | null
+      unanswered: string | null
+      copyPath: string | null
+      letGoAt: string | null
+    }>`
+      SELECT id, thread_id, state, asks, asked_at, ended_at, unanswered, copy_path, let_go_at FROM helpers
+      WHERE task_id = ${taskId} AND name = ${name}`,
+  )
+
+/** Until the task's helper of that name is done, asked so many times: as the store keeps it. */
+const doneAsked = (taskId: string, name: string, asks: number) =>
+  Effect.map(
+    until(helperNamed(taskId, name), (rows) => rows[0]?.state === 'done' && rows[0].asks === asks),
+    (rows) => rows[0] ?? assert.fail('no helper'),
   )
 
 /** What the lead was told of a helper, oldest first. */
@@ -730,6 +749,236 @@ describe('a helper that has ended', () => {
     }).pipe(Effect.provide(runtimeWith(github, undefined, agent)))
   })
 
+  it.live('whose agent was idle past its while has its session end, kept, and asked then, starts it again from its thread', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({
+      helper: [[{ say: 'The retry waits a second.' }], [{ say: 'It gives up after three tries.' }]],
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working)
+      yield* callTool(task.access, 'start_helper', { name: 'Look', brief: 'Look at the retry.', in_copy: true })
+      const helper = yield* doneAsked(task.taskId, 'Look', 0)
+      yield* until(toldOf(task.threadId, 'Look'), (rows) => rows.length === 1)
+      // Idle for less than its while, its agent is kept.
+      yield* (yield* Helpers).lookAtHours
+      assert.isTrue(Option.isSome(yield* sessions.running(helper.threadId)))
+      // Past it, as an idle coordinator's is, its session ends: the helper is kept, its copy too.
+      yield* sql`UPDATE helpers SET ended_at = ${new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()} WHERE id = ${helper.id}`
+      yield* (yield* Helpers).lookAtHours
+      yield* until(sessions.running(helper.threadId), Option.isNone)
+      const [kept] = yield* helperNamed(task.taskId, 'Look')
+      assert.strictEqual(kept?.state, 'done')
+      assert.isNull(kept?.letGoAt ?? null)
+      assert.isTrue(existsSync(helper.copyPath ?? ''))
+
+      // Asked then: it starts again in its copy, reading its thread so far, and answers as a new turn.
+      assert.match(
+        yield* callTool(task.access, 'ask_helper', { helper: 'Look', message: 'When does it give up?' }),
+        /^Asked "Look" on .+\. Its agent had stopped since it ended, so it starts again in its copy of the task’s change, reading its thread so far: what it said and ran, though not all it read\./,
+      )
+      const answered = yield* doneAsked(task.taskId, 'Look', 1)
+      const told = yield* until(toldOf(task.threadId, 'Look'), (rows) => rows.length === 2)
+      assert.include(told[1]?.body, 'It gives up after three tries.')
+      const [started] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM provider_sessions WHERE thread_id = ${helper.threadId}`
+      assert.strictEqual(started?.n, 2)
+      // A session of its own again, given what it said before with what it is asked now.
+      assert.include(agent.given[1]?.prompt, 'The retry waits a second.')
+      assert.include(agent.given[1]?.prompt, 'When does it give up?')
+
+      // Its agent gone again, and unable to start: the ask goes no further, and it is done, as it was, to be asked again.
+      yield* sessions.stop(helper.threadId)
+      yield* until(sessions.running(helper.threadId), Option.isNone)
+      yield* sql`UPDATE provider_sessions SET agent_id = 'missing' WHERE thread_id = ${helper.threadId}`
+      assert.strictEqual(
+        yield* callTool(task.access, 'ask_helper', { helper: 'Look', message: 'And the timeout?' }),
+        'Helper "Look" couldn\'t be asked: its agent didn\'t start again. Ask it later, or start a new one with start_helper, its brief saying what it needs of what that one found.',
+      )
+      const [before] = yield* helperNamed(task.taskId, 'Look')
+      assert.deepStrictEqual(
+        [before?.state, before?.asks, before?.askedAt, before?.endedAt, before?.letGoAt],
+        ['done', 1, answered.askedAt, answered.endedAt, null],
+      )
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith(github, undefined, agent)))
+  })
+
+  it.live('is let go by its lead with stop_helper, and holds back no undo of its lead’s while it is kept', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({ helper: [[{ say: 'Found where it retries.' }]] })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working)
+      yield* callTool(task.access, 'start_helper', { name: 'Look', brief: 'Find where it retries.', in_copy: true })
+      const helper = yield* doneAsked(task.taskId, 'Look', 0)
+      assert.isTrue(Option.isSome(yield* sessions.running(helper.threadId)))
+      // Kept, its idle session doesn't hold back an undo of its lead's; one stopped whose agent is still there does.
+      assert.strictEqual((yield* Effect.exit(canUndoTask(task.taskId, task.threadId)))._tag, 'Success')
+      yield* sql`UPDATE helpers SET state = 'stopped' WHERE id = ${helper.id}`
+      assert.strictEqual((yield* Effect.exit(canUndoTask(task.taskId, task.threadId)))._tag, 'Failure')
+      yield* sql`UPDATE helpers SET state = 'done' WHERE id = ${helper.id}`
+      // Its lead lets it go: its session and its copy go, and it can't be asked.
+      assert.strictEqual(
+        yield* callTool(task.access, 'stop_helper', { helper: 'Look' }),
+        'Let "Look" go: its agent and its copy are gone, and it can\'t be asked more. What it said stays on its thread.',
+      )
+      const [gone] = yield* helperNamed(task.taskId, 'Look')
+      assert.strictEqual(gone?.state, 'done')
+      assert.isNotNull(gone?.letGoAt ?? null)
+      assert.isFalse(existsSync(helper.copyPath ?? ''))
+      yield* until(sessions.running(helper.threadId), Option.isNone)
+      assert.match(yield* callTool(task.access, 'ask_helper', { helper: 'Look', message: 'And the timeout?' }), /^Helper "Look" was let go/)
+      assert.strictEqual(
+        yield* callTool(task.access, 'stop_helper', { helper: 'Look' }),
+        'No helper "Look" is at work on this task, or kept to be asked more.',
+      )
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith(github, undefined, agent)))
+  })
+
+  it.live('stops what it left running as it is done, its session kept', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({ helper: [[{ serve: true }, { say: 'It serves; the retry works there.' }]] })
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const task = yield* opened(working)
+      yield* callTool(task.access, 'start_helper', { name: 'Try', brief: 'Try the retry on the dev server.', in_copy: true })
+      const helper = yield* doneAsked(task.taskId, 'Try', 0)
+      yield* until(toldOf(task.threadId, 'Try'), (rows) => rows.length === 1)
+      // Nothing of its work outlives its turn, though its agent is kept to be asked more.
+      const running = yield* until(sessions.running(helper.threadId), (now) => Option.isSome(now) && now.value.background.length === 0)
+      assert.isTrue(Option.isSome(running))
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith(github, undefined, agent)))
+  })
+
+  it.live('whose ask fails is kept as it was, its copy too, and can be asked again', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({
+      helper: [[{ say: 'Found where it retries.' }], [{ fail: 'service' }], [{ say: 'Three times, a second apart.' }]],
+    })
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.access, 'start_helper', { name: 'Look', brief: 'Find where it retries.', in_copy: true })
+      const helper = yield* doneAsked(task.taskId, 'Look', 0)
+      yield* until(toldOf(task.threadId, 'Look'), (rows) => rows.length === 1)
+      assert.match(yield* callTool(task.access, 'ask_helper', { helper: 'Look', message: 'How often?' }), /^Asked "Look"/)
+      // Its service fails, with no pause left to try it again: the ask goes unanswered, and the lead hears it can ask again.
+      const failed = yield* doneAsked(task.taskId, 'Look', 1)
+      assert.include(failed.unanswered ?? '', 'kept failing')
+      assert.isNull(failed.letGoAt)
+      assert.isTrue(existsSync(helper.copyPath ?? ''))
+      const told = yield* until(toldOf(task.threadId, 'Look'), (rows) => rows.length === 2)
+      assert.match(
+        told[1]?.body ?? '',
+        /^Helper "Look" \(.+\) couldn't answer what you asked: .+ kept failing .+ It is kept as it was before you asked, and ask_helper asks it again/,
+      )
+      // Asked again, it answers.
+      assert.match(yield* callTool(task.access, 'ask_helper', { helper: 'Look', message: 'How often?' }), /^Asked "Look"/)
+      const answered = yield* doneAsked(task.taskId, 'Look', 2)
+      assert.isNull(answered.unanswered)
+      const again = yield* until(toldOf(task.threadId, 'Look'), (rows) => rows.length === 3)
+      assert.include(again[2]?.body, 'Three times, a second apart.')
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith(github, [], agent)))
+  })
+
+  it.live('writing in a copy, asked twice, names only what is new each time for its lead to bring in', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({
+      helper: [
+        [{ commit: 'first.txt' }, { say: 'Wrote the first.' }],
+        [{ commit: 'second.txt' }, { say: 'Wrote the second.' }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.access, 'start_helper', { name: 'Write', brief: 'Write the first note.', writes: true })
+      yield* doneAsked(task.taskId, 'Write', 0)
+      const range = (body: string) => /git cherry-pick --no-commit ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(body) ?? assert.fail('no range')
+      const [first] = yield* until(toldOf(task.threadId, 'Write'), (rows) => rows.length === 1)
+      const once = range(first?.body ?? '')
+      yield* callTool(task.access, 'ask_helper', { helper: 'Write', message: 'Now the second note.' })
+      yield* doneAsked(task.taskId, 'Write', 1)
+      const told = yield* until(toldOf(task.threadId, 'Write'), (rows) => rows.length === 2)
+      const twice = range(told[1]?.body ?? '')
+      // The second starts where the first ended: brought in one after the other, each brings its own.
+      assert.strictEqual(twice[1], once[2])
+      git(task.path, 'cherry-pick', '--no-commit', `${once[1]}..${once[2]}`)
+      assert.isTrue(existsSync(join(task.path, 'first.txt')))
+      assert.isFalse(existsSync(join(task.path, 'second.txt')))
+      git(task.path, '-c', 'user.name=Lead', '-c', 'user.email=lead@localhost', 'commit', '-q', '-m', 'First')
+      git(task.path, 'cherry-pick', '--no-commit', `${twice[1]}..${twice[2]}`)
+      assert.isTrue(existsSync(join(task.path, 'second.txt')))
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith(github, undefined, agent)))
+  })
+
+  it.live('is refused, in plain words, where it was stopped or couldn’t go on, its folder is gone, or another writes there', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const at = new Date().toISOString()
+      const helper = (id: string, name: string, state: string, more: Record<string, unknown> = {}) =>
+        sql`INSERT INTO helpers ${sql.insert({
+          id,
+          taskId: task.taskId,
+          projectId: task.projectId,
+          threadId: `thr_${id}`,
+          workspaceId: workspace?.id ?? null,
+          name,
+          brief: 'Read it.',
+          agentId: 'claude-code',
+          state,
+          startedAt: at,
+          ...(state === 'working' ? {} : { endedAt: at }),
+          ...more,
+        })}`
+      const ask = (name: string) => callTool(task.access, 'ask_helper', { helper: name, message: 'More.' })
+      yield* helper('hlp_stopped', 'Stopped', 'stopped', { letGoAt: at })
+      yield* helper('hlp_failed', 'Failed', 'failed', { letGoAt: at })
+      yield* helper('hlp_copy', 'Copied', 'done', { copyPath: join(task.path, '..', 'gone') })
+      yield* helper('hlp_away', 'Away', 'done', { workspaceId: 'ws_gone' })
+      assert.strictEqual(
+        yield* ask('Stopped'),
+        'Helper "Stopped" was stopped, so it can\'t be asked more: start a new one with start_helper, its brief saying what it needs of what that one found.',
+      )
+      assert.match(yield* ask('Failed'), /^Helper "Failed" couldn't go on, so it can't be asked more/)
+      assert.match(yield* ask('Copied'), /^Helper "Copied"'s copy of the task’s change is gone, so it can't be asked more/)
+      assert.match(yield* ask('Away'), /^The worktree of the task’s change, where helper "Away" worked, is gone, so it can't be asked more/)
+      // By its name, the one kept is asked, though one stopped of the same name started since.
+      yield* helper('hlp_kept', 'Twice', 'done')
+      yield* helper('hlp_later', 'Twice', 'stopped', { startedAt: new Date(Date.now() + 1000).toISOString(), letGoAt: at })
+      // Another writing in the change meanwhile: it waits for that one.
+      yield* helper('hlp_writing', 'Writer', 'working')
+      assert.strictEqual(
+        yield* ask('Twice'),
+        'Helper "Writer" works on the task’s change now, the only one writing there: ask "Twice" once it has reported.',
+      )
+      // Ten at work or waiting: no more.
+      for (let n = 0; n < 9; n++) yield* helper(`hlp_busy${n}`, `Busy ${n}`, 'working', { copyPath: join(task.path, '..', `busy${n}`) })
+      assert.match(yield* ask('Twice'), /^10 helpers are at work or waiting for a place already \(/)
+      const [kept] = yield* sql<{ state: string; asks: number }>`SELECT state, asks FROM helpers WHERE id = 'hlp_kept'`
+      assert.deepStrictEqual([kept?.state, kept?.asks], ['done', 0])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('asked more, waits for a place as a helper’s turn does, behind the four of its task at work', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
@@ -753,6 +1002,9 @@ describe('a helper that has ended', () => {
       )
       const [queued] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM user_inputs WHERE thread_id = ${look} AND state = 'queued'`
       assert.strictEqual(queued?.n, 1)
+      // At work again, its clock runs from its start: it has no end while it is.
+      const [asked] = yield* helperNamed(task.taskId, 'Look')
+      assert.deepStrictEqual([asked?.state, asked?.endedAt], ['working', null])
       const now = yield* busy.now
       assert.lengthOf(
         now.holders.filter((holder) => holder.helper !== undefined),

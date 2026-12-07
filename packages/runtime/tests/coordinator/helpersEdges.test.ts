@@ -312,7 +312,10 @@ describe('stopping a lead’s helper', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
-      assert.strictEqual(yield* callTool(task.access, 'stop_helper', { helper: 'Nobody' }), 'No helper "Nobody" is at work on this task.')
+      assert.strictEqual(
+        yield* callTool(task.access, 'stop_helper', { helper: 'Nobody' }),
+        'No helper "Nobody" is at work on this task, or kept to be asked more.',
+      )
       yield* callTool(task.access, 'start_helper', { name: 'Explorer', brief: 'Look around. [lead:explore]' })
       const explorer = yield* helperIn(task.taskId, 'Explorer', 'working')
       // Its turn interrupted, it is still at work: the person stops it.
