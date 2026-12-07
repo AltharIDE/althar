@@ -7,7 +7,9 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { SETUP_PART_KINDS, SyncedAgent } from '@althar/contracts'
 import { CLAUDE_TOOL_HOOK_EVENTS, CLAUDE_TOOL_NAMES, tomlProblem } from '@althar/provider-adapters'
 import { parseFrontmatter } from '@althar/skills'
-import { Option, Schema } from 'effect'
+import { Context, Deferred, Effect, Layer, Option, Queue, Schema } from 'effect'
+
+import { Background } from '../../kit/background/background'
 
 /*
  * Whether each part of the person's own setup loads in the agent it is for (docs/decisions/the-persons-setup.md, "When
@@ -17,10 +19,11 @@ import { Option, Schema } from 'effect'
  * In the agents' own words where they say it, asked as `mcpHealth.ts` asks about servers and kept beside its record
  * (`setup-health.json`): Claude Code's `initialize` and `get_settings` (which agents it loaded, and each settings file it
  * skipped, with why), and Codex's app-server (`configWarning`, and each skill `skills/list` couldn't load). Neither
- * runs a turn, a hook or a server, and they are asked at most every few minutes. The rest Althar reads itself, each
- * check: frontmatter as Claude Code reads it, a hook matcher against the tools Claude Code has, a plugin's
- * `plugin.json`, a `config.toml`. What an agent said of a file stands only while the file hasn't changed since. What
- * was found is kept with what they said, and Settings reads that: no folder is walked as it asks.
+ * runs a turn, a hook or a server, and they are asked only as Settings opens, at most every few minutes (`SetupHealth`,
+ * below). The rest Althar reads itself, each check: frontmatter as Claude Code reads it, a hook matcher against the
+ * tools Claude Code has, a plugin's `plugin.json`, a `config.toml`. What an agent said of a file stands only while the
+ * file hasn't changed since. What was found is kept with what they said, and Settings reads that: no folder is walked
+ * as it asks.
  */
 
 /**
@@ -846,10 +849,12 @@ const writeSetup = async (io: Pick<SetupIo, 'folder'>, kept: SetupRecord) => {
   }
 }
 
-/** One check a folder at a time: a second asked while one runs gets the first one's answer. */
-const running = new Map<string, Promise<SetupRecord>>()
-
-const checkNow = async (io: SetupIo, converse: Converse): Promise<SetupRecord> => {
+/**
+ * Asks Claude Code and Codex, through their own commands, what of the person's setup they load, where they weren't
+ * asked in the last few minutes, reads the rest of it, and keeps both for Settings. Never throws: an agent that
+ * couldn't be asked keeps what it last said. One at a time: the runtime runs it in its rounds of `SetupHealth.ask`.
+ */
+export const checkSetup = async (io: SetupIo, converse: Converse): Promise<SetupRecord> => {
   try {
     const before = readSetup(io)
     // The agents at most every few minutes; the files each time, so a file the person fixed shows fixed.
@@ -886,15 +891,54 @@ const checkNow = async (io: SetupIo, converse: Converse): Promise<SetupRecord> =
   }
 }
 
+/* ---- the check, by name ----------------------------------------------------------------- */
+
+/** What a check reads and talks to, as at the moment it runs: the person's setup, and their agents' own commands. */
+export interface SetupTalk {
+  readonly io: SetupIo
+  readonly converse: Converse
+}
+
 /**
- * Asks Claude Code and Codex, through their own commands, what of the person's setup they load, where they weren't
- * asked in the last few minutes, reads the rest of it, and keeps both for Settings. Never throws: an agent that
- * couldn't be asked keeps what it last said.
+ * Settings' check of the person's own setup, as Skills or Agents opens: a round of the runtime's background work by
+ * name (`SetupHealth.ask`), woken by each opening and by nothing else, so neither agent is started while Settings stays
+ * closed. The agents are asked at most every few minutes (`ASK_EVERY`); the files are read each round.
  */
-export const checkSetup = (io: SetupIo, converse: Converse): Promise<SetupRecord> => {
-  const before = running.get(io.folder)
-  if (before !== undefined) return before
-  const next = checkNow(io, converse).finally(() => running.delete(io.folder))
-  running.set(io.folder, next)
-  return next
+export class SetupHealth extends Context.Service<
+  SetupHealth,
+  {
+    /** Reads the person's setup again, and asks their agents where it is time to: over once what it found is kept. */
+    readonly check: Effect.Effect<void>
+  }
+>()('@althar/runtime/SetupHealth') {
+  /** Given what a check reads and talks to, as each round finds it; none where this runtime doesn't read the person's agents. */
+  static readonly layer = <R>(talk: Effect.Effect<SetupTalk | undefined, never, R>) =>
+    Layer.effect(
+      SetupHealth,
+      Effect.gen(function* () {
+        if ((yield* talk) === undefined) return { check: Effect.void }
+        const asked = yield* Queue.unbounded<Deferred.Deferred<void>>()
+        const round = Effect.gen(function* () {
+          const now = yield* talk
+          if (now !== undefined) yield* Effect.promise(() => checkSetup(now.io, now.converse))
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read the person’s own setup', cause)))
+        yield* (yield* Background).run('SetupHealth.ask', (loop) =>
+          Effect.forever(
+            Effect.flatMap(loop.take(asked), (first) =>
+              loop.round(
+                // Each opening that came while it waited has its answer from this round.
+                Effect.flatMap(Queue.clear(asked), (rest) =>
+                  round.pipe(
+                    Effect.ensuring(Effect.forEach([first, ...rest], (one) => Deferred.succeed(one, undefined), { discard: true })),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+        return {
+          check: Effect.flatMap(Deferred.make<void>(), (told) => Effect.andThen(Queue.offer(asked, told), Deferred.await(told))),
+        }
+      }),
+    )
 }

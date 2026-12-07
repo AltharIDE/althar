@@ -616,6 +616,21 @@ describe('the person’s own setup', () => {
     expect(client.checkSetup).toHaveBeenCalledTimes(1)
   })
 
+  it('reads none of it on a home from before the agents’ tools, which would refuse the read', async () => {
+    const studio = onLinuxHome()
+    const older = studio.connection.calls.filter((call) => call !== 'GetAgentTools' && call !== 'CheckSetup')
+    const { client } = fakeClient({
+      connection: { ...studio.connection, calls: older },
+      getAgentTools: vi.fn(async () => tools({ setup: [part()] })),
+    })
+    withServices(<Settings at="agents" />, client, fakeHost({ homes: studio.homes }))
+    await userEvent.click(await main().findByRole('tab', { name: /^Claude Code/ }))
+    await waitFor(() => expect(client.status).toHaveBeenCalled())
+    expect(main().queryByRole('region', { name: 'Didn’t load as written' })).toBeNull()
+    expect(client.getAgentTools).not.toHaveBeenCalled()
+    expect(client.checkSetup).not.toHaveBeenCalled()
+  })
+
   it('shows nothing while all of it loads, nor where an older home says nothing of it', async () => {
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools()) })
     withServices(<Settings at="agents" />, client)

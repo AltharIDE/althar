@@ -465,7 +465,8 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
             <>
               <AgentAccounts agent={chosen} start={start} signIn={accounts} readOnly={!signsIn} />
-              <OwnSetupSection agentId={chosen.id} />
+              {/* What of the person's own setup it doesn't load, where the home reads their agents' tools at all. */}
+              {canCall(client, 'GetAgentTools') && <OwnSetupSection agentId={chosen.id} />}
             </>
           ) : (
             <AgentInstall

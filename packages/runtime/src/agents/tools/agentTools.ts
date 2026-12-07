@@ -41,7 +41,7 @@ import { RuntimeConfig, type RuntimeOptions } from '../../store/instance/config'
 import { Installs } from '../installs/installs'
 import { type HealthRecord, readHealth } from './mcpHealth'
 import { mask } from './mcpLines'
-import { type Converse, type Part, readSetup } from './setupHealth'
+import { type Converse, type Part, readSetup, type SetupTalk } from './setupHealth'
 import * as mcp from './mcpSync'
 import * as skills from './skillSync'
 import { describe as describeInstall } from './skills'
@@ -320,12 +320,35 @@ export const runIn =
 /** Where one of the agents' own commands is, as its sessions find it, out on the device too; null where it is nowhere. */
 export type LocatedAt = (command: string) => Located | null
 
+/** The agent whose own command it is, in the registry given: undefined for one that isn't an agent's. */
+const definitionOf = (command: string, agents: typeof registry) => {
+  const keeper = SYNCED_AGENTS.map(keeperOf).find((one) => one.program === command)
+  return keeper === undefined ? undefined : agents[keeper.agent]
+}
+
 /** Where each agent's own command is, as its sessions find it (`Installs`): the person's install, else the copy Althar downloaded or ships. */
 export const locatedAt =
   (installs: Pick<Installs['Service'], 'locate'>): LocatedAt =>
   (command) => {
-    const keeper = SYNCED_AGENTS.map(keeperOf).find((one) => one.program === command)
-    return keeper === undefined ? null : installs.locate(registry[keeper.agent])
+    const definition = definitionOf(command, registry)
+    return definition === undefined ? null : installs.locate(definition)
+  }
+
+/**
+ * Where a setup check asks one of the agents' own commands: the copy its sessions run. That is the one found
+ * (`locatedAt`), but where it is out on the device and what its sessions drive doesn't run a copy out there
+ * (`AgentCli.drivesOutThere`, as `usingLocated` reads it): they run the one beside their adapter, which ships with
+ * Althar, and so does the check, where there is one.
+ */
+export const sessionsCopyAt =
+  (installs: Pick<Installs['Service'], 'locate'>, agents: typeof registry = registry): LocatedAt =>
+  (command) => {
+    const definition = definitionOf(command, agents)
+    const found = definition === undefined ? null : installs.locate(definition)
+    const cli = definition?.cli
+    if (found?.out === undefined || cli?.drivesOutThere === true) return found
+    const bundled = cli?.bundled?.() ?? null
+    return bundled === null ? found : { command: bundled, whose: 'bundled' }
   }
 
 /**
@@ -418,8 +441,8 @@ const commandsHere = Effect.map(Effect.serviceOption(Installs), (installs): Comm
 )
 
 /**
- * How a setup check talks to the person's agents here (`converseIn`): their commands where their sessions find them,
- * else by their names; the runtime's own where it was given one.
+ * How a setup check talks to the person's agents here (`converseIn`): the copies their sessions run (`sessionsCopyAt`),
+ * else their commands by their names; the runtime's own where it was given one.
  */
 export const setupConverse = Effect.gen(function* () {
   const configs = (yield* RuntimeConfig).agentConfigs
@@ -430,7 +453,7 @@ export const setupConverse = Effect.gen(function* () {
     configs.homeDir,
     configs.env ?? process.env,
     configs.folder,
-    Option.isSome(installs) ? locatedAt(installs.value) : () => null,
+    Option.isSome(installs) ? sessionsCopyAt(installs.value) : () => null,
   )
 })
 
@@ -439,6 +462,13 @@ export const syncIo = Effect.gen(function* () {
   const config = yield* RuntimeConfig
   if (config.agentConfigs === undefined) return undefined
   return ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)
+})
+
+/** What a setup check reads and talks to here, as at the moment it runs (`SetupHealth`); none where this runtime doesn't read the person's agents. */
+export const setupTalk: Effect.Effect<SetupTalk | undefined, never, RuntimeConfig> = Effect.gen(function* () {
+  const io = yield* syncIo
+  const converse = yield* setupConverse
+  return io === undefined || converse === undefined ? undefined : { io, converse }
 })
 
 const settleOf = (settle: mcp.Settle): SyncSettle =>

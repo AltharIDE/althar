@@ -228,8 +228,12 @@ Althar's store, and a second agent's failure of the same file.
 
 **When it is read.** Each time the skills or the agents open, the runtime reads
 the files again, and asks the agents themselves at most every five minutes.
-Both happen on the command Settings sends (`CheckSetup`), with the file
-system's asynchronous reads; a home of a release before it is sent none.
+Both happen in a round of the runtime's background work by name
+(`SetupHealth.ask`), which the command Settings sends (`CheckSetup`) wakes and
+waits for, with the file system's asynchronous reads; a home of a release
+before it is sent none. Nothing else wakes it: no agent is started for this
+while Settings stays closed, so the check costs nothing to someone who never
+opens it. Openings that come while a round waits share it.
 Parsing stays short on the runtime's thread: of an agent, a command, an output
 style or a skill only the first 64 KB are read, where its frontmatter is, and
 a settings file, a `plugin.json` or a `config.toml` longer than 512 KB isn't
@@ -241,11 +245,13 @@ stands for a file only while that file hasn't changed since. An answer is kept
 only once it has come whole: a check stopped halfway keeps what the agent said
 before.
 
-Each agent is asked where its sessions find it (`Installs`): the person's own,
-else the copy Althar downloaded or ships, and in the Flatpak the person's own
-on the device, run there as its sessions are (`flatpak-spawn`), in a folder
-under Althar's own, which the device sees too. Each is started in an empty
-folder of its own, which goes once it has answered.
+Each agent is asked in the copy its sessions run (`Installs`): the person's
+own, else the copy Althar downloaded or ships. In the Flatpak, Codex's is the
+person's own on the device, run there as its sessions are (`flatpak-spawn`), in
+a folder under Althar's own, which the device sees too. Claude Code's sessions
+never run a copy out there, only the one beside their adapter, in the sandbox,
+so that is the one asked. Each is started in an empty folder of its own, which
+goes once it has answered.
 
 - Claude Code (read against 2.1.326 and 2.1.309): in print mode, sent only
   `initialize` and `get_settings`. No turn runs and no model is called.
@@ -378,4 +384,4 @@ goes on is open.
 - 8 Nov 2026: Althar ships no skills of its own. The curated catalog, its packaging and its install are removed, and the first start after the update takes the older installs out of the store.
 - 8 Nov 2026: skills have role and project holdings. Every skill the person has is one list, and a session holds back, in its agent, each one its role or project doesn't get.
 - 8 Nov 2026: where the build of direction A went another way than the prototype's README. Dictation, which had a section of its own for a day, is part of This Mac, and its old address opens there. The servers in a repository's own `.mcp.json` start off in every role and go only to that project's own sessions, never to the review of an outside author's pull request, whose repository never loads its MCP config. How a server stands is read from each agent's own list command and kept, with what a Claude Code session says of one as it starts, rather than asked of every server one by one; a tool count is read only where Althar's own check can start the server and sign in, and is left out where it can't. A skill's one on-off switch is gone: each role's switch takes its place, and the person's skills are held back per agent only where that agent has a way to hold one back. A project's Finished sentence stays one sentence in its Tasks, not a row of its own.
-- 7 Dec 2026: when part of the person's own setup doesn't load (DEV-269, first made as #1092). Claude Code and Codex are asked what they load, where their sessions find them, without a turn, a hook or a server, and Althar reads the rest itself. Settings marks each part under its agent's accounts, and a skill on its tile.
+- 7 Dec 2026: when part of the person's own setup doesn't load (DEV-269, first made as #1092). Claude Code and Codex are asked what they load, in the copies their sessions run, without a turn, a hook or a server, and only as Settings opens, and Althar reads the rest itself. Settings marks each part under its agent's accounts, and a skill on its tile.

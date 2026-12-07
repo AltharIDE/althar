@@ -2,10 +2,11 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { agents, type Located } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { converseIn, locatedAt, setupConverse } from '../../../src/agents/tools/agentTools'
+import { converseIn, sessionsCopyAt, setupConverse } from '../../../src/agents/tools/agentTools'
 import type { Converse } from '../../../src/agents/tools/setupHealth'
 import { RuntimeConfig, type RuntimeOptions } from '../../../src/store/instance/config'
 
@@ -34,6 +35,30 @@ process.stdin.on('data', (chunk) => {
   for (const line of lines)
     process.stdout.write(JSON.stringify({ asked: line, cwd: process.cwd(), quiet: process.env.QUIET ?? null, home: process.env.HOME, argv: process.argv.slice(2) }) + '\\n')
 })`
+
+/**
+ * The registry as in a Flatpak: what Codex's sessions drive runs the copy out on the device (`drivesOutThere`), and
+ * Claude Code's sessions run the copy beside their adapter, which ships with Althar, at `bundled`.
+ */
+const inAFlatpak = (bundled: string | null) => ({
+  ...agents,
+  codex: { ...agents.codex, cli: { name: 'codex', drivesOutThere: true as const } },
+  'claude-code': { ...agents['claude-code'], cli: { name: 'claude', bundled: () => bundled } },
+})
+
+/** A copy out on the device, run through the relay, which stands for flatpak-spawn; what it is asked to run is kept in `outs`. */
+const outThere = (
+  command: string,
+  relay: string,
+  outs: Array<{ command: string; cwd: string | undefined; quiet: string | undefined }>,
+): Located => ({
+  command,
+  whose: 'theirs',
+  out: (spec) => (at) => {
+    outs.push({ command: spec.command, cwd: at.cwd, quiet: at.env['QUIET'] })
+    return { command: relay, args: ['--host', spec.command, ...spec.args] }
+  },
+})
 
 const answersIn = (printed: string | undefined) =>
   (printed ?? '')
@@ -119,19 +144,10 @@ setTimeout(() => { process.stdout.write(Buffer.from([0x99, 0x73])); process.exit
     // The relay stands for flatpak-spawn: it is given the device's command and its arguments, and answers as that command would.
     const relay = fake('relay', ANSWERS)
     const outs: Array<{ command: string; cwd: string | undefined; quiet: string | undefined }> = []
-    const located = locatedAt({
-      locate: (definition) =>
-        definition.id === 'codex'
-          ? {
-              command: '/device/bin/codex',
-              whose: 'theirs',
-              out: (spec) => (at) => {
-                outs.push({ command: spec.command, cwd: at.cwd, quiet: at.env['QUIET'] })
-                return { command: relay.at, args: ['--host', spec.command, ...spec.args] }
-              },
-            }
-          : null,
-    })
+    const located = sessionsCopyAt(
+      { locate: (definition) => (definition.id === 'codex' ? outThere('/device/bin/codex', relay.at, outs) : null) },
+      inAFlatpak(null),
+    )
     const printed = await converseIn(home, { PATH: '/nowhere' }, under, located)(
       'codex',
       ['app-server'],
@@ -145,10 +161,39 @@ setTimeout(() => { process.stdout.write(Buffer.from([0x99, 0x73])); process.exit
     expect(outs[0]?.cwd?.startsWith(join(under, 'setup-check-'))).toBe(true)
   })
 
+  it('asks Claude Code’s copy beside its adapter where the person’s own is out on the device, which its sessions never run', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'althar-setup-home-'))
+    const relay = fake('relay', ANSWERS)
+    const bundled = fake('claude', ANSWERS)
+    const outs: Array<{ command: string; cwd: string | undefined; quiet: string | undefined }> = []
+    const installs = {
+      locate: (definition: { readonly id: string }) =>
+        definition.id === 'claude-code' ? outThere('/device/bin/claude', relay.at, outs) : null,
+    }
+    const ask = (located: ReturnType<typeof sessionsCopyAt>) =>
+      converseIn(home, { PATH: '/nowhere' }, join(home, 'profile'), located)(
+        'claude',
+        ['-p'],
+        () => ['hi'],
+        (said) => answersIn(said).length === 1,
+        { QUIET: '1' },
+      )
+    // Run here, with what the check set, as its sessions run it: the device never hears of it.
+    const here = answersIn(await ask(sessionsCopyAt(installs, inAFlatpak(bundled.at))))
+    expect(here[0]).toMatchObject({ asked: 'hi', quiet: '1', argv: ['-p'] })
+    expect(outs).toEqual([])
+    // A build that ships none asks the one out on the device, as nothing else is there to ask.
+    const there = answersIn(await ask(sessionsCopyAt(installs, inAFlatpak(null))))
+    expect(there[0]).toMatchObject({ asked: 'hi', argv: ['--host', '/device/bin/claude', '-p'] })
+    expect(outs.map((one) => one.command)).toEqual(['/device/bin/claude'])
+  })
+
   it('asks a copy found here by its path, where its sessions find it', async () => {
     const home = mkdtempSync(join(tmpdir(), 'althar-setup-home-'))
     const kept = fake('claude', ANSWERS)
-    const located = locatedAt({ locate: (definition) => (definition.id === 'claude-code' ? { command: kept.at, whose: 'althar' } : null) })
+    const located = sessionsCopyAt({
+      locate: (definition) => (definition.id === 'claude-code' ? { command: kept.at, whose: 'althar' } : null),
+    })
     const printed = await converseIn(home, { PATH: '/nowhere' }, join(home, 'profile'), located)(
       'claude',
       [],
