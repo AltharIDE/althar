@@ -1,0 +1,654 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { type ReactNode, useState } from 'react'
+import { expect, fn, userEvent, within } from 'storybook/test'
+
+import { Brand } from '../../foundations/brands/brands'
+import {
+  CLOUD_USE,
+  REACH_OTHER_NETWORK,
+  WORKER_AT_WORK,
+  WORKER_FREE,
+  WORKER_FULL,
+  WORKER_NEVER,
+  WORKER_OFFLINE,
+  WORKERS,
+} from '../../fixtures/setup/computers'
+import { AGENTS_BUSY, AGENTS_FEWER, LOAD_BUSY, LOAD_MEMORY_SHORT, LOAD_SLOTS } from '../../fixtures/home/load'
+import { AgentsAtOnce, SettingList } from '../Preferences/Preferences'
+import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker, HOME } from './Computers'
+
+const width = (px: number) => (Story: () => ReactNode) => <div style={{ maxWidth: px }}>{Story()}</div>
+
+const onAdd = fn()
+const onRemove = fn()
+const onTask = fn()
+const onAtOnce = fn()
+const onCloud = fn()
+
+/** The home's own Agents at once, as Settings passes it to the home opened out. */
+function AtOnce() {
+  const [count, setCount] = useState(5)
+  return (
+    <SettingList>
+      <AgentsAtOnce
+        count={count}
+        machine={{ count: 4, memory: 32, cores: 10 }}
+        fewer={{ atOnce: 1, why: 'memory' }}
+        onChange={(n) => setCount(n ?? 4)}
+      />
+    </SettingList>
+  )
+}
+
+/** Computers as Settings holds it: what is opened out is its own. */
+function Held(props: Omit<ComputersProps, 'opened' | 'onOpen'> & { opened?: string | null }) {
+  const [opened, setOpened] = useState<string | null>(props.opened ?? null)
+  return <Computers {...props} opened={opened} onOpen={setOpened} />
+}
+
+const meta = {
+  title: 'Setup/Computers',
+  component: Held,
+  parameters: { layout: 'padded' },
+  decorators: [width(900)],
+  args: {
+    home: { name: 'This Mac', load: LOAD_BUSY, agents: AGENTS_BUSY },
+    workers: { enabled: true, list: WORKERS },
+    slots: LOAD_SLOTS,
+    onAdd,
+    onRemove,
+    onTask,
+    onAtOnce,
+    homeSettings: <AtOnce />,
+  },
+} satisfies Meta<typeof Held>
+export default meta
+type Story = StoryObj<typeof meta>
+
+/** The home with its readings, as its load popover has them; its workers, at work, free, full and offline. */
+export const Default: Story = {}
+
+/** A home with no workers yet: one tile that says what one is and adds one. */
+export const NoWorkers: Story = { args: { workers: { enabled: false, list: [] } } }
+
+/** The home short of memory: one at a time for now, and what waits says so. */
+export const HomeShortOfMemory: Story = {
+  args: { home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER }, workers: { enabled: true, list: [WORKER_FREE] } },
+}
+
+/** Before the first reading: the home and its workers say so, and nothing jumps when they come. */
+export const Reading: Story = { args: { home: { name: 'This Mac', load: null, agents: null }, workers: null } }
+
+/** A worker opened out: the task it runs, with a way to it, what it has free, what it is; it can't be taken out while at work. */
+export const WorkerAtWork: Story = { args: { opened: WORKER_AT_WORK.id } }
+
+/** Offline, it says so in red, with nothing it has reported. */
+export const WorkerOffline: Story = { args: { opened: WORKER_OFFLINE.id } }
+
+/** One added that has never connected, told apart from one gone offline: in red, with why in a line. */
+export const NeverConnected: Story = {
+  args: { workers: { enabled: true, list: [WORKER_NEVER, WORKER_AT_WORK, { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41' } }] } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByText('Never connected')).toBeVisible()
+    await expect(page.getByText('Can’t reach This Mac')).toBeVisible()
+    await expect(page.getByText('Since Fri 09:41')).toBeVisible()
+  },
+}
+
+/**
+ * Opened out: what it found of its way back over SSH, at the head of its view: why, the likelier fix first with its
+ * line, the other, what it tried folded away, and Check again.
+ */
+export const NeverConnectedOpened: Story = {
+  args: { opened: WORKER_NEVER.id, workers: { enabled: true, list: [WORKER_NEVER] }, onReach: fn() },
+  play: async ({ canvasElement, args }) => {
+    const page = within(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: 'What it tried' }))
+    await expect(page.getByText('hermes-box isn’t on Tailscale')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Check again' }))
+    await expect(args.onReach).toHaveBeenCalledWith(WORKER_NEVER.id)
+  },
+}
+export const NeverConnectedOpenedDark: Story = { ...NeverConnectedOpened, play: undefined, globals: { theme: 'dark' } }
+
+/** Its check of the way back running again. */
+export const NeverConnectedChecking: Story = {
+  args: {
+    opened: WORKER_NEVER.id,
+    workers: {
+      enabled: true,
+      list: [{ ...WORKER_NEVER, away: { ...WORKER_NEVER.away, reach: { ...REACH_OTHER_NETWORK, checking: true } } }],
+    },
+    onReach: fn(),
+  },
+}
+
+/**
+ * Added with a code, it reached its home once, so it isn't this: one the window can't ask over SSH, gone offline, with
+ * since when and the ways back, quiet rather than red, as nothing has been found wrong.
+ */
+export const OfflineAskedNothing: Story = {
+  args: {
+    opened: WORKER_OFFLINE.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_OFFLINE,
+          away: {
+            line: 'Since Fri 09:41',
+            reach: {
+              title: 'Linux worker 0fc47e has been offline since Fri 09:41',
+              line: 'It may be off, or unable to reach This Mac.',
+              tone: 'waiting',
+              ways: [
+                { title: 'Check it’s on, and its service running', body: 'On it, systemctl --user status althar-worker says.' },
+                { title: 'Run Tailscale on both', body: 'Then it reaches This Mac wherever either is.' },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  },
+}
+
+/** Turned away by their home for the Althar they run: which of the two to update, in each one's line. */
+export const TurnedAway: Story = {
+  args: {
+    workers: {
+      enabled: true,
+      list: [
+        { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41 · Update it to connect' } },
+        { ...WORKER_NEVER, away: { never: true, line: 'Update Althar on This Mac to connect' } },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByText('Since Fri 09:41 · Update it to connect')).toBeVisible()
+    await expect(page.getByText('Update Althar on This Mac to connect')).toBeVisible()
+  },
+}
+
+/**
+ * One opened out: what to update at the head of its view, said once. The window gives it no update of its own
+ * (workerUpdates.ts): it isn't connected to say its release, and its reach already says to update it.
+ */
+export const TurnedAwayOpened: Story = {
+  args: {
+    opened: WORKER_OFFLINE.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_OFFLINE,
+          update: undefined,
+          away: {
+            line: 'Since Fri 09:41 · Update it to connect',
+            reach: {
+              title: 'Linux worker 0fc47e needs updating',
+              line: 'It runs an older Althar than This Mac can talk to.',
+              tone: 'failed',
+              ways: [
+                {
+                  title: 'Update Linux worker 0fc47e',
+                  body: 'It updates itself within the hour, or the way it was set up, and connects once it has.',
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  },
+}
+export const TurnedAwayOpenedDark: Story = { ...TurnedAwayOpened, globals: { theme: 'dark' } }
+
+/** The home opened out: its readings beside its memory and its workers, then its Agents at once. */
+export const HomeOpened: Story = { args: { opened: HOME, home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } } }
+
+/** Where the home has Althar Cloud: a line for it under Cloud, this month's spend at its end, opening its own page. */
+export const WithAltharCloud: Story = { args: { cloud: CLOUD_USE, onCloud } }
+
+/** As narrow as Settings goes: the workers two to a row, then one. */
+export const Narrow: Story = { decorators: [width(460)] }
+
+/** A worker opens out from its module and back; a free one is taken out only once the person says so. */
+export const OpensAndRemoves: Story = {
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: /Linux worker 98b21d/ }))
+    await expect(c.getByRole('heading', { name: 'Linux worker 98b21d' })).toBeInTheDocument()
+    await expect(c.getByText('Takes 3 tasks at once')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 98b21d' }))
+    const page = within(canvasElement.ownerDocument.body)
+    await expect(page.getByRole('dialog', { name: 'Remove Linux worker 98b21d?' })).toBeInTheDocument()
+    await userEvent.click(page.getByRole('button', { name: 'Remove' }))
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_FREE.id)
+    await userEvent.click(c.getByRole('button', { name: 'Computers' }))
+    await expect(c.getByRole('heading', { name: 'Workers' })).toBeInTheDocument()
+  },
+}
+
+/**
+ * A worker its home set up takes itself off its computer once removed; offline, it does so once it next connects, and
+ * Remove gives the line that does it there now.
+ */
+export const RemovesAnOfflineWorker: Story = {
+  args: { opened: WORKER_OFFLINE.id, workers: { enabled: true, list: [{ ...WORKER_OFFLINE, managed: true }] } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 0fc47e' }))
+    const page = within(canvasElement.ownerDocument.body)
+    const dialog = within(page.getByRole('dialog', { name: 'Remove Linux worker 0fc47e?' }))
+    await expect(dialog.getByText(/takes itself off its computer/)).toBeInTheDocument()
+    await expect(dialog.getByText(/althar-worker" uninstall/)).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_OFFLINE.id)
+  },
+}
+
+/**
+ * A worker at work on two tasks at once, of the six it takes: Remove waits for them, each opens from its sheet, and its
+ * own Agents at once, worked out from its cores and memory, sits under them.
+ */
+export const AtWorkOnSeveral: Story = {
+  args: { opened: WORKER_AT_WORK.id },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('2 of 6 at work')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
+    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Kestrel' }))
+    await expect(onTask).toHaveBeenCalledWith('task_418')
+    await expect(c.getByRole('button', { name: 'Sidebar row shows a worker’s load · Halyard' })).toBeInTheDocument()
+    await expect(c.getByText('Default for its 64 GB and 16 cores')).toBeInTheDocument()
+  },
+}
+
+/** Free, nothing at work there, but it keeps a task's folder open: Remove waits for that, as `revoke` would refuse it. */
+export const FreeKeepingAFolder: Story = {
+  args: { opened: WORKER_FREE.id, workers: { enabled: true, list: [{ ...WORKER_FREE, inUse: true }] } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Takes 3 tasks at once')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Remove Linux worker 98b21d' })).toBeDisabled()
+    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
+  },
+}
+
+/** A worker of an older release runs one task at a time: no number of its own, and a line on updating it. */
+export const OlderReleaseOneAtATime: Story = {
+  args: {
+    opened: WORKER_FREE.id,
+    workers: { enabled: true, list: [{ ...WORKER_FREE, atOnce: undefined }] },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Takes 1 task at a time')).toBeInTheDocument()
+    await expect(c.getByText('Its release runs one task at a time. Update it to run several side by side.')).toBeInTheDocument()
+  },
+}
+
+/**
+ * Gone offline during a task: it holds that task's workspace until it reconnects and says the work stopped, so Remove
+ * waits for that, and says how to get there.
+ */
+export const OfflineDuringATask: Story = {
+  args: {
+    opened: WORKER_AT_WORK.id,
+    workers: {
+      enabled: true,
+      list: [{ ...WORKER_AT_WORK, state: 'offline', stranded: true, memoryFree: null, diskFree: null, kind: null }],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Went offline during Repair token refresh on privilege change')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
+    await expect(c.getByText(/Start it again so it can stop that work/)).toBeInTheDocument()
+  },
+}
+
+/** A window on a device paired over the network can't take workers out: Remove says who can. */
+export const OnAPairedDevice: Story = {
+  args: { opened: WORKER_FREE.id, canRemove: false, home: { name: 'studio', load: LOAD_BUSY, agents: AGENTS_BUSY } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('button', { name: 'Remove Linux worker 98b21d' })).toBeDisabled()
+    await expect(
+      c.getByText('From a paired device, this window can’t remove workers. A window on studio itself, or over SSH, can.'),
+    ).toBeInTheDocument()
+  },
+}
+
+/**
+ * Add a worker to a home that takes workers only by its operator's certificates: what it takes, and each line to run
+ * for it, the worker left running with its agents; the first step only where the home takes none yet.
+ */
+export const AddAWorkerByHand: Story = {
+  render: () => <AddWorkerByHandDialog home="This Mac" enabled={false} onClose={fn()} />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await expect(page.getByRole('dialog', { name: 'Add a worker to This Mac' })).toBeInTheDocument()
+    await expect(page.getByText('Let this home take workers, then restart Althar.')).toBeInTheDocument()
+    await expect(page.getByText(/althar workers enroll/)).toBeInTheDocument()
+    await expect(page.getByText(/agents\.conf --watch$/)).toBeInTheDocument()
+  },
+}
+
+/** On a Linux home of its own: set up there with althar-host. */
+export const AddAWorkerByHandToALinuxHome: Story = {
+  render: () => <AddWorkerByHandDialog home="studio" enabled={false} standalone onClose={fn()} />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await expect(page.getByRole('dialog', { name: 'Add a worker to studio' })).toBeInTheDocument()
+    // Bound where a worker on another computer reaches it, and the home's ID read from its status: enrolling gives only the worker's.
+    await expect(page.getByText(/althar-host configure-workers --listen-address <private-ip>/)).toBeInTheDocument()
+    await expect(page.getByText(/althar-host enroll-worker .* && althar-host status --wait --json$/)).toBeInTheDocument()
+    await expect(page.getByText(/at a name the home’s certificate covers/)).toBeInTheDocument()
+    await expect(page.queryByText(/althar workers/)).toBeNull()
+  },
+}
+
+const PROJECTS = [
+  { id: 'proj_kestrel', name: 'kestrel' },
+  { id: 'proj_ledger', name: 'ledger-api' },
+  { id: 'proj_site', name: 'site' },
+]
+/** A worker its home set up, just added: connected, its agents from its release, one signed in; no project yet. */
+const ADDED = {
+  ...WORKER_FREE,
+  id: 'wrk_build_box',
+  name: 'build-box',
+  managed: true,
+  reachable: true,
+  projects: [],
+  projectIds: [],
+  agents: [
+    { id: 'claude-code', name: 'Claude Code', mark: Brand.ClaudeCode, signedIn: true },
+    { id: 'codex', name: 'Codex', mark: Brand.Codex, signedIn: false },
+  ],
+}
+
+/** A worker just added: its projects picked here, none yet, and its agents each signed in or not, with Sign in. */
+export const WorkerJustAdded: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [ADDED] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/Pick the projects it works on/)).toBeInTheDocument()
+    await userEvent.click(c.getByRole('checkbox', { name: 'kestrel' }))
+    await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_kestrel'])
+    await expect(c.getByText('Signed in')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Sign in on this worker' }))
+    await expect(args.onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
+  },
+}
+
+/** A worker's failed check, provider sign-in and unavailable home agent. */
+export const WorkerAgentStatus: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          agents: [
+            { ...ADDED.agents[0]!, started: false },
+            { id: 'opencode', name: 'OpenCode', signedIn: false, providerNames: ['OpenCode Go'] },
+            { id: 'copilot-direct', name: 'Copilot', unsupported: true },
+          ],
+        },
+      ],
+    },
+    onSignIn: fn(),
+  },
+}
+
+/** Its agent signing in, with a one-time code to enter on the provider's page. */
+export const WorkerSigningIn: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_kestrel'] }] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'codex',
+      step: { kind: 'code', code: 'K7QF-2MXD', page: 'https://auth.openai.com/codex/device' },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('K7QF-2MXD')).toBeInTheDocument()
+    await expect(c.getByText('Enter this code at auth.openai.com/codex/device')).toBeInTheDocument()
+  },
+}
+
+/** Signing Codex in on a worker that hasn't its program yet: it downloads to the worker first. */
+export const WorkerAgentDownloading: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_kestrel'] }] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: { workerId: ADDED.id, agent: 'codex', step: { kind: 'getting', percent: 42 } },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Downloading to the worker')).toBeInTheDocument()
+    await expect(c.getByText('42%')).toBeInTheDocument()
+  },
+}
+
+/** Signing OpenCode in on a worker: its sign-in is its own command, run on the worker from a terminal here, then Check. */
+export const WorkerAgentSignsInInATerminal: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
+          agents: [...ADDED.agents, { id: 'opencode', name: 'OpenCode', mark: Brand.OpenCode, signedIn: false }],
+        },
+      ],
+    },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onCheckSignIn: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'opencode',
+      step: {
+        kind: 'terminal',
+        command: "ssh -t althar@build-box '~/.local/share/althar-worker/programs/opencode/current/opencode auth login --standalone'",
+        notYet: true,
+      },
+    },
+  },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/ssh -t althar@build-box '.*opencode auth login --standalone'/u)).toBeInTheDocument()
+    await expect(c.getByText('Not signed in yet')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Check' }))
+    await expect(args.onCheckSignIn).toHaveBeenCalled()
+  },
+}
+
+/** A worker added with a code whose check found newer Ubuntu keeps its sandbox from starting: what to run there, to copy. */
+export const WorkerNotReady: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          reachable: false,
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
+          unready: {
+            title: 'Its agents’ sandbox can’t start.',
+            body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+            command:
+              'sudo sh -c \'printf "%s\\n" "abi <abi/4.0>," "include <tunables/global>" "profile althar-worker-bwrap /home/althar/.local/share/althar-worker-program/bundle-*/**/bwrap flags=(unconfined) {" "  userns," "}" > /etc/apparmor.d/althar-worker-bwrap && apparmor_parser -r /etc/apparmor.d/althar-worker-bwrap\'',
+          },
+        },
+      ],
+    },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+  },
+}
+
+export const WorkerNotReadyDark: Story = { ...WorkerNotReady, globals: { theme: 'dark' } }
+
+const SANDBOX_FIX =
+  'sudo sh -c \'printf "%s\\n" "abi <abi/4.0>," "include <tunables/global>" "profile althar-worker-bwrap /home/ubuntu/.local/share/althar-worker-program/bundle-*/**/bwrap flags=(unconfined) {" "  userns," "  include if exists <local/althar-worker-bwrap>" "}" > /etc/apparmor.d/althar-worker-bwrap && apparmor_parser -r /etc/apparmor.d/althar-worker-bwrap\''
+
+const BLOCKED: ComputerWorker = {
+  ...ADDED,
+  name: 'cloud-ubuntu',
+  projects: ['kestrel'],
+  projectIds: ['proj_kestrel'],
+  unready: {
+    title: 'Its agents’ sandbox can’t start.',
+    body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+    command: SANDBOX_FIX,
+  },
+}
+
+/**
+ * A worker reached over SSH whose sandbox an administrator has just let start: Check again runs its check now, says so at
+ * once, and its problem goes as soon as the check says the sandbox starts, without waiting for the hourly one.
+ */
+function CheckAgain(props: Parameters<typeof Held>[0]) {
+  const [worker, setWorker] = useState<ComputerWorker>(BLOCKED)
+  return (
+    <Held
+      {...props}
+      workers={{ enabled: true, list: [worker] }}
+      onCheckWorker={(id) => {
+        props.onCheckWorker?.(id)
+        setWorker((was) => (was.unready === undefined ? was : { ...was, unready: { ...was.unready, checking: true } }))
+        setTimeout(() => {
+          const { unready: _cleared, ...ready } = BLOCKED
+          setWorker(ready)
+        }, 400)
+      }}
+    />
+  )
+}
+
+/** Its sandbox can't start, with Check again under the command for once its administrator has run it. */
+export const SandboxCheckAgain: Story = {
+  args: { opened: BLOCKED.id, allProjects: PROJECTS, onProjects: fn(), onSignIn: fn(), onCheckWorker: fn() },
+  render: (args) => <CheckAgain {...args} />,
+}
+
+/** Check again pressed after the fix: Checking… at once, then the problem gone and the worker ready for a task. */
+export const SandboxCleared: Story = {
+  ...SandboxCheckAgain,
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Can’t take a task yet')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Check again' }))
+    await expect(args.onCheckWorker).toHaveBeenCalledWith(BLOCKED.id)
+    await expect(c.getByRole('button', { name: 'Checking…' })).toBeDisabled()
+    await expect(await c.findByText('Takes 3 tasks at once')).toBeInTheDocument()
+    await expect(c.queryByText('Its agents’ sandbox can’t start.')).not.toBeInTheDocument()
+  },
+}
+
+/** Checked again before the fix took: it still can't start, said beside Check again, with the check's own command. */
+export const SandboxStillFails: Story = {
+  args: {
+    opened: BLOCKED.id,
+    workers: { enabled: true, list: [{ ...BLOCKED, unready: { ...BLOCKED.unready!, note: 'Checked again: it still can’t start.' } }] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onCheckWorker: fn(),
+  },
+}
+
+export const SandboxStillFailsDark: Story = { ...SandboxStillFails, globals: { theme: 'dark' } }
+
+const behind = (worker: ComputerWorker, update: NonNullable<ComputerWorker['update']>): ComputerWorker => ({
+  ...worker,
+  release: '0.2.2',
+  update,
+})
+
+/** A newer release out: Workers leads with it, one press for all; a module says only what differs, as the one at work. */
+export const WorkersCanUpdate: Story = {
+  args: {
+    onUpdate: fn(),
+    newest: '0.3.0',
+    workers: {
+      enabled: true,
+      list: [
+        behind(WORKER_AT_WORK, { state: 'offer', to: '0.3.0' }),
+        behind(WORKER_FREE, { state: 'offer', to: '0.3.0' }),
+        behind(WORKER_FULL, { state: 'byItself', to: '0.3.0' }),
+        WORKER_OFFLINE,
+      ],
+    },
+  },
+}
+
+/** Under way: Updating where Free was, how many are done of all, the one at work after its task. */
+export const WorkersUpdating: Story = {
+  args: {
+    onUpdate: fn(),
+    newest: '0.3.0',
+    workers: {
+      enabled: true,
+      list: [
+        behind(WORKER_AT_WORK, { state: 'afterTask', to: '0.3.0' }),
+        behind(WORKER_FREE, { state: 'running', to: '0.3.0', step: 'restarting' }),
+        { ...WORKER_FULL, release: '0.3.0', update: { state: 'done', version: '0.3.0' } },
+        WORKER_OFFLINE,
+      ],
+    },
+  },
+}
+
+/** One opened out whose update failed: why, Try again, the command to run there folded under it, its release beside the newest. */
+export const WorkerUpdateFailed: Story = {
+  args: {
+    opened: WORKER_FREE.id,
+    onUpdate: fn(),
+    newest: '0.3.0',
+    workers: {
+      enabled: true,
+      list: [
+        behind(WORKER_FREE, {
+          state: 'failed',
+          to: '0.3.0',
+          message: '0.3.0 didn’t start there, so it went back to 0.2.2 and takes tasks as before.',
+        }),
+      ],
+    },
+  },
+}

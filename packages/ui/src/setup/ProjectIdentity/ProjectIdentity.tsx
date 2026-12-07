@@ -3,10 +3,11 @@ import { type CSSProperties, useId, useState } from 'react'
 
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
+import { Problem } from '../../primitives/Problem/Problem'
 import s from './ProjectIdentity.module.css'
 
 /*
@@ -37,11 +38,15 @@ export const projectIdentityText: ProjectIdentityText = {
   inks: {
     [ProjectInk.Clay]: 'Clay',
     [ProjectInk.Ochre]: 'Ochre',
+    [ProjectInk.Sand]: 'Sand',
     [ProjectInk.Olive]: 'Olive',
     [ProjectInk.Moss]: 'Moss',
     [ProjectInk.Teal]: 'Teal',
     [ProjectInk.Slate]: 'Slate',
+    [ProjectInk.Indigo]: 'Indigo',
+    [ProjectInk.Plum]: 'Plum',
     [ProjectInk.Rose]: 'Rose',
+    [ProjectInk.Brick]: 'Brick',
     [ProjectInk.Umber]: 'Umber',
   },
   whose: (ink, project) => `${ink}, ${project}’s`,
@@ -151,11 +156,7 @@ export function ProjectIdentity({ name, seed, ink, taken = {}, onRename, onInk, 
           )
         })}
       </RadioGroup.Root>
-      {error !== undefined && error !== '' && (
-        <p className={s.error} role="alert">
-          {error}
-        </p>
-      )}
+      {error !== undefined && error !== '' && <Problem size="small">{error}</Problem>}
     </div>
   )
 }

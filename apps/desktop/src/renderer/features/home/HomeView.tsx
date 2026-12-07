@@ -1,22 +1,30 @@
-import { type DragEvent, useState } from 'react'
+import { type DragEvent, useEffect, useState } from 'react'
 
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
-import { type IconName, PermissionAnswers, type ProjectRef, TaskStatus } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { type IconName, modKey } from '@althar/ui/foundations'
+import { type ProjectRef } from '@althar/ui/home'
+import { Problem } from '@althar/ui/primitives'
+import { PermissionAnswers } from '@althar/ui/thread'
 import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
 
-import { queuedOfWords } from '../../shared/agents'
-import { platform } from '../../shared/device'
-import { permissionOf, type Reply, replyOf } from '../../shared/permissions'
-import type { DoneHere } from '../../shared/standing'
-import { ago, clock, useNow } from '../../shared/time'
+import { canCall, messageOf } from '../../data/client'
+import { keys } from '../../data/reads'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
+import { queuedCountWords, queuedOfWords } from '../../shared/models/agents'
+import { permissionOf, type Reply, replyOf } from '../../shared/calls/permissions'
+import type { DoneHere } from '../../shared/tasks/standing'
+import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
 import { useNewTab } from '../tabs/TabsFrame'
 import type { StartModel } from '../start/useStart'
-import { readyOf } from '../../shared/calls'
+import { yoursByProject } from '../board/lanes'
 import { homeGlanceOf, refOf } from './glance'
 import s from './Home.module.css'
 import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
-import { useModelNames } from '../../shared/modelNames'
+import { useModelNames } from '../../shared/models/modelNames'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.
@@ -31,7 +39,10 @@ import { useModelNames } from '../../shared/modelNames'
  * free agent stands still in its project's row, which says what it waits
  * for. There is no composer: coordinators belong to projects. A new project
  * starts in a tab of its own, from the projects' +, or with folders dropped
- * on the home.
+ * on the home. Each project's row has a menu, on hover: its conversation,
+ * its settings, and taking it out of Althar, asked first as its settings
+ * ask it; once asked, it goes from the home at once, and comes back, with
+ * why, where it didn't go.
  */
 
 export const text = {
@@ -49,16 +60,11 @@ export const text = {
     settled: 'Review settled',
     answered: (n: number) => (n === 1 ? 'Answered 1 permission ask' : `Answered ${n} permission asks`),
     coordinatorAnswered: (n: number) => (n === 1 ? 'Coordinator answered 1 permission ask' : `Coordinator answered ${n} permission asks`),
-    withinRules: 'within the projects’ rules',
     since: (at: string) => `since ${at}`,
   },
 }
 
 export { refOf }
-
-/** How a task that isn't ready stands: running, waiting on a call, or stopped with no agent on it. */
-const statusOf = (phase: HomeTask['phase']) =>
-  phase === 'waiting' ? TaskStatus.Yours : phase === 'stopped' ? TaskStatus.Stopped : TaskStatus.Running
 
 /** The first line of what a step reported. */
 const firstLine = (summary: string) => summary.split('\n')[0] ?? ''
@@ -74,7 +80,6 @@ export const lineOf = (
     return {
       icon: 'lock',
       what: event.by === 'coordinator' ? t.coordinatorAnswered(event.count) : t.answered(event.count),
-      detail: t.withinRules,
       at: t.since(clock(event.at, now)),
     }
   const project = projects.get(event.projectId)
@@ -107,6 +112,8 @@ export function HomeView({
   onProject,
   onTalk,
   onTask,
+  onSettings,
+  onSignIn,
 }: {
   model: HomeModel
   start: StartModel
@@ -114,21 +121,44 @@ export function HomeView({
   /** Open a project's conversation with its coordinator. */
   onTalk: (projectId: string) => void
   onTask: (threadId: string) => void
+  /** Open a project's settings. */
+  onSettings?: (projectId: string) => void
+  /** Opens Settings at an agent's sign-in, started: a stuck step's line whose agent is signed out offers it. */
+  onSignIn?: (agentId: string) => void
 }) {
-  const home = model.home
-  const now = useNow(true)
+  const { client, cache } = useServices()
+  // The project whose removal is being asked; those removed here, gone from the home until it is read without them.
+  const [asking, setAsking] = useState<string | null>(null)
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
+  const [removeFailed, setRemoveFailed] = useState<string | null>(null)
+  const read = model.home
+  const home =
+    read === null || removed.size === 0 ? read : { ...read, projects: read.projects.filter((project) => !removed.has(project.id)) }
+  // The home says only minutes and times of day: it is drawn again once a minute, not each second.
+  const now = useNow(true, MINUTE)
   // Calls answered here: each stays its line, quiet, where it was, until the person leaves.
   const [answered, setAnswered] = useState<ReadonlyArray<AnsweredCall>>([])
+  // Ready changes merged from their lines here: each stays its line while its merge is under way, its Merge answering the press.
+  const [mergedHere, setMergedHere] = useState<ReadonlySet<string>>(new Set())
+  // The home's screen is kept while the person is elsewhere: leaving is when those lines go.
+  useEffect(
+    () => () => {
+      setAnswered([])
+      setMergedHere(new Set())
+    },
+    [],
+  )
   const agents = start.status?.agents ?? []
   const named = useModelNames()
   const name = (id: string | null) => agents.find((agent) => agent.id === id)?.name ?? id ?? ''
 
   const projects = home?.projects ?? []
-  const tasks = home?.tasks ?? []
   const refs = new Map(projects.map((project) => [project.id, refOf(project)]))
-  // Only tasks with an agent on them, or held for a reset, are running; one kept for later waits on its board.
-  const { calls, working, waiting, needs } = homeGlanceOf(home, {
+  // Each task where its board puts it: one being merged is in progress until it settles; one kept for later waits on its board.
+  const { working, waiting, needs } = homeGlanceOf(home, {
     answered,
+    merging: model.merging,
+    mergedHere,
     agentName: name,
     modelName: (agentId, model) => named(agentId, model).name,
   })
@@ -144,20 +174,27 @@ export function HomeView({
   }
 
   // A ready change's next thing, done from its line when it is the person's own (merge, push), at once, at the heads they saw; the lead's it leaves to the task.
-  const doNext = (task: HomeTask, next: DoneHere) => {
+  const doNext = (task: HomeTask, next: DoneHere, bypassQueue?: boolean) => {
+    if (next.kind === 'ship') return void model.ship(task.taskId)
+    if (next.kind === 'fix_after_merge') return void model.fixAfterMerge(task.taskId)
     const change = task.change
     if (change === null) return
+    if (next.kind === 'merge') setMergedHere((now) => new Set([...now, task.taskId]))
     return void (next.kind === 'merge'
-      ? model.merge(task.taskId, change.head ?? '', change.url)
+      ? bypassQueue === true
+        ? model.merge(task.taskId, change.head ?? '', change.url, true)
+        : model.merge(task.taskId, change.head ?? '', change.url)
       : model.push(task.taskId, change.localHead ?? '', change.url))
   }
-  const doing = (taskId: string) => model.merging.has(taskId) || model.pushing.has(taskId)
+  const doing = (taskId: string) =>
+    model.merging.has(taskId) || model.pushing.has(taskId) || model.shipping.has(taskId) || model.answeringAfterMerge.has(taskId)
 
   // What waits, each gathered under its project; a call answered here stays its line, quiet, until the person leaves.
   const waits: ReadonlyArray<HomeNeed> = needs.map((need) => ({
     key: need.id,
     project: need.project,
-    ...(need.answer === undefined ? {} : { answered: true }),
+    // Answered, or merging from its line: it stays where it was, no longer waiting.
+    ...(need.answer === undefined && (need.ready === undefined || !model.merging.has(need.ready.task.taskId)) ? {} : { answered: true }),
     line: needLineOf(need, {
       onOpen: onTask,
       onAnswer: (call, _project, decision) => answer(call, { decision }),
@@ -168,30 +205,41 @@ export function HomeView({
       onNext: doNext,
       doing,
       failed: (taskId) => model.failed[taskId],
+      ...(onSignIn === undefined ? {} : { onSignIn }),
     }),
   }))
 
   const runs: ReadonlyArray<HomeRun> = working.flatMap((task) => {
     const project = refs.get(task.projectId)
-    // Waiting for a free agent, or held for a reset, it stands still though its phase is running.
-    const status = task.queued !== null ? TaskStatus.Queued : task.waits !== null ? TaskStatus.Paused : statusOf(task.phase)
+    // Where it stands, as its card on the board and its header say it: held, waiting its turn, or by its phase.
+    const status = taskStatusOf(task)
     return project === undefined ? [] : [{ id: task.taskId, project, title: task.title, status }]
   })
-  // What waiting tasks wait for is this computer's, the same for each: its project says it, with how many wait there.
-  const queued = working.find((task) => task.queued !== null)?.queued ?? null
+  // What a project's waiting tasks wait for, as its row says it with how many: this computer's places, the same for each, or
+  // the worker a task's plan placed it on. Where they wait for different things, only how many.
+  const queuedOf = new Map(working.flatMap((task) => (task.queued === null ? [] : [[task.taskId, task.queued] as const])))
+  const queuedWordsOf = (n: number, ids: ReadonlyArray<string>) => {
+    const theirs = ids.flatMap((id) => {
+      const queued = queuedOf.get(id)
+      return queued === undefined ? [] : [queued]
+    })
+    const [first] = theirs
+    const said = new Set(theirs.map((queued) => queued.worker ?? ''))
+    return first === undefined || said.size > 1 ? queuedCountWords(n) : queuedOfWords(n, first)
+  }
 
   const lines: ReadonlyArray<HomeLine> = (home?.events ?? []).flatMap((event) => {
     const line = lineOf(event, refs, new Date(now))
     return line === undefined ? [] : [{ ...line, id: event.id }]
   })
 
+  // What waits in each, as its board and its tab count it.
+  const yours = home === null ? new Map<string, number>() : yoursByProject(home, model.merging)
   const list: ReadonlyArray<HomeProject> = projects.map((project) => {
     return {
       id: project.id,
       project: refOf(project),
-      yours:
-        calls.filter((call) => call.projectId === project.id).length +
-        readyOf(tasks).filter((task) => task.projectId === project.id).length,
+      yours: yours.get(project.id) ?? 0,
       note: project.lastWorkAt === null ? text.noWork : text.lastWork(ago(project.lastWorkAt, new Date(now))),
       fresh: project.lastWorkAt === null,
     }
@@ -205,15 +253,28 @@ export function HomeView({
       if (files.length > 0) newTab.start(files)
     },
   }
-  const error = start.error ?? model.error
+  // Gone at once; read again without it, as its settings do. One that didn't go comes back, and says why.
+  const remove = (projectId: string) => {
+    setAsking(null)
+    setRemoveFailed(null)
+    setRemoved((now) => new Set([...now, projectId]))
+    void client
+      .removeProject({ projectId })
+      .then(() =>
+        Promise.all([cache.refetchQueries({ queryKey: keys.projects }), cache.refetchQueries({ queryKey: keys.home, exact: true })]),
+      )
+      .catch((failure: unknown) => {
+        setRemoveFailed(messageOf(failure))
+        setRemoved((now) => new Set([...now].filter((id) => id !== projectId)))
+      })
+  }
+  const askedOf = asking === null ? undefined : projects.find((project) => project.id === asking)
+
+  const error = removeFailed ?? start.error ?? model.error
 
   return (
     <div className={s.window} {...drop}>
-      {error !== null && (
-        <p className={s.failure} role="alert">
-          {error}
-        </p>
-      )}
+      {error !== null && <Problem className={s.failure}>{error}</Problem>}
       <div className={s.body}>
         {/* Unread is not empty: nothing shows until the home is read. */}
         {home !== null && (
@@ -227,8 +288,8 @@ export function HomeView({
             text={{
               projects: {
                 // The shortcut as this system writes it.
-                newProjectKbd: platform === 'darwin' ? '⌘N' : 'Ctrl+N',
-                ...(queued === null ? {} : { queued: (n: number) => queuedOfWords(n, queued) }),
+                newProjectKbd: modKey('N'),
+                ...(queuedOf.size === 0 ? {} : { queued: queuedWordsOf }),
               },
             }}
             onOpenEvent={(id) => {
@@ -239,9 +300,21 @@ export function HomeView({
             onOpenProject={onProject}
             onTalk={onTalk}
             onNewProject={() => newTab.start()}
+            {...(onSettings === undefined ? {} : { onProjectSettings: onSettings })}
+            // Removed only where the home lets this window, as in the project's settings: another computer's home keeps it.
+            {...(canCall(client, 'RemoveProject') ? { onRemoveProject: setAsking } : {})}
           />
         )}
       </div>
+      {askedOf !== undefined && (
+        <RemoveProject
+          project={askedOf.name}
+          working={askedOf.working}
+          worktrees={askedOf.worktrees === null ? null : shortFolder(askedOf.worktrees)}
+          onRemove={() => remove(askedOf.id)}
+          onClose={() => setAsking(null)}
+        />
+      )}
     </div>
   )
 }

@@ -3,15 +3,17 @@ import { useState, type ReactNode } from 'react'
 import { Icon } from '../../foundations/Icon/Icon'
 import type { CodeHost } from '../../foundations/codeHost'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { Model, type ModelInfo } from '../../primitives/Model/Model'
-import { useRefocus } from '../../lib/refocus'
-import { safeHref } from '../../lib/safeHref'
+import { Model, ModelList, type ModelInfo } from '../../primitives/Model/Model'
+import { useRefocus } from '../../lib/dom/refocus'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
+import { MergeButton, type MergeStanding } from '../../primitives/MergeButton/MergeButton'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Checks, type ChangeCheck } from '../../primitives/Checks/Checks'
 import { CheckState } from '../../foundations/vocabulary'
 import { Delta, FileChanges, type ChangedFile } from '../../primitives/FileChanges/FileChanges'
 import { NoteForm } from '../../primitives/NoteForm/NoteForm'
+import { Problem } from '../../primitives/Problem/Problem'
 import { PeekFoot, PeekHead, PeekSection } from '../Dock/Dock'
 import s from './AcceptPeek.module.css'
 
@@ -44,7 +46,12 @@ export interface AcceptPeekText {
   noChecks: string
   /** Said in place of Accept while the lead's later commits aren't on the pull request. */
   unpushed: (n: number) => string
+  /** Said in place of Accept while the lead's later commits go up on their own. */
+  going: (n: number) => string
   push: string
+  /** Said in place of Accept while commits wait on the branch for Ship. */
+  held: (n: number) => string
+  ship: string
 }
 
 export const acceptPeekText: AcceptPeekText = {
@@ -59,10 +66,13 @@ export const acceptPeekText: AcceptPeekText = {
   sendBackPlaceholder: 'What should change?',
   sendNote: 'Send to the lead',
   cancel: 'Cancel',
-  checksFirst: 'It can be accepted once its checks pass',
+  checksFirst: 'Waiting for its checks',
   noChecks: 'No checks ran on it.',
   unpushed: (n) => (n === 1 ? 'One commit isn’t on the pull request yet' : `${n} commits aren’t on the pull request yet`),
+  going: (n) => (n === 1 ? 'One commit is going up to the pull request' : `${n} commits are going up to the pull request`),
   push: 'Push',
+  held: (n) => (n === 1 ? 'One commit isn’t shipped yet' : `${n} commits aren’t shipped yet`),
+  ship: 'Ship',
 }
 
 export interface AcceptPeekProps {
@@ -80,15 +90,28 @@ export interface AcceptPeekProps {
   files: readonly ChangedFile[]
   checks: readonly ChangeCheck[]
   onAccept: () => void
+  onBypassQueue?: () => void
   onSendBack: (note: string) => void
   /** Commits on the task's branch that aren't on the pull request yet: pushed first, with `onPush`. */
   unpushed?: number
   onPush?: () => void
+  /** Commits on the task's branch going up to the pull request on their own: accepted once they're on it. */
+  going?: number
   /** Pushing is under way: Push shows it and ignores presses. */
   pushing?: boolean
+  /**
+   * Commits that wait on the task's branch for Ship, which reviews them and
+   * sends them up, with `onShip`: never accepted without them, nor pushed.
+   */
+  held?: number
+  onShip?: () => void
+  /** Shipping is under way: Ship shows it and ignores presses. */
+  shipping?: boolean
   onOpenFile?: (path: string) => void
   /** Accepting is under way: Accept shows it and ignores presses. */
   accepting?: boolean
+  /** Where its merge stands once pressed, in Accept's place: Merging, then In the queue or Merged as its host says. */
+  standing?: MergeStanding | null
   /** The note is on its way to the lead: Ask for changes shows it and ignores presses. */
   sendingBack?: boolean
   /** Why the last answer did not go through, said in the foot. */
@@ -108,12 +131,18 @@ export function AcceptPeek({
   files,
   checks,
   onAccept,
+  onBypassQueue,
   onSendBack,
   unpushed = 0,
   onPush,
+  going = 0,
   pushing = false,
+  held = 0,
+  onShip,
+  shipping = false,
   onOpenFile,
   accepting = false,
+  standing = null,
   sendingBack = false,
   error,
   text,
@@ -124,7 +153,7 @@ export function AcceptPeek({
   const back = useRefocus<HTMLButtonElement>(sending)
   const add = files.reduce((n, f) => n + f.add, 0)
   const del = files.reduce((n, f) => n + f.del, 0)
-  const passed = checks.every((c) => c.state === CheckState.Passed)
+  const passed = checks.every((c) => c.state === CheckState.Passed || c.state === CheckState.Skipped)
   const link = safeHref(url)
   return (
     <>
@@ -144,13 +173,10 @@ export function AcceptPeek({
       <p className={s.by}>
         {t.led} <Model model={lead} className={s.model} />
         {reviewers.length > 0 && (
-          <>
+          <span>
             {' · '}
-            {t.reviewed}{' '}
-            {reviewers.map((m) => (
-              <Model key={m.id} model={m} className={s.model} />
-            ))}
-          </>
+            {t.reviewed} <ModelList models={reviewers} className={s.model} />
+          </span>
         )}
       </p>
       <PeekSection
@@ -179,17 +205,28 @@ export function AcceptPeek({
           />
         ) : (
           <>
-            {unpushed > 0 && onPush ? (
+            {held > 0 ? (
+              <>
+                {onShip && (
+                  <Button variant="signal" busy={shipping} onClick={onShip}>
+                    {t.ship}
+                  </Button>
+                )}
+                <span className={s.wait}>{t.held(held)}</span>
+              </>
+            ) : unpushed > 0 && onPush ? (
               <>
                 <Button variant="signal" busy={pushing} onClick={onPush}>
                   {t.push}
                 </Button>
                 <span className={s.wait}>{t.unpushed(unpushed)}</span>
               </>
-            ) : passed ? (
-              <Button variant="signal" busy={accepting} onClick={onAccept}>
+            ) : going > 0 ? (
+              <span className={s.wait}>{t.going(going)}</span>
+            ) : passed || standing !== null ? (
+              <MergeButton variant="signal" busy={accepting} onMerge={onAccept} onBypassQueue={onBypassQueue} standing={standing}>
                 {t.accept}
-              </Button>
+              </MergeButton>
             ) : (
               <span className={s.wait}>{t.checksFirst}</span>
             )}
@@ -199,9 +236,9 @@ export function AcceptPeek({
           </>
         )}
         {error && (
-          <span className={s.error} role="alert">
+          <Problem as="span" size="small" className={s.problem}>
             {error}
-          </span>
+          </Problem>
         )}
       </PeekFoot>
     </>

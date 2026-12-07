@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say } from './support'
+import { connectGitHub, launch, openFirstProject, say, showPanes } from './support'
 
 /*
  * Abandoning a task with its pull request open, in a real window with the
@@ -20,17 +20,17 @@ test('offers to close an abandoned task’s pull request, says it is still open 
   const repo = repository(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     await say(page, 'Prototype the settled lane. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
-    await page.getByRole('button', { name: 'Start now' }).click({ timeout: 20_000 })
-    await expect(page.getByText('PR #1')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Start now' }).click()
+    await expect(page.getByText('PR #1')).toBeVisible()
 
     // The dialog offers to close it on GitHub, on; its branch there to delete, off.
     await page.getByRole('button', { name: /Open task/ }).click()
@@ -50,10 +50,10 @@ test('offers to close an abandoned task’s pull request, says it is still open 
     await close.click()
     await asked.getByRole('button', { name: 'Abandon task' }).click()
     await expect(asked).toHaveCount(0)
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
-    await page.getByRole('radio', { name: /^Board/ }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
-    await expect(work.getByText('PR #1 still open')).toBeVisible({ timeout: 10_000 })
+    await expect(work.getByText('PR #1 still open')).toBeVisible()
     await expect(work.getByText('PR #1 closed')).toHaveCount(0)
     const closing = work.getByRole('button', { name: 'Close PR #1' })
     await expect(closing).toBeVisible()
@@ -62,7 +62,7 @@ test('offers to close an abandoned task’s pull request, says it is still open 
 
     // One press closes it on GitHub, and the row says so.
     await closing.click()
-    await expect(work.getByText('PR #1 closed')).toBeVisible({ timeout: 10_000 })
+    await expect(work.getByText('PR #1 closed')).toBeVisible()
     await expect(closing).toHaveCount(0)
     await page.mouse.move(1400, 300)
     await page.screenshot({ path: 'test-results/abandoned-closed.png', animations: 'disabled' })

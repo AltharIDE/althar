@@ -2,10 +2,11 @@
 # The Windows smoke test: installs the NSIS installer bun run package made, as
 # a person would but silently, and checks what it put where: for the person
 # alone (their own folders and registry, with no administrator's prompt), a
-# Start menu entry and an uninstaller, the updater's settings, and the Node,
-# Codex, Claude Code and speech engine the app runs, each run once. Then it
-# opens Althar on a profile of its own until its runtime is ready, and
-# uninstalls it. Run in Git Bash, from apps/desktop, after bun run package:
+# Start menu entry and an uninstaller, the updater's settings, the althar://
+# links it opens, the Node and speech engine the app runs, each run once, and
+# no agent's own program (each comes on first use). Then it opens Althar on a
+# profile of its own until its runtime is ready, and uninstalls it, the links
+# forgotten with it. Run in Git Bash, from apps/desktop, after bun run package:
 #
 #   bash scripts/windows-smoke.sh
 #
@@ -39,16 +40,25 @@ else
   bad "no uninstall entry under $uninstall_key"
 fi
 grep -q 'provider: github' "$dir/resources/app-update.yml" 2>/dev/null && ok "the updater reads GitHub Releases" || bad "no app-update.yml naming GitHub"
+# Links that open Althar (althar://), named by the installer itself (resources/installer.nsh), before Althar first starts.
+scheme_key='HKCU\Software\Classes\althar'
+if MSYS_NO_PATHCONV=1 reg query "$scheme_key\shell\open\command" /ve 2>/dev/null | grep -qi 'Althar.exe" "%1"'; then
+  ok "althar:// links open Althar"
+else
+  bad "no althar:// scheme under $scheme_key"
+fi
 
 node="$dir/resources/node/bin/node.exe"
 said=$("$node" --version 2>&1) && ok "Node $said" || bad "node.exe doesn't run: $said"
-codex="$modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
-said=$("$codex" --version 2>&1) && ok "Codex: $said" || bad "codex.exe doesn't run: $said"
-claude="$modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe"
-said=$("$claude" --version 2>&1) && ok "Claude Code: $said" || bad "claude.exe doesn't run: $said"
+# The agents' own programs don't ship: each comes on first use (docs/plans/agents-on-first-use.md).
+for program in "$modules/@openai/codex-win32-x64" "$modules/@anthropic-ai/claude-agent-sdk-win32-x64"; do
+  [ ! -e "$program" ] && ok "no $(basename "$program") shipped" || bad "$program ships, which comes on first use"
+done
 # The speech engine's addon is Node-API, so the app's Node loads it as Electron's utility process does.
 said=$("$node" -e "if (typeof require(process.argv[1]).OfflineRecognizer !== 'function') process.exit(1)" "$(cygpath -w "$modules/sherpa-onnx-node")" 2>&1) \
   && ok "the speech engine loads" || bad "sherpa-onnx doesn't load: $said"
+said=$("$node" --input-type=module -e 'import { pathToFileURL } from "node:url"; if (typeof (await import(pathToFileURL(process.argv[1]))).CuaDriver.create !== "function") process.exit(1)' "$(cygpath -w "$modules/@trycua/cua-driver/dist/index.js")" 2>&1) \
+  && ok "the computer-use driver loads" || bad "the computer-use driver doesn't load: $said"
 for adapter in @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp; do
   [ -f "$modules/$adapter/package.json" ] && ok "$adapter" || bad "no $adapter"
 done
@@ -69,6 +79,7 @@ MSYS_NO_PATHCONV=1 "$dir/Uninstall Althar.exe" /S
 if wait_for '[ ! -f "$dir/Althar.exe" ]'; then ok "uninstalled"; else bad "Althar.exe is still in $dir"; fi
 # It removes its folder first and its Start menu entry after (electron-builder's uninstaller), so that is waited for too.
 if wait_for '[ ! -f "$menu" ]'; then ok "Start menu entry removed"; else bad "the Start menu entry stayed"; fi
+if wait_for '! MSYS_NO_PATHCONV=1 reg query "$scheme_key" >/dev/null 2>&1'; then ok "althar:// links forgotten"; else bad "$scheme_key stayed"; fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -41,8 +41,26 @@
   font-size: 11px;
   color: var(--t-3);
 }
+.notSent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--danger);
+}
 .queued .at {
   animation: appear 160ms var(--ease) 1s both;
+}
+.undo {
+  opacity: 0;
+}
+.you:hover .undo,
+.you:focus-within .undo {
+  opacity: 1;
+}
+@media (hover: none) {
+  .undo {
+    opacity: 1;
+  }
 }
 @keyframes appear {
   from {
@@ -59,6 +77,14 @@
   line-height: 1.45;
 }
 .said + .unfurl {
+  margin-top: 10px;
+}
+/* What the person said of lines of the diff, after their words: as wide as the bubble, which takes the width it can for the code. */
+.body:has(.comments) {
+  width: min(78%, 540px);
+}
+.said + .comments,
+.unfurl + .comments {
   margin-top: 10px;
 }
 
@@ -148,10 +174,19 @@
   background: repeating-linear-gradient(135deg, var(--n-2) 0 6px, var(--n-3) 6px 12px);
   transition: filter var(--fast) var(--ease);
 }
+.imageArea[data-drawn] {
+  background: var(--well);
+}
 .thumb {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* a strip or a tall shot, whole, with room round it rather than only its middle */
+.thumb[data-whole] {
+  box-sizing: border-box;
+  padding: 6px;
+  object-fit: contain;
 }
 .image:hover .imageArea {
   filter: brightness(0.96);

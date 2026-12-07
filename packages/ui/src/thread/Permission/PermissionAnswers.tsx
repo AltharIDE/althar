@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
 
 import { Decision } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
@@ -43,7 +43,7 @@ export const permissionAnswersText: PermissionAnswersText = {
   alwaysAllow: (scope) => `Always allow ${scope}`,
   neverAllow: (scope) => `Never allow ${scope}`,
   denyWithNote: 'Deny, and say what to do instead',
-  kept: (project) => `An always or a never is kept in ${project}’s rules`,
+  kept: (project) => `Kept in ${project}’s rules`,
   exact: permissionText.exact,
   prefix: permissionText.prefixOption,
   note: { placeholder: permissionText.insteadPlaceholder, submit: permissionText.deny },

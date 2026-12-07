@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DATABASE, FIRST_PARTNER, OVER_LIMIT, QUEUE_QUESTIONS, WAITING, WHO_HEARS } from '../../fixtures/meridian'
+import { DATABASE, FIRST_PARTNER, OVER_LIMIT, QUEUE_QUESTIONS, WAITING, WHO_HEARS } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { States, statesOn } from '../../storybook/States'
 import { Question, type QuestionAnswer } from './Question'
@@ -25,6 +25,23 @@ const SAID_SEVERAL: QuestionAnswer = {
 
 /** One question, each option with a note on what it implies. */
 export const Asks: Story = {}
+
+/** Before a lead replaces the setup the person edited, Althar asks (record_setup): both setups are in the question. */
+export const ReplaceSetup: Story = {
+  args: {
+    parts: [
+      {
+        id: 'replace',
+        header: 'Setup',
+        question: 'Replace your setup for althar with the one the lead worked out?',
+        options: [
+          { id: 'replace', label: 'Replace it', note: 'New tasks run the lead’s setup; worktrees already made keep theirs.' },
+          { id: 'keep', label: 'Keep mine' },
+        ],
+      },
+    ],
+  },
+}
 
 /** Brought here to answer it, from the home: its first choice has focus, so a key picks and Enter answers. */
 export const BroughtHere: Story = {
@@ -197,6 +214,24 @@ export const Answered: Story = { args: { defaultAnswer: { 'over-limit': { option
 /** Several answered: a line for each, several picks said as one phrase, words as they were written. */
 export const AnsweredSeveral: Story = { args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL } }
 
+/** Answered on the phone the person paired, not here: said quietly, under what was said. */
+export const AnsweredElsewhere: Story = {
+  args: { defaultAnswer: { 'over-limit': { optionIds: ['refuse'] } }, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Answered from iPhone')).toBeInTheDocument()
+  },
+}
+
+/** Several answered elsewhere: where, once, after them all, as it was for them all. */
+export const AnsweredSeveralElsewhere: Story = {
+  args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    const [line] = within(canvasElement).getAllByText('Answered from iPhone')
+    await expect(within(canvasElement).getAllByText('Answered from iPhone')).toHaveLength(1)
+    await expect(line?.nextElementSibling).toBeNull()
+  },
+}
+
 /** Withdrawn: the agent stopped asking. Not answered, quietly, and why. */
 export const Withdrawn: Story = {
   args: { withdrawn: 'the lead stopped asking' },
@@ -204,12 +239,54 @@ export const Withdrawn: Story = {
     const c = within(canvasElement)
     await expect(c.queryByRole('form')).toBeNull()
     await expect(c.getByText('Not answered')).toBeInTheDocument()
-    await expect(c.getByText('· the lead stopped asking')).toBeInTheDocument()
+    await expect(c.getByText(/the lead stopped asking/)).toBeInTheDocument()
   },
 }
 
 /** Several withdrawn, when the task was stopped: a line for each, the reason once. */
 export const WithdrawnSeveral: Story = { args: { ...SEVERAL, withdrawn: 'the task was stopped' } }
+
+const LONG_QUESTION =
+  'Build this version (A with the projects page, folder-first listing and the new sidebar) or keep the current one until the review of the whole redesign is done?'
+const LONG_PART = { id: 'build', question: LONG_QUESTION, options: [{ id: 'a', label: 'Build this version' }] }
+
+/** The agent went on without an answer: the reason the desktop app gives. */
+export const WithdrawnWentOn: Story = {
+  args: { withdrawn: 'The agent went on without an answer.' },
+}
+
+/** The task stopped. */
+export const WithdrawnTaskStopped: Story = { args: { withdrawn: 'The task stopped.' } }
+
+/** A long question at a narrow width: cut at its end, the full question on hover, nothing broken mid-word. */
+export const WithdrawnLongNarrow: Story = {
+  args: { parts: [LONG_PART], withdrawn: 'The agent went on without an answer.' },
+  decorators: [(Story) => <div style={{ width: 260 }}>{Story()}</div>],
+}
+
+/** The same, answered. */
+export const AnsweredLongNarrow: Story = {
+  args: { parts: [LONG_PART], defaultAnswer: { build: { optionIds: ['a'] } } },
+  decorators: [(Story) => <div style={{ width: 260 }}>{Story()}</div>],
+}
+
+/* a computer paired by code is named by its hostname, which can run long */
+const LONG_DEVICE = 'Kestrel’s MacBook Pro (16-inch, 2024) in the studio upstairs'
+
+/** Answered on a device with a long name, at a narrow width: the name cut short, and whole on hover. */
+export const AnsweredElsewhereLongNarrow: Story = {
+  args: { ...AnsweredLongNarrow.args, answeredFrom: LONG_DEVICE },
+  decorators: AnsweredLongNarrow.decorators,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`Answered from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
+}
+
+/** Several answered on it, at a narrow width: once, after them all, cut short the same. */
+export const AnsweredSeveralElsewhereLongNarrow: Story = {
+  args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: LONG_DEVICE },
+  decorators: AnsweredLongNarrow.decorators,
+}
 
 /** Answered, then taken back: the question asks again, with what was picked. */
 export const Undoing: Story = {
@@ -276,6 +353,7 @@ export const AllStates: Story = {
         { state: 'answer failed', node: <Question {...args} {...AnswerFailed.args} /> },
         { state: 'answered', node: <Question {...args} {...Answered.args} onUndo={() => {}} /> },
         { state: 'answered, several', node: <Question {...args} {...AnsweredSeveral.args} /> },
+        { state: 'answered elsewhere', node: <Question {...args} {...AnsweredElsewhere.args} /> },
         { state: 'answered, long words', node: <Question {...args} defaultAnswer={LONG_WORDS} /> },
         { state: 'withdrawn', node: <Question {...args} {...Withdrawn.args} /> },
         { state: 'withdrawn, several', node: <Question {...args} {...WithdrawnSeveral.args} /> },

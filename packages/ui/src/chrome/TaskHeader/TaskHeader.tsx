@@ -2,11 +2,12 @@ import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import { HoverCard } from '../../primitives/HoverCard/HoverCard'
+import { cx } from '../../lib/dom/cx'
+import { HoverCard, Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Segmented, type SegmentedOption } from '../../primitives/Segmented/Segmented'
 import { StepTrack, type TrackItem } from '../../primitives/StepTrack/StepTrack'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
+import { TaskWaitsPopover, taskWaitsText, type TaskWaitsProps } from '../TaskWaits/TaskWaits'
 import s from './TaskHeader.module.css'
 
 /*
@@ -20,11 +21,17 @@ import s from './TaskHeader.module.css'
  * do about it sits inside it, a finished task's Done and Keep for later
  * (SettleWays in the header); while its plan runs, so do its steps' bars.
  *
- * Only then, while a plan of two steps or more is under way, does pointing
- * at or focusing where it stands open a card: who does each step, the one it
- * is on and for how long, and how long it has run in all. That is the one
- * thing the bar doesn't otherwise say: during a review, the reviewer is not
- * the lead the composer names. Anywhere else the chip's words say it all.
+ * While a plan of two steps or more is under way, pointing at or focusing
+ * where it stands opens a card: who does each step, the one it is on and for
+ * how long, and how long it has run in all. That is the one thing the bar
+ * doesn't otherwise say: during a review, the reviewer is not the lead the
+ * composer names. Where its word has a why the chip has no room for, as what
+ * stopped it, pointing or focusing says that. Anywhere else the chip's words
+ * say it all.
+ *
+ * A task that waits for other tasks (`waits`, tasks wait for their blockers)
+ * says when it starts, and its words are a button: they open what it waits
+ * for, each with how it stands, and what waits for it (TaskWaits).
  */
 
 export interface TaskHeaderText {
@@ -48,8 +55,10 @@ export interface TaskHeaderProps<F extends string> {
   /** Which task, for a screen reader: the bar shows it beside the way back. */
   title: string
   status: TaskStatus
-  /** Where it stands, in words: Reviewing, Ready for you. */
-  state: string
+  /** Where it stands, in words: Reviewing, Ready to accept; or a way into it that says them (a bare WorkStatus). Without it, no chip, as while it is still read. */
+  state?: ReactNode
+  /** Why it stands so, where its word doesn't say, on pointing at or focusing it: what stopped it. */
+  why?: string
   /** Its plan's steps, each with who does it: bars inside where it stands while it runs, and the card of who does each. */
   steps?: readonly TaskHeaderStep[]
   /** How long the step it is on has run: 4m. */
@@ -60,8 +69,12 @@ export interface TaskHeaderProps<F extends string> {
   faces?: readonly SegmentedOption<F>[]
   face?: F
   onFace?: (face: F) => void
+  /** What it waits for and what waits for it: its words open them, while it waits. */
+  waits?: TaskWaitsProps
   /** What the person does to it next, inside where it stands: a finished task's Done and Keep for later (SettleWays, place="header"). */
   beside?: ReactNode
+  /** Its parts (TaskParts), just before the faces: the faces, Run and the menu never move. */
+  parts?: ReactNode
   /** What else it opens, at the end: ChromeButtons. */
   actions?: ReactNode
   className?: string
@@ -72,6 +85,7 @@ export function TaskHeader<F extends string>({
   title,
   status,
   state,
+  why,
   steps,
   took,
   elapsed,
@@ -79,6 +93,8 @@ export function TaskHeader<F extends string>({
   face,
   onFace,
   beside,
+  waits,
+  parts,
   actions,
   className,
   text,
@@ -86,25 +102,51 @@ export function TaskHeader<F extends string>({
   const t = { ...taskHeaderText, ...text }
   // Its plan under way: the only time there is more to say than the chip's words.
   const plan = status === TaskStatus.Running && steps !== undefined && steps.length > 1 ? steps : null
-  const said = (
-    <span className={s.state} {...(plan === null ? {} : { tabIndex: 0 })}>
-      <TaskGlyph status={status} />
-      <span>{state}</span>
-    </span>
-  )
+  const said =
+    waits !== undefined && plan === null ? (
+      <TaskWaitsPopover
+        {...waits}
+        label={waits.text?.title ?? taskWaitsText.title}
+        trigger={
+          <button type="button" className={cx(s.state, s.opens)}>
+            <TaskGlyph status={status} />
+            <span>{state}</span>
+            <Icon name="chevronD" size={9} className={s.chev} />
+          </button>
+        }
+      />
+    ) : (
+      <span className={s.state} {...(plan === null && why === undefined ? {} : { tabIndex: 0 })}>
+        <TaskGlyph status={status} />
+        <span>{state}</span>
+      </span>
+    )
   return (
     <header className={cx(s.header, className)} aria-label={title}>
-      <span className={cx(s.chip, (plan !== null || beside != null) && s.parted)} data-status={status}>
-        {plan === null ? (
-          said
-        ) : (
-          <HoverCard placement="below" width={280} card={<Plan steps={plan} status={status} took={took} elapsed={elapsed} text={t} />}>
-            {said}
-          </HoverCard>
-        )}
-        {plan !== null && <StepTrack steps={plan} status={status} className={s.track} />}
-        {beside}
-      </span>
+      {state != null && (
+        <span className={cx(s.chip, (plan !== null || beside != null) && s.parted)} data-status={status}>
+          {plan === null ? (
+            why === undefined ? (
+              said
+            ) : (
+              <Tooltip label={why} placement="below">
+                {said}
+              </Tooltip>
+            )
+          ) : (
+            <HoverCard
+              placement="below"
+              width={280}
+              card={<Plan steps={plan} status={status} why={why} took={took} elapsed={elapsed} text={t} />}
+            >
+              {said}
+            </HoverCard>
+          )}
+          {plan !== null && <StepTrack steps={plan} status={status} className={s.track} />}
+          {beside}
+        </span>
+      )}
+      {parts != null && <span className={s.parts}>{parts}</span>}
       {faces && faces.length > 1 && face !== undefined && onFace && (
         <Segmented label={t.faces} options={[...faces]} value={face} onChange={onFace} className={s.faces} />
       )}
@@ -117,18 +159,21 @@ export function TaskHeader<F extends string>({
 function Plan({
   steps,
   status,
+  why,
   took,
   elapsed,
   text,
 }: {
   steps: readonly TaskHeaderStep[]
   status: TaskStatus
+  why: string | undefined
   took: string | undefined
   elapsed: string | undefined
   text: TaskHeaderText
 }) {
   return (
     <span className={s.plan}>
+      {why !== undefined && <span>{why}</span>}
       <span className={s.steps}>
         {steps.map((step, at) => (
           <span key={`${step.label}${at}`} className={s.step} data-state={step.state}>

@@ -1,28 +1,50 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/world/models'
 import {
   CHANGE_BRANCH,
   CHANGE_DRAFT,
   CHANGE_FAILED,
   CHANGE_HELD,
   CHANGE_MERGED,
+  CHANGE_NIGHTLY,
   CHANGE_ONE_REPO,
+  CHANGE_QUEUED,
   CHANGE_READY,
+  CHANGE_REDIRECTS,
   PR_416,
-} from '../../fixtures/outputs'
+} from '../../fixtures/work/outputs'
 import { States, statesParameters } from '../../storybook/States'
-import { ChangeState } from '../../foundations/vocabulary'
+import { ChangeState, CheckState, ShipFar } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
-import { ChangeSet, foldersOf } from './ChangeSet'
+import { MergeButton } from '../../primitives/MergeButton/MergeButton'
+import { visiblePath } from '../../primitives/Path/Path'
+import { ShipButton } from '../ShipButton/ShipButton'
+import { ChangeSet, foldersOf, groupsOf } from './ChangeSet'
 
 const accept = fn()
 const push = fn()
+const open = fn()
+
+/** One repository's change: one to accept, not both. */
+const ONE_REPO = {
+  ...CHANGE_ONE_REPO,
+  actions: (
+    <Button variant="signal" onClick={accept}>
+      Accept and merge
+    </Button>
+  ),
+}
+
+/** As wide as it is beside what a task made; `alone`, as wide as the page gives it with nothing beside it. */
+const SIDE = 360
+const ALONE = 700
 
 const meta = {
   title: 'Outputs/ChangeSet',
   component: ChangeSet,
-  decorators: [(Story) => <div style={{ maxWidth: 360 }}>{Story()}</div>],
+  decorators: [(Story, { parameters }) => <div style={{ maxWidth: (parameters.width as number | undefined) ?? SIDE }}>{Story()}</div>],
   args: {
     ...CHANGE_READY,
     actions: (
@@ -40,6 +62,108 @@ type Story = StoryObj<typeof meta>
 
 /** Every check passed, and its review: the button is what's left. */
 export const Ready: Story = {}
+/** Alone on the page: the button beside what it acts on, at its own width. */
+export const ReadyAlone: Story = { parameters: { width: ALONE } }
+/** One repository, Accept and merge with its chevron: the split button spans the card like a lone button. */
+export const MergeAlone: Story = {
+  args: {
+    ...ONE_REPO,
+    actions: (
+      <MergeButton variant="signal" onMerge={accept} onBypassQueue={accept}>
+        Accept and merge
+      </MergeButton>
+    ),
+  },
+}
+/** Two actions, the split one beside another: each takes half. */
+export const MergeBesideAnother: Story = {
+  args: {
+    ...ONE_REPO,
+    actions: (
+      <>
+        <Button onClick={open}>Send back</Button>
+        <MergeButton variant="signal" onMerge={accept} onBypassQueue={accept}>
+          Accept and merge
+        </MergeButton>
+      </>
+    ),
+  },
+}
+/** Two reviewers, as a list: GPT-5.2 Codex and Claude Opus 5, each mark beside its own name. */
+export const TwoReviewers: Story = {
+  args: { ...CHANGE_READY, review: { state: CheckState.Passed, by: [CODEX, OPUS] } },
+  play: async ({ canvasElement }) => {
+    const said = within(canvasElement).getByText(/^Reviewed by/)
+    await expect(said).toHaveTextContent('Reviewed by GPT-5.2 Codex and Claude Opus 5')
+  },
+}
+/** Three reviewers: A, B and C, said as a list rather than run together. */
+export const ThreeReviewers: Story = {
+  args: { ...CHANGE_READY, review: { state: CheckState.Passed, by: [CODEX, OPUS, GEMINI_PRO] } },
+  play: async ({ canvasElement }) => {
+    const said = within(canvasElement).getByText(/^Reviewed by/)
+    await expect(said).toHaveTextContent('Reviewed by GPT-5.2 Codex, Claude Opus 5 and Gemini 3 Pro')
+  },
+}
+/** Three reviewers in a narrow column: the list wraps, and no mark parts from its name. */
+export const NarrowReviewers: Story = {
+  parameters: { width: 240 },
+  args: { ...CHANGE_READY, review: { state: CheckState.Passed, by: [CODEX, OPUS, GEMINI_PRO] } },
+}
+/** Two files on a narrow card: a path gives up whole leading folders, "…/tests/coordinatorTools.test.ts", never part of a name. */
+export const PathsInANarrowCard: Story = {
+  args: {
+    ...CHANGE_READY,
+    prs: [
+      {
+        repo: 'althar',
+        number: 928,
+        url: 'https://github.com/althar/althar/pull/928',
+        files: [
+          { path: 'packages/runtime/src/Coordinator.ts', add: 25, del: 7 },
+          { path: 'packages/runtime/tests/coordinatorTools.test.ts', add: 45, del: 0 },
+        ],
+      },
+    ],
+  },
+}
+/** Its checks passed on the push that opened it: said after them, quieter, on its one checks' line (DEV-200). */
+export const PassedOnTheFirstPush: Story = {
+  args: { ...ONE_REPO, went: { pushes: 1, fixes: 0 } },
+  play: async ({ canvasElement }) => {
+    const line = within(canvasElement).getByRole('button', { name: 'Its checks: 2 checks passed, on the first push' })
+    await expect(line).toBeVisible()
+  },
+}
+/** They passed after two fixes, said on the line of what merging needs on its host. */
+export const PassedAfterFixes: Story = {
+  args: {
+    ...ONE_REPO,
+    went: { pushes: 3, fixes: 2 },
+    needs: [
+      { kind: 'checks', state: 'met', have: 2, need: 2 },
+      { kind: 'approvals', state: 'met', have: 1, need: 1, who: ['ana'] },
+      { kind: 'conflicts', state: 'met' },
+      { kind: 'draft', state: 'met' },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('after 2 fixes')).toBeVisible()
+  },
+}
+/** Merged, having passed on every push: how it went stays said. */
+export const MergedPassedEveryPush: Story = {
+  args: { ...ONE_REPO, state: ChangeState.Merged, actions: undefined, went: { pushes: 2, fixes: 0 } },
+}
+/** No checks have run: nothing to say of how they went, though Althar knows how its pushes went. */
+export const NoChecksToSayOf: Story = {
+  args: { ...ONE_REPO, checks: [], went: { pushes: 1, fixes: 0 } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('No checks have run yet')).toBeVisible()
+    await expect(c.queryByText(/push|fix/)).not.toBeInTheDocument()
+  },
+}
 /** A draft: its checks still running, said in a line. */
 export const Draft: Story = { args: { ...CHANGE_DRAFT, actions: <Button>Mark ready for review</Button> } }
 /** Just opened: its checks haven't started, and it says so rather than counting none. */
@@ -72,25 +196,36 @@ export const Failed: Story = {
   },
 }
 export const Merged: Story = { args: { ...CHANGE_MERGED, actions: undefined } }
-/** One pull request: its number is the one link to its host. */
-export const OneRepository: Story = {
-  args: CHANGE_ONE_REPO,
+/** Merged where no check ran: none will now, so nothing is said of them. */
+export const MergedNoChecks: Story = {
+  args: { ...CHANGE_MERGED, checks: [], review: undefined, actions: undefined },
   play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    await expect(c.getByRole('link', { name: 'Open stripe-internal/meridian-api #1191 on GitHub' })).toHaveTextContent('PR #1191')
-    await expect(c.getAllByRole('link')).toHaveLength(1)
+    await expect(within(canvasElement).queryByText('No checks have run yet')).toBeNull()
   },
 }
-/** Ended on its branch, with no pull request: merging it here, or opening one, is the choice. */
-export const OnItsBranch: Story = {
-  args: {
-    ...CHANGE_BRANCH,
-    actions: (
-      <>
-        <Button variant="signal">Open a pull request</Button>
-        <Button>Merge into main here</Button>
-      </>
-    ),
+/** Accepted on a branch that merges through a merge queue: in it, with nothing to press, until its host merges it. */
+export const Queued: Story = {
+  args: { ...CHANGE_QUEUED, actions: undefined },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('In the merge queue')).toBeInTheDocument()
+    await expect(within(canvasElement).queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
+  },
+}
+/** Accept and merge just pressed: Merging in its place at once, until the runtime says queued or merged. */
+export const Merging: Story = {
+  args: { ...ONE_REPO, actions: <MergeButton variant="signal" standing="merging" /> },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('status')).toHaveTextContent('Merging')
+    await expect(within(canvasElement).queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
+  },
+}
+/** One pull request: its number is the one link to its host. */
+export const OneRepository: Story = {
+  args: ONE_REPO,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('link', { name: 'Open stripe-internal/kestrel-api #1191 on GitHub' })).toHaveTextContent('PR #1191')
+    await expect(c.getAllByRole('link')).toHaveLength(1)
   },
 }
 
@@ -101,56 +236,219 @@ export const Accepting: Story = {
     await expect(accept).toHaveBeenCalled()
     await userEvent.click(c.getByRole('button', { name: /Review the diff/ }))
     await expect(args.onReviewDiff).toHaveBeenCalledOnce()
-    // A folder opens to its files, each by its path in it, opening its diff by its whole path.
-    await userEvent.click(c.getByRole('button', { name: /^src\/auth/ }))
+    // A few files are each there to press, opening its diff by its whole path.
     await userEvent.click(c.getByRole('button', { name: 'Open the diff of src/auth/session.ts' }))
     await expect(args.onOpenFile).toHaveBeenCalledWith('src/auth/session.ts')
   },
 }
 
-/** On its branch, its remote not having it yet: the page gives Push, with the person's own git. */
-export const BranchNotPushed: Story = {
+/** Ended on its branch, with no pull request: opening its draft pull request, or merging it here, is the choice. */
+export const OnItsBranch: Story = {
   args: {
     ...CHANGE_BRANCH,
-    remote: { name: 'origin', pushed: false, ahead: 2 },
-    actions: <Button variant="signal">Push the branch to origin</Button>,
+    actions: (
+      <>
+        <Button variant="signal" onClick={open}>
+          Open a draft pull request
+        </Button>
+        <Button>Merge into main here</Button>
+      </>
+    ),
   },
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    await expect(c.getByText('Not on origin yet')).toBeInTheDocument()
-    await expect(c.queryByRole('link', { name: /Open a pull request/ })).toBeNull()
+  parameters: { width: ALONE },
+}
+
+/** Commits held for Ship, on a branch that can merge here too: Ship leads, and merging here is the quieter choice under it. */
+export const ShipOrMergeHere: Story = {
+  args: {
+    ...CHANGE_BRANCH,
+    remote: { name: 'origin', pushed: false, ahead: 3 },
+    actions: (
+      <>
+        <ShipButton
+          route={{ review: true, far: ShipFar.Merge }}
+          onRoute={fn()}
+          onShip={fn()}
+          about={{ commits: '3 commits', to: 'a new pull request', reviewer: 'GPT-6.1 Sol', theirs: false }}
+        />
+        <Button>Merge into main on this Mac</Button>
+      </>
+    ),
   },
 }
 
-/** Pushed: the host's page for a pull request from it is a press away. */
+/**
+ * A nightly check its lead stopped, alone on the page: its branch by name, the two commits since it was pushed, and its draft pull
+ * request the one thing to do. Each file is listed with its lines: a heading over each lone manifest would only repeat its path.
+ */
+export const NightlyCheck: Story = {
+  args: {
+    ...CHANGE_NIGHTLY,
+    checks: undefined,
+    review: undefined,
+    push: (
+      <Button variant="quiet" size="small" onClick={push}>
+        Push to origin
+      </Button>
+    ),
+    actions: (
+      <Button variant="signal" onClick={open}>
+        Open a draft pull request
+      </Button>
+    ),
+  },
+  parameters: { width: ALONE },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('althar/nightly-dependency-check-27-oct')).toBeInTheDocument()
+    await expect(c.getByText('2 commits not pushed')).toBeInTheDocument()
+    await expect(c.queryByText(/Not on origin/)).toBeNull()
+    await expect(c.queryByText(/Top level|more folders/)).toBeNull()
+    await expect(groupsOf(CHANGE_NIGHTLY.prs[0]?.files ?? [])).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Open the diff of apps/cli/package.json' }))
+    await expect(args.onOpenFile).toHaveBeenCalledWith('apps/cli/package.json')
+    await userEvent.click(c.getByRole('button', { name: 'Open a draft pull request' }))
+    await expect(open).toHaveBeenCalled()
+  },
+}
+
+/** The same beside what a task made: the button under the facts, as wide as the card. */
+export const NightlyCheckBeside: Story = { args: NightlyCheck.args }
+
+/**
+ * The nightly check once all of it is on origin, GitHub connected: nothing said of where it stands, and Althar's own button opens
+ * its pull request, never GitHub's page for one.
+ */
+export const NightlyCheckPushed: Story = {
+  args: {
+    ...CHANGE_NIGHTLY,
+    checks: undefined,
+    review: undefined,
+    remote: { name: 'origin', pushed: true, ahead: 0 },
+    actions: (
+      <Button variant="signal" onClick={open}>
+        Open a draft pull request
+      </Button>
+    ),
+  },
+  parameters: { width: ALONE },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('althar/nightly-dependency-check-27-oct')).toBeInTheDocument()
+    await expect(c.queryByText(/pushed|origin|so far/)).toBeNull()
+    await expect(c.queryByRole('link', { name: /Open a pull request/ })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Open a draft pull request' }))
+    await expect(open).toHaveBeenCalled()
+  },
+}
+
+/** Althar can't open its pull request until GitHub is connected: connecting is the button, pushing it alone stays quiet. */
+export const NotConnected: Story = {
+  args: {
+    ...CHANGE_NIGHTLY,
+    checks: undefined,
+    review: undefined,
+    remote: { name: 'origin', pushed: false, ahead: 2 },
+    note: 'Althar opens its pull request once GitHub is connected.',
+    push: (
+      <Button variant="quiet" size="small">
+        Push to origin
+      </Button>
+    ),
+    actions: <Button variant="signal">Connect GitHub</Button>,
+  },
+  parameters: { width: ALONE },
+}
+
+/** Althar can tell no code host for it, its remote on a host it doesn't know: the card says so, beside merging it here. */
+export const NoCodeHost: Story = {
+  args: {
+    ...CHANGE_NIGHTLY,
+    checks: undefined,
+    review: undefined,
+    remote: { name: 'origin', pushed: false, ahead: 11 },
+    note: 'No code host: origin isn’t on a host Althar can open a pull request on.',
+    push: (
+      <Button variant="quiet" size="small">
+        Push to origin
+      </Button>
+    ),
+    actions: <Button variant="signal">Merge into main on this Mac</Button>,
+  },
+  parameters: { width: ALONE },
+}
+
+/**
+ * All of it pushed and committed: nothing said of it. With no connection, connecting is the button, and the host's own page for its
+ * pull request is a press away.
+ */
 export const BranchPushed: Story = {
   args: {
     ...CHANGE_BRANCH,
     prs: [
       {
-        repo: 'meridian-api',
+        repo: 'kestrel-api',
         files: PR_416[0]?.files ?? [],
-        newPullRequest: { url: 'https://github.com/meridian/api/compare/main...althar/return-409-on-reuse?expand=1', host: 'GitHub' },
+        newPullRequest: { url: 'https://github.com/kestrel/api/compare/main...althar/return-409-on-reuse?expand=1', host: 'GitHub' },
       },
     ],
     remote: { name: 'origin', pushed: true, ahead: 0 },
-    actions: <Button variant="signal">Merge into main here</Button>,
+    note: 'Althar opens its pull request once GitHub is connected.',
+    actions: (
+      <>
+        <Button variant="signal">Connect GitHub</Button>
+        <Button>Merge into main here</Button>
+      </>
+    ),
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('On origin')).toBeInTheDocument()
+    await expect(c.queryByText(/pushed|origin/)).toBeNull()
+    await expect(c.getByRole('button', { name: 'Connect GitHub' })).toBeInTheDocument()
     await expect(c.getByRole('link', { name: /Open a pull request on GitHub/ })).toHaveAttribute(
       'href',
-      'https://github.com/meridian/api/compare/main...althar/return-409-on-reuse?expand=1',
+      'https://github.com/kestrel/api/compare/main...althar/return-409-on-reuse?expand=1',
     )
   },
 }
 
-/** Pushed, and the lead committed more since: the remote is behind. */
-export const BranchBehind: Story = {
-  args: { ...BranchPushed.args, remote: { name: 'origin', pushed: true, ahead: 1 } },
+/**
+ * Merging it here refused, beside what it made: why in a line, and the paths, each file's name whole where the card is too narrow
+ * for its folder.
+ */
+export const RefusedHere: Story = {
+  args: {
+    ...CHANGE_REDIRECTS,
+    checks: undefined,
+    push: (
+      <Button variant="quiet" size="small" onClick={push}>
+        Push to origin
+      </Button>
+    ),
+    actions: <Button variant="signal">Merge into main on this Mac</Button>,
+    error: 'Your main checkout has uncommitted changes to middleware.ts.',
+  },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByText('1 commit not on origin yet')).toBeInTheDocument()
+    const c = within(canvasElement)
+    await expect(c.getByRole('alert')).toHaveTextContent('Your main checkout has uncommitted changes to middleware.ts.')
+    // Each file's path as folders, from the left, that fit: the folders go whole, never part of a name; the whole path on hover. Where
+    // there is layout (Storybook, not jsdom), it fits its room.
+    const path = c.getByTitle('tests/unit/middleware.test.js')
+    await expect(visiblePath(path)).toMatch(/^(…\/)?(tests\/)?(unit\/)?middleware\.test\.js$/)
+    const shown = path.firstElementChild as HTMLElement
+    await expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth)
+    await expect(visiblePath(c.getByTitle('middleware.ts'))).toBe('middleware.ts')
+  },
+}
+
+/** The same alone on the page: every path whole. */
+export const RefusedHereAlone: Story = { args: RefusedHere.args, parameters: { width: ALONE } }
+
+/** Pushed, with changes the lead never committed: said, since no push takes them. */
+export const Uncommitted: Story = {
+  args: { ...CHANGE_BRANCH, remote: { name: 'origin', pushed: true, ahead: 0 }, uncommitted: 2, actions: undefined },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Uncommitted changes in 2 files')).toBeInTheDocument()
   },
 }
 
@@ -160,14 +458,14 @@ export const BranchPushedSeveral: Story = {
     ...CHANGE_BRANCH,
     prs: [
       {
-        repo: 'meridian-api',
+        repo: 'kestrel-api',
         files: PR_416[0]?.files ?? [],
-        newPullRequest: { url: 'https://github.com/meridian/api/compare/main...x', host: 'GitHub' },
+        newPullRequest: { url: 'https://github.com/kestrel/api/compare/main...x', host: 'GitHub' },
       },
       {
-        repo: 'meridian-web',
-        files: [{ path: 'meridian-web/src/refund.tsx', add: 12, del: 3 }],
-        newPullRequest: { url: 'https://github.com/meridian/web/compare/main...x' },
+        repo: 'kestrel-web',
+        files: [{ path: 'kestrel-web/src/refund.tsx', add: 12, del: 3 }],
+        newPullRequest: { url: 'https://github.com/kestrel/web/compare/main...x' },
       },
     ],
     remote: { name: 'origin', pushed: true, ahead: 0 },
@@ -177,6 +475,34 @@ export const BranchPushedSeveral: Story = {
     const c = within(canvasElement)
     await expect(c.getByRole('link', { name: 'Open a pull request on GitHub' })).toBeInTheDocument()
     await expect(c.getByRole('link', { name: 'Open a pull request' })).toBeInTheDocument()
+  },
+}
+
+/**
+ * Drafts in two repositories, each with commits to push and to mark ready, and a new one to open: more than two buttons, so
+ * they get a row of their own under what they act on, each at its own width, wrapping, just past where the card turns wide.
+ */
+export const SeveralActing: Story = {
+  args: {
+    ...CHANGE_DRAFT,
+    actions: [
+      <Button key="push-api" variant="signal">
+        Push 2 commits to kestrel-api
+      </Button>,
+      <Button key="push-web" variant="signal">
+        Push 1 commit to kestrel-web
+      </Button>,
+      <Button key="ready-api">Mark kestrel-api ready for review</Button>,
+      <Button key="ready-web">Mark kestrel-web ready for review</Button>,
+      <Button key="open">Open a new draft pull request</Button>,
+    ],
+  },
+  parameters: { width: 560 },
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole('article')
+    const edge = card.getBoundingClientRect().right
+    for (const button of within(card).getAllByRole('button', { name: /^(Push|Mark|Open a new)/ }))
+      await expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(edge)
   },
 }
 
@@ -192,6 +518,31 @@ export const MergedHere: Story = {
     const c = within(canvasElement)
     await expect(c.getByText('Into main on this Mac. origin doesn’t have it yet.')).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Push main to origin' })).toBeInTheDocument()
+  },
+}
+
+const GROUPED = [
+  { path: 'README.md', add: 4, del: 1 },
+  { path: 'src/refunds/create.ts', add: 21, del: 7 },
+  { path: 'src/refunds/idempotency.ts', add: 9, del: 2 },
+  { path: 'src/refunds/limits.ts', add: 34, del: 0 },
+  { path: 'src/refunds/partners.ts', add: 12, del: 3 },
+  { path: 'test/refunds/idempotency.test.ts', add: 18, del: 0 },
+  { path: 'test/refunds/limits.test.ts', add: 41, del: 0 },
+  { path: 'test/refunds/partners.test.ts', add: 22, del: 0 },
+]
+
+/** A few files, several to a folder: each folder a quiet heading over its files, the top of the repository under its name. */
+export const GroupedFiles: Story = {
+  args: { ...ONE_REPO, prs: [{ ...PR_416[0]!, files: GROUPED }] },
+  parameters: { width: ALONE },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(groupsOf(GROUPED)?.map((folder) => folder.path)).toEqual(['', 'src/refunds', 'test/refunds'])
+    await expect(c.getByText('kestrel-api')).toBeInTheDocument()
+    await expect(c.getByText('src/refunds')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Open the diff of test/refunds/limits.test.ts' }))
+    await expect(args.onOpenFile).toHaveBeenCalledWith('test/refunds/limits.test.ts')
   },
 }
 
@@ -212,17 +563,19 @@ const MANY = [
   { path: 'README.md', add: 1, del: 1 },
 ]
 
-/** A change of 116 files stays short: its folders, the most first, six of them and the rest a press away. */
+/** A change of 116 files stays short: its folders, the most first, each with how much changed in it, six and the rest a press away. */
 export const ManyFiles: Story = {
-  args: { ...CHANGE_ONE_REPO, prs: [{ ...PR_416[0]!, files: MANY }] },
+  args: { ...ONE_REPO, prs: [{ ...PR_416[0]!, files: MANY }] },
+  parameters: { width: ALONE },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('116 files')).toBeInTheDocument()
-    const folders = c.getAllByRole('button', { name: /^(apps|packages|docs|scripts|Top level)/ })
-    await expect(folders[0]).toHaveTextContent('apps/desktop56')
+    const folders = c.getAllByRole('button', { name: /^(apps|packages|docs|scripts|kestrel-api)/ })
+    await expect(folders[0]).toHaveTextContent(/^apps\/desktop.*56 files$/)
     await expect(folders).toHaveLength(6)
     await userEvent.click(c.getByRole('button', { name: '4 more folders' }))
-    await expect(c.getByRole('button', { name: /^Top level/ })).toBeInTheDocument()
+    // The top of the repository is under its name.
+    await expect(c.getByRole('button', { name: /^kestrel-api/ })).toBeInTheDocument()
     await expect(foldersOf(MANY).map((folder) => folder.path)).toEqual([
       'apps/desktop',
       'packages/ui',
@@ -249,12 +602,17 @@ export const AllStates: Story = {
         { state: 'held', node: <ChangeSet {...args} {...Held.args} /> },
         { state: 'a check failed', node: <ChangeSet {...args} {...Failed.args} /> },
         { state: 'merged', node: <ChangeSet {...args} {...Merged.args} /> },
-        { state: 'one repository', node: <ChangeSet {...args} {...CHANGE_ONE_REPO} /> },
+        { state: 'in the merge queue', node: <ChangeSet {...args} {...Queued.args} /> },
+        { state: 'one repository', node: <ChangeSet {...args} {...ONE_REPO} /> },
         { state: 'on its branch', node: <ChangeSet {...args} {...OnItsBranch.args} /> },
-        { state: 'on its branch, not pushed', node: <ChangeSet {...args} {...BranchNotPushed.args} /> },
-        { state: 'on its branch, pushed', node: <ChangeSet {...args} {...BranchPushed.args} /> },
+        { state: 'on its branch, Ship or merge here', node: <ChangeSet {...args} {...ShipOrMergeHere.args} /> },
+        { state: 'on its branch, commits not pushed', node: <ChangeSet {...args} {...NightlyCheck.args} /> },
+        { state: 'on its branch, not connected', node: <ChangeSet {...args} {...NotConnected.args} /> },
+        { state: 'on its branch, pushed', node: <ChangeSet {...args} {...NightlyCheckPushed.args} /> },
+        { state: 'on its branch, pushed, not connected', node: <ChangeSet {...args} {...BranchPushed.args} /> },
+        { state: 'on its branch, uncommitted', node: <ChangeSet {...args} {...Uncommitted.args} /> },
         { state: 'merged here, not pushed', node: <ChangeSet {...args} {...MergedHere.args} /> },
-        { state: 'accept failed', node: <ChangeSet {...args} error="GitHub refused the merge: meridian-web is behind main." /> },
+        { state: 'accept failed', node: <ChangeSet {...args} error="GitHub refused the merge: kestrel-web is behind main." /> },
         { state: 'a host without a mark', node: <ChangeSet {...args} host={{ name: 'Gitea' }} /> },
       ]}
     />

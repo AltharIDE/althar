@@ -20,7 +20,6 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const PageRead: Story = {}
-export const PageReadOpen: Story = { args: { defaultOpen: true } }
 export const PagesRead: Story = {
   render: () => (
     <WebReads
@@ -47,15 +46,26 @@ export const Search: Story = {
     />
   ),
 }
+/** As Althar keeps a search: what was searched for, without what it found. */
+export const SearchQueryOnly: Story = {
+  render: () => <WebSearch query="Retry-After seconds or HTTP date 429" />,
+}
+/** As Althar keeps a page: where it is, without its title or what was read of it. */
+export const PageAddressOnly: Story = {
+  args: { title: undefined, excerpt: undefined, url: 'https://www.rfc-editor.org/rfc/rfc9110' },
+}
+export const PageAddressOnlyOpen: Story = {
+  args: { title: undefined, excerpt: undefined, url: 'https://www.rfc-editor.org/rfc/rfc9110', defaultOpen: true },
+}
 export const Mcp: Story = {
   render: () => (
     <McpCall
       defaultOpen
       server="Linear"
       tool="get_issue"
-      args={'"MER-212"'}
+      args={'"KES-212"'}
       result={{
-        summary: 'MER-212 · In progress',
+        summary: 'KES-212 · In progress',
         fields: [
           ['Title', 'Partner limits for refunds'],
           ['Status', 'In progress'],
@@ -97,7 +107,7 @@ export const AllStates: Story = {
             <McpCall
               server="Linear"
               tool="get_issue"
-              args={'"MER-212"'}
+              args={'"KES-212"'}
               result={{ summary: 'In progress', fields: [['Status', 'In progress']] }}
             />
           ),

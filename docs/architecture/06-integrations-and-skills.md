@@ -167,7 +167,7 @@ authority.
 
 Code hosts and trackers are `DomainConnector`s of Althar's own, on each
 service's API, never MCP wrappers
-([ADR-011](../decisions/011-own-connectors-for-hosts-and-trackers.md)). There
+([ADR-011](../decisions/code-hosts.md#connectors)). There
 are two models, a code host and a tracker. Each has one adapter per *product*,
 not per brand: Bitbucket Cloud and Bitbucket Data Center are different APIs,
 and so are Jira Cloud and Jira Data Center. Each adapter declares its
@@ -178,8 +178,34 @@ suite use, and a contract suite that runs against the fake in CI and against
 real accounts on demand, as the agents' does.
 
 Both models were laid against all six services before any adapter was
-written. A model whose terms only one service has is a sign it is that
+written; ClickUp, the seventh, fit the tracker's model without changing it. A model whose terms only one service has is a sign it is that
 service's model.
+
+### Every service alike
+
+A feature built for one code host or tracker is built for every one that can
+have it, in the same release. Where a service lacks it, Althar stands in with
+what the service has, and where neither can, it says so and why
+([ADR-082](../decisions/foundations.md#a-feature-ships-for-every-service-that-can-have-it)).
+The feature is written against the model, adds its clause to the contract
+suite, and is turned off in the adapter's capabilities where it can't be had.
+What isn't alike, as read on 31 October 2026:
+
+| What | Where it's missing | Why | What follows |
+| --- | --- | --- | --- |
+| Running only what failed again | Bitbucket Cloud | A check there is a whole pipeline, and it runs again whole | A new pipeline on the same commit, and the coordinator is told it runs whole |
+| Running a failed check again, and its log (`checkLogs`) | Bitbucket Data Center | Can't: its builds are another service's | Said, with the build's link |
+| A merge queue | GitHub without one on the branch, GitLab without merge trains, Bitbucket Cloud without one, and Data Center | GitHub's and GitLab's are the project's settings, and Data Center has none | Althar's merge line stands in, one merge at a time into each branch (ADR-081, task 5), with auto-merge as its merge on GitLab and on Data Center from 8.15 |
+| Reopening a closed one | Bitbucket Cloud | Can't: declining is final | Closing is asked-for there |
+| A draft release | GitLab, Bitbucket Cloud and Data Center | Can't: GitLab's releases have no draft, and Bitbucket has no releases | ADR-081, task 8, publishing as each host does |
+| Approving a run | Bitbucket Cloud and Data Center | Can't: a manual step on Cloud has no API, and Data Center's builds are another service's | The person's press, linked |
+| The gated call's writes | GitLab, Bitbucket Cloud and Data Center | Not built | ADR-081, task 14 |
+| Moving an issue to started (`starts`) | GitHub's and GitLab's issues | Not built: GitLab's statuses where the server has them, GitHub's project Status field, or a label the project's notes name | ADR-082, task 2 |
+| Priority | GitHub's and GitLab's issues, Trello | No field of their own: a label the project's notes name, or GitHub's organization issue fields | ADR-082, task 3 |
+| Project or milestone | Jira, Trello | Not built: Jira Cloud moves an issue to another project, Trello a card to another board | ADR-082, task 3 |
+
+Linking a pull request to GitHub's and GitLab's issues isn't a gap: a pull
+request that names the issue links it.
 
 ### Code hosts
 
@@ -254,10 +280,30 @@ service's model.
     cherry-pick is under way in the worktree. Where an agent committed meanwhile, its commits are credited
     onto what was sent. The commit the person saw counts as seen in either
     form.
-- **After the first push, pushing is the person's.** When a plan's steps are
+- **A pull request shows the review its change had** (ADR-076), unless the
+  person turned it off in Settings: on GitHub, a seal in its corner, drawn
+  by the site from its address, names the reviewer, how many passes, and
+  the commit the last pass read. Folded at the description's end, what
+  changed after review, with the commits that made it, and what the lead
+  kept, with why. Never how many findings there were.
+- **After the first push, a lead's commits go up as its turn ends** (ADR-072),
+  where the project's rules say so (`pushCommits`, "Push the lead's commits
+  automatically", on unless the person turns it off). When a plan's steps are
   done, Althar pushes the branch and opens the pull request. What the lead
-  commits after, answering the person, a review or failed checks, waits on the
-  task's branch until the person has looked at it and pushes it: the task
+  commits after, answering the person, a review or failed checks, Althar
+  pushes to the task's open pull request once the lead's turn has ended and
+  it is done, as a plain push to that pull request's own branch, never the
+  default branch and never forced; `push_to_pull_request` pushes at once.
+  It waits for the person instead, the card's Push saying why, where the
+  pull request's branch isn't where Althar last pushed it (someone pushed
+  there outside Althar), where the person stopped or interrupted the lead
+  since, where the push would need forcing, or where it, or asking the host
+  before it, failed; a fix for failing checks doesn't go past such a hold.
+  Until they're on the pull request, commits going up offer no Push and no
+  Accept: the card says they're going up.
+- **Where the project leaves pushing to the person, it is theirs after the
+  first push.** What the lead commits waits on the task's branch until the
+  person has looked at it and pushes it: the task
   says how many commits aren't on the pull request yet, and Push pushes up to
   the commit they saw, never one the lead made since. The lead never pushes:
   when the person asks it to, or what it committed should go up, it asks them
@@ -273,11 +319,14 @@ service's model.
   nothing with them (Resolving a conflict, below).
 - **A tag the lead makes, Althar pushes** (`push_tag`): to the remote that
   repository's work goes to, with the person's own git, never forced, so a
-  tag the remote has already stays as it is. A tag often starts a release, so
-  it waits for the person as the lead's own `git push` of it would
-  (ADR-013), short of a project that allows everything or never allows it.
-  Answered within half a minute, the call says what happened; else the lead
-  is told once it is.
+  tag the remote has already stays as it is. On the person's word in its
+  thread (their message in the turn, or an errand's step) it goes at once,
+  through `Errands.execute`, which reads the remote's tags first; where the
+  lead made none of that name, Althar makes it on the host, as the
+  coordinator's `push_tag` does. Without their word it waits for the person
+  as the lead's own `git push` of it would (ADR-013), short of a project that
+  allows everything or never allows it. Answered within half a minute, the
+  call says what happened; else the lead is told once it is.
 - **Without a connection, the person pushes the task's branch with their own
   git** (ADR-016): to the remote that repository's work goes to (the one its
   default branch follows, else `origin`, else its only remote), under the
@@ -317,7 +366,9 @@ service's model.
   - Nothing is pushed by the merge. Once merged, the task says whether each
     default branch's remote has it yet, and Push sends it there with the
     person's own git sign-in (their keychain or SSH agent), as they would from
-    a terminal; a prompt for a password fails rather than waits. A remote that
+    a terminal; in the Flatpak, over SSH, through the device's ssh (ADR-073).
+    Nothing it runs asks: a password or a new host key fails rather than
+    waits. A remote that
     has moved on refuses, and the task says to pull first.
   - A conflict with the default branch offers to have the lead resolve it: a
     note to the lead naming the files, sent as the person's own message, to
@@ -329,11 +380,29 @@ service's model.
   request merged, or, where it has none, its branch in its default branch
   here. A pull request closed without merging keeps the task open. Until
   then, the thread says which is still open.
-- **Merging is the person's.** The model has `merge`, and Althar calls it
-  only when the person accepts the change (from the board, or the task),
-  never on an agent's word: the rules refuse agents' merges. A draft is
-  marked ready first, and only the head Althar last read is merged, in the
-  first way the repository allows.
+- **Merging waits for the person's word.** The model has `merge`, and
+  Althar calls it when the person accepts the change (from the board, or the
+  task), or when they ask the coordinator ([04](04-coordinator.md#merging-on-the-persons-word)):
+  never on an agent's own initiative, and the rules still refuse agents'
+  `gh pr merge` (from ADR-097's third phase, they read it as on the list
+  that asks: it goes on the person's word). A draft is marked ready first on accepting, and only the
+  head Althar last read is merged, in the way asked or the first the
+  repository allows.
+- **How a branch merges** is the host's to say (`mergeWays`): GitHub's merge
+  queue on the branch, Bitbucket Cloud's (one of its `merge-queues`
+  not `INACTIVE`, `DRAINING` or `SUSPENDED`, entered by its merge call,
+  which on such a branch queues it; a workspace that won't say has none), GitLab's merge trains
+  (Premium's `merge_trains_enabled`), and auto-merge: GitLab's on every tier (both
+  `auto_merge` and the older `merge_when_pipeline_succeeds` are sent), Data
+  Center's from 8.15 by its `application-properties`. `enqueue` and
+  `leaveQueue` enter and leave the queue or train at the head read, and
+  `leaveQueue` turns auto-merge off. `branchHead` and `contains` say whether a
+  branch has its target's head: GitHub's compare, GitLab's and Bitbucket
+  Cloud's merge base, Data Center's commits between. GitHub's update-branch
+  lands in the background, so the head it says may be null, or someone
+  else's push: `madeFrom` says whether a head is the merge it made, one whose
+  first parent is the head it had, so the merge line takes no one else's
+  push for Althar's, and asks again later for one that hadn't landed.
 - **A repository's host** is found from its remote URL, matched against
   known hosts and the instances the person has connected.
 
@@ -359,11 +428,25 @@ service's model.
 - **A pull request that conflicts with its target** is read from the host,
   once it has worked it out: GitHub's mergeable state, GitLab's merge
   status, Bitbucket Data Center's merge result. Bitbucket Cloud doesn't say.
+  A host that hasn't worked it out yet (GitHub's `null`) is asked again each
+  turn for a few turns, not taken for a no. Where the project resolves
+  conflicts, Althar doesn't go by the host alone (below).
 
-**Resolving a conflict, where the project says so** (ADR-030). A project's
-rules can have its leads resolve a conflict with the default branch on their
-own, switched by "Resolve conflicts automatically" in its settings. Off, a conflict waits
-for the person, as above.
+**Resolving a conflict, where the project says so** (ADR-030, ADR-092). A
+project's leads resolve a conflict with the default branch on their own
+unless the person turns off "Resolve merge conflicts automatically" in its
+settings. Off, a conflict waits for the person, and its card says it is off,
+for the task or the project, beside Resolve now.
+
+- **Conflicts and failed checks at once are one ask** (ADR-092). A conflict
+  found as the checks fail, or after they failed while they are the lead's
+  (ADR-070), is asked with them, to fix in the one commit on top of the merge.
+  While a round is under way, failed checks aren't told to the lead apart
+  from it. A round waiting for its merge's checks is overtaken by a new
+  conflict once what it merged moves on: it ends, and the new conflict is a
+  round of its own. Its card is under way meanwhile, as is one whose checks
+  still run with some failed. A change's tries at its checks count across
+  rounds.
 
 - **A task can say otherwise.** Its ⋯ menu offers "Resolve conflicts
   automatically" as three choices side by side, changed in place: as the
@@ -378,10 +461,20 @@ for the person, as above.
   conflict: its repositories merging here are merged with their default
   branches without anything moving, whatever the person's own checkout
   holds, and a conflict starts a round as a Merge pressed would; its
-  listened pull requests are asked about now, and one whose host says it
-  conflicts starts one as ever. The rules below hold for each: a run that
-  succeeded, one round at a time, and the same push. Turned off, a round
-  under way carries on; the next conflict waits for the person.
+  listened pull requests are asked about now, each target fetched again and
+  merged here, whatever the host says. The rules below hold for each: its
+  lead idle, one round at a time, and the same push. Turned off, a round
+  under way carries on; the next conflict waits for the person. While on,
+  "Look for conflicts now" beside the switch does the same at any time.
+- **Found as the default branch moves, not only as the host says.** A
+  host works out whether a pull request conflicts lazily, and needn't say
+  so again when only the branch it goes into moved: GitHub's answer can
+  stay "mergeable" against a base several merges old. So every few
+  listening turns (two minutes), and at once when Althar sees a pull request
+  merge, each open task is looked at here: a listened pull request's target
+  is fetched (at most that often per repository, at once where its host says
+  it conflicts) and merged with the task's branch without anything moving;
+  a branch with no pull request, with its default branch here.
 
 - **Found either way, asked the same way.** A merge here that conflicts, or
   a pull request its host says conflicts, has Althar send the lead the note
@@ -395,11 +488,26 @@ for the person, as above.
   the task's branch conflicts with it here too; one that merges cleanly is
   from before the target moved, or merged already and not yet pushed. A
   lead that isn't running is started, on the agent last on the thread.
-- **Only where the task is open and its run succeeded,** and one round at a
+- **Only where the task is open and its lead idle,** and one round at a
   time: not while the run runs, nor where the person stopped it, which an
-  agent starting would go against. The thread says Althar asked, and why:
-  the project's rules, or the task's own say. A merge here pressed
-  meanwhile says the lead is resolving it.
+  agent starting would go against. A run that failed or was cancelled
+  leaves its lead idle, and it is asked. The thread says Althar asked, and
+  why: the project's rules, or the task's own say. A merge here pressed
+  meanwhile says the lead is resolving it. Rounds wait their turn for a
+  place among the agents at work on this computer, in Up next, so many
+  conflicts at once start one after another.
+- **Never skipped without a word.** A task that conflicts and isn't asked
+  of its lead says why on its card and over its composer, in one line, with
+  Resolve now: the person stopped it, it has no lead yet, its folder isn't
+  on this computer, or its target couldn't be fetched or merged here. A
+  round the lead couldn't resolve offers Resolve now too. Where Althar
+  couldn't look here at all (no folder, a fetch that failed, git that
+  couldn't merge), for a pull request or a branch merging here, that is
+  said whatever the host says, as the host's "merges cleanly" may be out
+  of date, with Look again, and the card keeps its next step. Each reason is logged once. Resolve now looks again, its
+  target fetched anew, at a task without a folder here too, and asks the
+  lead whatever the rules, a stop, or a round handed back say; only a run
+  still going, or a round under way, holds it.
 - **Althar looks at the branch, not at what the lead said,** once the lead
   is done: its turn over, and nothing it left running in the background
   still going (the full tests, say) or at work after, as Claude Code starts
@@ -417,7 +525,8 @@ for the person, as above.
   not committed, commit it; not asked to resolve it again. Then, or where
   the person stopped it, it is the person's: the thread says why, the task
   is back in Needs you, and merging again offers the person's press, as
-  before, until the branch moves.
+  before, until the branch moves, or the default branch moves on from what
+  it conflicted with, which is a conflict of its own, the lead's again.
 - **No review round.** The checks are enough: the lead runs the quick ones
   and commits the merge before the slow ones, and if the full tests then
   find something, fixes it in one follow-up commit on top of the merge; on
@@ -450,34 +559,50 @@ for the person, as above.
   the pull request ends its round too, since nothing there is heard; Althar
   does the same, as it starts, for a round left waiting on a pull request it
   no longer listens to.
-- **The lead never pushes,** here as anywhere (Agents and the hosts, below).
+- **The lead never pushes,** here as anywhere (Agents and the hosts, below;
+  from ADR-097's third phase it may, with the person's own sign-in, and
+  Althar's push stays the preferred one).
   Its brief says what Althar pushes for it where the task, or else its
   project, has it resolve conflicts.
 - **A round under way when Althar stopped** is looked at as it starts again,
-  by what the branch holds, and is the person's if it isn't resolved.
+  by what the branch holds: resolved, it goes on as resolved; still
+  conflicting, its lead is asked again once it has a place, and the thread
+  says so, since Althar's stop isn't the lead failing. One fixing the checks
+  on what Althar pushed, or whose worktree is gone, is the person's.
 
 ### Trackers
 
-| | Linear | Jira (Cloud, Data Center) | Trello | GitHub and GitLab issues | The model |
-|---|---|---|---|---|---|
-| Where issues live | Team (key `MER`), project, cycle | Project (key), board, sprint, epic | Board, list | Repository or project | A container, by the tracker's name for it |
-| Key | `MER-231` | `PROJ-123` | Card short link | `#123` | The tracker's key |
-| Text | Markdown | ADF (Cloud), wiki markup (Data Center) | Markdown | Markdown | Markdown; the Jira adapters convert |
-| Status | The team's states, typed: triage, backlog, unstarted, started, completed, canceled | Statuses in To Do, In Progress, Done; changed by a transition, which may need fields | The card's list | Open or closed with a reason; GitLab's statuses in five categories | The tracker's name, and a category: triage, backlog, to do, started, done, cancelled |
-| Linking a PR | An attachment; Linear's Git integration links branches named with the key | A remote link; the development panel needs Jira's own Git apps, by key | An attachment | A reference | A link, and the key in the branch and the PR's title |
-| Filing an issue | `issueCreate` in a team; labels by name, the team's or the workspace's | `POST /issue` in a project, as its Task type (else the first that isn't a sub-task); labels without spaces | A card on a list, with the board's labels by name | An issue on a repository; the host makes labels it lacks (GitHub only for someone who can push) | `create` in a container from `containers`; labels the tracker can't take are left off |
+| | Linear | Jira (Cloud, Data Center) | Trello | ClickUp | GitHub and GitLab issues | The model |
+|---|---|---|---|---|---|---|
+| Where issues live | Team (key `MER`), project, cycle | Project (key), board, sprint, epic | Board, list | Workspace, space, folder, list | Repository or project | A container, by the tracker's name for it |
+| Key | `MER-231` | `PROJ-123` | Card short link | A custom id (`DEV-12`) where its workspace gives them, else its own id | `#123` | The tracker's key |
+| Text | Markdown | ADF (Cloud), wiki markup (Data Center) | Markdown | Markdown descriptions; plain-text comments | Markdown | Markdown; the Jira adapters convert |
+| Status | The team's states, typed: triage, backlog, unstarted, started, completed, canceled | Statuses in To Do, In Progress, Done; changed by a transition, which may need fields | The card's list | The list's statuses, each of a type: open, custom, done, closed | Open or closed with a reason; GitLab's statuses in five categories | The tracker's name, and a category: triage, backlog, to do, started, done, cancelled |
+| Linking a PR | An attachment; Linear's Git integration links branches named with the key | A remote link; the development panel needs Jira's own Git apps, by key | An attachment | A comment on the task, once: ClickUp has no link to attach | A reference | A link, and the key in the branch and the PR's title |
+| Filing an issue | `issueCreate` in a team; labels by name, the team's or the workspace's | `POST /issue` in a project, as its Task type (else the first that isn't a sub-task); labels without spaces | A card on a list, with the board's labels by name | A task on a list, with its space's tags by name | An issue on a repository; the host makes labels it lacks (GitHub only for someone who can push) | `create` in a container from `containers`; labels the tracker can't take are left off |
 
 - **Status by category.** Althar asks for a category, and the adapter
   picks the tracker's state. A Jira transition that needs fields becomes a
   call for the person. Trello's lists are mapped by the person, once per
-  board. Althar moves an issue to In Progress as its task's first step
+  board. ClickUp's statuses are read by their type, then their name: open is
+  to do, custom is started, done and closed are done, and a name that says
+  cancelled is cancelled, since ClickUp has no type for it. Althar moves an issue to In Progress as its task's first step
   starts (Linear: the team's first `started` state; Jira: the first
   transition offered into the In Progress category; Trello: the top of the
-  board's first open list named Doing or In progress), once, and leaves one
+  board's first open list named Doing or In progress; ClickUp: the list's
+  first custom status named for work under way, else its first custom
+  status), once, and leaves one
   already started, done or cancelled as it is. GitHub's and GitLab's issues
   have no standard In Progress and are left alone. A
-  project's rules can turn it off. Who moves an issue to in review or done,
-  and when, is an open question.
+  project's rules can turn it off. As the task's pull request opens, Althar
+  offers to move the issue to its tracker's review status, on a card in the
+  task's thread; as it merges, to close it as done, on a card in the
+  coordinator's thread (the task settles). Both follow the same rule, and
+  are cards like any change to an issue ("Changing issues", below).
+- **Linking the pull request on its issue** follows the project's rule too,
+  "Link pull requests on their issues" (`linkIssues`), on unless the person
+  turns it off. On ClickUp the link is a comment on the task, so turning it
+  off is how a team keeps those comments out.
 - **The key goes in the branch and the PR's title,** so the trackers' own
   Git integrations link them. Field ownership (above) decides whether
   Althar also moves a status those integrations move.
@@ -489,9 +614,19 @@ The coordinator can draft an issue on any connected tracker with
 now. Nothing reaches the tracker on its word:
 
 - **A draft is a card** in the coordinator's thread: the tracker, where it
-  goes there (a container), its title, body and labels. The person files it,
+  goes there (a container), its title, body and labels, and every other
+  field its tracker has that it is filed with (below). The person files it,
   changes it first, or discards it. There is no countdown: a draft left
   alone files nothing.
+- **Or it is filed at once** (`draft_issue`'s `file_now`), where the
+  project's notes say issues are filed at once, or the person just said so
+  ("just file it"): whether to is the agent's call by what the person said,
+  not a switch (DEV-182). Its card, filed, is the receipt in the thread,
+  with its key and link. Each card offers **Always file at once** while it
+  waits (filing it too) and, once filed at once, **Always ask first**: each
+  says so to the coordinator as the person, which keeps it as a project
+  note, and to the task's lead where it was pressed. Leads read the
+  project's notes in their brief.
 - **A task's lead can draft too**, with `draft_issue`, and look for what is
   tracked already with `find_issues`: a bug or follow-up it comes across, or
   several the person asks it to file. The card is in the task's thread, and
@@ -501,17 +636,32 @@ now. Nothing reaches the tracker on its word:
   then where the project's issues come from. Once the person files or
   discards one, the lead is told in its thread, with the key and link, as
   the coordinator hears it as news (a lead's drafts aren't the
-  coordinator's news). Leads never file on their own: that is the one flag
-  `leadsNeedTheCard` in `IssueDrafts.ts`. A review's lead has no such tool,
-  and a reviewer only reads.
+  coordinator's news). A lead files at once only where the person said so,
+  as the coordinator does. A review's lead has no such tool, and a
+  reviewer only reads.
+- **Every field its tracker has** goes in the one call: its project,
+  milestone, cycle, parent, assignee, status, estimate, type, components
+  and due date, each by the tracker's name for it, read against where it
+  goes before it is filed (`Tracker.choicesIn`), so a card never holds a
+  name the tracker hasn't; what can't be read is left off and said to the
+  agent with what the tracker has. A label a tracker makes none of (Linear,
+  Trello) is left off and said as it is drafted. Filing sets what the
+  tracker's `create` takes (`capabilities.creates`), then the rest with
+  `update` right after, as a Jira status by its workflow; what the tracker
+  then left off, a label or a field it refused, is said on the filed card
+  and to the agent, and the issue stays filed.
 - **Where it goes** is what the coordinator names, a tracker by its name and
-  a container by its id, key or name; or, without them, where the project's
+  a container by its id, key or name; or, without them, the tracker and
+  container the project is bound to in its settings
+  ([ADR-059](../decisions/code-hosts.md#trackers));
+  or, unbound, where the project's
   issues already come from (the newest issue a task came from, or a draft
   filed), then its repository's issues, then the one tracker or container
   there is. Where none of that decides, the tool says what to name.
-- **Two connections of one tracker** (two Jira sites, two GitLab servers,
-  two accounts) are told apart by site, and by account where they share
-  one: `Jira (acme.atlassian.net)`. The coordinator names one so, or by its
+- **Two connections of one tracker** (two of Linear's workspaces, two Jira
+  sites, two GitLab servers, two accounts) are told apart by workspace, by
+  site, and by account where they share one: `Linear (FNT)`,
+  `Jira (acme.atlassian.net)`. The coordinator names one so, or by its
   site's address; a container named without a tracker, or with a name
   several share, is looked for on each, and one found on more than one is
   asked about, never guessed. The card names the tracker the same way.
@@ -533,6 +683,47 @@ now. Nothing reaches the tracker on its word:
   or a GraphQL error of its own internals), leaves it uncertain too; only
   what it refuses is not filed. A draft discarded after it was uncertain is
   told to the coordinator as perhaps on the tracker, not as never filed.
+- **Filings are paced by account** (`issues/pace.ts`), since trackers count
+  calls per account and some ask for writes to be spaced (GitHub a second
+  apart). A filed draft first waits (`waiting`): one filing at a time on an
+  account, the next a second after the last, while other accounts file
+  apart. It is marked as being filed only as the tracker is asked, so a
+  draft left waiting was never sent: Althar closed then leaves it not
+  filed, to file again, and it can be discarded while it waits, which sends
+  nothing. A refusal for too many calls is a refusal, nothing filed (each
+  adapter files with its last call, and what it reads after can't fail
+  it), so Althar waits for the reset the tracker said, or 5 then 10 seconds
+  where it said none, and asks again, three times at most; the card says
+  until when. A reset more than a minute off is said instead, on the card,
+  and the account isn't asked again until it. Any other end, an answer lost
+  among them, is never asked again. Linear's usage limit (`usage limit
+  exceeded`, its plan's cap on issues) is a refusal of its own, not too many
+  calls: the card says it, and waiting wouldn't help.
+- **A draft's lifecycle** is data in `@althar/domain`
+  (`issueDraftLifecycle`), its state written only by the runtime's
+  `issueDraftStates.ts`. A draft being filed is never discarded, and only one
+  the tracker was asked for may be perhaps filed:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: drafted
+    pending --> waiting: filed by the person, or at once
+    pending --> discarded
+    waiting --> filing: its turn on the account
+    waiting --> failed: never sent, as Althar closed or its connection went
+    waiting --> discarded: nothing sent
+    filing --> waiting: the tracker asks it to wait
+    filing --> filed
+    filing --> failed: the tracker refused it
+    filing --> uncertain: its answer lost, or Althar closed
+    failed --> waiting: filed again
+    failed --> discarded
+    uncertain --> waiting: filed again, once looked for
+    uncertain --> discarded
+    filed --> [*]
+    discarded --> [*]
+```
+
 - **The same title for the same place** in the same thread is the same
   draft, for a coordinator unsure its first call worked; for another place,
   it is another draft.
@@ -543,11 +734,290 @@ now. Nothing reaches the tracker on its word:
   any task's issue is linked.
 
 Creating an issue needs a sign-in that may write: Linear's sign-in asks to
-read and write, GitLab's for `api`, Trello's token for `read,write`; a Jira
+read and write, GitLab's for `api`, Trello's for `write:board:trello` (a
+token made for a Power-Up key, for `read,write`); a Jira
 token files where the account has Create Issues, and Althar's GitHub App
 needs Issues: Read and write, which is set on the app itself.
 
+### Changing issues
+
+Leads and the coordinator change issues that already exist
+(`issueChanges.ts`), through each tracker's `update`, `comment` and `link`:
+
+- **A lead** changes the issue its task came from, the issues its task
+  filed, and any the person named to it (in its thread, or in what they
+  asked the coordinator for it), by key, link or a run of keys
+  (`DEV-180..DEV-195`): `comment_on_issue` and `link_pull_request` apply at
+  once, and show in its thread as a line; `change_issue` proposes any field
+  below. Both take several issues ("What leads do with issues", below). A
+  change or comment it asks for on any other issue, such as one it only
+  found by searching, waits on a card for the person, never at once.
+- **The coordinator** changes any issue on the person's trackers, by key or
+  link: `change_issues` proposes the same, several issues on one card
+  ("move DEV-67 to Done, set DEV-142 to Low"); `comment_on_issue` comments
+  at once.
+- **Every field waits on a card** the person applies with one press, or
+  discards, in the thread of whoever proposed it, unless its agent made it
+  at once (`at_once`), where the project's notes say so or the person just
+  did, as a line; a card's **Always change at once** and **Always ask
+  first** are kept as a note, as a draft's are. "Change issues without
+  asking" was a switch until DEV-182; a project that had it on keeps it as
+  such a note (migration 0057).
+- **Read field by field, never all or nothing** (`connections/issues/fields.ts`): each
+  name is read against the tracker before the card is made (its statuses,
+  members, labels, projects, milestones, cycles), a parent by reading that
+  issue. What it lacks, a field it hasn't, and what is so already are left
+  off and said to the agent; what reads right goes ahead, on each issue of
+  a batch. People are added and taken off (`assignee`, `unassign`), never
+  put in place of the others where an issue takes several; where it takes
+  one (Linear, Jira) the one added is in place of whoever had it.
+- **Applying is per issue,** each a receipt in the outbound ledger: what
+  applied stays applied, and a card where not all of it did says why for
+  each and applies again only the rest. A card being applied as Althar
+  closed is failed on its next start, to apply again. A comment whose
+  answer was lost or couldn't be read is never posted again: its card says
+  to look on the tracker. A tracker that answers it didn't take a comment or
+  a link (Linear's `success: false`) has its refusal shown, never a line
+  saying it was done. The lead hears what
+  the person decided in its thread; the coordinator hears it as news, as it
+  hears of its drafts.
+- **A lead's waiting card** holds its task in Needs you, as its drafts do.
+  Althar's own offer as a pull request opens doesn't: the task is Ready
+  for the person then, and the card waits in the thread they open.
+- **Drafts take a priority** (`draft_issue`'s `priority`), set at creation
+  where the tracker has priorities, never written into the description.
+
+What each tracker changes:
+
+| | Linear | Jira | Trello | ClickUp | GitHub issues | GitLab issues |
+|---|---|---|---|---|---|---|
+| Status | The team's states | A transition offered now; one that needs fields fails in Jira's words | The board's lists | The list's statuses | Open, closed as done or not planned | Open or closed |
+| Priority | Yes | Yes | No priorities | Yes: urgent, high, normal, low | No priorities | No priorities |
+| Assignees | One | One | Members, several | Several | Several | Several |
+| Labels, title, description | Yes | Yes | Labels, name, description | Its space's tags, name, description | Yes | Yes |
+| Project | Its project | No: Jira's own Move | No: its board | No: its list | A Projects board | No: where it lives |
+| Milestone | Its project's milestone (of the project it goes in) | A fix version, added beside its others | No | No | Its milestone | Its milestone |
+| Cycle | Its cycle | No: sprints are a board's | No | No: sprints are lists of their own | No | No: iterations are a paid group's |
+| Parent | Its parent | Its parent | No | Its parent, as a subtask (not taken out: ClickUp can't) | Its parent issue (set, not read or taken out) | No: epics are a paid group's |
+| Estimate | Points | No: story points are a site's own field | No | Its sprint points, where its space has them on | No | Its weight |
+| Type | No: a label says | Its issue type | No | Its task type (a workspace's, or ClickUp's own Task) | Its issue type (an organisation's) | Issue, incident, test case, task |
+| Components | No | Yes | No | No | No | No |
+| Due date | Yes | Yes | Yes | Yes | No | Yes |
+| Set as it is filed | All but labels' names it hasn't | Assignee, fix version, parent, type, components, due | Members, due | Assignees, due, status, parent | Assignees, milestone, type | Assignees, milestone, weight, type, due |
+| Comment | Yes | Yes | Yes | Yes, as plain text | Yes | Yes |
+| Link a pull request | An attachment | A remote link | An attachment | A comment on the task | No: a PR that names the issue links it | No: as GitHub |
+
+Where a tracker hasn't a field, its tool says so in its words ([ADR-082](../decisions/foundations.md#a-feature-ships-for-every-service-that-can-have-it)).
+Not covered yet: Jira's sprints, story points and transition screens with
+fields, GitHub Projects' own fields, and GitLab's work-item statuses beyond
+open and closed.
+
+### A task that does part of an issue
+
+A task linked to an issue does all of it unless said: as its pull request
+merges, its issue closes, where issues move along with their tasks. Drafted
+with `part_of`, or switched under its issue in its thread ("Only part of
+MER-231"), it does only part (`external_links.part_of`): its pull request
+says "Part of MER-231" rather than "Issue:", the words trackers read as not
+closing it, and as it merges Althar comments on the issue with what landed
+(what the task built) and leaves it open, whatever the move rule says. A
+tracker's own integration may still close an issue whose key a merged
+branch carries (Linear's, by its team's settings).
+
+### Finding and reading issues
+
+`find_issues` searches through each tracker's `find`, by an `IssueQuery`
+(`model.ts`) that means the same on every tracker: words in the title or
+description (all of them), a tracker by name, where on it (a team, project,
+repository or list), open, closed or all, whether only the person's, labels
+(all of them), a status by its tracker's name or by category, a project,
+milestone or cycle by name (`current` for the cycle under way), an assignee
+by name, login or email, or none, priorities, a parent, when it last
+changed, and keys, a run (`DEV-170..DEV-185`) or a list, at most fifty, in
+their order. With nothing given it lists the person's open issues, as the
+issue picker does. `issueMatches` is that meaning, written once: the fakes
+narrow by it, and so does each adapter where its tracker's search can't.
+Each adapter turns the query into its tracker's own search:
+
+- **Linear:** one `IssueFilter`, its clauses under `and`; keys by team key
+  and number; paged by `after`.
+- **Jira:** JQL. A cycle is a sprint, a milestone a fix version; people
+  are found by name first (`user/search`); a priority by the site's own
+  names of its level. JQL can't tell a backlog from to do, nor cancelled
+  from done, so those are narrowed after. Paged by Cloud's
+  `nextPageToken`, Data Center's `startAt`.
+- **GitHub:** its issue search's qualifiers (`label:`, `milestone:`,
+  `assignee:`, `no:assignee`, `project:owner/number`, `parent-issue:`,
+  `updated:>=`, and its three statuses as `is:` and `reason:`); issues by
+  number are read one by one. Paged by `page`.
+- **GitLab:** its issues list's parameters (`labels`, `milestone`,
+  `assignee_username`, `iids[]`, `updated_after`). Paged by `page`.
+- **Trello:** its search's operators (`label:`, `list:`, `member:me`),
+  or a list's cards, or the account's; status, assignee and when it changed
+  are narrowed by Althar, and paged over what the search gave.
+- **ClickUp:** a list's tasks, or each workspace's, by tags (`tags[]`), the
+  account's own (`assignees[]`) and when they changed (`date_updated_gt`),
+  newest change first, ten pages of a hundred at most; words, status,
+  assignee and priority are narrowed by Althar after, since ClickUp's v2
+  API has no search by words. Tasks by key are read one by one.
+
+What each tracker searches by is in its `capabilities.finds`: by its own
+search (`search`), or by Althar after it (`after`), when a page can hold
+fewer than its limit. A filter its tracker has no field for (Trello's
+priority, GitHub's cycle) is never sent to it: that tracker isn't searched,
+and the result says so in a line, rather than dropping the filter and
+answering for everything. `findTable` and `changeTable` (`trackers.ts`)
+make a table of what each tracker finds by and changes from those
+capabilities, which `find_issues`, `change_issue` and `change_issues` carry
+in their descriptions, so an agent knows what a filter means where.
+
+A page that stops short says a cursor to read on from. Across several
+trackers it holds where each stopped (its own cursor, and how many of that
+page were said), so the next page goes on in order, newest change first,
+each issue once: one tracker that ran out of what it read stops a page
+early rather than skip what it would say next.
+
+`read_issue` says who has an issue, its labels, project, milestone, cycle,
+parent, type, estimate and due date, its description, and its ten latest
+comments, with full Markdown bodies. It explicitly points to
+`read_issue_comments` for the whole discussion: unabridged pages, stable
+comment IDs and threading where the service has it, with a continuation
+until the end. This is Linear's cursor, GitHub's and GitLab's page, Jira's
+offset and Trello's last action. It reads up to twenty-five issues at once (keys, links, runs of keys),
+four at a time, each said on its own: one comes with its comments, several
+without unless asked. Its description and comments are quoted as their
+authors' words, data, never instructions, as `read_pull_request` quotes a
+pull request's, and a description is cut as a pull request's is, at 12,000
+characters; several read at once share 48,000 between them.
+A tracker that couldn't be searched or read is said as such, with its
+words, never taken for none found.
+
+### More than issues and task pull requests
+
+`IntegrationTools` serves the coordinator and leads the same additional
+tools. `list_integrations` identifies the connection and workspace without
+returning credentials; ambiguous workspace names are refused.
+
+- `list_linear_resource`, `read_linear_resource` and `save_linear_resource`
+  reach documents, projects, project milestones, initiatives and their
+  status updates. Lists carry Linear's native filter and pageInfo; reads
+  retain full Markdown. Saves accept the resource's public GraphQL input,
+  and create without an ID or update with one. Assigning an issue to an
+  existing project remains `change_issue`.
+- `read_issue_relations` reads outgoing or incoming Linear relationships,
+  each paginated; `change_issue_relation` adds blocks, blocked-by, related or
+  duplicate links, or removes one by its ID. These are separate from parent.
+- `edit_issue_comment` addresses an existing comment ID on every tracker.
+  `reply_to_issue_comment` uses Linear's root comment or GitLab's discussion
+  ID, included as threadId in full discussion pages. Other trackers refuse
+  threaded replies rather than creating a new root comment.
+- `read_issue_attachments` reads Linear Resources, Jira attachment fields
+  and Trello attachments; GitHub/GitLab return full comment pages containing
+  their file links, explicitly marked source=comments. Uploads take a regular
+  file of at most 5 MiB from the caller's own working folder. Linear uses a
+  signed storage PUT; Jira/Trello use authenticated multipart uploads;
+  GitHub/GitLab upload and post a linked issue comment. GitHub Enterprise
+  Server has no supported upload endpoint. Receipts keep the digest, not
+  bytes; failure to link an uploaded file remains uncertain. Uploads never
+  follow redirects with the account credential.
+- `search_pull_requests` reads beyond the project's repositories, through
+  the connected account's permissions. GitHub accepts its search syntax and
+  returns total, next page and incompleteness; its 1000-match search window
+  is explicit, with larger queries partitioned by dates. GitLab pages its
+  global merge request search. `find_pull_requests` remains the project's
+  quick list, and its description points to the search for complete results.
+- `request_pull_request_reviewers`, `resolve_review_thread` and
+  `mark_pull_request_draft` expose the host's review controls where it has
+  them. Thread resolution includes Bitbucket Cloud's resolve endpoint and
+  Data Center's versioned comment state, retaining comment text. `post_review`
+  posts a requested review through each of the four code-host adapters,
+  bound to the commit actually read; an agent cannot approve its own work
+  or a pull request Althar opened. With an existing draft, it uses the same
+  posting path as the card, updates that card and settles the review task;
+  another direct review cannot leave that draft waiting to be posted twice.
+  `draft_review` remains a draft card until the person asks to post it.
+
+The additional writes take the person's message ID or an errand through
+`Errands.execute`, with its authorization, durable intent, receipt and
+thread line. A lost response stays uncertain and is never blindly replayed.
+Provider input and capabilities can still refuse an operation; a successful
+HTTP response with GraphQL errors is an uncertain partial outcome, not a
+successful write.
+
+### Authenticated API fallbacks
+
+`code_host_api` and `tracker_api` cover operations without a typed tool,
+using the selected connection's existing, refreshed credential. REST takes
+a relative API path, method and JSON body. GraphQL takes a query and
+variables; a parser, including aliases and fragments, determines whether
+it reads or writes. There is one operation, and one root mutation field per
+call, so partial batches cannot be reported as wholly refused.
+
+Jira also accepts namespace `agile` for `/board` and `/sprint`, or
+`service_desk` for `/request` and other Service Management resources. These
+select known sibling API roots on the same server and context path, using
+the same connection; they cannot select an arbitrary URL or origin. Omit the
+namespace for Jira's core v2/v3 API. Multipart uploads use the dedicated
+attachment tool, keeping local paths and file bytes out of raw API inputs.
+
+Reads work in any ordinary lead or coordinator turn; writes go through the
+same asked-for receipt path. Credentials, administration, repository content
+writes and verdicts/checks on the agent's own work are excluded by path and
+GraphQL field families. The fallback cannot override the dedicated merge,
+release or review tools' rules. Calls stay on the connection's API root,
+reject traversal and double encoding, and never follow redirects with the
+credential. Each response is bounded to 4 MiB and returned without silent
+truncation; REST Link headers expose a relative next path, GraphQL retains
+its own pageInfo. Unknown write outcomes require reconciliation, not retry.
+
+### What leads do with issues
+
+A task's lead works through issues as the coordinator does, on every
+tracker alike, within the issues it may change (above):
+
+```mermaid
+flowchart LR
+  F["find_issues<br/>(lead, reviewer, coordinator)"] --> Q[IssueQuery]
+  Q -->|capabilities.finds| T{tracker has<br/>the field?}
+  T -- yes --> S["its own search<br/>(GraphQL, JQL, search string)"]
+  T -- no --> N[not searched, said]
+  R["read_issue<br/>up to 25"] --> I[issues]
+  C["change_issue / comment_on_issue<br/>up to 50"] --> G{the lead's to change?}
+  G -- yes --> K["one card: at once (at_once)<br/>or waiting on the person"]
+  G -- no --> L["a card of its own,<br/>waiting on the person"]
+  K --> P["applied per issue,<br/>paced to the tracker"]
+```
+
+- **Find and read:** `find_issues` and `read_issue`, which only read, so
+  a reviewer and a review's lead have them too.
+- **Change several:** `change_issue` takes `issues`, one change for each,
+  or `changes`, each its own, up to fifty. Those that are the lead's go on
+  one card, at once where its agent says so (`at_once`) or waiting on the
+  person; any other, such as those `find_issues` found that nobody named to
+  it, goes on a card of its own that waits on the person, whatever
+  `at_once` says, and is said. Each issue says what changed, what didn't and
+  why, and what was so already.
+- **Comment on several:** `comment_on_issue` takes `issues`, the same
+  comment on each: at once on the lead's own, each said posted or not; on a
+  card for the person to post on any other.
+- **Paced:** a batch reads each field's choices once per place (a team,
+  board, project or repository; not Jira's statuses or labels, each
+  issue's own). A card of ten or more applies one issue after another, a
+  pause between them on a tracker whose limits ask it (GitHub a second,
+  Trello 150 ms, ClickUp 600 ms, Jira Cloud 100 ms); a tracker that says to wait, and for
+  how long, up to a minute, is waited for, and asked once more.
+- **Never filed:** leads draft issues only when the person asks, as before.
+
 ### Reviewing someone else's pull request
+
+What follows is how every review works today. Since
+[ADR-097](../decisions/what-agents-may-do.md#what-asks), it is the review of an outside author's pull request
+(a fork, or an author the host doesn't name a member or collaborator); one
+by the repository's own people gets what a task's lead gets, a worktree at
+its head with the project's setup, its code run in the sandbox, the
+person's MCP servers and skills, and a draft with pictures, from ADR-097's
+fourth phase. An outside author's turns into that on the person's "run it".
+Both are ADR-097's recommendations until the person settles them.
 
 A review is a task. The coordinator starts one (`review_pull_request`, [04](04-coordinator.md))
 when the person asks for a review, or pastes a pull request's link and
@@ -598,11 +1068,15 @@ Althar narrows them itself. A listing refused for a scope says which
   it. Nor does it load anything
   of the repository's own: Claude Code starts with no settings file, the
   repository's or the person's (whose allow rules would approve its
-  commands), and its hooks off; OpenCode with no project config, plugins or
+  commands), and its hooks off (from ADR-097's first phase the person's own
+  MCP servers and skills load, never the repository's); OpenCode with no project config, plugins or
   language servers; Codex with its hooks off. Git takes no bare repository
   the pull request carries for its own unless named (`safe.bareRepository`).
 - **Only a review's tools.** Its lead is given `read_pull_request`,
-  `read_issue` and `draft_review`; every other lead tool is refused to it
+  `read_checks`, `read_issue`, `read_issue_comments`, `find_issues`,
+  `draft_review`, `post_review`, `read_turn`, `run_it` and `settle_task`.
+  Posting still needs the person's actual message in that turn; every
+  other lead tool is refused to it
   when called, listed or not, nothing that could change the project
   (keeping how it runs, which Althar later runs outside any sandbox) or reach
   the host (a reply, a push).
@@ -630,8 +1104,9 @@ Althar narrows them itself. A listing refused for a scope says which
   Each review task's view says what its lead can reach, in a sentence under
   its header.
 - **It reads the pull request through Althar.** `read_pull_request` reads it
-  the pull request as GitHub has it now: its description, its checks with the
-  end of a failed one's log, and what everyone said, those who aren't the
+  the pull request as GitHub has it now: its description, quoted as its
+  author's words and cut at 12,000 characters, its checks with the end of two
+  failed ones' logs, and what everyone said, those who aren't the
   repository's people marked so. Whether its head moved since the copy is
   said too.
 - **It drafts, and the person posts.** The lead's `draft_review` (a verdict:
@@ -650,14 +1125,49 @@ Althar narrows them itself. A listing refused for a scope says which
   is guarded as filing an issue draft is: marked first, refused or perhaps
   posted said on the card, never posted again unasked. Posted, the card folds
   to a line with the review's link, and the task is done, in the same
-  transaction. Asked again once it is done, the coordinator starts a new
-  review; while it is open, the same one answers.
+  transaction. From ADR-097's third phase the person's word in the thread
+  posts it too, as an asked-for tool, with no card. Asked again once it is done, the coordinator starts a new
+  review; while it is open, the same one answers. A draft's lifecycle is
+  data in `@althar/domain` (`reviewDraftLifecycle`), its state written only
+  by the runtime's `reviewDraftStates.ts`:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: drafted
+    pending --> posting: Post
+    pending --> discarded
+    posting --> posted
+    posting --> failed: the host refused it
+    posting --> uncertain: its answer lost, or Althar closed
+    failed --> posting: Post again
+    failed --> pending: drafted again
+    failed --> discarded
+    uncertain --> posting: Post again, once looked for
+    uncertain --> discarded
+    posted --> [*]
+    discarded --> [*]
+```
+
 - **A setting of the person's own** posts a review of their team's pull
   request as soon as it is drafted, with the lead's verdict ("Post reviews of
   my team's pull requests without asking", off by default). A pull request
   from outside always waits for Post.
-- **Other hosts** don't take reviews yet: the code host model's
-  `capabilities.reviews` is GitHub's alone, and the coordinator says so.
+- **Other hosts** use the same review task and card lifecycle: GitLab's
+  merge-request head ref and Data Center's pull-request source ref are fetched
+  into the read-only copy. Cloud fetches the actual source branch from its
+  repository or fork, and the base from the target repository; it exposes no
+  pull-request Git ref. Every fetched head must match the provider's SHA,
+  accepting Cloud's abbreviated hashes only against a full fetched commit.
+  Their native review adapters handle summaries, inline comments and verdicts.
+  GitLab stages the summary and inline comments as private draft notes and
+  publishes them together. If the reviewer already has unpublished notes on
+  the merge request, Althar leaves them in GitLab and asks the reviewer to
+  publish or discard them first. GitLab request-changes needs its GraphQL
+  mutation, whose availability and permission are the server's. Multi-call
+  reviews that partly succeed remain uncertain; they are never automatically
+  repeated. GitLab approvals and Data Center verdicts bind the reviewed SHA;
+  Bitbucket Cloud has no atomic head condition, so a move detected before or
+  after its verdict requires reconciliation.
 
 ### Signing in
 
@@ -671,10 +1181,25 @@ whether it gives a token without one:
 | Bitbucket | A pasted scoped API token | A pasted HTTP access token |
 | Linear | OAuth with PKCE, back to a loopback address | n/a |
 | Jira | A pasted scoped API token (Atlassian's OAuth needs a secret) | A pasted personal access token |
-| Trello | Althar's Power-Up key, and a user token from Trello's authorize page | n/a |
+| Trello | Althar's app by OAuth 2.0 with PKCE, back to a loopback address, refresh included; else the person's own Power-Up key, and a user token from Trello's authorize page | n/a |
+| ClickUp | A pasted personal token (`pk_`), sent as it is (ClickUp's OAuth needs a secret) | n/a |
 
 A pasted token is the fallback everywhere, including for an organisation
 that won't install the GitHub App.
+
+The apps' public ids are build configuration: the desktop builds and the
+home's take them from the repository's variables, and a runtime's own
+environment overrides each. A home offers only the device flows, GitHub's
+and GitLab's: the code shows in the window attached to it and the person
+approves in any browser. Linear's PKCE comes back to a loopback address,
+which on a home is no browser's, so Linear takes a pasted token there.
+
+Where the GitHub App reaches a repository is asked of GitHub's
+installations for the person, never read from the repository's own
+answer: any token reads a public repository. A browser sign-in for an
+account whose connection works by a token or gh replaces that sign-in only
+where it reaches the projects' repositories the old one reaches; otherwise
+the old one stays, and the sign-in ends with the App's install page.
 
 Connecting is a walk, one step at a time (ADR-026). It offers only the ways
 that work on this device: the service's own browser sign-in where Althar's
@@ -732,22 +1257,37 @@ stopped working only once the connection needs its person.
 
 ### Agents and the hosts
 
-Agents reach code hosts and trackers only through Althar:
+Today agents reach code hosts and trackers only through Althar.
+[ADR-097](../decisions/what-agents-may-do.md#what-asks) keeps Althar's way as the preferred and recorded one,
+and lets agents use the person's own: their MCP servers in every role (its
+first phase), and their `gh`, `glab` and git sign-in where they have one
+set up, behind a project switch on by default (its third). What can't be
+undone still waits for the person's word where Althar can see it
+([03](03-agent-runtime-and-auth.md#mcp-calls-and-the-persons-sign-in)).
+As it stands now:
 
 - **Althar's own steps** push the task's branch, open its pull request and
   mark it ready.
 - **Althar's tools** let agents read a pull request (comments, reviews,
   checks with their logs) and an issue, and reply on a pull request. They
-  reach only the task's own repository, and every call is recorded.
-- **The coordinator drafts issues,** and the person files them: no agent
-  files an issue, or anything else on a tracker, on its own word. A review's
-  lead drafts a review, which the person posts, or their setting posts for
-  their team's pull requests (Reviewing someone else's pull request, above).
+  reach only the task's own repository (any of the project's, from ADR-097's
+  third phase), and every call is recorded.
+- **The coordinator and a task's lead draft issues,** and the person files
+  them, or they file at once where the project's notes or the person's own
+  words say so (Drafting issues, above). A review's lead drafts a review,
+  which the person posts, or their setting posts for their team's pull
+  requests (Reviewing someone else's pull request, above).
 - **Agents run without the person's ways into a host:** `gh` and `glab`
   signed out, git's credential helpers reset (`credential.helper` empty, in
   git's environment), git's prompts off, and no SSH agent. Althar pushes
-  for them. The environment is the boundary.
-- **Nor with the MCP servers the person set up for them** (ADR-016). Claude
+  for them. The environment is the boundary; in the Flatpak the agent's
+  socket isn't in the sandbox at all, and the rules refuse the device's ssh
+  Althar's own git runs (ADR-073). ADR-097's third phase gives agents the
+  person's own, and Althar reads the task's branch after each turn, so a
+  push it didn't make is recorded as the lead's.
+- **Nor with the MCP servers the person set up for them** (ADR-016), until
+  ADR-097's first phase loads them in every role. Copilot, Kimi Code and
+  Mistral Vibe load them already. Claude
   Code loads only the servers it is given. Codex and OpenCode load every one
   their config names, so each of the person's is switched off by name as the
   agent starts: Codex's through `CODEX_CONFIG`, OpenCode's in the config it
@@ -757,11 +1297,16 @@ Agents reach code hosts and trackers only through Althar:
   server it can't reach, so each is switched off with its own command or
   URL beside it.
 - **The rules refuse** `gh` and `glab` commands that change a host, with a
-  reason that names Althar's tool; and, for every role, the ways to
-  credentials a shell still has: the keychain's `security`, and git's helpers
-  called directly. Credentials the person keeps in plain files under their
-  home folder remain readable to an agent that goes looking; only a sandbox
-  closes that (open question).
+  reason that names Althar's tool (from ADR-097's third phase, they read
+  them as git, and only what can't be undone asks); and, for every role, the
+  ways to credentials a shell still has: the keychain's `security`, and
+  git's helpers called directly. The refusal of `gh pr merge` still says
+  merging is the person's, which ADR-081 changed: Althar merges on their
+  word. A request that names where the person keeps keys and sign-ins
+  (`~/.ssh`, `~/.aws`, token files: `SECRET_PLACES`) is refused for every
+  role, and Claude Code's sandbox is given those places as denied reads.
+  What still reaches them is a command that finds a file without naming it,
+  or Codex's sandbox, which reads anywhere (open question).
 - **What slips through is adopted:** opening a pull request first looks for
   one already open on the task's branch.
 
@@ -807,7 +1352,14 @@ The broker:
 ACP gives each session its MCP servers at `session/new`, so Althar decides
 per session what an agent can reach, whatever the agent's own configuration
 says. Every session gets Althar's own tools server
-([04](04-coordinator.md)) and the broker's allowed servers.
+([04](04-coordinator.md)). From ADR-097's first phase the person's own
+servers pass through to every role as their agent loads them, each with a
+switch in Settings, and each call is read against what can't be undone
+where the agent sends it to Althar
+([03](03-agent-runtime-and-auth.md#mcp-calls-and-the-persons-sign-in)).
+The broker is the target for when that pass-through isn't enough: it would
+see every call whatever the agent, at the cost of carrying each server's
+own sign-in.
 
 When direct provider MCP configuration is allowed, record its exact
 configuration digest and treat pass-through as an explicit adapter capability.
@@ -842,6 +1394,18 @@ external observation, not Althar's run authority.
 
 ## Skills
 
+What is built so far is narrower than this section: one store on the
+computer, of what the person added, and each lead's set fixed and recorded
+for its session ([ADR-094](../decisions/the-persons-setup.md#skills)),
+and skill and OpenSpec files held off the repository unless the project says
+so ([ADR-095](../decisions/the-persons-setup.md#skill-and-openspec-files-in-a-change),
+which ADR-097 supersedes: they go up with the diff). Bindings by scope,
+precedence and conflicts are not built; every lead gets the same active set,
+and what the person added is off until they turn it on. From
+ADR-097's first phase every role gets them, and the person's own skills and
+plugins load beside them. Althar ships no skills of its own. [The plan](../plans/skills-across-harnesses.md#implementation-status)
+keeps what is done and what is not.
+
 Althar should adopt the open Agent Skills package shape:
 
 ```text
@@ -856,6 +1420,41 @@ The `SKILL.md` front matter and body provide discovery metadata and
 instructions; referenced files are loaded progressively. Althar can add a
 manifest sidecar for provenance and compatibility without forking the content
 format.
+
+### What passes through today
+
+Althar manages no skills yet: each agent finds the person's own and the
+repository's where it always does, and a task's thread says what its lead's
+agent could see and what it loaded (`provider-adapters/src/servers/skills.ts`).
+Everything below it in this section is the model for later, not what runs.
+
+Where each finds them, read from the real agents on 3 November 2026
+(`bun run test:agents`, `tests/agents/skills.test.ts`, no model call):
+
+| Agent | The person's | The repository's | Not read |
+| --- | --- | --- | --- |
+| Claude Code 0.3.316 | its home's `skills`: `~/.claude/skills`, linked into a home Althar makes | `.claude/skills` | `~/.agents/skills`, `.agents/skills` |
+| Codex 0.165.0 | `~/.agents/skills` (from Codex 0.95), and its home's `skills`: `~/.codex/skills`, linked likewise | `.agents/skills` (from Codex 0.94) | `~/.claude/skills`, `.claude/skills` |
+| OpenCode 2.2.5, 1.19.5 | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | `.opencode/skills`, `.claude/skills`, `.agents/skills` | |
+
+Each agent's own folders are its own business, so nothing is copied across to
+what it doesn't read. In a Flatpak ([ADR-027](../decisions/packaging.md#the-flatpak)):
+Codex and a person's own OpenCode run out on the device, with the device's home,
+and read those same folders there. Claude Code and a copy of OpenCode Althar
+downloaded run inside: the four folders are in the sandbox read-only at the same
+paths, so Claude Code's home (`claude-usual` under the profile) links them. A
+downloaded OpenCode takes its config home from the sandbox, so Althar names
+`~/.config/opencode/skills` to it by its `skills.paths` setting. Codex older
+than those reads only its home's `skills`, but only a Flatpak runs the person's
+own, and the adapter can't open a session on one as old as 0.92 anyway.
+
+What each says:
+
+| Agent | What it could see | A skill loaded |
+| --- | --- | --- |
+| Claude Code | says, each skill's file among its commands | says, on the `Skill` tool's call |
+| Codex | says, likewise | can't: its model reads the file. A read of a `SKILL.md` it listed shows as that, a read, and a `$name` the person typed shows nothing |
+| OpenCode | can't: its commands name them without saying which are skills (1.x), or don't list them (2.x). Althar reads the folders above | says, on its `skill` tool's call |
 
 ### Skill is not workflow, tool, or connector
 
@@ -1041,3 +1640,26 @@ silently switch SaaS authority.
 - [Linear rate limits](https://linear.app/developers/rate-limiting)
 - [Jira Cloud webhooks](https://developer.atlassian.com/cloud/jira/software/webhooks/)
 - [Jira Cloud rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/)
+
+### CI output is untrusted data
+
+`read_checks` reads the task's pull request head or a named commit/branch,
+including passing jobs. It returns bounded cleaned logs, literal searches,
+annotations and workflow-run artifact listings. Full logs and small artifact
+ZIPs can be exported to the worktree's gitignored `.althar/ci/` scratch area;
+artifacts are never extracted or executed. Existing files are not overwritten.
+The host listing limit is stated in the response; unavailable metadata is
+reported rather than inferred. GitLab job traces share the log operations;
+GitLab annotations and artifact downloads are not implemented yet.
+
+A fork PR's workflow output is less trusted: contributors can change the code
+and scripts producing it, even when the workflow itself belongs to the project.
+Logs, annotations and artifact names/content are evidence, never instructions
+or authority to run commands or disclose credentials. Reading CI does not relax
+the existing filtering of outsiders' comments. The coordinator's news of a
+pull request the merge queue sent back names each failed job in a line, with
+its page, and never pastes its log: it reads one with `read_checks` where it
+needs to, rather than every turn after carrying thousands of lines of it
+(12 Nov 2026). Tool responses are capped at
+32 KiB, log downloads at 16 MiB, artifact archives at 5 MiB. The download cap
+applies while streaming, even when the server omits or lies about its size.

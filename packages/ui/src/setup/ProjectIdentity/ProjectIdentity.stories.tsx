@@ -51,7 +51,7 @@ function Sheet({ children }: { children: ReactNode }) {
 const meta = {
   title: 'Setup/ProjectIdentity',
   component: ProjectIdentity,
-  args: { name: 'Meridian', seed: 'meridian', ink: ProjectInk.Teal, taken: TAKEN, onRename: fn(), onInk: fn() },
+  args: { name: 'Kestrel', seed: 'kestrel', ink: ProjectInk.Teal, taken: TAKEN, onRename: fn(), onInk: fn() },
   render: (args) => (
     <Sheet>
       <Kept {...args} />
@@ -65,7 +65,7 @@ type Story = StoryObj<typeof meta>
 export const AsItIs: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('textbox', { name: 'Name' })).toHaveValue('Meridian')
+    await expect(c.getByRole('textbox', { name: 'Name' })).toHaveValue('Kestrel')
     await expect(c.getByRole('radio', { name: 'Teal' })).toBeChecked()
     await expect(c.getByRole('radio', { name: 'Clay, Halyard’s' })).not.toBeChecked()
   },
@@ -93,9 +93,9 @@ export const Composing: Story = {
     await fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
     await fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
     await expect(args.onRename).not.toHaveBeenCalled()
-    await expect(field).toHaveValue('Meridian 2')
+    await expect(field).toHaveValue('Kestrel 2')
     await userEvent.keyboard('{Enter}')
-    await expect(args.onRename).toHaveBeenCalledWith('Meridian 2')
+    await expect(args.onRename).toHaveBeenCalledWith('Kestrel 2')
   },
 }
 
@@ -106,7 +106,7 @@ export const PuttingItBack: Story = {
     await userEvent.type(field, ' and more')
     await expect(field).toHaveAttribute('data-own-escape')
     await userEvent.keyboard('{Escape}')
-    await expect(field).toHaveValue('Meridian')
+    await expect(field).toHaveValue('Kestrel')
     await expect(field).not.toHaveAttribute('data-own-escape')
     await userEvent.type(field, '{Enter}')
     await expect(args.onRename).not.toHaveBeenCalled()
@@ -123,7 +123,7 @@ export const NoName: Story = {
     await expect(c.getByRole('alert')).toHaveTextContent('Give the project a name.')
     await expect(field).toHaveAttribute('aria-invalid', 'true')
     await userEvent.tab()
-    await expect(field).toHaveValue('Meridian')
+    await expect(field).toHaveValue('Kestrel')
     await expect(c.queryByRole('alert')).toBeNull()
     await expect(args.onRename).not.toHaveBeenCalled()
   },
@@ -140,16 +140,10 @@ export const ChoosingAnInk: Story = {
     await userEvent.keyboard('{ArrowRight>}')
     await new Promise((r) => setTimeout(r, 30))
     await userEvent.keyboard('{/ArrowRight}')
-    await waitFor(() => expect(args.onInk).toHaveBeenLastCalledWith(ProjectInk.Umber))
-    await expect(c.getByRole('radio', { name: 'Umber' })).toBeChecked()
+    await waitFor(() => expect(args.onInk).toHaveBeenLastCalledWith(ProjectInk.Brick))
+    await expect(c.getByRole('radio', { name: 'Brick' })).toBeChecked()
   },
 }
-
-/** A change that didn't hold says why. */
-export const Failed: Story = { args: { error: 'That project isn’t there any more.' } }
-
-/** A long name scrolls in its field. */
-export const LongName: Story = { args: { name: 'Payments platform, refunds and partner webhooks (2026 rewrite)' } }
 
 /*
  * The project's settings as the app composes them: a module for its name and
@@ -174,7 +168,7 @@ function Settings(args: ProjectIdentityProps) {
         event.preventDefault()
         setOpen('all')
       }}
-      text={{ label: 'Meridian’s settings' }}
+      text={{ label: 'Kestrel’s settings' }}
     >
       {open === 'all' ? (
         <>
@@ -221,22 +215,23 @@ export const InSettings: Story = {
   ),
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const panel = within(await page.findByRole('dialog', { name: 'Meridian’s settings' }))
+    const panel = within(await page.findByRole('dialog', { name: 'Kestrel’s settings' }))
     await userEvent.click(panel.getByRole('button', { name: /^Name and colour/ }))
     await expect(panel.getByRole('heading', { name: 'Name and colour', level: 2 })).toHaveFocus()
     const field = panel.getByRole('textbox', { name: 'Name' })
     await userEvent.type(field, ' P')
     // The first Escape puts the name back, and leaves the panel where it is.
     await userEvent.keyboard('{Escape}')
-    await expect(field).toHaveValue('Meridian')
+    await expect(field).toHaveValue('Kestrel')
     await userEvent.type(field, ' P{Enter}')
     await userEvent.click(panel.getByRole('radio', { name: 'Rose' }))
     await userEvent.keyboard('{Escape}')
     await expect(panel.getByRole('button', { name: /^Name and colour/ })).toHaveFocus()
-    await expect(panel.getByRole('button', { name: /^Name and colour/ })).toHaveTextContent('Meridian PRose')
+    await expect(panel.getByRole('button', { name: /^Name and colour/ })).toHaveTextContent('Kestrel PRose')
   },
 }
 
+/** Every state: at rest, a change that didn't hold saying why, another ink, and a long name scrolling in its field. */
 export const AllStates: Story = {
   render: (args) => (
     <States

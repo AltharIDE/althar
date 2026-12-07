@@ -1,8 +1,8 @@
 import { RadioGroup } from 'radix-ui'
 
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import { Tooltip } from '../HoverCard/HoverCard'
 import s from './InkSwatches.module.css'
 
@@ -26,11 +26,15 @@ export const inkSwatchesText: InkSwatchesText = {
   inks: {
     [ProjectInk.Clay]: 'Clay',
     [ProjectInk.Ochre]: 'Ochre',
+    [ProjectInk.Sand]: 'Sand',
     [ProjectInk.Olive]: 'Olive',
     [ProjectInk.Moss]: 'Moss',
     [ProjectInk.Teal]: 'Teal',
     [ProjectInk.Slate]: 'Slate',
+    [ProjectInk.Indigo]: 'Indigo',
+    [ProjectInk.Plum]: 'Plum',
     [ProjectInk.Rose]: 'Rose',
+    [ProjectInk.Brick]: 'Brick',
     [ProjectInk.Umber]: 'Umber',
   },
   whose: (ink, project) => `${ink}, ${project}’s`,

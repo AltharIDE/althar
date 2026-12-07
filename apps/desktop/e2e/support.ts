@@ -1,6 +1,10 @@
-import { join } from 'node:path'
+import type { ChildProcess } from 'node:child_process'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { delimiter, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
-import { _electron as electron, type ElectronApplication, expect, type Page } from '@playwright/test'
+import { budget } from '@althar/testing/budget'
+import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
 
@@ -9,23 +13,23 @@ const app = join(import.meta.dirname, '..')
 /**
  * Althar's own window. Not `firstWindow()`: where the edge is the menu bar
  * (Linux), its sheet is a page of its own made as the app starts, and on a
- * busy machine it can be the first to appear.
+ * busy machine it can be the first to appear. A window's address can come
+ * after the window, so it reads them all until one is Althar's, and says
+ * which were open if none is.
  */
 export const mainWindow = async (electronApp: ElectronApplication): Promise<Page> => {
   const isMain = (page: Page) => page.url().split(/[?#]/)[0]?.endsWith('/renderer/index.html') === true
-  const deadline = Date.now() + 30_000
-  for (;;) {
-    const found = electronApp.windows().find(isMain)
-    if (found !== undefined) return found
-    if (Date.now() > deadline)
-      throw new Error(
-        `Althar's window didn't open; open: ${electronApp
-          .windows()
-          .map((page) => page.url())
-          .join(', ')}`,
-      )
-    await electronApp.waitForEvent('window', { timeout: 1_000 }).catch(() => undefined)
-  }
+  let found: Page | undefined
+  await expect
+    .poll(
+      () => {
+        found = electronApp.windows().find(isMain)
+        return found === undefined ? electronApp.windows().map((page) => page.url()) : 'open'
+      },
+      { message: "Althar's window opens" },
+    )
+    .toBe('open')
+  return found as Page
 }
 
 /**
@@ -38,30 +42,175 @@ export const mainWindow = async (electronApp: ElectronApplication): Promise<Page
 const quiet = process.platform === 'darwin' && process.env.ALTHAR_E2E_FOREGROUND !== '1'
 
 /**
- * Launches the app on `home`'s profile. Playwright has the window's `prefers-color-scheme` say light unless told otherwise;
+ * Chromium's switches for the display the run was given (scripts/display.ts): on Linux without Xvfb, its headless
+ * Ozone platform, which draws the windows in memory and shows them on no display, on a screen as big as Xvfb's (it
+ * would be 1 × 1 px otherwise).
+ */
+export const displaySwitches: ReadonlyArray<string> =
+  process.platform === 'linux' && process.env.ALTHAR_E2E_OZONE === 'headless'
+    ? ['--ozone-platform=headless', '--ozone-override-screen-size=1280,1024']
+    : []
+
+/** The commands the app runs as it would on any computer: git, Node and its npm, and Bun. */
+const TOOLS = ['git', 'node', 'npm', 'npx', 'bun', 'bunx'] as const
+
+/** Where `command` is on the tests' own PATH, if it is. */
+const which = (command: string): string | undefined => {
+  const name = process.platform === 'win32' ? `${command}.exe` : command
+  for (const dir of (process.env.PATH ?? process.env.Path ?? '').split(delimiter)) {
+    if (dir === '') continue
+    try {
+      accessSync(join(dir, name), constants.X_OK)
+      return join(dir, name)
+    } catch {
+      // Not here.
+    }
+  }
+  return undefined
+}
+
+/**
+ * The PATH the app is given: the tools it runs (`TOOLS`), as the tests find them, and the system's own folders, never the
+ * folders the tools came from, which on a person's computer hold their agents too (Homebrew's, `~/.local/bin`). Each tool
+ * is linked into a folder of `home`'s own. On Windows, where a program linked elsewhere no longer finds what it ships
+ * with, each tool's own folder instead, beside the system's.
+ */
+export const appPath = (home: string): string => {
+  if (process.platform === 'win32') {
+    const system = (process.env.SystemRoot ?? 'C:\\Windows').toLowerCase()
+    const own = (process.env.Path ?? process.env.PATH ?? '').split(delimiter).filter((dir) => dir.toLowerCase().startsWith(system))
+    const tools = TOOLS.flatMap((tool) => {
+      const at = which(tool)
+      return at === undefined ? [] : [dirname(at)]
+    })
+    return [...new Set([...tools, ...own])].join(delimiter)
+  }
+  const linked = join(home, '.e2e-path')
+  mkdirSync(linked, { recursive: true })
+  for (const tool of TOOLS) {
+    const at = which(tool)
+    if (at !== undefined && !existsSync(join(linked, tool))) symlinkSync(at, join(linked, tool))
+  }
+  return [linked, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter)
+}
+
+/**
+ * Where the app's home is: `home`, so nothing of the person's (their agents' folders and sign-ins, their git config,
+ * `~/Documents`) is what a test finds. On Windows Node reads it from USERPROFILE, and npm's global commands from APPDATA.
+ */
+const homeIn = (home: string): Record<string, string> =>
+  process.platform === 'win32' ? { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming') } : { HOME: home }
+
+/**
+ * Launches the app on `home`'s profile, with `home` as its home and a PATH without the person's agents (`appPath`), so
+ * what a test finds is what it set up, not what this computer has installed. Playwright has the window's `prefers-color-scheme` say light unless told otherwise;
  * `scheme: 'system'` leaves it to the app's own appearance, as it is outside a test.
  */
-export const launch = async (home: string, env: Record<string, string> = {}, { scheme }: { readonly scheme?: 'system' } = {}) => {
+/** What names the desktop to the app (main/windows/desktop.ts), left out of what a spec's app inherits. */
+const DESKTOP_NAMES = [
+  'XDG_CURRENT_DESKTOP',
+  'XDG_SESSION_DESKTOP',
+  'DESKTOP_SESSION',
+  'KDE_FULL_SESSION',
+  'KDE_SESSION_VERSION',
+  'GNOME_SHELL_SESSION_MODE',
+  'SWAYSOCK',
+  'I3SOCK',
+  'HYPRLAND_INSTANCE_SIGNATURE',
+  'NIRI_SOCKET',
+]
+
+/**
+ * The moves the app's runtime refused as its lifecycles don't draw them (the runtime's records.ts, `move`), each a line
+ * of the file its launch names, taken so each is said once, however often the app is launched on `home`.
+ */
+const refusedIn = (file: string): ReadonlyArray<string> => {
+  if (!existsSync(file)) return []
+  const said = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+  rmSync(file, { force: true })
+  return said
+}
+
+/**
+ * Fails the spec that made a move its lifecycle doesn't draw, as the unit tests' setup does: once the app has closed,
+ * however it closed, softly, so what else failed is said too. Outside a spec, as Playwright closes an app it left
+ * open, there is none to fail, and the file is left as it is.
+ */
+const failRefused = (file: string) => {
+  try {
+    test.info()
+  } catch {
+    return
+  }
+  const refused = refusedIn(file)
+  if (refused.length === 0) return
+  expect.soft(refused, 'Moves the app’s runtime refused, which their lifecycles don’t draw').toEqual([])
+}
+
+export const launch = async (
+  home: string,
+  env: Record<string, string> = {},
+  { scheme, switches = [] }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string> } = {},
+) => {
   // Run from inside an Electron app, as a lead in Althar is, the shell says to run Electron as Node; the app must run as itself.
   // And from inside an agent's sandbox, git is configured for the agent (its proxy, its safe folders): the app's git is its own.
+  // Windows names it Path, and a second spelling beside it would leave which one the app reads to chance.
+  // And the desktop it runs on is none the app knows (main/windows/desktop.ts), as CI's virtual display is: the window draws its own
+  // buttons, all three, whatever desktop the person running the specs is on (KWin's frame would draw none, GNOME close alone).
   const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => name !== 'ELECTRON_RUN_AS_NODE' && !name.startsWith('GIT_')),
+    Object.entries(process.env).filter(
+      ([name]) =>
+        name !== 'ELECTRON_RUN_AS_NODE' &&
+        // The real keychain is for a spec that asks for it (pairing.spec.ts), never one inherited from the shell.
+        name !== 'ALTHAR_NATIVE_KEYRING' &&
+        !name.startsWith('GIT_') &&
+        name.toUpperCase() !== 'PATH' &&
+        !DESKTOP_NAMES.includes(name),
+    ),
   )
+  const refused = join(home, 'refused-moves.log')
   const electronApp = await electron.launch({
+    timeout: budget.medium,
     // Chromium refuses to run as root with its sandbox, as in a container: there, without it.
-    args: [app, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])],
+    // And Chromium's switches a spec asks for, as for a camera where the machine has none.
+    args: [app, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
     ...(scheme === 'system' ? { colorScheme: null } : {}),
     env: {
       ...inherited,
+      ...homeIn(home),
+      PATH: appPath(home),
       ALTHAR_PROFILE: join(home, 'profile'),
       ALTHAR_WORKTREES: join(home, 'worktrees'),
       ALTHAR_FAKE_AGENTS: '1',
       ALTHAR_CODE_HOME: home,
+      // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
+      ALTHAR_QUIT_WITHOUT_ASKING: '1',
+      // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
+      // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
+      ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
+      // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
+      // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
+      ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
+      ALTHAR_REFUSED_MOVES: refused,
       ...(quiet ? { ALTHAR_QUIET: '1' } : {}),
       ...env,
     },
   })
-  return { electronApp, page: await mainWindow(electronApp) }
+  electronApp.once('close', () => failRefused(refused))
+  // And once a spec's own close has ended, should the app's end come after it.
+  const close = electronApp.close.bind(electronApp)
+  electronApp.close = async () => {
+    await close()
+    failRefused(refused)
+  }
+  // Playwright gives the config's times to the browsers it starts, not to an app it launches, whose actions would each have
+  // 30 s on any machine: a click, or a wait for the window, takes the medium budget, as an assertion does (playwright.config.ts).
+  electronApp.context().setDefaultTimeout(budget.medium)
+  // Keep the process while the transport is live: process() itself is unavailable after the app quits.
+  const child = electronApp.process()
+  return { electronApp, child, page: await mainWindow(electronApp) }
 }
 
 /** Answers the folder picker with `path`, or several, as if the person chose them. */
@@ -73,11 +222,169 @@ export const chooseFolder = (electronApp: ElectronApplication, path: string | Re
     typeof path === 'string' ? [path] : [...path],
   )
 
-/** Makes the first project of the folder at `path`, added from the first screen as the person would. */
+/**
+ * Past the door before the welcome and its tour, where they show: on a profile that hasn't passed them, Althar used here
+ * with no account. Then the welcome is on its agents.
+ */
+export const pastTheTour = async (page: Page) => {
+  const local = page.getByRole('button', { name: /^Use Althar on this / })
+  const skip = page.getByRole('button', { name: 'Skip', exact: true })
+  const agents = page.getByRole('heading', { name: 'Your agents', level: 1 })
+  await expect(local.or(skip).or(agents).first()).toBeVisible()
+  if (await local.isVisible()) await local.click()
+  await expect(skip.or(agents).first()).toBeVisible()
+  if (await skip.isVisible()) await skip.click()
+  await expect(agents).toBeVisible()
+}
+
+/** Past the welcome's tour and its agents, to its first project's step. */
+export const toFirstProject = async (page: Page) => {
+  await pastTheTour(page)
+  await page.getByRole('button', { name: /^Continue/ }).click()
+}
+
+/** Past the welcome's code host and tracker, where a tracker can be connected, opening the project made on it. */
+export const openMadeProject = async (page: Page) => {
+  const on = page.getByRole('button', { name: /^(Not now|Continue)$/ })
+  const open = page.getByRole('button', { name: /^Open (?!a project$)/ })
+  await expect(on.or(open).first()).toBeVisible()
+  if (await on.isVisible()) await on.click()
+  await open.click()
+}
+
+/** Makes the first project of the folder at `path`, added on the welcome as the person would, and opens it. */
 export const openFirstProject = async (electronApp: ElectronApplication, page: Page, path: string) => {
+  await toFirstProject(page)
   await chooseFolder(electronApp, path)
-  await page.getByRole('button', { name: /Add a folder/ }).click()
+  await page.getByRole('button', { name: /Choose a folder/ }).click()
+  // Ticked once found: one repository, or each of a folder of several.
+  await expect(
+    page.getByRole('list', { name: 'Repositories for the project' }).getByRole('checkbox', { checked: true }).first(),
+  ).toBeVisible()
   await page.getByRole('button', { name: /Make the project/ }).click()
+  await openMadeProject(page)
+}
+
+/**
+ * Text on show. The window keeps the screens of the places the person was on
+ * in the page, hidden (`KeptScreens`), and getByText finds text there too: a
+ * board's card behind its task, the coordinator's thread behind a lead's.
+ */
+export const shown = (page: Page, text: string | RegExp, options?: { readonly exact?: boolean }) =>
+  page.getByText(text, options).filter({ visible: true })
+
+/**
+ * Ship on a change's card, named by its route: its stops after Ship, as "Ship push" or "Ship review, then push, then
+ * ready". The header's and the board card's say how many commits instead.
+ */
+export const SHIP_ON_CARD = /^Ship (review|push)(, then (push|ready|merge))*$/
+
+/**
+ * Once the window is still, for a screenshot: the launch has played over it,
+ * and every animation and transition that ends (a fold opening, a dialog
+ * fading in, lanes easing to their widths) has ended. One that loops, as a
+ * spinner does, never ends, and isn't waited for.
+ */
+export const still = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      document.querySelector('[class*="veil"]') === null &&
+      document.getAnimations().every((one) => one.playState !== 'running' || one.effect?.getComputedTiming().endTime === Infinity),
+  )
+
+/** Reveal the current node without waiting on one that a streamed update can replace while it settles. */
+export const reveal = async (page: Page, what: Locator) => {
+  await expect(what).toBeVisible()
+  await still(page)
+  await expect(async () => {
+    await what.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }), undefined, { timeout: budget.small })
+    await expect(what).toBeInViewport({ timeout: budget.small })
+  }).toPass({ timeout: budget.medium })
+}
+
+/** Sizes Althar's window, and waits until its page is laid out at the new width. */
+export const sizeWindow = async (electronApp: ElectronApplication, page: Page, width: number, height: number) => {
+  const made = await electronApp.browserWindow(page)
+  const inner = await made.evaluate(
+    (one, [wide, high]) => {
+      one.setSize(wide, high)
+      return one.getContentSize()
+    },
+    [width, height] as const,
+  )
+  await page.waitForFunction(([wide, high]) => window.innerWidth === wide && window.innerHeight === high, inner)
+}
+
+/**
+ * Holds what the window sends the runtime, as a runtime too busy to answer
+ * would, until the function it gives back is called; what the runtime sends
+ * still arrives. What the window shows meanwhile it had already. React's
+ * scheduler wakes itself through a port too, with nothing in the message:
+ * that goes through.
+ */
+export const holdRuntime = async (page: Page) => {
+  await page.evaluate(() => {
+    const held: Array<() => void> = []
+    // oxlint-disable-next-line typescript/unbound-method -- applied to the port it was called on
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<MessagePort['postMessage']>) {
+      if (args[0] === null || args[0] === undefined) post.apply(this, args)
+      else held.push(() => post.apply(this, args))
+    } as MessagePort['postMessage']
+    Object.assign(window, {
+      release: () => {
+        MessagePort.prototype.postMessage = post
+        for (const send of held.splice(0)) send()
+      },
+    })
+  })
+  return () => page.evaluate(() => (window as unknown as { release: () => void }).release())
+}
+
+/** The header's ⋯, where the home's layout is: its panes, and which side the conversation is on. */
+const moreMenu = (page: Page) => page.getByRole('menu', { name: 'More' })
+export type LayoutItem = 'Conversation' | 'Board' | 'Conversation on the right'
+export const layoutItem = (page: Page, name: LayoutItem) => moreMenu(page).getByRole('menuitemcheckbox', { name, exact: true })
+
+/** Opens the header's ⋯ at its Layout. */
+export const openLayout = async (page: Page) => {
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(moreMenu(page)).toBeVisible()
+}
+
+/** Closes the header's ⋯ unpicked. */
+export const closeLayout = async (page: Page) => {
+  await page.keyboard.press('Escape')
+  await expect(moreMenu(page)).toHaveCount(0)
+}
+
+/** Picks one of the Layout checks in the header's ⋯: a pane, to show or hide it, or which side the conversation is on. */
+export const pickLayout = async (page: Page, name: LayoutItem) => {
+  await openLayout(page)
+  await layoutItem(page, name).click()
+  await expect(moreMenu(page)).toHaveCount(0)
+}
+
+/** The project's home with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
+export const showPanes = async (page: Page, want: { conversation: boolean; board: boolean }) => {
+  const panes = [['Conversation', want.conversation] as const, ['Board', want.board] as const]
+  for (const [name, on] of [...panes.filter(([, on]) => on), ...panes.filter(([, on]) => !on)]) {
+    await openLayout(page)
+    const item = layoutItem(page, name)
+    if (((await item.getAttribute('aria-checked')) === 'true') !== on) {
+      await item.press('Enter')
+      await expect(moreMenu(page)).toHaveCount(0)
+    } else await closeLayout(page)
+  }
+  await expectPanes(page, want)
+}
+
+/** The home's panes showing are these, as ⋯ says. */
+export const expectPanes = async (page: Page, shown: { conversation: boolean; board: boolean }) => {
+  await openLayout(page)
+  await expect(layoutItem(page, 'Conversation')).toHaveAttribute('aria-checked', String(shown.conversation))
+  await expect(layoutItem(page, 'Board')).toHaveAttribute('aria-checked', String(shown.board))
+  await closeLayout(page)
 }
 
 export const say = async (page: Page, words: string) => {
@@ -86,6 +393,31 @@ export const say = async (page: Page, words: string) => {
   await box.click()
   await box.fill(words)
   await box.press('Enter')
+}
+
+/**
+ * Moves a chat the coordinator started at once off Scratch and onto the board, as the person does (a task is a
+ * conversation plus parts, "Asides"): beside the conversation, from its pill over it, then Make it a task; the board alone,
+ * from the chip heading Up next, its row, then More for this task, and back.
+ */
+export const toBoard = async (page: Page, title: string) => {
+  const work = page.getByRole('region', { name: 'The project’s work' })
+  const asides = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
+  if ((await asides.count()) > 0) {
+    await asides.getByRole('tab', { name: title }).click()
+    await page.getByRole('button', { name: 'Make it a task' }).click()
+    await expect(asides.getByRole('tab', { name: title })).toHaveCount(0)
+    return
+  }
+  await work.getByRole('button', { name: /^Asides · / }).click()
+  await page.getByRole('list', { name: 'Asides' }).getByRole('listitem').filter({ hasText: title }).getByRole('button').first().click()
+  await page.getByRole('button', { name: 'More for this task' }).click()
+  await page
+    .getByRole('menu')
+    .getByRole('menuitem', { name: /^Move to the board/ })
+    .click()
+  await page.getByRole('button', { name: /^Back to / }).click()
+  await expect(work.getByRole('button', { name: /^Asides · / })).toHaveCount(0)
 }
 
 /**
@@ -101,12 +433,56 @@ export const planTask = (page: Page, title: string, lead = '[lead:finish]') => s
 /** Starts a task: asks the coordinator for it, and starts its plan at once rather than waiting out the countdown. */
 export const startTask = async (page: Page, title: string, lead = '[lead:finish]') => {
   await planTask(page, title, lead)
-  // The newest plan is the last in the conversation; any before it have started.
-  await page.getByRole('button', { name: 'Start now' }).last().click()
+  const plan = page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
+  await plan.getByRole('button', { name: 'Start now', exact: true }).click()
 }
 
-/** A section of the project's settings: Settings, the last of its views in the window's bar, then the section down the side. */
-export const projectSettings = async (page: Page, section: 'General' | 'Code and issues' | 'Rules' | 'Running' | 'Notes') => {
+/** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
+export const workingLead = async (page: Page, home: string) => {
+  await startTask(page, 'Keep the session alive', '[lead:wait]')
+  await expect
+    .poll(() => {
+      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+      try {
+        return (
+          store
+            .prepare(`SELECT t.id FROM turn_deliveries d
+          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
+          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
+            .get() !== undefined
+        )
+      } finally {
+        store.close()
+      }
+    })
+    .toBe(true)
+}
+
+/** Quits with work running, as a second Quit does: it says yes to the question the first asks. */
+export const quitAnyway = async (electronApp: ElectronApplication, child: ChildProcess) => {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  // Teardown may reach an app already quitting; either Quit can close the transport before its evaluation answers.
+  await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
+  if (child.exitCode === null && child.signalCode === null) await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
+  // An evaluation failing is not enough: the process must actually exit.
+  await exited
+}
+
+/**
+ * Closes the window as the person does, by its close button, and waits until it is gone. Playwright's own close ends the
+ * page under the window, which never hears that it is closing: whether an activation or a Quit just after finds it gone,
+ * and opens another, hangs on how far its teardown got, and one that finds it still there opens none. Closed as a person
+ * closes it, it is closing from the first.
+ */
+export const closeWindow = async (electronApp: ElectronApplication, page: Page) => {
+  const closed = page.waitForEvent('close')
+  await (await electronApp.browserWindow(page)).evaluate((window) => window.close())
+  await closed
+}
+
+/** A section of the project's settings: Settings, the last of its views in its header, then the section down the side. */
+export const projectSettings = async (page: Page, section: 'General' | 'Code and issues' | 'Tasks' | 'Rules' | 'Running' | 'Notes') => {
   await page
     .getByRole('radiogroup', { name: 'View' })
     .getByRole('radio', { name: /^Settings/ })
@@ -117,12 +493,31 @@ export const projectSettings = async (page: Page, section: 'General' | 'Code and
     .click()
 }
 
-/** From the project's settings back to its work: the conversation with its coordinator. */
-export const backToWork = async (page: Page) => {
-  await page
-    .getByRole('radiogroup', { name: 'View' })
-    .getByRole('radio', { name: /^Conversation/ })
-    .click()
+/**
+ * From the project's settings back to its work: home, its conversation with its coordinator alone, as from anywhere in the
+ * project; ⋯ picks only what isn't so already.
+ */
+export const backToWork = (page: Page) => showPanes(page, { conversation: true, board: false })
+
+/**
+ * Has the project ask about more than what can't be undone, as it did before
+ * allowing everything was the default (ADR-097): from its Rules' What asks;
+ * then back to the conversation.
+ */
+export const askAboutMore = async (page: Page) => {
+  await projectSettings(page, 'Rules')
+  await page.getByRole('button', { name: 'Ask about more' }).click()
+  await page.getByRole('listitem', { name: 'The rest' }).waitFor()
+  await backToWork(page)
+}
+
+/** Leaves what the lead commits for the person's Push, as before it went up on its own (ADR-072); then back to the conversation. */
+export const pushByHand = async (page: Page) => {
+  await projectSettings(page, 'Tasks')
+  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits automatically' })
+  await pushes.click()
+  await expect(pushes).not.toBeChecked()
+  await backToWork(page)
 }
 
 /**

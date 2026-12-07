@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DRAFT_GITHUB, DRAFT_JIRA, DRAFT_LINEAR, DRAFT_LONG, FILED_LINEAR } from '../../fixtures/coordinator'
+import { DRAFT_GITHUB, DRAFT_JIRA, DRAFT_LINEAR, DRAFT_LONG, FILED_LINEAR } from '../../fixtures/work/coordinator'
 import { IssueDraftState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -23,11 +23,44 @@ type Story = StoryObj<typeof meta>
 export const Pending: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('article', { name: /Issue draft · Linear · Meridian/ })).toBeInTheDocument()
+    await expect(c.getByRole('article', { name: /Issue draft · Linear · Kestrel/ })).toBeInTheDocument()
     await expect(c.getByRole('heading', { level: 3, name: DRAFT_LINEAR.title })).toBeInTheDocument()
     await expect(c.getByText('Labels: refunds, webhooks, bug')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'File issue' }))
     await expect(args.onFile).toHaveBeenCalled()
+  },
+}
+
+/** With the priority it is filed with, beside its labels. */
+export const WithPriority: Story = {
+  args: { priority: 'Low' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Priority: Low · Labels: refunds, webhooks, bug')).toBeInTheDocument()
+  },
+}
+
+/** With every field its tracker has that it is filed with: its project, milestone, assignee and due date, beside its priority and labels. */
+export const WithItsFields: Story = {
+  args: {
+    priority: 'High',
+    details: ['Project: 0.7.0', 'Milestone: Beta', 'Assignee: Sam Rivera', 'Due: 2026-11-30'],
+    onAlwaysAtOnce: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByText(
+        'Priority: High · Project: 0.7.0 · Milestone: Beta · Assignee: Sam Rivera · Due: 2026-11-30 · Labels: refunds, webhooks, bug',
+      ),
+    ).toBeInTheDocument()
+  },
+}
+
+/** Always file at once files this one, and has every later issue filed at once, without a card. */
+export const AlwaysFileAtOnce: Story = {
+  args: { onAlwaysAtOnce: fn() },
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Always file at once' }))
+    await expect(args.onAlwaysAtOnce).toHaveBeenCalled()
   },
 }
 
@@ -60,6 +93,18 @@ export const Filing: Story = {
   },
 }
 
+/** Filed, and waiting for the time its tracker said: it can still be thrown away, which sends nothing, but not changed. */
+export const Waiting: Story = {
+  args: { state: IssueDraftState.Waiting, waitingUntil: '14:05' },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Linear asked Althar to wait. Filing at 14:05…')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'File issue' })).toHaveAttribute('aria-busy', 'true')
+    await expect(c.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Discard' })).toBeInTheDocument()
+  },
+}
+
 /** Perhaps filed: the tracker's answer was lost, so the person looks there before filing it again. */
 export const Uncertain: Story = {
   args: {
@@ -75,7 +120,7 @@ export const Uncertain: Story = {
 
 /** The tracker turned it down: the card says why, and it can be filed again. */
 export const Failed: Story = {
-  args: { state: IssueDraftState.Failed, error: 'Linear says the team Meridian no longer takes issues from this account.' },
+  args: { state: IssueDraftState.Failed, error: 'Linear says the team Kestrel no longer takes issues from this account.' },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText(/Couldn’t file it on Linear\. Linear says the team/)).toBeInTheDocument()
@@ -88,19 +133,44 @@ export const Failed: Story = {
 export const Filed: Story = {
   args: { state: IssueDraftState.Filed, issue: FILED_LINEAR },
   play: async ({ canvasElement }) => {
-    const link = within(canvasElement).getByRole('link', { name: /MER-244/ })
+    const link = within(canvasElement).getByRole('link', { name: /KES-244/ })
     await expect(link).toHaveAttribute('href', FILED_LINEAR.href)
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(within(canvasElement).queryByRole('button')).not.toBeInTheDocument()
   },
 }
 
+/** Filed at once, as you prefer: its line is the record, and says it can ask first next time. */
+export const FiledAtOnce: Story = {
+  args: { state: IssueDraftState.Filed, issue: FILED_LINEAR, direct: true, onAlwaysAsk: fn() },
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Always ask first' }))
+    await expect(args.onAlwaysAsk).toHaveBeenCalled()
+  },
+}
+
+/** Filed, with what its tracker left off said under it. */
+export const FiledWithSomethingLeftOff: Story = {
+  args: {
+    state: IssueDraftState.Filed,
+    issue: FILED_LINEAR,
+    direct: true,
+    onAlwaysAsk: fn(),
+    leftOff: ['Label “nonesuch”: Linear left it off.', 'cycle not set: Linear refused it.'],
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByText('Left off: Label “nonesuch”: Linear left it off. cycle not set: Linear refused it.'),
+    ).toBeInTheDocument()
+  },
+}
+
 /** Filed where the tracker gave no address to open: the key, as text. */
 export const FiledWithoutALink: Story = {
-  args: { state: IssueDraftState.Filed, issue: { key: 'MER-244', href: 'linear://issue/MER-244' } },
+  args: { state: IssueDraftState.Filed, issue: { key: 'KES-244', href: 'linear://issue/KES-244' } },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).queryByRole('link')).not.toBeInTheDocument()
-    await expect(within(canvasElement).getByText('MER-244')).toBeInTheDocument()
+    await expect(within(canvasElement).getByText('KES-244')).toBeInTheDocument()
   },
 }
 
@@ -228,7 +298,7 @@ export const FiledFromTheCard: Story = {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: 'File issue' }))
     await expect(c.getByText('Filing on Linear…')).toBeInTheDocument()
-    await waitFor(() => expect(c.getByRole('link', { name: /MER-244/ })).toBeInTheDocument())
+    await waitFor(() => expect(c.getByRole('link', { name: /KES-244/ })).toBeInTheDocument())
     await waitFor(() => expect(c.getByRole('article')).toHaveFocus())
   },
 }
@@ -266,7 +336,7 @@ export const FromATasksLead: Story = {
         here.
       </Turn>
       <IssueDraft {...args} />
-      <IssueDraft {...args} {...DRAFT_JIRA} mark={DRAFT_LINEAR.mark} source="Linear" container="Meridian" labels={['perf']} />
+      <IssueDraft {...args} {...DRAFT_JIRA} mark={DRAFT_LINEAR.mark} source="Linear" container="Kestrel" labels={['perf']} />
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <Button variant="signal" size="small">
           File all 2
@@ -295,6 +365,8 @@ export const AllStates: Story = {
         { state: 'hover', node: <IssueDraft {...args} {...DRAFT_JIRA} /> },
         { state: 'focus', node: <IssueDraft {...args} {...DRAFT_JIRA} /> },
         { state: 'pressed', node: <IssueDraft {...args} {...DRAFT_JIRA} /> },
+        { state: 'waiting its turn', node: <IssueDraft {...args} state={IssueDraftState.Waiting} /> },
+        { state: 'waiting until', node: <IssueDraft {...args} state={IssueDraftState.Waiting} waitingUntil="14:05" /> },
         { state: 'filing', node: <IssueDraft {...args} state={IssueDraftState.Filing} /> },
         {
           state: 'failed',

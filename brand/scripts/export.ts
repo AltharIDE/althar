@@ -7,9 +7,9 @@
 import { copyFile, readFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-import { catalog } from '../src/catalog'
-import { ico } from '../src/ico'
-import { EXPORT, png, rasterise, write, writeAll } from '../src/files'
+import { catalog } from '../src/pack/catalog'
+import { ico } from '../src/pack/ico'
+import { EXPORT, png, rasterise, write, writeAll } from '../src/pack/files'
 
 const only = process.argv[2]
 const repo = resolve(import.meta.dirname, '../..')
@@ -31,7 +31,20 @@ if (only === undefined || only === 'drawings') {
 
   /* The app icons are the desktop app's: copied, never redrawn, so the pack can't differ from the Dock. */
   const icons = resolve(repo, 'apps/desktop/resources')
-  for (const name of ['cobalt', 'cobalt-dark', 'paper', 'ink', 'solid', 'solid-dark']) {
+  for (const name of [
+    'cobalt',
+    'cobalt-dark',
+    'paper',
+    'ink',
+    'solid',
+    'solid-dark',
+    'first-snow',
+    'silent-night',
+    'jumper',
+    'fireside',
+    'gingerbread',
+    'cocoa',
+  ]) {
     const svg = await readFile(resolve(icons, `icons/${name}.svg`), 'utf8')
     await write(`app-icon/${name}.svg`, svg)
     await write(`app-icon/${name}-1024.png`, await png(svg, 1024))

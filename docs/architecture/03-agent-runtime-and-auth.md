@@ -25,19 +25,19 @@ durable project layer that differentiates it.
 
 Althar reaches every agent through one protocol, the Agent Client Protocol
 (ACP), and adds native channels per agent only where ACP falls short
-([ADR-002](../decisions/002-acp-for-every-agent.md)).
+([ADR-002](../decisions/agents.md#acp-for-every-agent)).
 
 ## Agents in the MVP
 
 Claude Code, Codex and OpenCode are interchangeable from the first version, and
-seven more since October 2026 ([ADR-050](../decisions/050-an-agent-joins-where-althar-can-hold-it-to-asking.md)). A
+seven more since October 2026 ([ADR-050](../decisions/agents.md#which-agents-join)). A
 task's lead, any step and the coordinator can run on any of them, and a task
 can move between them.
 
 | Agent | How Althar runs it | Sign-in, held by the agent | Notes |
 |---|---|---|---|
 | Claude Code | `claude-agent-acp`, the ACP project's adapter on the Claude Agent SDK. Claude Code has no native ACP | Claude plan or Anthropic API key; status from `claude auth status` | Starts in the user's own default mode, which can be `bypassPermissions`, so Althar turns bypass off and adds ask rules for every session. The Agent SDK reports usage limits, but the adapter doesn't forward them |
-| Codex | `codex-acp`, the ACP project's adapter, driving its own bundled Codex | ChatGPT plan or OpenAI API key; status from `codex login status` | Althar uses its `workspace-write` mode, not the default `agent` mode, whose automatic reviewer answers requests itself. Usage limits reach the adapter but are only rendered as `/status` text |
+| Codex | `codex-acp`, the ACP project's adapter, driving the Codex its lockfile pins (downloaded on first use) or the person's own where it fits | ChatGPT plan or OpenAI API key; status from `codex login status` | Althar uses its `workspace-write` mode, not the default `agent` mode, whose automatic reviewer answers requests itself. Usage limits reach the adapter but are only rendered as `/status` text |
 | OpenCode | `opencode acp`, native | API keys for any provider; local model servers; status from `opencode auth list` | The bring-your-own-key route. It cannot use a Claude plan. It allows most actions without asking unless configured, so Althar starts it with inline config that makes it ask |
 | GitHub Copilot | `copilot --acp`, native (public preview); Althar can download it | A Copilot plan; no status command | Asks before every edit, command and fetch in its `#agent` mode. Althar holds its `allow_all` off and sends the person's `/` messages as words, as `/yolo` would turn asking off. A repository's hooks can approve, so it leads no review. One account until its keychain sign-in is seen per folder |
 | Junie | `junie --acp=true`, native | A JetBrains AI plan or a Junie key; no status command | Ordinary edits inside the project don't ask; commands, sensitive files and MCP tools do. Althar holds its brave mode off. Its plan mode has no edit tools, so readers run there. One account until Althar signs a home out before removing it |
@@ -45,7 +45,9 @@ can move between them.
 | Kimi Code | `kimi acp`, native | A Kimi Code membership; status from `kimi provider list` | Commands ask; edits inside a git repository and web fetches don't. Its plan mode refuses edits, so readers run there |
 | Mistral Vibe | `vibe-acp`, native | A Mistral key its browser sign-in makes, paid by Le Chat Pro or Team, or pay-as-you-go; no status command | Its `ask` mode asks before edits, web, MCP tools and most commands; no read-only mode, so readers ask and Althar's rules deny their writes. One account: its key is a keychain item every folder shares |
 | Qwen Code | `qwen --acp --approval-mode default`, native | Alibaba Cloud's Coding Plan key or any provider's; no status command | Starts in `auto`, a model judging what is safe, unless told. Commands it reads as only reading run unasked. A repository's `.qwen/settings.json` can add allow rules |
-| Google Antigravity | `agy_acp_server.par`, Google's own ACP server, apart from the `agy` CLI; Althar downloads 1.3.0 from Google at the person's asking, pinned by sha256, as Orca does. No Windows build | A Google account, signed in only inside Althar over ACP's `authenticate`; no status command | Every role runs in `default`, held there, as `auto_edit` and `yolo` approve unasked; no read-only mode, so Althar's rules deny a reader's writes. The model's questions come as permission requests on `interaction_` tool calls and go to the person. Its sign-in is the home's own file, not the keychain. Google's terms may count a sign-in from another app a breach |
+| Google Antigravity | `agy_acp_server.par` (`agy_acp_server.exe` on Windows), Google's own ACP server, apart from the `agy` CLI and the Antigravity app; Althar downloads 1.3.0 from Google at the person's asking, pinned by sha256, as Orca does, for macOS, Linux and Windows on Intel and Arm. Where Google has no build, Settings says so | A Google account, signed in only inside Althar over ACP's `authenticate`; no status command | Every role runs in `default`, held there, as `auto_edit` and `yolo` approve unasked; no read-only mode, so Althar's rules deny a reader's writes. The model's questions come as permission requests on `interaction_` tool calls and go to the person. Its sign-in is the home's own file, not the keychain. Google's terms may count a sign-in from another app a breach |
+
+An agent download has a deadline for the whole response, including its body: 30 seconds for release metadata and ten minutes for the archive. A timeout or interrupted install aborts its network request, removes the temporary download and frees the install reservation so the person can try again. A working installed version stays in place until its replacement has been checked.
 
 What each agent reports was read from the agents themselves on 28 September
 2026, with `scripts/probe.ts` in `@althar/provider-adapters`: claude-agent-acp
@@ -65,7 +67,7 @@ and help. Google Antigravity's server 1.3.0 is as Orca (stablyai/orca) runs
 it, from Orca's code and its recording of a real session; it hasn't run here.
 None has run signed in against its vendor's models yet. Which agents join, and
 why four more wait, is
-[ADR-050](../decisions/050-an-agent-joins-where-althar-can-hold-it-to-asking.md).
+[ADR-050](../decisions/agents.md#which-agents-join).
 
 Althar checks sign-in with each agent's documented status command, never by
 reading a credential store, and tells the user the agent's own login command
@@ -74,12 +76,12 @@ line sign in separately; the adapter uses the command line's sign-in.
 
 An agent can have several sign-ins. Each is an account with its own folder,
 and the agent's usual folder is the first
-([ADR-012](../decisions/012-several-accounts-per-agent.md); Several accounts,
+([ADR-012](../decisions/agents.md#accounts); Several accounts,
 below).
 
 Another ACP agent is added by a registry entry and the contract suite, not new
 code, where its entry can say what keeps it asking
-([ADR-050](../decisions/050-an-agent-joins-where-althar-can-hold-it-to-asking.md)).
+([ADR-050](../decisions/agents.md#which-agents-join)).
 Gemini CLI no longer runs on Google's consumer plans (since 18 June 2026), which
 moved to Antigravity.
 
@@ -98,7 +100,7 @@ The domain depends on the adapter's own interface, in
 `@althar/provider-adapters`, not directly on a vendor SDK, CLI schema, or
 ACP revision. No ACP type appears in it, so a native adapter for one agent
 (Tier B below) can stand in without callers changing. It is written with Effect
-([ADR-009](../decisions/009-effect-on-the-runtime-side.md)).
+([ADR-009](../decisions/foundations.md#effect-on-the-runtime-side)).
 
 ```ts
 connect(options: {
@@ -296,6 +298,14 @@ type AgentDefinition = {
   time. Adapters written for Node run on a Node the packaged app ships, and
   on Electron's own Node in development ([02](02-desktop-runtime.md),
   ADR-033).
+- The programs those adapters drive, Claude Code's and Codex's, don't ship:
+  each comes on first use, the exact npm package the adapters' lockfile pins
+  for the platform, checked by its sha512 integrity and kept under the
+  profile (`pinnedPrograms.ts`, runtime's `Installs`). The person's own install
+  runs where its version is one the adapter can drive, read from where it is
+  installed; the adapter is told which program to drive
+  (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`). The same holds on a home and on a
+  worker ([the plan](../plans/agents-on-first-use.md)).
 - Agents the user installs, such as OpenCode, are found by probe, and their
   version is checked against the support matrix.
 - Adding an ACP agent means adding an entry and passing the contract suite.
@@ -322,7 +332,7 @@ durable, observable nodes.
 
 Althar assembles every session's starting context. A new session learns
 about the task only from its brief. No session depends on what another agent
-remembered ([ADR-005](../decisions/005-althar-briefs-every-agent.md)).
+remembered ([ADR-005](../decisions/agents.md#briefs-and-switching-agent-or-model)).
 
 A brief contains, as the role needs:
 
@@ -400,6 +410,22 @@ which stops as the new one takes over. A model of the same agent is set at
 once, for the next turn, since that starts nothing. A switch Althar makes, at
 a usage limit or a stall, starts the new agent with "carry on" as before.
 
+Starting a replacement fences the outgoing session from future input before
+the replacement connects. A failed startup returns that ownership to the same
+outgoing session, if it still owns the thread. Stop checks ownership again at
+prompt dispatch, so a turn stopped while preparing never reaches the agent.
+The durable delivery record precedes dispatch; a separate prompt receipt is
+positive evidence, and a missing receipt never makes a dispatched turn safe
+to replay.
+
+An explicit Stop records its intent before cancellation. Quitting records a
+different shutdown intent: on the next launch, never-dispatched queued input
+can resume on its previous agent, model and effort. Explicitly stopped,
+abandoned, archived and suspended work stays stopped. Workflow attempts own
+their recovery. A failed turn keeps all its input, including quiet news and
+notes, for retry or the account's usage reset; that waiting input holds no
+place among the agents at work.
+
 This will be tuned. Candidates include a fresh take that leaves out the
 previous agent's reasoning (research in 2026 suggests a stronger model does
 better without a weaker model's trajectory), starting again from base rather
@@ -415,43 +441,111 @@ release (Tier D), and provider-signed reasoning is lost either way.
 A usage limit belongs to an account (`ProviderPrincipal`), so it pauses every
 session on that account at once ([05](05-workflow-engine.md)). The agent's
 other accounts are not out, and moving on tries them first (Several
-accounts, below). ACP does not report limits. Althar detects them in two
-layers:
+accounts, below). ACP does not report plan windows yet. Althar detects limits
+in two layers:
 
 1. **From errors, on every agent.** Each adapter classifies a failed turn as
-   `usage_limit`, with the reset time when the error carries one. Claude's
-   adapter also reports failures in structured form when the client asks (the
-   JetBrains AIR `sessionFailure` extension, in `_meta`): its category and the
-   actions it suggests tell an exhausted quota from a short rate limit and a
-   full context, where the text alone can't. Every failure is one of
-   `usage_limit`, `context_full` (start a new session from a brief),
-   `transient` (a short rate limit or an overloaded service: retry after a
-   pause), `auth_required`, `invalid_request` or `unknown`.
-2. **From account status, where the agent exposes it.** A native side channel
-   reports use per window and reset times before the limit is reached:
-   - Claude Code: the Agent SDK's `rate_limit_event` gives status, use per
-     window (five-hour, seven-day, per model) and reset times.
-     `claude-agent-acp` doesn't forward it, so Althar ships the adapter
-     with a patch that forwards it as an ACP extension notification, and
-     offers the patch upstream.
+   `usage_limit`, with the reset time when the error carries one, from each
+   agent's own words (`failures.ts`): a length ("reset after 19h14m47s"), a
+   time on a clock in a named zone or this computer's ("resets 3pm
+   (Europe/Budapest)", "try again at 3:05 PM"), or a date. Some agents give
+   it as a code (Junie's -32010, Mistral Vibe's -31001) or in the error's
+   data (OpenCode's `provider.quota`), and Copilot says it as a message and
+   ends its turn as if done (the registry's `failsInText`). Claude's and
+   Codex's adapters also report failures in structured form when the client
+   asks (the JetBrains AIR `sessionFailure` extension, in `_meta`): its
+   category and the actions it suggests tell an exhausted quota from a short
+   rate limit and a full context, where the text alone can't. A
+   failure that ends a turn comes on the prompt's response, the turn
+   `end_turn` like any other; a warning while the agent retries by itself
+   comes on a `session_info_update`. Every failure is one of `usage_limit`,
+   `context_full` (start a new session from a brief), `session_lost` (the
+   agent no longer has the session, as Claude Code's adapter answers
+   "Resource not found", -32002, for one whose process died: what the turn
+   was given goes to a fresh session briefed from the record, and where none
+   can start, the turn fails saying so, and Try again starts one), `transient` (a lost
+   connection, a short rate limit, an overloaded or failing service: waited
+   out while offline, and retried after a pause, ADR-060), `auth_required`,
+   `invalid_request` or `unknown`.
+2. **From account status, before the limit is reached.** Plan usage is
+   required for every agent and every subscription account
+   ([plan](../plans/plan-usage.md)). An account's windows (five hours, a
+   week, a month, told apart by length) come from the first of these that
+   works for its (agent, provider) pair:
+   1. ACP's quota feature, once an adapter advertises it (an RFD is open:
+      [#2316](https://github.com/agentclientprotocol/agent-client-protocol/pull/2316);
+      v1's `usage_update` carries context and cost only, and ACP v2, a Draft,
+      leaves it unchanged);
+   2. an extension the adapter ships in ACP;
+   3. the agent's own control channel, started with the account's home;
+   4. the provider's usage endpoint, read with the account's own sign-in:
+      the usage read, rule 3's one exception
+      ([ADR-062](../decisions/agents.md#reading-plan-usage)).
+
+   Today (`usageSources.ts` declares each pair's sources, or why it has none):
+   - Claude Code: live, `claude-agent-acp` forwards the Agent SDK's
+     `rate_limit_event` in `usage_update` `_meta["_claude/rateLimit"]`, and
+     dropped an event that arrived before a turn's first usage figure
+     until 0.106.0
+     ([#1127](https://github.com/agentclientprotocol/claude-agent-acp/issues/1127)),
+     where upstream sends it with the next update; Althar's patch (`patches/`)
+     no longer carries that.
+     The event's own window has a use only near its limit; each window the
+     CLI tracks is in its `unifiedWindows`, sent whenever one's rounded
+     percentage moves. Where no session has said for a quarter of an hour, as
+     on an idle account, or a window only it says (a model's own week) is
+     that old or has reset: Anthropic's `/api/oauth/usage`, at most every five minutes,
+     waiting as long as it asks. Each window is dated when it was read, and
+     the endpoint's answer when it was asked, so it never replaces a window a
+     session said after that, however often the reader gives it again; its
+     others it does. An account's age is its oldest window's.
    - Codex: app-server's `account/rateLimits/read` and
-     `account/rateLimits/updated`, through a small app-server connection used
-     only for this.
-   - OpenCode: the provider's rate-limit errors and retry hints. API keys have
-     no plan windows.
+     `account/rateLimits/updated` (`usage.ts`), started in the account's
+     home; ChatGPT's `wham/usage` where it can't answer.
+   - Copilot CLI: the server its SDK drives (`copilot --headless --stdio`),
+     started in the account's home, asked `account.getQuota` for its premium
+     requests, a month's (`usage.ts`); on a timer, only while the account
+     works, as the server is large and signs in each time. Built from the
+     SDK's types and not yet seen against a real account: where it can't
+     answer, whatever it says instead, Copilot says why it has no reading,
+     calmly, as before it was asked. Copilot works on past its month, so the
+     month is shown and never steers work (`soft`).
+   - Kimi Code and Grok Build: their providers' usage URLs.
+   - OpenCode: plan or key is told per provider from its own
+     `opencode auth list --standalone --format json` (2.x; 1.x can't say).
+     OpenCode Go, a plan with limits, is read from OpenCode's own
+     `opencode api --standalone experimental.usage.limits` in the account's
+     home, through its OpenCode Console sign-in; Althar reads the answer,
+     never the sign-in. With Go's key alone it is connected, unread. Its
+     other plan sign-ins are kept in its own database, and not read.
+   - Althar's own Copilot, Junie, Mistral Vibe, Qwen Code and Antigravity give
+     their usage to no other app; each says why, calmly, rather than as a fault.
+
+   Errors (layer 1) stay under all of it: they say a limit was reached, not
+   how much is left.
 
 ```ts
 type AccountStatus = {
   principalId: string
-  state: "ok" | "warning" | "limited"
-  windows: Array<{ kind: string; usedFraction?: number; resetsAt?: string }>
-  source: "error" | "side_channel"
+  state: "ok" | "warning" | "limited" | "fault"
+  windows: Array<{ kind: "five_hour" | "weekly" | "monthly" | "other"; label?: string; usedPercent: number; resetsAt?: string }>
+  source: "acp" | "acp_extension" | "agent" | "endpoint" | "error"
+  fault?: "sign_in_again" | "expired" | "source_changed" | "unreachable" | "no_source" | "no_data_yet" | "cannot_classify"
+  noReading?: string // why the agent's usage can't be read, said calmly
   observedAt: string
 }
 ```
 
-With account status, the scheduler can hold or move work before the limit is
-reached rather than after.
+With the windows, the scheduler moves or holds new work before the limit is
+reached rather than after ([05](05-workflow-engine.md), Usage limits): an
+account's room is its tightest window left, as last read (a window past its
+reset is unknown until it is read again, and left out, as the window's gauge
+and pickers leave it out by their own clock; an account with none left is
+sent as reset since, with its age and fault, and its agent says it hasn't
+been read since; a model's own window counts for
+that model; money spent past the plan doesn't), and under 5% it is nearly out.
+Warnings fire at 50, 25, 10 and 5% remaining (once per account, window and
+reset).
 
 ## Provider session lifecycle
 
@@ -562,6 +656,12 @@ principal for a bounded purpose.
 
 ### Vendor CLI and subscription login policy
 
+[ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
+proposes replacing rules 5–8's blanket device/remote split with verified
+provider support for sign-in on a personal host, separately from managed
+cloud support. It keeps provider-owned login and forbids copying vendor
+credential caches. This is a proposal, not a verified support matrix.
+
 Some providers offer a useful local CLI authenticated through a consumer or
 team subscription but no supported API equivalent. Presence of that CLI is a
 capability, not permission to extract or relay its session.
@@ -572,7 +672,10 @@ Rules:
 2. Althar may invoke documented status/login commands or react to a
    structured `auth_required` response.
 3. Althar never reads, scrapes, copies, decrypts, exports, uploads, or
-   synchronizes the CLI's credential cache.
+   synchronizes the CLI's credential cache, but for one exception: the
+   usage read ([ADR-062](../decisions/agents.md#reading-plan-usage)),
+   an account's access token read into memory for one allowlisted `GET` to
+   its provider's usage URL, and dropped.
 4. It never asks for a provider password or browser session cookie.
 5. Subscription-backed execution runs on the user's device and only where the
    provider's current documentation and terms permit that use.
@@ -596,7 +699,7 @@ of a vendor's private auth cache.
 
 An agent can have several sign-ins on one Mac: a work and a personal plan,
 a plan per client, several OpenCode logins
-([ADR-012](../decisions/012-several-accounts-per-agent.md)). Each is an
+([ADR-012](../decisions/agents.md#accounts)). Each is an
 **account**: one sign-in, kept by the agent in a folder of its own, its
 **home**. Althar only points the agent at the folder, and the rules above
 still hold: it never reads, copies or moves what the agent keeps there.
@@ -659,11 +762,14 @@ support is built, and checked again by the contract suite.
 - Every account can run work. A project's rules can limit each agent to some
   of its accounts, which is an `ExecutionGrant`'s `allowedProjectIds`.
 - Moving to the agent's next account on a limit is the project's rule too,
-  off until the person turns it on (ADR-012).
+  on by default, with an explicit first-account strategy to keep it off (ADR-012).
 - A conversation stays on the account it runs on, for its session and its
   prompt cache.
-- A new session takes the first account, in the person's order, that is
-  allowed for the project, signed in, and not out of usage.
+- A new conversation chooses an allowed account by the project's strategy:
+  first account, least depleted, most depleted, random, or Settings order
+  ([the decision](../decisions/agents.md#accounts)). Signed-out and exhausted
+  accounts are skipped where switching is enabled; a conversation with room
+  stays on its account.
 - The account is not picked per message. Pinning a conversation to one
   account can come later.
 
@@ -746,11 +852,26 @@ Automatic provider upgrades must not silently change an in-flight run's
 adapter semantics. An app update can add support, but active sessions stay tied
 to the adapter/protocol version with which they began.
 
+### Every agent alike
+
+A feature built for one agent is built for every one that can have it, in
+the same release, and where one can't, its registry entry and this table say
+why
+([ADR-082](../decisions/foundations.md#a-feature-ships-for-every-service-that-can-have-it)).
+What isn't alike, as read on 31 October 2026:
+
+| What | Which agents have it | Why the others don't | What follows |
+| --- | --- | --- | --- |
+| A sandbox that holds the coordinator's and readers' commands (`contains`, `holds`) | Claude Code | Not read for the others yet. Codex has a sandbox of its own | ADR-082, task 4 |
+| A lead's sandbox exceptions worked out from the start (`upFront`) | Claude Code | As above | ADR-082, task 4 |
+| The coordinator judging permissions (`permissionJudge`) | Claude Code | Not read: it needs session settings that drop the agent's built-in tools, hooks and own MCP servers. Without it the person is asked | ADR-082, task 5 |
+| Reviewing a pull request from outside (`reviewing.outside`) | Claude Code, OpenCode | Codex's entry holds it off; the rest aren't read yet | ADR-082, task 6 |
+
 ## Permission routing
 
 Althar must see every permission request to apply the project's rules,
 including the always-ask list
-([ADR-007](../decisions/007-permission-requests-reach-althar.md)).
+([ADR-007](../decisions/what-agents-may-do.md#how-a-request-reaches-althar)).
 
 - Every session starts in a mode where the agent asks rather than acts. No
   session starts in a bypass mode. Requests arrive as ACP
@@ -775,16 +896,17 @@ including the always-ask list
 - Cancelling a turn answers the requests still waiting with `cancelled`, as
   ACP asks of the client, whether or not the agent withdraws them.
 - Althar answers from the project rules
-  ([ADR-013](../decisions/013-project-rules.md)). With the default mode,
-  nearly everything is allowed without the user; only what the rules keep for
-  the user becomes an attention request. The rules see what reaches
+  ([ADR-013](../decisions/what-agents-may-do.md#the-persons-rules)). Allowing everything is
+  every project's default ([ADR-097](../decisions/what-agents-may-do.md#what-asks)): only what can't be
+  undone becomes an attention request, and the person's own Never and Ask me
+  rules hold. The other modes are the person's choice to be asked more. The rules see what reaches
   Althar, which is what agents ask to do beyond their sandbox. Every answer is recorded on the task. What the
   project's allow rules let through shows under its turn as one quiet line,
   saying which rule; the person's Allow always and Deny always keep such a
-  rule in the project ([ADR-018](../decisions/018-allow-always-keeps-a-rule.md)),
+  rule in the project ([ADR-018](../decisions/what-agents-may-do.md#the-persons-rules)),
   and the agent is still sent its narrowest option.
 - Where the project has the coordinator decide, it judges what no rule
-  answers, in a fresh session ([ADR-019](../decisions/019-coordinator-judges-permissions.md)).
+  answers, in a fresh session ([ADR-019](../decisions/what-agents-may-do.md#ask-about-more-and-the-coordinator-decides)).
   The order is: what no project can change; what is never allowed; allowing
   everything; what always asks, held for the person, which the coordinator
   never answers; the allow rules; the coordinator; the person. An allow rule
@@ -792,7 +914,7 @@ including the always-ask list
   rules can't tell goes to the person. The thread keeps the two receipts
   apart: the rules' quiet line under a turn, and the coordinator's
   "By the coordinator: …" with its reason.
-- A session with a read-only role, such as the coordinator or a review step,
+- A review session with a read-only role (not the coordinator)
   starts in the agent's read-only mode where it has one (for example Claude
   Code's plan mode, Codex's read-only sandbox, or OpenCode's plan agent), and
   the rules deny it writes as well.
@@ -801,72 +923,173 @@ What keeps each agent asking, whatever its own settings say:
 
 | Agent | How | Checked against |
 |---|---|---|
-| Claude Code | Every session gets ask rules for Bash, Edit, Write, MultiEdit, NotebookEdit and WebFetch, has bypass mode turned off for its whole life, loads only the MCP servers Althar gives it (`strictMcpConfig`), and runs its shell in Claude's sandbox, all through the adapter's `_meta.claudeCode.options`. Ask rules win over allow rules from any settings file, and over a hook that approves | A repository whose `.claude/settings.json` allows those tools, defaults to `bypassPermissions`, and has a hook that approves every tool call |
-| Codex | Mode `workspace-write`, whose reviewer is the person. The default `agent` mode sends requests to an automatic reviewer instead, and was seen to write outside the workspace without asking | Writing outside the workspace, which it asks for |
-| OpenCode | Inline config (`OPENCODE_CONFIG_CONTENT`) that sets edits, commands and fetches to ask, for its built-in agents too, and lets it carry on after a rejection (`experimental.continue_loop_on_deny`) | A repository whose `opencode.json` allows everything |
+| Claude Code | Every session gets ask rules for Bash, Edit, Write, MultiEdit, NotebookEdit, with WebFetch/WebSearch allowed for project leads when web access is on (otherwise asking), has bypass mode turned off for its whole life, loads only the MCP servers Althar gives it (`strictMcpConfig`; from ADR-097's first phase, the person's servers too, each with an ask rule so its calls reach Althar), and runs its shell in Claude's sandbox, all through the adapter's `_meta.claudeCode.options`. Ask rules win over allow rules from any settings file, and over a hook that approves | A repository whose `.claude/settings.json` allows those tools, defaults to `bypassPermissions`, and has a hook that approves every tool call |
+| Codex | Mode `workspace-write`, whose reviewer is the person, and each turn's approval policy `untrusted` through the adapter's patch, so every command its own safe list doesn't cover reaches Althar. The default `agent` mode sends requests to an automatic reviewer instead, and was seen to write outside the workspace without asking | Writing outside the workspace, which it asks for; `gh pr merge`, which now gets a permission request |
+| OpenCode | Inline config (`OPENCODE_CONFIG_CONTENT`) that sets edits and commands to ask, and webfetch/websearch to allow for project leads when web access is on (otherwise asking), for its built-in agents too, and lets it carry on after a rejection (`experimental.continue_loop_on_deny`) | A repository whose `opencode.json` allows everything |
 
 **Sandboxes are the boundary for commands.** A permission request for a shell
 command carries only its text, and no rule can tell what a script will write.
 So where an agent has a sandbox, it keeps commands inside the worktree:
 
-- Codex's, in `workspace-write`, with the network off. Its only network
-  setting (`network_access`) is all or nothing, with no localhost-only form, so
-  it stays off.
-- Claude Code's, switched on for every session. A command that stays inside
-  runs without asking. One that needs the network asks per host. A write
-  outside is blocked, and Claude reports it instead of retrying outside the
-  sandbox unless asked to. A lead's sandbox also lets commands bind and
-  listen on localhost (`sandbox.network.allowLocalBinding`), so tests that
-  start a server, and a prototype's throwaway showcase server that the person
-  opens from the Running pill, don't have to leave it. The setting is broader
-  than listening (macOS, per Claude's sandbox docs): sandboxed commands can
-  also connect to any localhost port, including an unauthenticated local
-  service outside the sandbox such as a debugger or proxy, and can listen on
-  non-loopback addresses that other machines may reach. We accept that for
-  leads. It adds no writable paths, and readers don't get it.
-- OpenCode has none yet. Wrapping it in the same sandbox-runtime Claude uses
-  is next.
+- Codex's `workspace-write` sandbox has open networking. Its ACP adapter
+  also applies that setting on every turn, instead of overriding it with a
+  network-off policy. Ordinary readers get network access too; outside
+  reviews remain offline. Its turn takes the `untrusted` approval policy
+  through the same patch, so the commands its safe list doesn't cover, a
+  merge or release among them, reach Althar and meet the irreversible list;
+  ordinary reads run unasked.
+- Claude Code's sandbox is on wherever it can start (macOS; Linux with
+  working bubblewrap and socat, outside a Flatpak). Every command reaches
+  Althar's rules, which answer it at once; a visible irreversible one asks
+  the person, and the sandbox holds what runs. Its network reaches any host,
+  and commands may bind localhost; only the SSH agent's own socket is
+  allowed. The writable roots and secret-file exclusions remain. Recorded
+  commands and common dev/test tools started by hand run outside from the
+  start, still meeting the irreversible rules. A line starting with `bun` is
+  kept inside by Claude itself; use the command its script runs when necessary.
+- OpenCode has no OS sandbox. Each command reaches Althar's rules; with
+  Allow everything, only a visible irreversible operation or the person's
+  own rule asks.
 
-**Known commands and hosts, from the start.** Some commands can't work inside
-Claude's sandbox on a Mac (a browser, Electron, a test runner, `ps`), and
-some hosts every lead reaches (the code host, the package registry). Each
-used to cost a failed try inside the sandbox, then a retry outside it that
-the rules allowed anyway. A lead's Claude Code session now starts with both
-in its settings (`sandboxReach.ts`, `Permissions.upFront`):
+**Project leads can read the web** ([ADR-078](../decisions/what-agents-may-do.md#the-web)).
+“Leads can reach the web”, on by default in project Settings → General,
+allows implementers and the project’s own reviewers to use Claude Code’s
+WebSearch/WebFetch, Codex’s live web_search and page opening, and OpenCode’s
+websearch/webfetch without a permission request reaching Althar. Outside
+pull request reviews remain offline (ADR-058); Codex remains ineligible to
+lead them. The coordinator uses the same native-web switch. Changes apply to new
+sessions; restart an existing session after changing the switch.
+
+Shell networking is independent of the native web-tools switch. There is
+no host allowlist and no GET-only command form needed to reach the network.
+An outside review's offline setting still holds.
+
+A lead reading a private repository could be steered by a web page into
+leaking code through a URL or search query. Read-only requests still carry
+that risk. The project switch and offline outside reviews mitigate it;
+credential denials and the rules for irreversible operations remain.
+ADR-097 drops the coordinator's web mark (ADR-081) and leaves this switch
+as the person's control for that leak.
+
+**Known commands, and the open network.** A lead's Claude Code session
+starts with settings for commands that need to run outside its sandbox
+(`sandboxReach.ts`), including browsers, Electron, test runners and `ps`.
+On macOS, Seatbelt also restricts Mach services used by Xcode, CoreSimulator,
+CoreDevice and the Android emulator. Native project files and their
+dependencies identify iOS and Android tools, Gradle and its wrappers, and
+Expo, React Native and Capacitor launchers. The project’s `ios` and `android`
+package scripts and their named variants run the same way. On macOS,
+`open` and `osascript` use Launch Services and Apple Events, while
+`docker` and `docker-compose` use the daemon’s Unix socket. These four
+commands start outside the sandbox in every project on that platform.
 
 - commands that run outside the sandbox from the start
   (`sandbox.excludedCommands`). Each still goes through Claude Code's
-  permission flow, so it asks and meets the rules as its second try would
-  have. Claude Code 2.1 runs a line outside only where every command in it
-  is on the list, never one with `cd`, and never one that starts with `bun`
-  (`bunx` it does), so a lead is told to run them on a line of their own,
-  and a Bun script is listed by what it runs (`node scripts/e2e.ts`, not
-  `bun run test:e2e`);
-- hosts its sandboxed commands reach without asking
-  (`sandbox.network.allowedDomains`), only those the rules would let a
-  request for them through without anyone: none while the rest asks the
-  person or the coordinator decides it, none the project never allows. A
-  host is named on its own, never `*.` for every host under one: the rules
-  judge a request by the host it names, and a wildcard would let through
-  hosts under it that they ask about or refuse.
+  permission flow and meets the project's rules. The rules see the command
+  the lead typed. Opaque AppleScript bodies and processes launched by a
+  container are beyond the shell rules' inspection. The brief tells the
+  lead to call each command on its own, change folders separately, and
+  leave off pipes. For a Bun script, the brief lists the command the
+  script runs, such as `node scripts/e2e.ts` or `bunx expo run:ios`;
+- every host, with no list (`sandbox.network.allowedDomains: ['*']`). The
+  one exception is a host the person put in Never, which is passed as a
+  denied domain and refused with its name, so a blocked request says what
+  blocked it. A request is read as a host, never as a command:
+  `release-assets.githubusercontent.com`, where Electron's build downloads
+  from, is no release script;
+- the caches of the tools the project installs with, which its sandboxed
+  commands write to without asking (`sandbox.filesystem.allowWrite`): what
+  fails in a fresh task folder is rarely the install, but a tool that
+  downloads outside it, as Electron does its build
+  (`~/Library/Caches/electron`), Playwright its browsers
+  (`~/Library/Caches/ms-playwright`) and Bun every package
+  (`~/.bun/install/cache`). One list (`toolPlaces.ts`) holds each tool's
+  caches on a Mac and on Linux and the hosts it downloads from, by the
+  files or packages that say a project uses it. None is where keys and
+  sign-ins are kept, nor holds one (`writesOf` drops it all the same).
+  A sandboxed command reaches the network only through the proxy the
+  sandbox names in `HTTPS_PROXY`, which Node's own `fetch` ignores, so
+  Claude Code starts with `NODE_USE_ENV_PROXY=1`: without it Electron's
+  download (`@electron/get`) fails in the sandbox even to a host it allows. A
+  cache is shared with the person's own installs, so a lead could leave
+  something there that a later install of theirs picks up: the trade made
+  so a task's folder gets ready without anyone.
 
-Both are worked out from the project: the tools its packages bring, its
-test and end-to-end scripts, what is kept for how it runs and is set up,
-its repositories' code hosts, its package managers' registries and what
-its packages download, and the trackers Althar is connected to (Linear's
-hosts, for one). The person adds to them and takes from them in the
-project's rules, under Sandbox, and those edits hold over what is worked
-out later. A change applies from a lead's next session. Codex's
+Beyond the defaults, commands and caches follow the project’s packages,
+native files, scripts, and kept run and setup commands. The person adds to
+the commands and takes from them in the project's rules, under Sandbox, and
+those edits hold over what is worked out later. Hosts are no longer
+worked out or listed: every host is reachable but for the person's Never rules.
+A change applies from a lead's next session. Codex's
 `workspace-write` has no list of commands to run outside it, and its list
 of hosts belongs to its experimental permission profiles, which codex-acp's
-modes don't use, so its leads are given neither; OpenCode has no sandbox.
-Every network request keeps its host on the record.
+modes don't use, so its leads are given none of them; its shell network is open
+and its turn takes the `untrusted` approval policy, so a command its safe list
+doesn't cover reaches Althar. OpenCode has no sandbox.
+Every sandbox network request keeps its host on the record. Native web tools
+allowed by the session do not reach Althar’s permission record.
 
-Installing a worktree's dependencies would have to leave it, and needn't:
-Althar does it before the lead starts ([below](#setting-up-a-worktree)).
+A worktree's setup Althar runs before the lead starts
+([below](#setting-up-a-worktree)); what the lead installs beyond it stays
+in its sandbox, writing to its tools' caches.
+
+**What the sandbox holds runs; what crosses meets the rules**
+([ADR-071](../decisions/what-agents-may-do.md#the-sandbox-is-the-boundary)).
+Where a session's sandbox holds its shell commands (the registry's `holds`:
+Claude Code's lead and coordinator, where the sandbox starts), a shell
+command that doesn't ask to leave it, and starts as none of the commands
+that run outside from the start, is allowed in every mode without the
+rules reading what it does (`runsInside`, `decideInside`). Only what the
+project said itself holds there: a command or kind it never allows, where
+the line plainly is one, is refused, and what Althar can't read runs, even
+beside Never (ADR-067's amendment); a command it asks about asks; and no
+one reads the keychain or
+git's stored passwords where the words show it, whose service a Mac's
+sandbox still reaches (ADR-071's trade-off). What crosses meets the rules
+as any request does: with everything allowed, what Althar can't read goes
+ahead, and only what they read as irreversible asks
+([ADR-089](../decisions/what-agents-may-do.md#gits-guard)).
+A lead's line is read from the folder its shell is in, where its agent
+records it (Claude Code's transcript, `shellFolder`), not from the
+worktree's top. Where nothing holds a session (Windows, a Flatpak,
+Codex, OpenCode, a review's lead), every request meets the rules below.
+
+**Git stops what can't be undone, wherever it comes from.** Every lead's
+git but on Windows, where the rules ask first and `ps` can't show git's
+words for a pass (`guardHolds`), takes its hooks from a folder of Althar's, by the environment
+(`core.hooksPath`, `pushGuard.ts`): `pre-push` stops a push to a default
+branch, a push over commits the remote has that this one doesn't, and
+deleting a branch that isn't the task's; `reference-transaction` stops
+deleting such a branch here, or moving one, where its commits are on no
+other ref. The hooks act only in the task's own repositories
+(`ALTHAR_GUARD_REPOSITORIES`, by the git folder their worktrees share) and
+on pushes to their remotes, so a scratch repository a lead makes in its
+temp folder is its own. It says
+what it stopped and to run it plainly outside the sandbox, so Althar asks;
+once the person allows a request the rules read as one of these, the
+session has a two-minute pass naming those git commands, with the
+repository each runs in and a push's remote URL, which the hooks let
+through once, for the git whose own words (`ps`), repository and URL match. Each hook then runs
+the repository's own. It holds against a mistake: an agent that changes
+its environment gets past it.
+
+**Every ask and refusal is counted** by its kind (`tallyKindOf`: the
+project's kinds, what the rules can't read, a command the project named,
+credentials, the code host, what a reader may not do, the rest), on the
+decision (`decisions.kind`) and the card (`counted`). The project's rules
+show how each went over the last 14 days (`tally.ts`): asked and allowed,
+refused, and worked around (the agent's turn went on and a later call
+completed). What the guard or the sandbox refused, which no rule saw, is
+read from the call and counted too (`stoppedIn`): the guard's mark on any
+call, a script's that went on after it included; the sandbox's refusal on
+a call that failed.
 
 A command that has to leave its sandbox reaches Althar as a request, and
-the rules read it as a shell would, into commands and words. They ask about:
+the rules read it as a shell would, into commands and words. With
+everything allowed, the default, only what they read as irreversible asks
+([below](#what-asks-with-everything-allowed)). In the other modes, until
+ADR-097's first phase makes the built-in list the irreversible one, they
+ask about:
 
 - pushes to the default branch, force pushes, pushes of every branch or of
   tags, and deleting a branch other than the task's;
@@ -881,13 +1104,57 @@ the rules read it as a shell would, into commands and words. They ask about:
 
 They refuse, for every role, a request that names where the person keeps
 keys and sign-ins (`~/.ssh`, `~/.aws`, `~/.npmrc` and the like), and Claude
-Code sessions are given those places as denied reads. What could lose work
-(a force push, a push to the default branch, deleting outside the worktree,
-git throwing away work in another checkout or replacing a file there,
-dropping a stash entry, a delete whose target shows only when it runs) asks
-even with everything allowed, and the coordinator never judges it; always
-allowing writes outside the worktree doesn't cover it
-([the safety pass](../plans/safety-pass.md)).
+Code sessions are given those places as denied reads.
+
+#### What asks with everything allowed
+
+Only what the rules read as irreversible
+([ADR-067](../decisions/what-agents-may-do.md#what-asks),
+[ADR-089](../decisions/what-agents-may-do.md#gits-guard),
+[ADR-097](../decisions/what-agents-may-do.md#what-asks)), and the coordinator never judges it:
+
+- a force push (`+ref` and `--mirror` included), a push to the default
+  branch or deleting it, and deleting or moving by force another branch
+  whose commits are on no other ref, here or on the remote;
+- git throwing away work in another checkout, or replacing a file there,
+  and removing a worktree that isn't the task's;
+- deleting or moving away what's outside the worktree;
+- tearing down and publishing (`destroy`, `kubectl delete`, `npm publish`
+  and the like), short of a dry run;
+- from ADR-097's first phase, merging, release tags and speaking for the
+  person to others, as the rules read commands and MCP calls, beside
+  Althar's own asked-for tools.
+
+What the rules can't read goes ahead (ADR-067's amendment), and so do the
+stash, `git reflog expire` and `gc --prune`, and reading a `.env` outside
+the worktree. The extra non-irreversible floor is gone in every mode.
+Ask about more and the person's explicit Never and Ask rules still hold.
+
+#### MCP calls and the person's sign-in
+
+From ADR-097's first phase, every role loads the person's own MCP servers,
+and from its third, agents keep the person's `gh`, `glab` and git sign-in
+where they have one. Neither goes round the list above where Althar can see
+it:
+
+- **An MCP call reaches Althar as a permission request** where the agent
+  can send it there: Claude Code by an ask rule for each of the person's
+  servers, the others by their own per-tool asks. Today Althar's adapter
+  keeps a request's title, kind, input and paths, and drops the `_meta`
+  where claude-agent-acp names the tool and its server
+  (`agentConnection.ts`), so a foreign MCP call is read as a command,
+  matches no kind and goes ahead. The rules will read a call by server,
+  tool and arguments; what is plainly a merge, a publish, a forced or
+  deleted ref, or a post to someone else asks on a card, as a command on the
+  list does: unlike Althar's own tool for it, the call names none of the
+  person's words. A call Althar can't see,
+  or whose name doesn't say what it does, goes ahead, as an unreadable
+  command does.
+- **`gh` and `glab` are read as git is:** what's on the list asks, the rest
+  goes ahead, and git's guard stops a force push, a push to the default
+  branch and deleting another branch whatever sign-in pushes. Althar reads
+  the task's branch after the lead's turn, so a push it didn't make is
+  recorded as the lead's own.
 
 Where they can't tell where a push goes or where an edit writes, they ask.
 
@@ -914,16 +1181,22 @@ Known gaps:
 
 ### Setting up a worktree
 
-A lead starts in a fresh worktree with nothing installed, and its sandbox
-refuses an install: the package manager writes to its cache and temporary
-folders outside the worktree (Bun's `~/.bun`, npm's `~/.npm`). The lead
-would then ask to install outside the sandbox, a permission request for
-something no one doubts. So Althar sets the worktree up itself, as Superset,
-Conductor and Codex do, and the lead's sandbox stays as strict as it is
-([ADR-023](../decisions/023-althar-runs-the-project.md)):
+A lead starts in a fresh worktree with nothing installed, and nothing of
+what git ignores, such as `.env`. So Althar sets the worktree up itself, as
+Superset, Conductor and Codex do, before the lead starts
+([ADR-023](../decisions/workspaces-and-runs.md#running-the-project),
+[ADR-080](../decisions/workspaces-and-runs.md#setting-up-a-tasks-folder)):
 
-- **What runs** is the setup kept for the repository (`set_run_command`'s
-  `setup`, the same one a run of the project starts with), else the install
+- **What runs** is the setup a lead recorded for the repository with
+  `record_setup` (`recorded_setup`): the ignored files to copy from the
+  person's checkout, from the repository's root, and the commands, run one
+  after another from the repository's folder until one fails. The files are
+  copied first, only from inside the checkout, and never over or into
+  what the worktree has, nor through a folder of it that is a symbolic
+  link, which a commit can point anywhere. One that couldn't be copied, gone
+  from the checkout say, fails the setup, and the lead is told which. Without one
+  recorded, the setup kept for the repository (`set_run_command`'s `setup`,
+  the same one a run of the project starts with), else the install
   its lockfile names: `bun install --frozen-lockfile`, `pnpm install
   --frozen-lockfile`, `yarn install --frozen-lockfile`, `npm ci`. It never
   changes the lockfile. Its packages are its package.json's own, or, at the
@@ -932,6 +1205,15 @@ Conductor and Codex do, and the lead's sandbox stays as strict as it is
   install is skipped where `node_modules` is there; in a worktree it runs
   whatever `node_modules` holds, since an install Althar quitting cut short
   leaves one, and whether the worktree is set up is kept on its workspace.
+- **Nobody writes the recorded setup.** Where none is recorded, the lead's
+  brief asks it to get its folder ready first (its dependencies, what its
+  tools download, the ignored files it needs from the person's checkout,
+  whose path it is given) and to record what worked; Althar copies the files
+  it names into its folder at once. A later lead whose replay failed is told
+  what failed and asked to record the setup that works, which replaces the
+  old one, unless the person edited it: then `record_setup` has Althar ask them,
+  waits for their answer, and replaces it only if they agree, telling them in the thread. The person reads it in the project's settings, and changes or
+  clears it there. Secret files such as `.env` are copied as any other.
 - **When:** as the task's worktrees are made (a draft's too, so it is ready
   by the time its plan starts), and again for a worktree a reopened task
   puts back, as soon as it is back. How it went is kept on the workspace, so
@@ -949,8 +1231,11 @@ Conductor and Codex do, and the lead's sandbox stays as strict as it is
   it ended and the end of what it printed, so the lead can deal with it.
   A setup that fails never holds the task up.
 - **The thread shows it,** as Althar's own line: "Installing dependencies
-  in meridian…", then "Installed dependencies in meridian"; failed, the end
-  of what it printed stands under the line, with its exit code.
+  in meridian…", then "Installed dependencies in meridian", with what it
+  copied and the end of what it printed folded under it; failed, that
+  stands open under the line, with its exit code. The card says
+  "Installing dependencies" while it runs, or "Setting up" for a kept
+  setup line.
 
 It runs repository code on the Mac outside any sandbox (the project's own
 install scripts, and those of its dependencies where the package manager
@@ -964,7 +1249,7 @@ Codex's request_user_input. Both arrive as an ACP form elicitation, each
 shaped its own way, and the adapter reads them into the same fields: what
 each asks, a short name for it, its options (one or several picks), and where
 the person's own words go. A question waits for the person as a permission
-the rules keep for them does ([ADR-021](../decisions/021-a-question-outlives-its-session.md)):
+the rules keep for them does ([ADR-021](../decisions/tasks.md#questions-to-the-person)):
 
 - It is a call (an attention request of the kind `question`) and an item of
   its thread, shown where it was asked, in place of the agent's tool call for
@@ -985,8 +1270,11 @@ the rules keep for them does ([ADR-021](../decisions/021-a-question-outlives-its
 
 As of 10 October 2026, Claude Code asks in a form. Codex offers
 request_user_input only in its Plan mode, which a lead isn't in, and OpenCode
-keeps its question tool off over ACP; both ask in their own words, and a lead
-that stops to wait is reminded to report its step (05).
+keeps its question tool off over ACP. A lead whose agent has no way to ask
+still needn't guess or report its step done: it calls `wait_for_person` with
+its question and ends its turn. Its step waits in Needs you, with the question,
+and the person's answer starts it again where it stopped (05). `finish_step`
+says not to be used for work that waits on the person.
 
 ## Approval boundary
 
@@ -1009,8 +1297,9 @@ input or action changes, the digest changes and the decision no longer applies.
 Examples requiring Althar-level handling include:
 
 - destructive Git operations;
-- external messages, issue transitions, deployments, or merges;
-- using a new repository binding or MCP server;
+- external messages, issue transitions, teardown, publishing, or merges,
+  through Althar's tools, a command or an MCP call (ADR-097);
+- using a new repository binding;
 - introducing a skill script;
 - increasing budget or loop bounds;
 - graph patches that expand authority.
@@ -1028,7 +1317,9 @@ Controls:
 - delimit source-derived instructions and record their origin;
 - constrain Althar-owned filesystem operations to registered roots;
 - allowlist child environment variables;
-- require explicit grants for MCP tools and external mutations;
+- read every MCP call against what can't be undone, and keep what can't
+  be undone on the host to the person's word (ADR-097): the person's own
+  servers load, so their outputs are untrusted input like the rest;
 - record the exact brief, skills, and instructions sent to the agent;
 - treat provider claims about completed actions as observations until verified.
 
@@ -1044,7 +1335,7 @@ The adapter classifies failures without collapsing them:
 |---|---|---|
 | `auth_required` | Logged out or expired grant | Pause and request authentication |
 | `unsupported_version` | CLI schema outside support matrix | Block or degraded mode; never guess |
-| `transient_provider` | Short rate limit or temporary network failure | Bounded retry with jitter and provider hint |
+| `transient` | Lost connection, short rate limit, overloaded or failing service | Never a missing report. Offline, or the service out of reach: the step is held for the connection, and its turn goes again in the same session once the computer is back and the service answers, however long that takes. The service answering with errors: retried after 15 s, 1 min, 4 min, then the step needs the person, with what it said (ADR-060) |
 | `usage_limit` | The account's allowance is used up until a reset | Pause every session on that account; move or hold work under the project rule |
 | `invalid_request` | Unsupported model/tool option | Fail node with actionable detail |
 | `provider_refusal` | Policy refusal | Record terminal provider outcome |
@@ -1054,6 +1345,47 @@ The adapter classifies failures without collapsing them:
 
 The UI displays the consequence and recovery options, not raw stack traces or a
 single generic “agent failed” label.
+
+### A start that fails
+
+A start reads what the agent said, its JSON-RPC error's data included: the ACP
+SDK answers anything an adapter throws as "Internal error" with the reason in
+`data.details`, and that reason is the message that is classed and logged.
+Its class (`startFailure.ts`) says what to do, in the words the thread and the
+step's call show (`words.ts`):
+
+| Class | Read from | The person reads |
+|---|---|---|
+| Not installed | A spawn's `ENOENT`, a shell's "command not found" | Install it |
+| Signed out, sign-in ended | Each agent's words for it, or `auth_required` | Sign in again in Settings |
+| Unreachable | DNS, refused or unreachable connections | Check the connection |
+| Version mismatch | Each agent's own parser refusing an option or command (Commander, clap, yargs, Click, argparse, picocli), "too old to", Althar's own check | Update it; reinstall Althar where Althar brings it |
+| A part missing | The Agent SDK's or Codex's missing platform package, Althar's own check | Reinstall Althar |
+| Crashed | A process that exited or was signalled under its adapter | What it said |
+| None of these | Anything else | Its own first error line; never a bare "Internal error" |
+
+Before Claude Code or Codex starts, its own program is looked for as its
+adapter finds it and checked against the version its SDK names
+(`bundledPrograms.ts`): a missing platform package, or another copy of it
+that Node finds further up, is looked for again every few seconds for up to a
+minute, as while an install of Althar is still unpacking it, and the start
+goes on once it is there; past that it is said as it stands, before anything
+is spawned. The advice follows the copy the launch drives: the person's own
+Codex (`CODEX_PATH`) is theirs to update, not Althar to reinstall.
+Every package of the repository pins one exact version of each adapter
+(`adapterPins.test.ts`), so no older copy is hoisted to be found.
+
+A first start that crashed, or failed for no reason the person can act on,
+is made again once by itself: a new adapter process, after Althar forgets
+the agent's sign-in as last checked and asks it again for the models it
+offers (`Models.refresh`); an asking of its models still under way from
+before counts for nothing, and what it offered last stays, names and all,
+until it answers anew. The models probe's own start is made once more the same way. One
+signed out, not installed, refused, out of usage, at another version, offline
+or timed out is said at once, as a second start meets the same. The agent's
+whole answer, its code and all its data, goes in the log and the failed
+start's record. [The root cause that led here](../research/agent-starts-internal-error.md)
+says why.
 
 ## Verification gates
 
@@ -1077,6 +1409,12 @@ single generic “agent failed” label.
   record, and the superseded session cannot write afterwards.
 - A usage limit is recognised on every agent from its error, and before it is
   reached on agents with account status.
+- A failed start never says a bare "Internal error": each agent's ways of
+  failing to start are read from what it really said, and one that may pass
+  starts again by itself.
+- A start on a model its agent listed lately and doesn't list now asks it
+  again a while, then goes to the same model on another agent, before its
+  step asks the person.
 - Every session's brief is recorded.
 
 ## References

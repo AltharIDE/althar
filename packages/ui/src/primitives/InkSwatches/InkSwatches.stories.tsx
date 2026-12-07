@@ -7,7 +7,7 @@ import { States, statesOn } from '../../storybook/States'
 import { InkSwatches } from './InkSwatches'
 
 /** The inks the other projects have, as a window with four of them would say. */
-const TAKEN = { [ProjectInk.Teal]: 'Meridian', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
+const TAKEN = { [ProjectInk.Teal]: 'Kestrel', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
 
 function Example({ initial = ProjectInk.Rose }: { initial?: ProjectInk }) {
   const [ink, setInk] = useState(initial)
@@ -22,20 +22,14 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Rose chosen; the four others' inks say whose they are. */
-export const Default: Story = {}
-
-/** No other project yet: each ink by its name alone. */
-export const NoneTaken: Story = { args: { taken: {} } }
-
 /** A press chooses; another project's ink can still be chosen, and says whose it is. */
 export const Choosing: Story = {
   render: () => <Example />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('radio', { name: 'Rose' })).toBeChecked()
-    await userEvent.click(c.getByRole('radio', { name: 'Teal, Meridian’s' }))
-    await expect(c.getByRole('radio', { name: 'Teal, Meridian’s' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'Teal, Kestrel’s' }))
+    await expect(c.getByRole('radio', { name: 'Teal, Kestrel’s' })).toBeChecked()
     await expect(c.getByRole('radiogroup', { name: 'Colour' })).toBeTruthy()
   },
 }

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { SEEDS } from '../../fixtures/marks'
+import { SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
@@ -18,8 +18,8 @@ const task = (id: string, status?: TaskStatus) => ({ id, ...(status ? { status }
 /* A few projects: one with calls, two with work in progress, one held, one quiet. */
 const FEW: ProjectListItem[] = [
   {
-    id: 'meridian',
-    project: ref('meridian', 4),
+    id: 'kestrel',
+    project: ref('kestrel', 4),
     yours: 2,
     tasks: [task('m1'), task('m2')],
   },
@@ -39,7 +39,7 @@ const MANY: ProjectListItem[] = SEEDS.map((seed, i) => ({
   project: ref(seed, i),
   yours: i === 0 ? 3 : i === 2 ? 1 : 0,
   tasks:
-    i < 11 ? Array.from({ length: (i % 4) + 1 }, (_, k) => task(`${seed}-${k}`, i === 5 && k === 0 ? TaskStatus.Stopped : undefined)) : [],
+    i < 11 ? Array.from({ length: (i % 4) + 1 }, (_, k) => task(`${seed}-${k}`, i === 5 && k === 0 ? TaskStatus.Queued : undefined)) : [],
   ...(i >= 11 ? { note: 'Last task last week' } : {}),
 }))
 
@@ -59,6 +59,17 @@ export const Few: Story = {}
 /** Sixteen projects: the list scrolls, and the quiet ones fold into one line. */
 export const Many: Story = { args: { projects: MANY } }
 
+/** Each row's menu, at its end on hover, over what it counts: its conversation, its settings, and taking it out of Althar. */
+export const Managed: Story = {
+  args: { onTalk: fn(), onProjectSettings: fn(), onRemoveProject: fn() },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Manage Ferrous' }))
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Remove from Althar…' }))
+    await expect(args.onRemoveProject).toHaveBeenCalledWith('ferrous')
+  },
+}
+
 /** A row opens its project, where its tasks are. */
 export const OpensProject: Story = {
   play: async ({ canvasElement, args }) => {
@@ -71,6 +82,7 @@ export const OpensProject: Story = {
 export const AllStates: Story = {
   render: (args) => (
     <States
+      size="wide"
       cells={[
         {
           state: 'few',

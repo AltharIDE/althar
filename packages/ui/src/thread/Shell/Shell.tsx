@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from 'react'
 import type { ModelInfo } from '../../primitives/Model/Model'
 import type { StepState } from '../../foundations/vocabulary'
 import type { FoundCode } from '../Code/code'
+import type { CanvasRef } from '../Canvas/canvas'
 
 /*
  * What a thread's host offers the parts inside it: a side panel for reading
@@ -20,10 +21,24 @@ export interface DocRef {
   source?: string
   /** The document, as markdown. */
   body: string
+  /** A CSV or TSV's rows as far as they were read, where it is one: it opens as a table, and its body is nothing. */
+  table?: TableRef
+}
+
+/** A table's rows as far as they were read: its head, the first row, and the rows after it. */
+export interface TableRef {
+  readonly head: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  /** How many rows it has past its head; undefined while they are counted. */
+  readonly total?: number
 }
 
 export interface ImageRef {
   name: string
+  /** An animated image, played only on request in the lightbox. thumb is its still poster. */
+  animated?: boolean
+  /** A known still poster; otherwise the browser makes one from the first frame. */
+  poster?: string
   meta?: string
   /** What the picture shows, in words: its alternative text. Without it, its name. */
   alt?: string
@@ -71,6 +86,8 @@ export interface CodeShell {
   peek: (found: FoundCode, from: HTMLElement | null) => ReactNode
   /** Opens it beside the thread; `from` is the name pressed, which stepping through the thread's names goes on from. */
   open: (found: FoundCode, from: HTMLElement | null) => void
+  /** Opens the file a path names, as it is found where the thread's agent works: from a document's link; `from` is where it was pressed. */
+  openByName?: (name: string, from: HTMLElement | null) => void
   /** Opens it in the person's editor, as ⌘-click on its name does. */
   openInEditor?: (found: FoundCode) => void
   /** The reference open beside the thread, as its `codeKey`: its chips show it open, and pressing one again closes it. */
@@ -85,6 +102,19 @@ export interface ThreadShell {
   openStep?: (step: StepRef) => void
   /** The code an agent names: without it, a name in backticks is code text, as any other. */
   code?: CodeShell
+  /**
+   * Opens a web link a message holds, as the host chooses: beside the
+   * conversation, or in the person's browser. A link pressed with a
+   * modifier, or with any button but the first, is left to open in a new
+   * tab. Without it, every link does.
+   */
+  openLink?: (href: string) => void
+  /** What a link says it does, for assistive technology, where `openLink` takes it: one line for every link, or by the link's address. */
+  linkNote?: string | ((href: string) => string)
+  /** Opens one of the project's canvases beside the conversation (ADR-104): a line naming it is pressed. */
+  openCanvas?: (canvas: CanvasRef) => void
+  /** The canvas open beside the conversation, by its id: its lines show it open. */
+  openedCanvas?: string | null
 }
 
 const ThreadShellContext = createContext<ThreadShell>({})

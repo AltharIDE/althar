@@ -1,46 +1,22 @@
-export {
-  Agents,
-  type AgentEntry,
-  type AgentStderr,
-  type BusyOptions,
-  RuntimeConfig,
-  type RuntimeOptions,
-  type SetupOptions,
-  type StallOptions,
-  WebCrypto,
-} from './Config'
-export { type AtOnce, Busy } from './Busy'
-export { type AtOnceDefault, atOnceFor, type Machine } from './atOnce'
-export { SignIns } from './SignIns'
-export * from './errors'
-export { Instance, type InstanceInfo } from './Instance'
-export { Live, type LiveEvent } from './Live'
-export { type LoadOptions, MachineLoad } from './MachineLoad'
-export { Permissions } from './Permissions'
-export { Questions } from './Questions'
-export { CreatedTask, OpenedProject, Projects, slugify } from './Projects'
-export { type Reconciled, reconcile } from './reconcile'
-export { commandIn, commandOf, decide, pathsOf, type RuleContext, type Verdict } from './rules'
-export * as Runtime from './Runtime'
-export { AcceptedInput, type Disposition, promptFor, Sessions } from './Sessions'
-export { connection, handlers, serve, services } from './Api'
-export { FolderCleanup } from './FolderCleanup'
-export { Folders } from './Folders'
-export { Queries, type ThreadChange } from './Queries'
-export { type NudgeEvent, type NudgeKind, Nudges } from './Nudges'
-export { contained, type Failure, Failures, failureOf } from './Failures'
-export { familyOf, type Settled, type Took, tookBetween, UsageData, type UsageEvent } from './UsageData'
-export { agentSaid, summarize, words } from './words'
-export { Changes, type ChangeSummary, type Published } from './Changes'
-export { Connectors } from './Config'
-export { type ConnectionInfo, Connections, NotConnected, SignInUnavailable } from './Connections'
-export { Issues, type IssueSummary, type Unfurl } from './Issues'
-export { DraftClosed, type DraftCard, DraftUntitled, IssueDrafts, IssueTargetNeeded } from './IssueDrafts'
-export { ReviewDraftClosed, ReviewDraftIncomplete, ReviewRefused, reviewBriefOf, Reviews } from './Reviews'
-export { Secrets, SecretsUnavailable } from './Secrets'
-export { type AgentModels, Models } from './Models'
-export { factFor, factsIn, type ModelFact, ModelFacts, type ModelFactsOptions } from './ModelFacts'
-export { Limits, type Out } from './Limits'
-export { Policies, type ProjectRules, type UsageLimit } from './Policies'
-export { backupsIn, databaseIn, defaultProfile, defaultWorktrees } from './locations'
-export { InstallFailed, Installs, type OnDevice } from './Installs'
+/*
+ * What a host gives the runtime, beside its Host port (`@althar/runtime/host`, host.ts): the agents, code hosts and
+ * secrets it may give in place of the runtime's own, and what they are made of; what it is told, as types; the errors
+ * it tells apart; and the plain functions it shares with the runtime. No service a host would reach inside: what a
+ * client does, it does through the API. Where a profile keeps things, and the bridges to the app's main process, are
+ * entries of their own.
+ */
+export { Agents, type AgentEntry, type AgentStderr, type BakedSignIns, signInsOf } from './store/instance/config'
+export { Connectors, type Screenshot, type Shot } from './store/instance/config'
+export * from './kit/errors/errors'
+export { Secrets, SecretsUnavailable } from './connections/secrets'
+export { type OnDevice } from './agents/installs/installs'
+export { type WorkerExecutionPlatform } from './store/plans/workerExecution'
+export { ApprovalCredentials } from './api/clients/permissionApprovals'
+export { PtySpawner, type Pty } from './workspace/launches/terminals'
+export { CALL_FAILED, type Failure } from './store/instance/failures'
+export { type Settled, type Took, type UsageEvent } from './read/usage/usageData'
+export { words } from './store/words/words'
+export { redact } from './store/artifacts/diagnostics'
+export { gitFields } from './kit/git/gitSaid'
+export { AfterOpen, startup } from './kit/background/startup'
+export { lagLogged, watchLag } from './kit/background/lag'

@@ -2,21 +2,32 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 
 import type { Load, LoadShare } from '@althar/contracts'
-import { type LoadGlance, type LoadMeterText, MemoryPressure, Room } from '@althar/ui'
+import { type LoadAgents, type LoadGlance, type LoadMeterText, type LoadRow, type LoadWorker } from '@althar/ui/chrome'
+import { MemoryPressure, Room } from '@althar/ui/foundations'
 
-import { useServices } from '../../data/services'
-import { brandOf } from '../../shared/agents'
-import { device } from '../../shared/device'
-import { usePreferences } from '../../shared/usePreferences'
+import { useServices } from '../../data/Services'
+import { brandOf } from '../../shared/models/agents'
+import { usePlaces } from '../../shared/computers/usePlaces'
+import { loadWorkerOf, useWorkers } from '../../shared/computers/useWorkers'
+import { usePreferences } from '../../shared/window/usePreferences'
+import { useWindowHome } from '../homes/windowHome'
 
 /*
  * How hard this computer works, for the meter in the window's bar: the
  * runtime's reading (`GetLoad`), asked for every three seconds while the
- * person keeps the meter on and the window is in view, and never otherwise,
- * so the computer is read only while someone can see it. A row of the peek
- * opens its work: a task's thread, a project's conversation for its
- * coordinator, its front for its default branch running. The switch in the
- * peek turns the meter off as Settings does, for every window.
+ * person keeps the meter on and the window is in view, and never otherwise.
+ * The trace in its peek isn't made of these asks: while the meter is on, the
+ * runtime reads the computer on its own every three seconds, a window in view
+ * or not (the app tells it as `showLoad` changes), and keeps two minutes of
+ * it, so the peek opens onto the time before it. Beside CPU and memory the
+ * peek shows this computer's agents (`usePlaces`), and under them the home's
+ * workers (`useWorkers`), each read alongside, so they are there as it opens.
+ * Turned off, in Settings or the peek's switch, for every window, nothing is
+ * read. A row of the peek opens its work: a task's thread, a project's
+ * conversation for its coordinator, its front for its default branch
+ * running; a worker's row opens it in Settings › Computers. It is the
+ * window's home it reads, so it goes by that home's name: This Mac, or
+ * studio in a window on that home.
  */
 
 /** How often the meter reads again while it shows. */
@@ -26,9 +37,11 @@ export const EVERY = 3_000
 export const SLOTS = 40
 
 export const text = {
+  althar: 'Althar',
   coordinator: 'Coordinator',
   defaultBranch: 'Default branch',
-  meter: { machine: device.This, peek: `${device.This}’s load` } satisfies Partial<LoadMeterText>,
+  /** The meter's words for the home it reads, by its name. */
+  meter: (machine: string) => ({ machine, peek: `${machine}’s load` }) satisfies Partial<LoadMeterText>,
 }
 
 const GB = 1024 ** 3
@@ -58,11 +71,32 @@ const titleOf = (share: LoadShare) => share.title ?? (share.kind === 'coordinato
 
 /** The runtime's reading, as the meter draws it. */
 export const glanceOf = (load: Load): LoadGlance => {
-  const shares = load.shares
+  const { shares, althar } = load
   const memory = load.memoryTotal > 0 ? Math.min(1, load.memoryUsed / load.memoryTotal) : 0
-  const sum = (part: (share: LoadShare) => number) => (shares === null ? null : shares.reduce((all, share) => all + part(share), 0))
+  const sum = (part: (share: { cpu: number; memory: number }) => number) =>
+    shares === null ? null : shares.reduce((all, share) => all + part(share), althar === null ? 0 : part(althar))
   const work = sum((share) => share.cpu)
   const held = sum((share) => share.memory)
+  const own: LoadRow | null =
+    althar === null
+      ? null
+      : { id: 'althar', title: text.althar, opens: false, cpu: althar.cpu, memory: memoryOf(althar.memory), processes: althar.processes }
+  const rows =
+    shares?.map((share): LoadRow => {
+      const mark = share.agent === null ? undefined : brandOf(share.agent.id)
+      return {
+        id: idOf(share),
+        title: titleOf(share),
+        project: share.project,
+        ...(share.agent === null ? {} : { agent: share.agent.name }),
+        ...(mark === undefined ? {} : { mark }),
+        cpu: share.cpu,
+        memory: memoryOf(share.memory),
+        processes: share.processes,
+      }
+    }) ?? null
+  // Althar's own row among its work's, by its CPU, as the runtime orders them.
+  const at = own === null || rows === null ? -1 : rows.findIndex((row) => row.cpu < own.cpu)
   return {
     cpu: load.cpu,
     work: work === null ? null : Math.min(load.cpu, work),
@@ -71,20 +105,7 @@ export const glanceOf = (load: Load): LoadGlance => {
     memoryUsed: memoryOf(load.memoryUsed),
     memoryTotal: memoryOf(load.memoryTotal),
     pressure: pressureOf(load.pressure),
-    rows:
-      shares?.map((share) => {
-        const mark = share.agent === null ? undefined : brandOf(share.agent.id)
-        return {
-          id: idOf(share),
-          title: titleOf(share),
-          project: share.project,
-          ...(share.agent === null ? {} : { agent: share.agent.name }),
-          ...(mark === undefined ? {} : { mark }),
-          cpu: share.cpu,
-          memory: memoryOf(share.memory),
-          processes: share.processes,
-        }
-      }) ?? null,
+    rows: own === null || rows === null ? rows : at < 0 ? [...rows, own] : [...rows.slice(0, at), own, ...rows.slice(at)],
     history: load.history,
   }
 }
@@ -92,10 +113,18 @@ export const glanceOf = (load: Load): LoadGlance => {
 export interface LoadModel {
   /** What the meter draws; null while it is off, or before the first reading. */
   readonly glance: LoadGlance | null
+  /** This computer's agents, beside CPU and memory in the peek; null where they can't be read. */
+  readonly agents: LoadAgents | null
+  /** The home's workers, under its readings in the peek; null where it has none to say, or they can't be read. */
+  readonly workers: readonly LoadWorker[] | null
+  /** Opens a worker in Settings › Computers, by its id. */
+  readonly openWorker: (id: string) => void
   /** Opens a piece of work from its row, by its id. */
   readonly open: (id: string) => void
   /** Takes the meter out of the bar, as Settings would. */
   readonly hide: () => void
+  /** Its words for the window's home, by its name. */
+  readonly text: Partial<LoadMeterText>
 }
 
 /**
@@ -119,6 +148,9 @@ export const useLoad = (projects: boolean): LoadModel => {
     retry: false,
   })
   const load = on ? reading.data : undefined
+  const agents = usePlaces(on)
+  const workers = useWorkers(on)
+  const home = useWindowHome()
 
   const open = (id: string) => {
     const share = load?.shares?.find((one) => idOf(one) === id)
@@ -129,5 +161,13 @@ export const useLoad = (projects: boolean): LoadModel => {
     else void navigate({ to: '/projects/$projectId', params: { projectId: share.projectId } })
   }
 
-  return { glance: load === undefined ? null : glanceOf(load), open, hide: () => set('showLoad', false) }
+  return {
+    glance: load === undefined ? null : glanceOf(load),
+    agents,
+    workers: workers === null ? null : workers.workers.map(loadWorkerOf),
+    openWorker: (id) => void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: id } }),
+    open,
+    hide: () => set('showLoad', false),
+    text: text.meter(home.name),
+  }
 }

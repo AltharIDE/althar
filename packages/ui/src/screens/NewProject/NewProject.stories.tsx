@@ -12,13 +12,12 @@ import { NewProject, type NewProjectFinding, type NewProjectFolder, type NewProj
 const SEED = 'proj_0199c4d2a1b07c3e9f1a2b3c4d5e6f70'
 const GITHUB = { name: 'GitHub', brand: Brand.GitHub }
 const GITLAB = { name: 'GitLab', brand: Brand.GitLab }
-const TAKEN = { [ProjectInk.Teal]: 'Meridian', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
+const TAKEN = { [ProjectInk.Teal]: 'Kestrel', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
 
 const APP: NewProjectFolder = {
   id: 'app',
   name: 'northwind-app',
   where: '~/code/northwind/app',
-  branch: 'main',
   host: GITHUB,
   remote: 'northwind-co/app',
 }
@@ -26,7 +25,6 @@ const API: NewProjectFolder = {
   id: 'api',
   name: 'northwind-api',
   where: '~/code/northwind/api',
-  branch: 'nw-412-invoice-export',
   host: GITHUB,
   remote: 'northwind-co/api',
 }
@@ -34,23 +32,23 @@ const OPS: NewProjectFolder = {
   id: 'ops',
   name: 'northwind-ops',
   where: '~/code/northwind/ops',
-  branch: 'main',
   host: GITLAB,
   remote: 'northwind/ops',
 }
-const LOCAL: NewProjectFolder = { id: 'notes', name: 'notes', where: '~/notes', branch: null, host: null, remote: null }
+const LOCAL: NewProjectFolder = { id: 'notes', name: 'notes', where: '~/notes', host: null, remote: null }
+const FRESH: NewProjectFolder = { id: 'fresh', fresh: true, name: 'northwind', where: '~/code/northwind' }
 
 const FOUND: NewProjectFound = {
   like: 'Northwind',
   first: [
-    { id: 'app', name: 'northwind-app', where: '~/code/northwind/app', facts: 'main · 2h ago' },
-    { id: 'api', name: 'northwind-api', where: '~/code/northwind/api', facts: 'nw-412-invoice-export · 20m ago' },
-    { id: 'ops', name: 'northwind-ops', where: '~/code/northwind/ops', facts: 'main · 3 days ago' },
-    { id: 'design', name: 'northwind-design-tokens', where: '~/code/northwind/design-tokens', facts: 'main · 5 weeks ago' },
+    { id: 'app', name: 'northwind-app', where: '~/code/northwind/app' },
+    { id: 'api', name: 'northwind-api', where: '~/code/northwind/api' },
+    { id: 'ops', name: 'northwind-ops', where: '~/code/northwind/ops' },
+    { id: 'design', name: 'northwind-design-tokens', where: '~/code/northwind/design-tokens' },
   ],
   more: [
-    { id: 'gateway', name: 'halyard-gateway', where: '~/code/halyard/gateway', facts: 'main · 1h ago', in: 'Halyard' },
-    { id: 'dotfiles', name: 'dotfiles', where: '~/dotfiles', facts: 'main · yesterday' },
+    { id: 'gateway', name: 'halyard-gateway', where: '~/code/halyard/gateway', in: 'Halyard' },
+    { id: 'dotfiles', name: 'dotfiles', where: '~/dotfiles' },
   ],
 }
 
@@ -70,6 +68,7 @@ const ARGS = {
   onInkChange: fn(),
   onRemove: fn(),
   onChoose: fn(),
+  onStartFresh: fn(),
   onDrop: fn(),
   onAdd: fn(),
   onConnect: fn(),
@@ -116,11 +115,8 @@ type Story = StoryObj<typeof meta>
 /** Named, with nothing added yet: its mark drawn, and what this Mac has named like it, each one press away. */
 export const Named: Story = {}
 
-/** Just opened: no name, so no mark yet, and what is found is offered as it is. */
-export const Unnamed: Story = { args: { name: '', found: { like: null, first: FOUND.more, more: [] } } }
-
-/** Still looking on this Mac: nothing offered yet. */
-export const Looking: Story = { args: { found: null } }
+/** Nothing on this Mac to offer: where the folders will be, with the two ways to add one. */
+export const NothingFound: Story = { args: { name: 'Northwind Ops', found: { like: null, first: [], more: [] } } }
 
 /** One read, one being read: Create waits for it. */
 export const Reading: Story = {
@@ -135,10 +131,7 @@ export const Read: Story = {
 /** A folder without a remote, and one in another project already. */
 export const LocalAndShared: Story = {
   args: {
-    folders: [
-      LOCAL,
-      { id: 'gateway', name: 'halyard-gateway', where: '~/code/halyard/gateway', branch: 'main', host: GITHUB, remote: 'halyard/gateway' },
-    ],
+    folders: [LOCAL, { id: 'gateway', name: 'halyard-gateway', where: '~/code/halyard/gateway', host: GITHUB, remote: 'halyard/gateway' }],
     findings: [
       { id: 'github', kind: 'connected', host: GITHUB, owners: ['halyard'], account: 'balazs' },
       { id: 'shared', kind: 'shared', name: 'halyard-gateway', project: 'Halyard' },
@@ -165,11 +158,10 @@ export const NamingThenAdding: Story = {
     await expect(c.getByRole('heading', { level: 3 })).toHaveTextContent('On this Mac, named like Northwind')
     await userEvent.click(c.getByRole('button', { name: 'Add northwind-app' }))
     await expect(c.getByRole('list', { name: 'Its folders' })).toHaveTextContent('northwind-app')
-    await expect(c.getByText('1 repository')).toBeTruthy()
-    await userEvent.click(c.getByRole('radio', { name: 'Teal, Meridian’s' }))
-    await expect(c.getByRole('radio', { name: 'Teal, Meridian’s' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'Teal, Kestrel’s' }))
+    await expect(c.getByRole('radio', { name: 'Teal, Kestrel’s' })).toBeChecked()
     await userEvent.click(c.getByRole('button', { name: 'Leave out northwind-app' }))
-    await expect(c.getByText('No folders yet.')).toBeTruthy()
+    await expect(c.queryByRole('list', { name: 'Its folders' })).toBeNull()
     await userEvent.click(c.getByRole('button', { name: 'Add northwind-api' }))
     await userEvent.type(name, '{Meta>}{Enter}{/Meta}')
     await expect(args.onCreate).toHaveBeenCalledOnce()
@@ -197,6 +189,28 @@ export const AddingByKeyboard: Story = {
   },
 }
 
+/** Starting from nothing: a new repository, named after the project, made as the project is. */
+export const Fresh: Story = { args: { folders: [FRESH], found: { like: null, first: FOUND.more, more: [] } } }
+
+/** A new repository beside a repository read. */
+export const FreshBeside: Story = { args: { folders: [APP, FRESH], found: { ...FOUND, first: FOUND.first.slice(1) } } }
+
+/** New repository, pressed before the project has a name: the name comes first, as the repository is named after it. */
+export const FreshUnnamed: Story = {
+  render: (args) => <Forming onStartFresh={args.onStartFresh} />,
+  args: { onStartFresh: fn() },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'New repository…' }))
+    await expect(c.getByRole('alert')).toHaveTextContent('Name the project first.')
+    await expect(c.getByRole('textbox', { name: 'Name' })).toHaveFocus()
+    await expect(args.onStartFresh).not.toHaveBeenCalled()
+    await userEvent.type(c.getByRole('textbox', { name: 'Name' }), 'Northwind')
+    await userEvent.click(c.getByRole('button', { name: 'New repository…' }))
+    await expect(args.onStartFresh).toHaveBeenCalledOnce()
+  },
+}
+
 /** Create, pressed with something missing, says what, and goes to it: the name, then a folder. */
 export const Missing: Story = {
   render: (args) => <Forming onCreate={args.onCreate} />,
@@ -209,7 +223,7 @@ export const Missing: Story = {
     await userEvent.type(c.getByRole('textbox', { name: 'Name' }), 'Northwind')
     await expect(c.queryByRole('alert')).toBeNull()
     await userEvent.click(c.getByRole('button', { name: /Create Northwind/ }))
-    await expect(c.getByRole('alert')).toHaveTextContent('Add a folder first.')
+    await expect(c.getByRole('alert')).toHaveTextContent('Add a folder, or start a new repository.')
     await expect(c.getByRole('button', { name: 'Choose a folder…' })).toHaveFocus()
     await expect(args.onCreate).not.toHaveBeenCalled()
   },
@@ -235,7 +249,7 @@ export const Connecting: Story = {
   },
 }
 
-/** Folders held over the page: the box says to let go, and letting go hands them on. */
+/** Folders held over the page: the page takes them, and letting go hands them on. */
 export const Dropping: Story = {
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
@@ -243,10 +257,9 @@ export const Dropping: Story = {
     const file = new File([''], 'northwind')
     const dataTransfer = { types: ['Files'], files: [file] }
     await fireEvent.dragEnter(title, { dataTransfer })
-    await expect(c.getByText('Let go to add them.')).toBeTruthy()
     await fireEvent.drop(title, { dataTransfer })
     await expect(args.onDrop).toHaveBeenCalledWith([file])
-    await expect(c.getByText('No folders yet.')).toBeTruthy()
+    await expect(c.queryByRole('list', { name: 'Its folders' })).toBeNull()
   },
 }
 
@@ -280,7 +293,6 @@ export const Long: Story = {
         id: 'long',
         name: 'northwind-invoicing-partner-export-service-with-a-long-name',
         where: '~/code/clients/northwind/services/invoicing-partner-export',
-        branch: 'nw-412-invoice-export-for-partners-in-the-eu',
         host: GITHUB,
         remote: 'northwind-co/invoicing-partner-export-service',
       },
@@ -289,21 +301,24 @@ export const Long: Story = {
   decorators: [(Story) => <div style={{ width: 680, height: 900 }}>{Story()}</div>],
 }
 
+/** Each at a window's size, shrunk to its cell, so both sides of the page show. */
 export const AllStates: Story = {
   render: (args) => (
     <States
-      size="wide"
+      size="thread"
       cells={[
         { state: 'unnamed', node: <NewProject {...args} name="" found={{ like: null, first: FOUND.more, more: [] }} /> },
         { state: 'named', node: <NewProject {...args} /> },
+        { state: 'nothing found', node: <NewProject {...args} {...NothingFound.args} /> },
         { state: 'looking', node: <NewProject {...args} found={null} /> },
         { state: 'reading', node: <NewProject {...args} {...Reading.args} /> },
         { state: 'read', node: <NewProject {...args} {...Read.args} /> },
         { state: 'local and shared', node: <NewProject {...args} {...LocalAndShared.args} /> },
+        { state: 'a new repository', node: <NewProject {...args} {...Fresh.args} /> },
         { state: 'making it', node: <NewProject {...args} {...Creating.args} /> },
         { state: 'couldn’t make it', node: <NewProject {...args} {...Failed.args} /> },
         { state: 'in another ink', node: <NewProject {...args} {...Read.args} ink={ProjectInk.Slate} /> },
-      ].map((cell) => ({ ...cell, node: <div style={{ height: 720 }}>{cell.node}</div> }))}
+      ].map((cell) => ({ ...cell, node: <div style={{ flex: 'none', width: 1000, height: 680, zoom: 0.62 }}>{cell.node}</div> }))}
     />
   ),
 }

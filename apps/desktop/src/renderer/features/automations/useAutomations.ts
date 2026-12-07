@@ -1,0 +1,319 @@
+import { useQuery } from '@tanstack/react-query'
+import { useCallback, useRef, useState } from 'react'
+
+import type {
+  AppSettings,
+  AutomationDefinition,
+  AutomationSnapshot,
+  AutomationsSnapshot,
+  AutomationStep,
+  HeardAutomationView,
+} from '@althar/contracts'
+import { AUTOMATION_DEFAULTS } from '@althar/contracts'
+
+import { canCall, messageOf } from '../../data/client'
+import { useGoneAtOnce } from '../../data/goneAtOnce'
+import { keys, reads } from '../../data/reads'
+import { useServices } from '../../data/Services'
+import { FIRST_SCHEDULE, needsYou, type Starter } from './words'
+
+/*
+ * A project's automations, as its Automations tab shows them, and one, as
+ * its own page does: read from the window's cache, read again as the feed
+ * says they changed. What the person does shows at once (turned on or
+ * paused, changed, its reviews posting themselves, all of them paused), and
+ * gives way to what the runtime kept once it is read again; what it couldn't
+ * keep is said, and what it kept is read. A new one is a draft in the window,
+ * blank or from a starter, until it is made: saved, off, or turned on.
+ */
+
+/** What went wrong, said where it was done. */
+const failed = (failure: unknown) => messageOf(failure)
+
+/** What turning one on, or off, shows of it at once, on its page and its card in a thread alike, until it is read again. */
+export const shownAs = {
+  on: { state: 'on' },
+  paused: { state: 'paused', nextAt: null },
+} as const
+
+export interface AutomationsModel {
+  /** Null until it is read. */
+  readonly snapshot: AutomationsSnapshot | null
+  readonly error: string | null
+  /** One of them paused itself: the violet dot on the tab. */
+  readonly needsYou: boolean
+  /** Pauses every automation, or lets them run again. */
+  readonly setAllPaused: (paused: boolean) => void
+  /** Deletes one: gone from the tab at once, and back on it, saying why, where the runtime kept it. */
+  readonly remove: (automationId: string) => void
+}
+
+export const useAutomations = (projectId: string): AutomationsModel => {
+  const { client, cache } = useServices()
+  // A project not known yet has none to read.
+  // Not asked of a home that keeps them from this window: its room says so instead.
+  const read = useQuery({ ...reads(client).automations(projectId), enabled: projectId !== '' && canCall(client, 'GetAutomations') })
+  const [error, setError] = useState<string | null>(null)
+  // Those deleted here, gone from the press until a read without them lands.
+  const gone = useGoneAtOnce(read.data?.automations, (one) => one.id)
+  const snapshot =
+    read.data === undefined ? null : gone.shown === read.data.automations ? read.data : { ...read.data, automations: gone.shown ?? [] }
+  const { hide, back } = gone
+  const remove = useCallback(
+    (automationId: string) => {
+      setError(null)
+      hide([automationId])
+      client.deleteAutomation({ automationId }).then(
+        () => void cache.invalidateQueries({ queryKey: keys.automations(projectId) }),
+        (failure: unknown) => {
+          back(automationId)
+          setError(failed(failure))
+        },
+      )
+    },
+    [cache, client, projectId, hide, back],
+  )
+  const setAllPaused = useCallback(
+    (paused: boolean) => {
+      setError(null)
+      cache.setQueryData<AutomationsSnapshot>(keys.automations(projectId), (was) =>
+        was === undefined ? was : { ...was, allPaused: paused },
+      )
+      cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, automationsPaused: paused }))
+      client.setAutomationsPaused({ paused }).then(
+        () => void cache.invalidateQueries({ queryKey: ['automation'] }),
+        (failure: unknown) => {
+          setError(failed(failure))
+          void cache.invalidateQueries({ queryKey: keys.automations(projectId) })
+          void cache.invalidateQueries({ queryKey: keys.settings })
+        },
+      )
+    },
+    [cache, client, projectId],
+  )
+  return {
+    snapshot,
+    error: error ?? (read.error === null ? null : failed(read.error)),
+    needsYou: snapshot !== null && needsYou(snapshot.automations),
+    setAllPaused,
+    remove,
+  }
+}
+
+export interface AutomationModel {
+  /** Null until it is read. */
+  readonly view: HeardAutomationView | null
+  readonly error: string | null
+  /** Something asked of it is on its way. */
+  readonly pending: boolean
+  /** The whole of what it is, changed: its name, prompt, schedule, lead, work or limits. */
+  readonly change: (definition: AutomationDefinition) => void
+  readonly turnOn: () => void
+  readonly pause: () => void
+  readonly runNow: () => void
+  readonly setPostsReviews: (on: boolean) => void
+}
+
+export const useAutomation = (automationId: string): AutomationModel => {
+  const { client, cache } = useServices()
+  const read = useQuery({ ...reads(client).automation(automationId), enabled: canCall(client, 'GetAutomation') })
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  // Changes in the order they were made: only the latest failing reads again.
+  const made = useRef(0)
+  // Hold a review-scope choice over reads that started before the write.
+  const [scope, setScope] = useState<{ readonly requested: boolean } | null>(null)
+  const scopeWrite = useRef(0)
+  const saved = read.data?.automation ?? null
+  const view =
+    saved !== null && saved.definition.work.kind === 'review' && scope !== null
+      ? {
+          ...saved,
+          definition: {
+            ...saved.definition,
+            work: scope.requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const),
+          },
+        }
+      : saved
+
+  /** Shows a change at once, as the window keeps the automation. */
+  const shown = useCallback(
+    (change: (view: HeardAutomationView) => HeardAutomationView) => {
+      cache.setQueryData<AutomationSnapshot>(keys.automation(automationId), (was) =>
+        was === undefined ? was : { ...was, automation: change(was.automation) },
+      )
+    },
+    [cache, automationId],
+  )
+
+  /**
+   * Sends it. What it changes is read again as the feed says it changed; one
+   * that couldn't be done, and is still the latest, says why, and reads again
+   * what the runtime kept: the page and the tab.
+   */
+  const send = useCallback(
+    async (action: () => Promise<unknown>): Promise<boolean> => {
+      const at = ++made.current
+      setError(null)
+      setPending(true)
+      try {
+        await action()
+        return true
+      } catch (failure) {
+        if (at !== made.current) return false
+        setError(failed(failure))
+        const projectId = cache.getQueryData<AutomationSnapshot>(keys.automation(automationId))?.automation.projectId
+        void cache.invalidateQueries({ queryKey: keys.automation(automationId) })
+        if (projectId !== undefined) void cache.invalidateQueries({ queryKey: keys.automations(projectId) })
+        return false
+      } finally {
+        if (at === made.current) setPending(false)
+      }
+    },
+    [cache, automationId],
+  )
+
+  return {
+    view,
+    error: error ?? (read.error === null ? null : failed(read.error)),
+    pending,
+    change: (definition) => {
+      const requested = definition.work.kind === 'review' && definition.work.reviewRequested === true
+      const previous = view?.definition.work
+      const choice =
+        scope !== null || requested !== (previous?.kind === 'review' && previous.reviewRequested === true) ? { requested } : null
+      const write = ++scopeWrite.current
+      if (choice !== null) setScope(choice)
+      shown((was) => ({
+        ...was,
+        definition,
+        name: definition.name,
+        prompt: definition.prompt,
+        schedule: definition.schedule,
+        work: definition.work.kind,
+      }))
+      void send(() => client.changeAutomation({ automationId, definition })).then(async () => {
+        if (choice === null || write !== scopeWrite.current) return
+        await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
+        if (write === scopeWrite.current) setScope(null)
+      })
+    },
+    // As its page shows it (`revision`): one the coordinator changed since is refused, and read again.
+    turnOn: () => {
+      const seen = view?.revision
+      shown((was) => ({ ...was, ...shownAs.on, pausedBy: null, pauseReason: null }))
+      void send(() => client.turnOnAutomation({ automationId, ...(seen === undefined ? {} : { revision: seen }) }))
+    },
+    pause: () => {
+      shown((was) => ({ ...was, ...shownAs.paused, pausedBy: 'person', pauseReason: null }))
+      void send(() => client.pauseAutomation({ automationId }))
+    },
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the run shows once the runtime has started it.
+    runNow: () => {
+      const seen = view?.revision
+      void send(() => client.runAutomationNow({ automationId, ...(seen === undefined ? {} : { revision: seen }) }))
+    },
+    setPostsReviews: (on) => {
+      shown((was) => ({ ...was, postsReviews: on }))
+      void send(() => client.setAutomationPostsReviews({ automationId, on }))
+    },
+  }
+}
+
+/** What a new automation starts as: blank, the person's usual lead, every weekday at 9:00, its task ending on this computer, with every limit's default. */
+export const blankDefinition = (
+  lead: AutomationStep,
+  zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): AutomationDefinition => ({
+  name: '',
+  prompt: '',
+  schedule: FIRST_SCHEDULE,
+  zone,
+  lead,
+  work: { kind: 'task', review: null, end: null },
+  ...AUTOMATION_DEFAULTS,
+})
+
+export interface NewAutomationModel {
+  readonly definition: AutomationDefinition
+  readonly change: (definition: AutomationDefinition) => void
+  readonly error: string | null
+  readonly pending: boolean
+  /** Makes it, on; its id once made, null where it couldn't be. */
+  readonly turnOn: () => Promise<string | null>
+  /** Makes it, proposed: kept, off until it is turned on, and tried once from its page; its id once made. */
+  readonly save: () => Promise<string | null>
+}
+
+/** A new one from a starter: its name, prompt, schedule and what it ends in; the rest as a blank one's. */
+export const starterDefinition = (lead: AutomationStep, starter: Starter): AutomationDefinition => ({
+  ...blankDefinition(lead),
+  name: starter.name,
+  prompt: starter.prompt,
+  schedule: starter.schedule,
+  work: starter.work,
+})
+
+export const useNewAutomation = (projectId: string, lead: AutomationStep, starter?: Starter): NewAutomationModel => {
+  const { client, cache } = useServices()
+  const [definition, setDefinition] = useState(() => (starter === undefined ? blankDefinition(lead) : starterDefinition(lead, starter)))
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const make = async (on: boolean): Promise<string | null> => {
+    setError(null)
+    setPending(true)
+    try {
+      return await client.makeAutomation({ projectId, definition: { ...definition, name: definition.name.trim() }, on })
+    } catch (failure) {
+      setError(failed(failure))
+      return null
+    } finally {
+      setPending(false)
+      void cache.invalidateQueries({ queryKey: keys.automations(projectId) })
+    }
+  }
+  return {
+    definition,
+    change: setDefinition,
+    error,
+    pending,
+    /* oxlint-disable althar/press-at-once -- Opening what only the answer names: its page, by the id it is made under. The form stays, busy, so a refusal lands in it. */
+    turnOn: () => make(true),
+    save: () => make(false),
+    /* oxlint-enable althar/press-at-once */
+  }
+}
+
+/** What the person does to an automation from its card in the coordinator's thread, each by the card's item where it asks. */
+export interface AutomationActions {
+  /** As the card showed it (`revision`): one the coordinator changed since is refused. */
+  readonly turnOn: (automationId: string, itemId?: string, revision?: number) => Promise<void>
+  readonly pause: (automationId: string) => Promise<void>
+  readonly runNow: (automationId: string, itemId?: string, revision?: number) => Promise<void>
+  readonly undo: (itemId: string) => Promise<void>
+  readonly change: (automationId: string, definition: AutomationDefinition) => Promise<void>
+}
+
+/** The actions, reading again the automations they move once done: the thread's card reads itself again as the feed says. */
+export const useAutomationActions = (projectId: string): AutomationActions => {
+  const { client, cache } = useServices()
+  const then = (automationId?: string) => {
+    void cache.invalidateQueries({ queryKey: keys.automations(projectId) })
+    if (automationId !== undefined) void cache.invalidateQueries({ queryKey: keys.automation(automationId) })
+  }
+  return {
+    /* oxlint-disable althar/press-at-once -- The thread's card shows each press at once and holds it until it is read (AutomationInThread): these only read again once answered. */
+    turnOn: (automationId, itemId, revision) =>
+      client
+        .turnOnAutomation({ automationId, ...(itemId === undefined ? {} : { itemId }), ...(revision === undefined ? {} : { revision }) })
+        .finally(() => then(automationId)),
+    pause: (automationId) => client.pauseAutomation({ automationId }).finally(() => then(automationId)),
+    runNow: (automationId, itemId, revision) =>
+      client
+        .runAutomationNow({ automationId, ...(itemId === undefined ? {} : { itemId }), ...(revision === undefined ? {} : { revision }) })
+        .finally(() => then(automationId)),
+    undo: (itemId) => client.undoAutomationChange({ itemId }).finally(() => then()),
+    change: (automationId, definition) => client.changeAutomation({ automationId, definition }).finally(() => then(automationId)),
+    /* oxlint-enable althar/press-at-once */
+  }
+}

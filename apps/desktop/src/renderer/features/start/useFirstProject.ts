@@ -4,9 +4,9 @@ import type { ProjectSummary } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
-import { factsOf, useFound } from '../../shared/found'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { factsOf, useFound } from '../../shared/repositories/found'
 
 /*
  * The first screen's project, before there is one: the repositories main
@@ -37,6 +37,8 @@ export interface Candidate {
     readonly alone: boolean
     /** The repository's name, when it was added as a folder inside it, one package of a monorepo; null for the repository itself. */
     readonly insideOf: string | null
+    /** What git it lacks, made as the project is: git itself, for a folder that isn't a repository yet, or a first commit. */
+    readonly lacks?: 'git' | 'commit'
   } | null
 }
 
@@ -104,17 +106,38 @@ export const useFirstProject = (): FirstProjectModel => {
       if (grant === null) return
       setError(null)
       try {
-        const reading = await client.readFolder(grant)
+        const reading = await client.readFolder({ grant })
         // A repository, or a folder inside one, is opened as itself when it is the only one; a folder of several adds each.
         const alone = reading.kind !== 'folder'
         const more = reading.repositories.map((repository): Candidate => ({
           id: repository.path,
           name: alone ? reading.name : repository.name,
           where: shortFolder(repository.folder === null ? repository.path : `${repository.path}/${repository.folder}`),
-          facts: 'added',
+          facts: repository.commits === false ? 'no commits yet' : 'added',
           found: null,
-          added: { grant, path: repository.path, alone, insideOf: alone && repository.folder !== null ? repository.name : null },
+          added: {
+            grant,
+            path: repository.path,
+            alone,
+            insideOf: alone && repository.folder !== null ? repository.name : null,
+            ...(repository.commits === false ? { lacks: 'commit' as const } : {}),
+          },
         }))
+        // A folder that isn't a repository yet is one: git starts in it as the project is made.
+        if (more.length === 0 && reading.kind === 'folder' && reading.path !== undefined) {
+          const path = reading.path
+          const folder: Candidate = {
+            id: path,
+            name: reading.name,
+            where: shortFolder(path),
+            facts: reading.empty === true ? 'empty, git starts in it' : 'no git yet, git starts in it',
+            found: null,
+            added: { grant, path, alone: true, insideOf: null, lacks: 'git' },
+          }
+          setAdded((now) => [folder, ...now.filter((candidate) => candidate.id !== path)])
+          setPicked((now) => (now.includes(path) ? now : [...now, path]))
+          return
+        }
         if (more.length === 0) return setError(`There’s no git repository in ${reading.name}.`)
         setAdded((now) => [...more, ...now.filter((candidate) => !more.some((m) => m.id === candidate.id))])
         setPicked((now) => [...now, ...more.map((m) => m.id).filter((id) => !now.includes(id))])
@@ -141,12 +164,12 @@ export const useFirstProject = (): FirstProjectModel => {
   const make = useCallback(async () => {
     if (busy.current) return null
     if (chosen.length === 0) {
-      setError('Tick a repository for the project first.')
+      setError('Tick a repository, or add a folder.')
       return null
     }
     const [inside] = chosen.length > 1 ? chosen.flatMap(({ name, added }) => (added?.insideOf ? [{ name, of: added.insideOf }] : [])) : []
     if (inside !== undefined) {
-      setError(`${inside.name} is a folder inside ${inside.of}: on its own it makes a project, but with others, add ${inside.of} itself.`)
+      setError(`${inside.name} is inside ${inside.of}. Add ${inside.of} instead.`)
       return null
     }
     busy.current = true
@@ -159,20 +182,29 @@ export const useFirstProject = (): FirstProjectModel => {
           if (candidate.added !== null) return candidate.added
           const grant = candidate.found === null ? null : await host.grantFound(candidate.found)
           if (grant === null) throw new Unopened(`Althar couldn’t open ${candidate.name}. Add it with Add a folder.`)
-          const reading = await client.readFolder(grant)
+          const reading = await client.readFolder({ grant })
           const [root] = reading.kind === 'repository' ? reading.repositories : []
           if (root === undefined) throw new Unopened(`${candidate.name} isn’t a git repository any more.`)
-          return { grant, path: root.path, alone: true, insideOf: null }
+          return { grant, path: root.path, alone: true, insideOf: null, ...(root.commits === false ? { lacks: 'commit' as const } : {}) }
         }),
       )
+      // What isn't ready to be a project's repository is made so: git, or a first commit, each where it is.
+      for (const [at, repository] of repositories.entries()) {
+        if (repository.lacks === undefined) continue
+        const prepared = await client.prepareFolder({ grant: repository.grant, path: repository.path })
+        repositories[at] = { ...repository, path: prepared.path }
+      }
       const [first] = repositories
       if (first === undefined) return null
       const title = name.trim() === '' ? undefined : name.trim()
       // One repository added as itself opens as the folder it was, a package of a monorepo included.
       const made =
         repositories.length === 1 && first.alone
-          ? await (title === undefined ? client.openProject(first.grant) : client.openProject(first.grant, { name: title }))
-          : await client.openProject(first.grant, {
+          ? await (title === undefined
+              ? client.openProject({ grant: first.grant })
+              : client.openProject({ grant: first.grant, name: title }))
+          : await client.openProject({
+              grant: first.grant,
               ...(title === undefined ? {} : { name: title }),
               repositories: repositories.map(({ grant, path }) => ({ grant, path })),
             })
@@ -194,7 +226,9 @@ export const useFirstProject = (): FirstProjectModel => {
     toggle,
     name,
     rename: setNamed,
+    // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once; what is in the folder, once read.
     add,
+    // oxlint-disable-next-line althar/press-at-once -- What was dropped is a folder only once the main process grants it; what is in it, once read.
     addDropped,
     make,
     making,

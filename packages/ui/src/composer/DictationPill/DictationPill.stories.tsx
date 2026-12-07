@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 
 import { Brand } from '../../foundations/brands/brands'
+import { States } from '../../storybook/States'
 import { Composer } from '../Composer/Composer'
-import { Listening } from '../Listening/Listening'
-import { Running } from '../Running/Running'
+import { Behind } from '../Behind/Behind'
 import { DictationPill } from './DictationPill'
 
 const TO = 'To the coordinator · althar'
@@ -39,8 +39,6 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Listening_: Story = { name: 'Listening' }
-export const JustStarted: Story = { args: { elapsed: '0:00', words: '' } }
-export const Writing: Story = { args: { phase: 'writing', elapsed: null } }
 export const Written: Story = {
   args: {
     phase: 'written',
@@ -50,10 +48,20 @@ export const Written: Story = {
     move: { label: 'Put it in this task', onMove: () => {} },
   },
 }
-/** It can't go from here (the task's lead isn't on it): back to its composer to send it. */
-export const WrittenNotSendable: Story = { args: { phase: 'written', elapsed: null, onKeep: () => {} } }
 export const SendFailed: Story = {
   args: { ...Written.args, phase: 'written', error: "It didn't send. It's still here." },
+}
+/** Started with no composer to say it to: it chooses where it goes once written, or goes where the person is. */
+export const Unplaced: Story = {
+  args: {
+    phase: 'written',
+    to: 'Not placed yet',
+    elapsed: null,
+    onBack: undefined,
+    onThrow: () => {},
+    place: { label: 'Place it in…', onPlace: () => {} },
+    move: { label: 'Put it in this task', onMove: () => {} },
+  },
 }
 export const Failed: Story = { args: { phase: 'failed', elapsed: null, said: '0:12', onRetry: () => {} } }
 
@@ -101,14 +109,34 @@ export const OverAComposer: Story = {
       onChange={() => {}}
       onSubmit={() => {}}
       placeholder="Message the lead"
-      onAddImages={() => {}}
+      onAddFiles={() => {}}
       carried={<DictationPill {...args} />}
       above={
-        <>
-          <Listening sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 166', where: 'althar' }]} />
-          <Running processes={[{ id: 'dev', command: 'bun run dev', url: 'localhost:5173', since: '4m' }]} onStop={() => {}} />
-        </>
+        <Behind
+          sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 166', where: 'althar' }]}
+          processes={[{ id: 'dev', command: 'bun run dev', url: 'localhost:5173', since: '4m' }]}
+          onStop={() => {}}
+        />
       }
+    />
+  ),
+}
+
+export const AllStates: Story = {
+  render: (args) => (
+    <States
+      size="thread"
+      cells={[
+        { state: 'listening', node: <DictationPill {...args} /> },
+        { state: 'just started', node: <DictationPill {...args} elapsed="0:00" words="" /> },
+        { state: 'writing', node: <DictationPill {...args} phase="writing" elapsed={null} /> },
+        { state: 'written', node: <DictationPill {...args} {...Written.args} /> },
+        // It can't go from here (the task's lead isn't on it): back to its composer to send it.
+        { state: 'written, can’t go from here', node: <DictationPill {...args} phase="written" elapsed={null} onKeep={() => {}} /> },
+        { state: 'didn’t send', node: <DictationPill {...args} {...SendFailed.args} /> },
+        { state: 'written, no composer to say it to', node: <DictationPill {...args} {...Unplaced.args} /> },
+        { state: 'not written down', node: <DictationPill {...args} {...Failed.args} /> },
+      ]}
     />
   ),
 }

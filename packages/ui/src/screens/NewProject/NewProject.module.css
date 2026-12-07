@@ -92,12 +92,6 @@
   font-size: 12px;
   line-height: 1.45;
 }
-.missing {
-  margin: 0;
-  color: var(--danger);
-  font-size: 12px;
-  line-height: 1.45;
-}
 .made {
   display: flex;
   flex-wrap: wrap;
@@ -119,9 +113,6 @@
   flex: none;
   border: 1px dashed var(--line-3);
   border-radius: 3px;
-}
-.quiet {
-  color: var(--t-3);
 }
 
 /* ---- its folders ---- */
@@ -148,24 +139,55 @@
   font-weight: 620;
   letter-spacing: -0.018em;
 }
-.empty {
+/* Nothing added yet: where the folders will be, which takes a drop. */
+.zone {
   display: grid;
-  place-items: center;
-  height: 92px;
-  margin: 16px 0 12px;
+  justify-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 44px 24px 36px;
   border: 1px dashed var(--line-3);
   border-radius: var(--r-lg);
-  color: var(--t-3);
-  font-size: 12.5px;
-  transition:
-    border-color var(--fast) var(--ease),
-    background var(--fast) var(--ease);
-}
-/* Folders held over the page: the box says to let go. */
-.dropping {
-  border-color: var(--t-2);
   background: var(--sunk);
+  text-align: center;
+  transition: border-color var(--fast) var(--ease);
+}
+.zoneOver {
+  border-color: var(--t-2);
+}
+.zoneIcon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--t-2);
+}
+.zoneTitle {
+  margin: 0 0 4px;
   color: var(--t-1);
+  font-size: 13.5px;
+  font-weight: 560;
+}
+.zoneButtons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.zone .note,
+.zoneProblem {
+  max-width: 380px;
+}
+
+/* Folders held over the page: the box takes them. */
+.empty {
+  height: 92px;
+  margin: 16px 0 12px;
+  border: 1px dashed var(--t-2);
+  border-radius: var(--r-lg);
+  background: var(--sunk);
 }
 .folders {
   display: grid;
@@ -234,6 +256,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  margin-top: 20px;
+}
+.folders + .chooseRow,
+.empty + .chooseRow {
+  margin-top: 0;
 }
 .below {
   display: grid;
@@ -311,6 +338,14 @@
   font-size: 13px;
   font-weight: 520;
 }
+/* the repositories on connected hosts: each by its host's mark */
+.hostedMark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--t-2);
+}
 .in {
   color: var(--t-3);
   font-size: 12px;
@@ -330,12 +365,16 @@
   padding: 14px 24px;
   border-top: 1px solid var(--line);
 }
-.error {
+/* what Create will do, before it */
+.footNote {
   min-width: 0;
   margin-right: auto;
-  color: var(--danger);
+  color: var(--t-3);
   font-size: 12px;
   line-height: 1.45;
+}
+.error {
+  margin-right: auto;
 }
 
 @media (max-width: 760px) {
@@ -358,8 +397,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .who,
-  .name,
-  .empty {
+  .name {
     transition: none;
   }
   .mark {

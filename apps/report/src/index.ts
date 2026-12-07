@@ -1,8 +1,8 @@
-import { describe, titleOf } from './describe'
-import { type Limiter, isRateLimitBinding, limiterOf } from './limits'
-import { type Fetch, type Linear, LinearFailed, type SetupCache, makeLinear } from './linear'
-import { type Submission, declaredTooLarge, essenceOf, readForm, readSubmission } from './report'
-import { isRecord, nameOf } from './values'
+import { describe, titleOf } from './reports/describe'
+import { type Limiter, isRateLimitBinding, limiterOf } from './reports/limits'
+import { type Fetch, type Linear, LinearFailed, type SetupCache, makeLinear } from './linear/linear'
+import { type Submission, declaredTooLarge, essenceOf, readForm, readSubmission } from './reports/report'
+import { isRecord, nameOf } from './reports/values'
 
 /*
  * The report service: a Cloudflare Worker with one route, POST /reports,
@@ -51,18 +51,25 @@ const setting = (env: Readonly<Record<string, unknown>>, name: string): string |
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 }
 
-/** The configuration, or the name of what is missing. Values never leave this function in an answer. */
-const configOf = (env: Readonly<Record<string, unknown>>): Config | string => {
+/** A setting missing or unusable, by its name alone: what it says is safe to log and to answer with. */
+class NotConfigured extends Error {}
+
+/**
+ * The configuration. What is missing is thrown by name, apart from the
+ * values: what is logged and answered never comes out of what holds the key.
+ */
+const configOf = (env: Readonly<Record<string, unknown>>): Config => {
   const apiKey = setting(env, 'LINEAR_API_KEY')
-  if (apiKey === null) return 'LINEAR_API_KEY is not set'
+  if (apiKey === null) throw new NotConfigured('LINEAR_API_KEY is not set')
   const teamId = setting(env, 'LINEAR_TEAM_ID')
-  if (teamId === null) return 'LINEAR_TEAM_ID is not set'
+  if (teamId === null) throw new NotConfigured('LINEAR_TEAM_ID is not set')
   const apiUrl = setting(env, 'LINEAR_API_URL') ?? DEFAULT_API_URL
-  if (!URL.canParse(apiUrl) || !/^https?:$/.test(new URL(apiUrl).protocol)) return 'LINEAR_API_URL is not an http or https address'
+  if (!URL.canParse(apiUrl) || !/^https?:$/.test(new URL(apiUrl).protocol))
+    throw new NotConfigured('LINEAR_API_URL is not an http or https address')
   const perInstall = env.REPORTS_PER_INSTALL
   const perIp = env.REPORTS_PER_IP
-  if (!isRateLimitBinding(perInstall)) return 'the REPORTS_PER_INSTALL rate limit is not bound'
-  if (!isRateLimitBinding(perIp)) return 'the REPORTS_PER_IP rate limit is not bound'
+  if (!isRateLimitBinding(perInstall)) throw new NotConfigured('the REPORTS_PER_INSTALL rate limit is not bound')
+  if (!isRateLimitBinding(perIp)) throw new NotConfigured('the REPORTS_PER_IP rate limit is not bound')
   return {
     apiKey,
     apiUrl,
@@ -96,10 +103,13 @@ const route = async (request: Request, env: Readonly<Record<string, unknown>>, d
   if (new URL(request.url).pathname !== '/reports') return failure(404, 'Not found.')
   if (request.method !== 'POST') return failure(405, 'Reports are sent with POST.', { allow: 'POST' })
 
-  const config = configOf(env)
-  if (typeof config === 'string') {
-    console.error('report: not configured', { problem: config })
-    return failure(500, `The report service isn't set up: ${config}.`)
+  let config: Config
+  try {
+    config = configOf(env)
+  } catch (error) {
+    if (!(error instanceof NotConfigured)) throw error
+    console.error('report: not configured', { problem: error.message })
+    return failure(500, `The report service isn't set up: ${error.message}.`)
   }
 
   if (essenceOf(request.headers.get('content-type')) !== 'multipart/form-data')

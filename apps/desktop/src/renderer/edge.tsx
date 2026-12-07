@@ -9,10 +9,10 @@ import { createRoot } from 'react-dom/client'
 import { connect, receivePort } from './data/client'
 import { follow } from './data/feed'
 import { makeQueryClient } from './data/reads'
-import { ServicesProvider } from './data/services'
+import { ServicesProvider } from './data/Services'
 import { EdgeView, type EdgePlaceShown } from './features/edge/EdgeView'
 import { edgeKey, edgeRead, followEdge, useEdge } from './features/edge/useEdge'
-import { followScheme } from './shared/scheme'
+import { followScheme } from './shared/window/scheme'
 
 /*
  * The edge's entry (features/edge): a page of its own, in the island round
@@ -41,7 +41,7 @@ const open = async () => {
   // Watched from where the first read was: nothing after it is missed.
   const first = await cache.fetchQuery(edgeRead(client)).catch(() => null)
   const feed = follow(client, cache, first?.cursor)
-  followEdge(feed, cache)
+  followEdge(feed, cache, client.behind)
   // The menu bar's sheet is kept hidden between clicks: shown, it reads again, whatever it heard meanwhile.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void cache.invalidateQueries({ queryKey: edgeKey })

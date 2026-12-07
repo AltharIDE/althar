@@ -5,36 +5,46 @@
   "description": "Althar's site: the developer page, the shifts and the thesis, built with Vite+ and @althar/ui.",
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    "./changelog": "./src/content/changelog.ts",
+    "./highlights": "./src/changelog/takes/logData.ts"
+  },
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build && vp build --ssr src/entry-server.tsx --outDir .ssr && bun scripts/prerender.ts",
+    "build": "vp build && vp build --ssr src/entryServer.tsx --outDir .ssr && bun scripts/prerender.ts && bun scripts/testBuilt.ts",
     "preview": "vp preview",
-    "deploy": "vp build && wrangler deploy",
+    "deploy": "bun run build && wrangler deploy",
     "check": "vp check",
     "test": "vp test run",
+    "test:coverage": "vp test run --coverage",
     "fix": "vp check --fix",
-    "og": "bun scripts/og.ts"
+    "og": "bun scripts/og.ts",
+    "screens": "bun scripts/screens.ts"
   },
   "dependencies": {
     "@althar/ui": "workspace:*",
+    "@fontsource-variable/instrument-sans": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "marked": "^18.0.14",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "@fontsource/instrument-serif": "^5.3.0",
+    "marked": "^18.1.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
-    "@types/bun": "^1.3.5",
+    "@althar/testing": "workspace:*",
+    "@playwright/test": "^1.65.1",
+    "@types/bun": "^1.4.4",
     "@types/node": "^24.0.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.1",
-    "sharp": "^0.35.4",
+    "@vitejs/plugin-react": "^6.2.1",
+    "@vitest/coverage-v8": "5.1.0",
+    "sharp": "^0.35.5",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.0.0-rc.0",
-    "vite-plus": "1.0.0-rc.0",
-    "wrangler": "^4.143.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vite-plus": "1.6.0",
+    "wrangler": "^4.162.0"
   },
   "engines": {
     "node": "^22.18.0 || ^24.11.0 || >=26.0.0"

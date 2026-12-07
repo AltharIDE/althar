@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
 
-import { ApiError, type AgentStatus, type NameKind, patternProblem, type ProjectRulesView, type SandboxReachView } from '@althar/contracts'
+import { type AgentStatus, type NameKind, patternProblem, type ProjectRulesView, type SandboxReachView, refusedAs } from '@althar/contracts'
 
-import { messageOf, type ProjectRulesChange } from '../../data/client'
+import { canCall, messageOf, type ProjectRulesChange } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The project rules screen's view model (ADR-013): the rules as they are,
@@ -58,8 +58,17 @@ const sandboxShown = (shown: SandboxReachView, change: NonNullable<Change['sandb
 
 /** The rules with a change made, as the runtime keeps it: what it gives in place of what was, the sandbox's lists by their edits. */
 export const withChange = (rules: ProjectRulesView, change: Change | null): ProjectRulesView => {
-  const { sandbox, ...rest } = change ?? {}
-  return { ...rules, ...rest, ...(sandbox === undefined ? {} : { sandbox: sandboxShown(rules.sandbox, sandbox) }) }
+  const { sandbox, trustedBots, ...rest } = change ?? {}
+  // Bots go by their accounts; each keeps the name it was shown with.
+  const bots = [...rules.trustedBots, ...rules.suggestedBots]
+  return {
+    ...rules,
+    ...rest,
+    ...(sandbox === undefined ? {} : { sandbox: sandboxShown(rules.sandbox, sandbox) }),
+    ...(trustedBots === undefined
+      ? {}
+      : { trustedBots: trustedBots.map((login) => bots.find((bot) => bot.login === login) ?? { login, name: login }) }),
+  }
 }
 
 const applied = (rules: ProjectRulesView, edit: RulesEdit): ProjectRulesView => withChange(rules, resolve(edit, rules))
@@ -80,7 +89,8 @@ export interface RulesModel {
 export const useRules = (projectId: string): RulesModel => {
   const { client, cache } = useServices()
   const read = reads(client)
-  const rulesRead = useQuery(read.rules(projectId))
+  // Not asked of a home that keeps them from this window: its section says so instead.
+  const rulesRead = useQuery({ ...read.rules(projectId), enabled: canCall(client, 'GetProjectRules') })
   const project = useQuery(read.projects()).data?.projects.find((each) => each.id === projectId)?.name ?? null
   const agents = useQuery(read.status()).data?.agents ?? []
   const [failed, setError] = useState<string | null>(null)
@@ -131,7 +141,7 @@ export const useRules = (projectId: string): RulesModel => {
           (failure: unknown) => {
             saving.pending.shift()
             setError(messageOf(failure))
-            if (failure instanceof ApiError && failure.reason === 'RulesChanged') {
+            if (refusedAs(failure, 'RulesChanged')) {
               // Moved on meanwhile: what comes after was worked out from the same rules, so it goes too, and the rules are read as they are.
               saving.confirmed = undefined
               void cache.invalidateQueries({ queryKey: key, exact: true })

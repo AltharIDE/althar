@@ -1,50 +1,125 @@
 name: harness
 
-# On a pull request, checks and unit tests. The coverage gate runs after merge, in post-merge.yml.
+# On a pull request: the checks and unit tests its change reaches (packages/testing/src/ci/select.ts). Once it is ready
+# for review, every package it reaches that gates on its coverage measures its whole suite with it: the runtime in four
+# parts and a job that gates the whole, each other package (connectors, contracts, transport-node, domain,
+# persistence-sqlite, provider-adapters, skills and the CLI) in a job of its own, which runs its selected tests too. So a
+# change that lowers a package's coverage fails on its own pull request, not on main after it lands. In the merge queue,
+# only the checks and unit tests that both an entry and what landed beneath it reach (queue.yml). Every test on Linux
+# and Windows, and every coverage gate, run after merge, in post-merge.yml.
 on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       [
+        'packages/access/**',
         'packages/connectors/**',
         'packages/contracts/**',
+        'packages/transport-node/**',
         'packages/domain/**',
         'packages/persistence-sqlite/**',
         'packages/provider-adapters/**',
         'packages/runtime/**',
+        'packages/skills/**',
         'apps/cli/**',
         'package.json',
         'bun.lock',
         'vite.config.ts',
+        '.bun-version',
+        '.node-version',
+        'lint/**',
+        'patches/**',
+        'scripts/**/*.ts',
+        'packages/testing/**',
+        '.github/actions/flaky/**',
+        '.github/actions/electron/**',
+        '.github/actions/durations/**',
         '.github/workflows/harness.yml',
+        '.github/scripts/runtime-coverage.py',
+        '.github/scripts/test_runtime_coverage.py',
       ]
 
 permissions:
+  # The test durations post-merge measured on main, which spread the runtime's parts (.github/actions/durations).
+  actions: read
   contents: read
+  issues: write
+
+# Where the test reporters write which tests were flaky, for the Flaky tests step (.github/actions/flaky).
+env:
+  FLAKY_REPORT: ${{ github.workspace }}/flaky.jsonl
 
 concurrency:
   group: harness-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  verify:
+  # What the change reaches: which packages' checks run, which of their tests, and on how many machines the runtime's.
+  plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      any: ${{ steps.plan.outputs.any }}
+      # Whether the change reaches the runtime, whose coverage is measured on a ready PR, and again after merge.
+      runtime: ${{ steps.plan.outputs.runtime == 'true' || steps.coverage.outputs.changed == 'true' }}
+      # The other packages it reaches that gate on their coverage, measured once it is ready.
+      coverage: ${{ steps.plan.outputs.coverage }}
+      # The post-merge run whose test durations every part of this run spreads its files by.
+      durations: ${{ steps.durations.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      # What the change is: against the pull request's base, or in the merge queue against main, since the build at a
+      # group's head merges the whole group when it passes, and so must cover every entry in it.
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [ -n "$BASE" ] && git fetch --no-tags --depth=1 origin "$BASE"; then
+            git diff --name-only --no-renames FETCH_HEAD HEAD > "$RUNNER_TEMP/changed"
+          else
+            echo '*' > "$RUNNER_TEMP/changed"
+          fi
+      - id: coverage
+        run: |
+          if rg -q '^\.github/scripts/(runtime-coverage|test_runtime_coverage)\.py$' "$RUNNER_TEMP/changed"; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      # In the merge queue, each entry's own change and what landed beneath it (queue.yml), when it could say.
+      - if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: queue-entries
+          path: ${{ runner.temp }}/queue
+      - id: plan
+        env:
+          COVERAGE: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true }}
+          QUEUE_ENTRIES: ${{ github.event_name == 'merge_group' && format('{0}/queue/entries.json', runner.temp) || '' }}
+        run: bun packages/testing/src/ci/select.ts plan harness "$RUNNER_TEMP/changed"
+      - id: durations
+        uses: ./.github/actions/durations
+        with:
+          pick: 'true'
+
+  # Each job's packages one after another, every one run even when one before it fails, so a run says all that broke:
+  # the packages besides the runtime in one (each takes under a minute, and a job of its own mostly waits for a machine
+  # and installs), and the runtime's tests split by file (vitest's --shard) into as many as they take, up to four.
+  verify:
+    name: verify (${{ matrix.name }})
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    # A few times a part's usual run, so a hang fails here, not at the limit.
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        package:
-          [
-            packages/connectors,
-            packages/contracts,
-            packages/domain,
-            packages/persistence-sqlite,
-            packages/provider-adapters,
-            packages/runtime,
-            apps/cli,
-          ]
-    defaults:
-      run:
-        working-directory: ${{ matrix.package }}
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -53,7 +128,178 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-      - run: bun install --frozen-lockfile
-        working-directory: .
-      - run: bun run check
-      - run: bun run test
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
+      - if: contains(toJSON(matrix), '"shard"')
+        uses: ./.github/actions/durations
+        with:
+          run: ${{ needs.plan.outputs.durations }}
+      # Tests with an open flaky issue run, but don't fail this job (packages/testing).
+      - uses: ./.github/actions/flaky/quarantine
+      - env:
+          PLAN: ${{ toJSON(matrix) }}
+        run: bun packages/testing/src/ci/select.ts run
+      # Tests that failed, then passed on their retry, filed as issues (packages/testing).
+      - if: always()
+        uses: ./.github/actions/flaky
+
+  # Each other package the change reaches that gates on its coverage, its whole suite with its gate, as post-merge.yml
+  # runs it, on a ready pull request: about a minute's tests each, on a machine of its own. Its selected tests run here,
+  # not in verify (select.ts), so a failing test still fails this job. Not in the queue: two changes that each hold
+  # their coverage don't make a measurement worth sending one of them back for, and post-merge.yml measures it again.
+  package-coverage:
+    name: coverage (${{ matrix.package }})
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.coverage != '' && needs.plan.outputs.coverage != '[]'
+    runs-on: ubuntu-24.04
+    # A few times a package's usual run, so a hang fails here, not at the limit.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.coverage) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # Tests with an open flaky issue run, but don't fail this job (packages/testing).
+      - uses: ./.github/actions/flaky/quarantine
+        with:
+          # Measured for coverage: a lapsed test runs here, failing nothing, so what it covers still counts.
+          lapsed: run
+      - run: bun run test:coverage
+        working-directory: ${{ matrix.package }}
+      # Tests that failed, then passed on their retry, filed as issues (packages/testing).
+      - if: always()
+        uses: ./.github/actions/flaky
+
+  # Runtime tests stay red when they fail. Each part keeps its coverage with its test blob, even on failure, so the
+  # separate coverage job can measure the whole without calling a failing test a coverage failure.
+  coverage-parts:
+    name: runtime tests with coverage (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.runtime == 'true' && github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    # Twice a part's usual run, as post-merge's parts: its heaviest files slow one another where they land on the same
+    # part. A test that hangs fails at its own budget long before.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
+    defaults:
+      run:
+        working-directory: packages/runtime
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # Each part takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
+      - uses: ./.github/actions/durations
+        with:
+          run: ${{ needs.plan.outputs.durations }}
+      # Tests with an open flaky issue run, but don't fail this job (packages/testing).
+      - uses: ./.github/actions/flaky/quarantine
+        with:
+          # Measured for coverage: a lapsed test runs here, failing nothing, so what it covers still counts.
+          lapsed: run
+      # A part covers only what its own tests reach, so the thresholds wait for the merge.
+      - run: >-
+          bun run test:coverage --shard=${{ matrix.shard }} --reporter=default --reporter=blob --reporter=@althar/testing/reporter
+          --outputFile.blob=.vitest/blob/part-${{ strategy.job-index }}.json
+          --coverage.thresholds.lines=0 --coverage.thresholds.branches=0
+          --coverage.reporter=text --coverage.reporter=json-summary
+      # A measurement beside each blob proves that all four parts produced coverage, not only test results.
+      - if: ${{ !cancelled() }}
+        run: |
+          mkdir -p .vitest/summary
+          cp coverage/coverage-summary.json .vitest/summary/part-${{ strategy.job-index }}.json
+      # Kept when tests fail too, so the merged report says all that broke.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: runtime-coverage-blob-${{ strategy.job-index }}
+          path: |
+            packages/runtime/.vitest/blob
+            packages/runtime/.vitest/summary
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      # Tests that failed, then passed on their retry, filed as issues (packages/testing).
+      - if: always()
+        uses: ./.github/actions/flaky
+
+  coverage:
+    name: coverage (packages/runtime)
+    needs: [plan, coverage-parts]
+    permissions:
+      contents: read
+      # Main's latest measurement, from post-merge.yml's runs.
+      actions: read
+    if: ${{ !cancelled() && needs.plan.outputs.runtime == 'true' && github.event_name == 'pull_request' && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/runtime
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: runtime-coverage-blob-*
+          path: packages/runtime/.vitest
+          merge-multiple: true
+      - working-directory: ${{ github.workspace }}
+        run: python3 -m unittest discover -s .github/scripts -p 'test_runtime_coverage.py'
+      - run: python3 ../../.github/scripts/runtime-coverage.py parts .vitest
+      # Merging replays test failures too, so its exit code cannot be the coverage verdict. The test jobs above keep
+      # those failures red. Delete any earlier summary: a broken merge must never pass on stale measurements.
+      - run: rm -f coverage/coverage-summary.json
+      - continue-on-error: true
+        run: >-
+          bun run test:coverage --merge-reports=.vitest/blob --reporter=default
+          --coverage.thresholds.lines=0 --coverage.thresholds.branches=0
+          --coverage.reporter=text --coverage.reporter=json-summary
+      # Main's latest measurement: below the gate, this pull request fails only where it is below main's too. None found
+      # leaves the gate alone to decide.
+      - continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A cancelled run's may have been measured without a part that ran out of time.
+          for run in $(gh run list --workflow post-merge.yml --branch main --status completed --limit 10 --json databaseId,conclusion --jq '.[] | select(.conclusion != "cancelled") | .databaseId'); do
+            if gh run download "$run" --name runtime-coverage-summary --dir "$RUNNER_TEMP/main-coverage"; then
+              echo "Main's runtime coverage, from post-merge run $run"
+              break
+            fi
+          done
+      # Missing, malformed or partial output fails here. Only the fresh whole measurement decides coverage.
+      - run: >-
+          python3 ../../.github/scripts/runtime-coverage.py gate .vitest coverage/coverage-summary.json
+          --main "$RUNNER_TEMP/main-coverage/coverage-summary.json"

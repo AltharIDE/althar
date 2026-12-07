@@ -1,12 +1,14 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { device } from '../../foundations/device'
 import { SignInWay, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { Problem } from '../../primitives/Problem/Problem'
 import a from './Accounts.module.css'
 import type { FoundFolder } from './Accounts'
 import s from './AccountSignIn.module.css'
@@ -30,11 +32,11 @@ import s from './AccountSignIn.module.css'
 /** Where a sign-in stands. */
 export type AccountSignInStep =
   /** The ways in. */
-  | { kind: 'choose' }
+  | { kind: 'choose'; enterprise?: string; error?: string }
   /** The agent's sign-in is open in the browser, waiting on `host`. `link`: to open it elsewhere. `paste`: it takes a code the page shows when the browser can't reach back. */
   | { kind: 'browser'; host: string; link?: string; paste?: boolean; pasteError?: ReactNode }
-  /** The agent's sign-in runs in a terminal: opened there, or, where it couldn't be, `line` to run. `notYet`: back without being signed in. */
-  | { kind: 'terminal'; line: string; opened: boolean; notYet?: boolean }
+  /** The agent's sign-in runs in a terminal: opened there, or, where it couldn't be, `line` to run. `notYet`: back without being signed in; `unclear`: the agent answered something Althar couldn't read; `checking`: reading again. */
+  | { kind: 'terminal'; line: string; opened: boolean; notYet?: boolean; unclear?: boolean; checking?: boolean }
   /** A one-time code to type on `page`. `lasts`: how long it still works, as the person reads it. */
   | { kind: 'code'; code: string; page: string; lasts: string; opened?: boolean }
   /** A key to paste. */
@@ -47,11 +49,13 @@ export type AccountSignInStep =
   | { kind: 'named'; name: string; who?: string; paid?: string; placed?: string; saving?: boolean }
   /** Signed in as an account already there, by its name: nothing was added. */
   | { kind: 'same'; name: string }
-  /** The agent stopped, in its own words. */
+  /** Why it stopped, in one short line. */
   | { kind: 'failed'; said: string }
 
 /** The ways an agent offers in. Each shows only when given. */
 export interface AccountSignInWays {
+  /** GitHub.com by default, with a separate hostname only when the person needs it. */
+  enterprise?: boolean
   /** The plan it signs in to in the browser: Claude, ChatGPT. */
   browser?: string
   /** It signs in with its own command, in a terminal: first where there is no browser way, else among the others. */
@@ -94,6 +98,8 @@ export interface AccountSignInText {
   inTerminal: string
   runIt: string
   notYet: string
+  unclear: string
+  checkingAgain: string
   terminalAgain: string
   checkAgain: string
   finishTerminal: string
@@ -116,7 +122,6 @@ export interface AccountSignInText {
   done: string
   same: (name: string) => string
   sameHow: string
-  stopped: (agent: string) => string
   tryAgain: string
 }
 
@@ -134,8 +139,8 @@ export const accountSignInText: AccountSignInText = {
   code: 'A code',
   key: (name) => name,
   console: (name) => name,
-  folder: 'A folder on this computer',
-  holds: (who) => `The browser may still be signed in as ${who}. To add someone else, use another browser profile, or a code.`,
+  folder: `A folder on ${device.this}`,
+  holds: (who) => `The browser may still be signed in as ${who}: use another profile, or a code.`,
   approveOn: (host) => `Approve on ${host} in your browser`,
   copyLink: 'Copy the link',
   pasteCode: 'Paste a code',
@@ -146,9 +151,11 @@ export const accountSignInText: AccountSignInText = {
   inTerminal: 'Finish signing in from the terminal',
   runIt: 'Run this in a terminal to sign in',
   notYet: 'Not signed in yet.',
+  unclear: 'Couldn’t tell if it signed in.',
+  checkingAgain: 'Checking…',
   terminalAgain: 'Open the terminal again',
   checkAgain: 'Check again',
-  finishTerminal: 'Come back here when it’s done, and Althar checks that it signed in.',
+  finishTerminal: 'Then come back here.',
   enterAt: (page) => `Enter the code at ${page}`,
   waitingCode: 'Waiting for the code',
   copyCode: 'Copy the code',
@@ -157,7 +164,7 @@ export const accountSignInText: AccountSignInText = {
   keyField: (name) => name,
   addKey: 'Add key',
   emptyKey: 'Paste the key first',
-  keyBilled: 'Billed per use to the key’s account, after your plans.',
+  keyBilled: 'Billed per use to the key’s account',
   choose: 'Another folder…',
   addIt: 'Add it',
   checking: (agent) => `Checking who ${agent} signed in as…`,
@@ -167,8 +174,7 @@ export const accountSignInText: AccountSignInText = {
   add: 'Add account',
   done: 'Done',
   same: (name) => `That’s ${name} again`,
-  sameHow: 'The browser signed in as an account already here. Sign in from another browser profile, or use a code.',
-  stopped: (agent) => `${agent} stopped:`,
+  sameHow: 'Use another browser profile, or a code.',
   tryAgain: 'Try again',
 }
 
@@ -187,6 +193,7 @@ export interface AccountSignInProps {
   caution?: string
   /** Goes one way in. */
   onWay: (way: SignInWay) => void
+  onEnterprise?: (host: string) => void
   /** Opens the code's page, or the terminal sign-in again. */
   onOpen?: () => void
   /** Asks the agent again who it is signed in as, after a sign-in in a terminal. */
@@ -337,6 +344,7 @@ function Under({
   holds,
   caution,
   onWay,
+  onEnterprise,
   onOpen,
   onCheck,
   onPaste,
@@ -352,6 +360,10 @@ function Under({
   const another = onBack && <LinkButton onClick={onBack}>{t.another}</LinkButton>
   switch (step.kind) {
     case 'choose': {
+      if (ways.enterprise)
+        return (
+          <GitHubChoice step={step} way={ways.browser ? SignInWay.Browser : SignInWay.Terminal} onWay={onWay} onEnterprise={onEnterprise} />
+        )
       const others = [
         ways.code && { way: SignInWay.Code, label: t.code },
         ways.terminal && ways.browser && { way: SignInWay.Terminal, label: t.terminal },
@@ -392,7 +404,7 @@ function Under({
         <div className={s.under}>
           {step.opened ? (
             <p className={s.hint}>
-              {step.notYet && <span className={s.notYet}>{t.notYet} </span>}
+              {step.notYet && <span className={s.notYet}>{step.unclear ? t.unclear : t.notYet} </span>}
               {t.finishTerminal}
             </p>
           ) : (
@@ -402,7 +414,11 @@ function Under({
             </div>
           )}
           <div className={s.row}>
-            {onCheck && <LinkButton onClick={onCheck}>{t.checkAgain}</LinkButton>}
+            {onCheck && (
+              <LinkButton onClick={onCheck} disabled={step.checking}>
+                {step.checking ? t.checkingAgain : t.checkAgain}
+              </LinkButton>
+            )}
             {step.opened && onOpen && <LinkButton onClick={onOpen}>{t.terminalAgain}</LinkButton>}
             {another}
           </div>
@@ -474,15 +490,87 @@ function Under({
     case 'failed':
       return (
         <div className={s.under}>
-          <p className={s.failed}>
-            {t.stopped(agent)} <span className={s.said}>{step.said}</span>
-          </p>
-          <div className={s.row}>{onBack && <LinkButton onClick={onBack}>{t.tryAgain}</LinkButton>}</div>
+          <Problem action={onBack && <LinkButton onClick={onBack}>{t.tryAgain}</LinkButton>}>{step.said}</Problem>
         </div>
       )
     default:
       return unreachable(step)
   }
+}
+
+/** Most work accounts use github.com. An enterprise hostname is a quiet, optional second path. */
+function GitHubChoice({
+  step,
+  way,
+  onWay,
+  onEnterprise,
+}: {
+  step: Extract<AccountSignInStep, { kind: 'choose' }>
+  way: SignInWay.Browser | SignInWay.Terminal
+  onWay: (way: SignInWay) => void
+  onEnterprise?: (host: string) => void
+}) {
+  const [enterprise, setEnterprise] = useState(step.enterprise !== undefined)
+  const [host, setHost] = useState(step.enterprise ?? '')
+  const [empty, setEmpty] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  useEffect(() => {
+    if (enterprise) field.current?.focus()
+  }, [enterprise])
+  if (!enterprise)
+    return (
+      <div className={s.under}>
+        <div className={s.row}>
+          <Button size="small" icon={way === SignInWay.Terminal ? 'terminal' : 'external'} onClick={() => onWay(way)}>
+            Continue with GitHub
+          </Button>
+          <LinkButton onClick={() => setEnterprise(true)}>Use a GitHub Enterprise address…</LinkButton>
+        </div>
+        <p className={s.hint}>
+          {way === SignInWay.Terminal ? 'Your terminal opens to sign in with GitHub.' : 'GitHub will ask you to authorize Althar.'} Usage is
+          on your Copilot subscription.
+        </p>
+      </div>
+    )
+  return (
+    <form
+      className={s.under}
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (host.trim() === '') return setEmpty(true)
+        onEnterprise?.(host.trim())
+      }}
+    >
+      <div className={s.row}>
+        <Field
+          ref={field}
+          value={host}
+          placeholder="company.ghe.com"
+          aria-label="GitHub Enterprise address"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          invalid={empty || step.error !== undefined}
+          aria-describedby={empty || step.error ? errorId : undefined}
+          className={s.field}
+          onChange={(event) => {
+            setHost(event.target.value)
+            setEmpty(false)
+          }}
+        />
+        <Button size="small" type="submit">
+          Continue
+        </Button>
+        <LinkButton onClick={() => setEnterprise(false)}>Use github.com</LinkButton>
+      </div>
+      {empty || step.error ? (
+        <FieldError id={errorId}>{step.error ?? 'Enter your GitHub Enterprise address.'}</FieldError>
+      ) : (
+        <p className={s.hint}>Use the address where you sign in to GitHub, such as company.ghe.com.</p>
+      )}
+    </form>
+  )
 }
 
 function Browser({

@@ -1,23 +1,47 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { createRootRouteWithContext, Outlet, useNavigate } from '@tanstack/react-router'
+import { HoverCardProvider } from '@althar/ui/primitives'
+import { createRootRouteWithContext, Outlet, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
 import type { Client } from './data/client'
-import { useServices } from './data/services'
+import { useReadOnIntent } from './data/intent'
+import { useServices } from './data/Services'
+import { staysInPlace } from './features/project/asked'
+import { useOrigins } from './features/task/origin'
+import { KeptScreens } from './features/tabs/KeptScreens'
 import { TabsFrame } from './features/tabs/TabsFrame'
 
 /*
- * The route every feature's routes hang from, under the window's tabs. A
- * notification the person clicked opens its thread, wherever the window was.
+ * The route every feature's routes hang from, under the window's tabs, with
+ * the home's, projects' and tasks' screens the window keeps beside them: the
+ * home's, a project's or a task's route says which shows. A notification the person clicked
+ * opens its thread, wherever the window was. One provider for every
+ * tooltip in the window: the first waits, and the next, while the pointer
+ * moves along a row of them, shows at once.
  */
 function Root() {
   const { host } = useServices()
   const navigate = useNavigate()
-  useEffect(() => host.onOpen((threadId) => void navigate({ to: '/threads/$threadId', params: { threadId } })), [host, navigate])
+  // Where each task is opened from, for its way back.
+  useOrigins(useRouter())
+  // A task the person reaches for is read as they do.
+  useReadOnIntent()
+  useEffect(
+    () =>
+      host.onOpen((threadId, asked) => {
+        // A prompt an aside raised shows where the aside is open: the window came forward, and stays where it was.
+        if (asked && staysInPlace(threadId)) return
+        void navigate({ to: '/threads/$threadId', params: { threadId } })
+      }),
+    [host, navigate],
+  )
   return (
-    <TabsFrame>
-      <Outlet />
-    </TabsFrame>
+    <HoverCardProvider>
+      <TabsFrame>
+        <Outlet />
+        <KeptScreens />
+      </TabsFrame>
+    </HoverCardProvider>
   )
 }
 

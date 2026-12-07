@@ -1,11 +1,12 @@
 import { useState } from 'react'
 
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { device } from '../../foundations/device'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Popover } from '../../primitives/Popover/Popover'
-import { heldSteps, type LoadGlance, percent, STEPS, strained } from './load'
+import { heldSteps, type LoadAgents, type LoadGlance, type LoadWorker, percent, STEPS, strained } from './load'
 import s from './LoadMeter.module.css'
 import { LoadPeek, loadPeekText, type LoadPeekText } from './LoadPeek'
 
@@ -15,9 +16,8 @@ import { LoadPeek, loadPeekText, type LoadPeekText } from './LoadPeek'
  * the rest in ink. A step lights only once the load is well past it and
  * goes out only once it is well under, so the bar holds still through the
  * small changes a figure would twitch at. A full CPU draws its meter in full
- * ink. Memory macOS is short of draws that meter in full ink too, and says
- * so in a word beside it, since the steps can't: a Mac keeps memory full on
- * purpose. A click opens the peek (`LoadPeek`), which closes as one of its
+ * ink. Memory macOS is short of draws that meter in full ink too, since the steps
+ * can't say it: a Mac keeps memory full on purpose. A click opens the peek (`LoadPeek`), which closes as one of its
  * rows opens its work.
  */
 
@@ -36,7 +36,7 @@ export const loadMeterText: LoadMeterText = {
   cpuShort: 'CPU',
   memoryShort: 'MEM',
   label: (cpu, memory) => `CPU ${cpu}%, MEM ${memory}%`,
-  peek: 'This Mac’s load',
+  peek: `${device.This}’s load`,
 }
 
 /** How many of the steps a share lights, held still near the edge of a step from one render to the next. */
@@ -47,7 +47,8 @@ const useSteps = (share: number) => {
   return steps
 }
 
-function Gauge({ name, lit, ours, full }: { name: string; lit: number; ours: number; full: boolean }) {
+/** One meter: its short name and five steps, Althar's part lit in cobalt, the rest in ink; in full ink when `full`. The plan gauge draws with it too. */
+export function Gauge({ name, lit, ours, full }: { name: string; lit: number; ours: number; full: boolean }) {
   return (
     <span className={cx(s.gauge, full && s.full)}>
       <span className={s.name}>{name}</span>
@@ -64,6 +65,12 @@ export type LoadMeterProps = RootProps<
   'span',
   {
     load: LoadGlance
+    /** This computer's agents, as the peek shows them beside CPU and memory. */
+    agents?: LoadAgents | null
+    /** The home's workers, as the peek lists them under its readings. */
+    workers?: readonly LoadWorker[] | null
+    /** Opens a worker from its row in the peek, by its id. */
+    onWorker?: (id: string) => void
     /** Opens a piece of work from its row in the peek, by its id. Without it, the rows say, but aren't ways in. */
     onOpen?: (id: string) => void
     /** Takes the meter out of the bar, from the peek. Without it, the peek has no switch. */
@@ -82,6 +89,9 @@ export type LoadMeterProps = RootProps<
 
 export function LoadMeter({
   load,
+  agents,
+  workers,
+  onWorker,
   onOpen,
   onHide,
   slots,
@@ -99,7 +109,6 @@ export function LoadMeter({
   const work = useSteps(load.work ?? 0)
   const memory = useSteps(load.memory)
   const workMemory = useSteps(load.workMemory ?? 0)
-  const short = strained(load.pressure) ? load.pressure : null
   return (
     <span className={cx(s.meter, className)} {...rest}>
       <Popover
@@ -114,12 +123,22 @@ export function LoadMeter({
         trigger={
           <button type="button" className={s.button} aria-label={t.label(percent(load.cpu), percent(load.memory))}>
             <Gauge name={t.cpuShort} lit={cpu} ours={work} full={cpu === STEPS} />
-            <Gauge name={t.memoryShort} lit={memory} ours={workMemory} full={short !== null} />
+            <Gauge name={t.memoryShort} lit={memory} ours={workMemory} full={strained(load.pressure)} />
           </button>
         }
       >
         <LoadPeek
           load={load}
+          agents={agents}
+          workers={workers}
+          onWorker={
+            onWorker === undefined
+              ? undefined
+              : (id) => {
+                  setShown(false)
+                  onWorker(id)
+                }
+          }
           onOpen={
             onOpen === undefined
               ? undefined
@@ -134,8 +153,6 @@ export function LoadMeter({
           text={t}
         />
       </Popover>
-      {/* An output is a live status: memory running short is read out as it is said. */}
-      <output className={s.strain}>{short !== null && t.pressure[short]}</output>
     </span>
   )
 }

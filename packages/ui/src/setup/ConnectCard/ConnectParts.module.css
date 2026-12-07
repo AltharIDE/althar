@@ -36,7 +36,7 @@
   font-size: 12px;
 }
 
-/* something found, or what is wrong with it */
+/* something found, with a tick (what is wrong is a Problem) */
 .found {
   display: flex;
   align-items: center;
@@ -47,11 +47,7 @@
 }
 .found > svg {
   flex: none;
-  color: var(--ok);
-}
-.foundNo,
-.foundNo > svg {
-  color: var(--danger);
+  color: var(--ok-ink);
 }
 
 /* ---- presses ---- */
@@ -79,6 +75,15 @@
   gap: 8px;
   font-size: 12px;
   color: var(--t-3);
+}
+
+/* In a card set from the left edge of what holds it (ConnectCard's `align="start"`), its words and presses start there too. */
+[data-align='start'] .text {
+  text-align: left;
+}
+[data-align='start'] .actions,
+[data-align='start'] .code {
+  justify-content: flex-start;
 }
 
 /* ---- a code to type ---- */
@@ -121,7 +126,8 @@
   padding: 0;
   list-style: none;
 }
-.ol li {
+/* the steps only: a list in a step's words keeps its own rows */
+.ol > li {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
   gap: 8px;
@@ -294,7 +300,7 @@
   height: 18px;
 }
 .isCan .glyph {
-  color: var(--ok);
+  color: var(--ok-ink);
 }
 .todo,
 .unknown {

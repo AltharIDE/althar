@@ -2,9 +2,11 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { effortFor, MODEL_LIST, model, OPUS, RUNTIMES, useModelPrefs } from '../../fixtures/models'
+import { effortFor, MODEL_LIST, model, OPUS, RUNTIMES, useModelPrefs } from '../../fixtures/world/models'
 import { States, statesParameters } from '../../storybook/States'
 import { ModelBrowser } from '../ModelBrowser/ModelBrowser'
+import { Brand } from '../../foundations/brands/brands'
+import type { ModelInfo } from '../../primitives/Model/Model'
 import { ModelPick } from './ModelPick'
 
 /** A consumer's wiring: your pins and defaults, the effort this conversation moved to, and the browser. */
@@ -77,10 +79,6 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Closed: Story = {
-  render: () => <Example />,
-}
-
 /** Changing the effort, making it the default, and switching model. */
 export const ChoosingAnother: Story = {
   render: () => <Example />,
@@ -102,20 +100,18 @@ export const NoEffort: Story = { render: () => <Example initial="qwen3-coder" op
 /** The model in use is not one of your pins; it shows first, marked. */
 export const NotPinned: Story = { render: () => <Example initial="gemini-3-flash" open /> }
 /**
- * Models of another runtime hand the conversation over, and say so; while
- * its agent works, picking one asks first.
+ * Models of another runtime hand the conversation over; while its agent
+ * works, picking one asks first.
  */
 export const HandingOver: Story = {
   args: {
     pinned: [OPUS, model('gpt-5.2-codex'), model('gemini-3-pro')],
     defaultOpen: true,
-    note: (x) => (x.runtime === OPUS.runtime ? undefined : `hands the task to ${RUNTIMES.find((r) => r.id === x.runtime)?.name}`),
     confirm: (x) => (x.runtime === OPUS.runtime ? undefined : 'Codex takes over from a brief; Claude Code’s turn stops.'),
     text: { proceed: 'Hand it over' },
   },
   play: async ({ args }) => {
     const page = within(document.body)
-    await expect(page.getByText('hands the task to Codex')).toBeInTheDocument()
     await userEvent.click(page.getByRole('radio', { name: /GPT-5.2 Codex/ }))
     await expect(page.getByText('Codex takes over from a brief; Claude Code’s turn stops.')).toBeInTheDocument()
     await expect(page.getByRole('button', { name: 'Hand it over' })).toHaveFocus()
@@ -125,6 +121,21 @@ export const HandingOver: Story = {
     await userEvent.click(page.getByRole('radio', { name: /GPT-5.2 Codex/ }))
     await userEvent.click(page.getByRole('button', { name: 'Hand it over' }))
     await expect(args.onChange).toHaveBeenCalledWith('gpt-5.2-codex')
+  },
+}
+
+/** A row's name is whole beside its effort. */
+export const CrowdedRow: Story = {
+  args: {
+    model: OPUS,
+    pinned: [OPUS, model('gpt-5.2-codex')],
+    defaultOpen: true,
+  },
+  play: async () => {
+    const row = within(document.body).getByRole('radio', { name: /GPT-5.2 Codex/ })
+    const name = within(row).getByText('GPT-5.2 Codex')
+    await expect(name.clientWidth).toBeGreaterThan(0)
+    await expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth)
   },
 }
 
@@ -154,4 +165,83 @@ export const AllStates: Story = {
     ),
   ],
   render: (args) => <States cells={['rest', 'hover', 'focus', 'pressed'].map((state) => ({ state, node: <ModelPick {...args} /> }))} />,
+}
+
+const flash = (id: string, route: string, via: string): ModelInfo => ({
+  id,
+  name: 'DeepSeek V4.1 Flash',
+  short: 'DeepSeek V4.1 Flash',
+  mark: Brand.DeepSeek,
+  runtime: 'opencode',
+  efforts: ['Default', 'Low', 'High'],
+  route,
+  via,
+})
+const GO = flash('opencode:opencode-go/deepseek-v4.1-flash', 'OpenCode Go', 'via OpenCode Go')
+const ZEN = flash('opencode:opencode-zen/deepseek-v4.1-flash', 'OpenCode Zen', 'via OpenCode Zen')
+
+/**
+ * One OpenCode model on two providers, a Claude model and a Codex model. The
+ * chip keeps the plain name and leaves out an effort called "Default"; the
+ * provider is said in the list and on hover, only for the model offered twice.
+ */
+export const OnTwoProviders: Story = {
+  args: {
+    model: GO,
+    pinned: [GO, ZEN, OPUS, model('gpt-5.2-codex')],
+    effort: 'Default',
+    defaultOpen: true,
+    variant: 'field',
+    placement: 'below',
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ paddingTop: 0, minHeight: 360 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('button', { name: /DeepSeek V4.1 Flash/ })).not.toHaveTextContent(/opencode-go|Default/i)
+    await expect(await within(document.body).findByText('OpenCode Zen')).toBeInTheDocument()
+  },
+}
+
+/** The same chip as a Claude model and as a Codex model, each with its own effort. */
+export const PlainChips: Story = {
+  render: () => (
+    <div style={{ display: 'flex', gap: 12 }}>
+      <ModelPick
+        model={GO}
+        pinned={[GO]}
+        effort="Default"
+        defaultEffort="Default"
+        owner="Review"
+        variant="field"
+        onChange={fn()}
+        onEffort={fn()}
+      />
+      <ModelPick
+        model={OPUS}
+        pinned={[OPUS]}
+        effort="High"
+        defaultEffort="High"
+        owner="Review"
+        variant="field"
+        onChange={fn()}
+        onEffort={fn()}
+      />
+      <ModelPick
+        model={model('gpt-5.2-codex')}
+        pinned={[]}
+        effort="Medium"
+        defaultEffort="Medium"
+        owner="Review"
+        variant="field"
+        onChange={fn()}
+        onEffort={fn()}
+      />
+    </div>
+  ),
 }

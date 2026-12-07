@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { Dash } from '../../fixtures/meridian'
+import { Dash } from '../../fixtures/world/Dash'
 import {
   SHOT_AFTER,
   SHOT_BEFORE,
@@ -12,7 +12,7 @@ import {
   SHOT_RUN,
   SHOT_SMALL,
   SHOT_UNSIZED,
-} from '../../fixtures/shots'
+} from '../../fixtures/thread/shots'
 import { Lightbox } from './Lightbox'
 
 const meta = {
@@ -24,7 +24,6 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Image: Story = {}
 /** No preview to show: the name stands in. */
 export const NoPreview: Story = { args: { images: [{ name: '429-response.png' }] } }
 
@@ -128,7 +127,7 @@ export const Gallery: Story = {
     await userEvent.keyboard('{Home}')
     await userEvent.click(page.getByRole('button', { name: 'Next image' }))
     await expect(page.getByRole('dialog', { name: 'After' })).toBeInTheDocument()
-    await userEvent.click(page.getByRole('button', { name: 'Open in Preview' }))
+    await userEvent.click(page.getByRole('button', { name: 'Open in viewer' }))
     await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: SHOT_AFTER.name }))
     await userEvent.keyboard('{Escape}')
     await expect(args.onClose).toHaveBeenCalledOnce()

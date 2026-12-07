@@ -1,10 +1,11 @@
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { type Dictation, type DictationState as TrayState, DictationSetup, type DictationTrayProps } from '@althar/ui'
+import { type Dictation, type DictationState as TrayState, type DictationTrayProps } from '@althar/ui/composer'
+import { commandDown, DictationSetup } from '@althar/ui/foundations'
 
 import { reads } from '../../data/reads'
-import { type DictationEvent, type DictationHost, type DictationState, type DownloadStop, useServices } from '../../data/services'
-import { draftOf, setDraftDictated, setDraftText, useDraftOf } from '../drafts'
+import { type DictationEvent, type DictationHost, type DictationState, type DownloadStop, useServices } from '../../data/Services'
+import { draftOf, setDraftDictated, setDraftText, useDraftWords } from '../composer/drafts'
 import { joined, live } from './live'
 import { chooseMicrophone, microphoneToUse, useChosenMicrophone, useMicrophones } from './microphones'
 import { type Record, type Recorded, record as recordMicrophone } from './recorder'
@@ -15,12 +16,13 @@ import {
   type Destination,
   type Handles,
   handlesOf,
+  letGoIfIdle,
   listeningIn,
   type Said,
   sessionOf,
   useSession,
 } from './sessions'
-import { bytes, lengthOf, timeLeft, trayText } from './text'
+import { bytes, lengthOf, SHORTCUT, timeLeft, trayText } from './text'
 import { NO_VOCABULARY, respell, type Vocabulary, vocabularyOf } from './vocabulary'
 
 /*
@@ -38,8 +40,10 @@ import { NO_VOCABULARY, respell, type Vocabulary, vocabularyOf } from './vocabul
  * before stays.
  *
  * ⌘⇧D (Ctrl+Shift+D elsewhere) starts and stops it from anywhere in the
- * window; held down, letting go stops it. Where two composers dictate, the
- * one shown last has it.
+ * window; held down, letting go stops it. With the cursor in a composer's
+ * field it dictates there; with it anywhere else, composer on screen or not,
+ * the window's own loose dictation has it (`Loose.tsx`), written down unplaced
+ * for the person to place.
  *
  * Asking where things stand happens on the first press, not as the composer
  * shows, so a window that never dictates never starts the speech process.
@@ -57,20 +61,46 @@ import { NO_VOCABULARY, respell, type Vocabulary, vocabularyOf } from './vocabul
 const LONGEST = 5 * 60
 /* Shorter than this is a tap on the button, not something said. */
 const SHORTEST = 0.3
+/* Retry a failed pass after stopping, while the recording is still being written down. */
+const RETRY_DELAYS = [100, 250]
 type Problem =
   | { readonly kind: 'denied' }
   | { readonly kind: 'noMicrophone' }
   | { readonly kind: 'stopped'; readonly got: number; readonly size: number }
   | { readonly kind: 'noRoom'; readonly need: number; readonly free: number }
 
-/* The shortcut, as the window's own system writes it. */
-const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent)
-export const SHORTCUT = MAC ? '⌘⇧D' : 'Ctrl+Shift+D'
+export { SHORTCUT }
 /* Held this long, the shortcut is held to talk: letting go stops. */
 const HELD = 500
 
-/* The composers that dictate, the one shown last at the end: the shortcut is its. */
-const claims: Array<symbol> = []
+interface Claim {
+  readonly press: () => void
+  /** Whether the shortcut is this composer's now: its field has the cursor, or it is listening. */
+  readonly takes: () => boolean
+}
+
+/* The composers that dictate, the one shown last at the end, and the window's own (`Loose.tsx`). */
+const composers: Array<Claim> = []
+let windows: Claim | null = null
+
+/**
+ * Who hears the shortcut: the composer that has the cursor, or that listens; and anywhere else, the window's own,
+ * which writes it down unplaced, to be placed where the person chooses. A window without its own leaves it to the
+ * composer shown last.
+ */
+const heardBy = (): Claim | null => composers.findLast((one) => one.takes()) ?? windows ?? composers.at(-1) ?? null
+
+/** The shortcut, pressed somewhere the window can't hear it (a page beside the conversation, the search's action): it goes to whoever has it. */
+export const pressDictationShortcut = () => {
+  // What listens, carried or not, is stopped by it, as `Carried.tsx` does for the key itself.
+  const now = listeningIn()[0]
+  if (now !== undefined) return stopIn(now)
+  heardBy()?.press()
+}
+
+/** Whether what a thread with no composer of its own hears is still there to place: kept carried when what it heard next came to nothing. */
+export const keptAway = (thread: string) =>
+  handlesOf(thread).to?.back === null && draftOf(thread).text.trim() !== '' ? sessionOf(thread).away : null
 
 /* A host with no dictation: never called, since its window shows no microphone. */
 const NONE: DictationHost = {
@@ -78,6 +108,7 @@ const NONE: DictationHost = {
   allow: async () => false,
   download: async () => {},
   cancel: async () => {},
+  remove: async () => {},
   prepare: async () => {},
   transcribe: async () => '',
   openSettings: async () => false,
@@ -104,7 +135,7 @@ export interface Voice {
 const isEvent = (event: unknown): event is DictationEvent =>
   typeof event === 'object' &&
   event !== null &&
-  ['progress', 'downloaded', 'stopped', 'cancelled'].includes((event as { type?: unknown }).type as string)
+  ['progress', 'downloaded', 'stopped', 'cancelled', 'removed'].includes((event as { type?: unknown }).type as string)
 
 const problemOf = (stop: DownloadStop, got: number, size: number): Problem =>
   stop.reason === 'space' ? { kind: 'noRoom', need: stop.need, free: stop.free } : { kind: 'stopped', got, size }
@@ -130,6 +161,11 @@ export interface DictationOptions {
   readonly to?: Destination | null
   /** The microphone; tests give a fake. */
   readonly record?: Record
+  /**
+   * Dictation with no composer to say it to (`Loose.tsx`): always carried with the person, its words kept in the draft
+   * until they place them, and the shortcut its where no composer shows.
+   */
+  readonly loose?: boolean
 }
 
 /** What was heard at one rate, as heard at another, each sample between the two nearest. */
@@ -168,11 +204,25 @@ export const writeIn = async (thread: string, said: Said, now = handlesOf(thread
   held.writer = null
   changeSession(thread, { phase: 'writing' })
   try {
-    const text = now !== null ? await now.finish(said) : await (held.transcribe ?? nothingToWriteWith)(said)
+    const transcribe = held.transcribe
+    if (transcribe === null) throw new Error('Nothing to write it down with.')
+    const retry = async (recorded: Recorded) => {
+      let attempt = 0
+      for (;;) {
+        try {
+          return await transcribe(recorded)
+        } catch (error) {
+          const delay = RETRY_DELAYS[attempt++]
+          if (delay === undefined) throw error
+          await new Promise((resolve) => setTimeout(resolve, delay))
+        }
+      }
+    }
+    const text = now !== null ? await now.finish(said, retry) : await retry(said)
     // The window forgot the thread's dictation meanwhile: nothing to land in.
     if (handlesOf(thread) !== held) return
     // Nothing was heard: nothing to carry either.
-    if (text === '') return changeSession(thread, { phase: 'idle', interim: '', away: null })
+    if (text === '') return changeSession(thread, { phase: 'idle', interim: '', away: keptAway(thread) })
     const away = held.shown === 0
     setDraftText(thread, inserting(away ? null : (held.field?.current ?? null), sessionOf(thread).at, text))
     // Marked once, and kept through any edits: the agent that reads it is told it was dictated.
@@ -183,8 +233,6 @@ export const writeIn = async (thread: string, said: Said, now = handlesOf(thread
     changeSession(thread, (now) => ({ phase: 'idle', interim: '', failed: together(now.failed, said) }))
   }
 }
-
-const nothingToWriteWith = () => Promise.reject(new Error('Nothing to write it down with.'))
 
 const stopClock = (held: Handles) => {
   if (held.clock === null) return
@@ -204,7 +252,7 @@ export const stopIn = (thread: string) => {
   if (samples.length < sampleRate * SHORTEST) {
     held.writer?.close()
     held.writer = null
-    return changeSession(thread, { interim: '', phase: 'idle', away: null })
+    return changeSession(thread, { interim: '', phase: 'idle', away: keptAway(thread) })
   }
   void writeIn(thread, { seconds: sessionOf(thread).seconds, samples, sampleRate })
 }
@@ -217,7 +265,7 @@ export const cancelIn = (thread: string) => {
   held.recording = null
   held.writer?.close()
   held.writer = null
-  changeSession(thread, (session) => ({ interim: '', levels: session.levels.map(() => 0), phase: 'idle', away: null }))
+  changeSession(thread, (session) => ({ interim: '', levels: session.levels.map(() => 0), phase: 'idle', away: keptAway(thread) }))
 }
 
 /** The clock while `thread` listens, wherever the person is, and its end at the longest anyone dictates. */
@@ -246,11 +294,12 @@ const fieldRef = (onField: (field: HTMLTextAreaElement | null) => void): RefObje
 
 /** Dictation into the draft kept under `key` (`drafts.ts`): the thread's, which it outlives its composer for. */
 export function useDictation(key: string, options: DictationOptions = {}): Voice {
-  const { record = recordMicrophone, projectId = null, to = null } = options
+  const { record = recordMicrophone, projectId = null, to = null, loose = false } = options
   const { host, client, cache } = useServices()
   const voice = host.dictation ?? NONE
   /* Whether the composer's field is on screen: a view can keep its dictation while it shows something else, its board or a task's outputs. */
-  const [showing, setShowing] = useState(false)
+  const [fieldShown, setShowing] = useState(false)
+  const showing = loose || fieldShown
   const [inputRef] = useState(() => fieldRef((field) => setShowing(field !== null)))
   const [known, setKnown] = useState<DictationState | null>(null)
   const [download, setDownload] = useState<Download | null>(null)
@@ -259,13 +308,15 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
   const [asking, setAsking] = useState(false)
   const [problem, setProblem] = useState<Problem | null>(null)
   const { phase, seconds, levels, interim, at, failed, arrived } = useSession(key)
-  const draft = useDraftOf(key).text
+  // Whether the draft is still what was written down while the person was away: the screen isn't drawn again for each word typed.
+  const arrivedAsIs = useDraftWords(key, (text) => arrived !== null && arrived === text)
   const vocabulary = useRef<{ readonly projectId: string | null; readonly words: Vocabulary }>({ projectId: null, words: NO_VOCABULARY })
   const prepared = useRef(false)
   /* Download was pressed: once the model is here, it listens, if the tray is still open. */
   const listenWhenHere = useRef(false)
   const chosen = useChosenMicrophone()
-  const { microphones, refresh: refreshMicrophones } = useMicrophones()
+  const [inputMenuOpen, setInputMenuOpen] = useState(false)
+  const { microphones, refresh: refreshMicrophones } = useMicrophones(inputMenuOpen || chosen !== null || phase === 'listening')
   const input = microphoneToUse(chosen, microphones)
 
   const refresh = async () => {
@@ -357,11 +408,12 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
     // The system names its microphones once one may be used.
     refreshMicrophones()
     changeSession(key, {
-      at: held.field?.current?.selectionStart ?? held.field?.current?.value.length ?? 0,
+      at: held.field?.current?.selectionStart ?? held.field?.current?.value.length ?? draftOf(key).text.length,
       interim: '',
       seconds: 0,
       arrived: null,
-      away: null,
+      // With no composer of its own, it is carried from the first word.
+      away: loose ? Date.now() : null,
       phase: 'listening',
     })
     startClock(key)
@@ -426,6 +478,7 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
         setProblem(problemOf(event.stop, event.got, event.size))
         return setOpen(true)
       case 'cancelled':
+      case 'removed':
         setDownload(null)
         setProblem(null)
         listenWhenHere.current = false
@@ -447,7 +500,7 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
   // Escape while listening throws it away, before anything else hears it (going back from a task); only where its composer shows, so a pill carrying it is never lost by a key.
   const escape = useEffectEvent(() => cancelIn(key))
   useEffect(() => {
-    if (!listening || !showing) return
+    if (!listening || !fieldShown) return
     const onKey = (event: KeyboardEvent) => {
       // Escape in the list of microphones closes the list, not what is being said.
       if (event.key !== 'Escape' || (event.target instanceof Element && event.target.closest('[role="menu"]') !== null)) return
@@ -457,16 +510,16 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [listening, showing])
+  }, [listening, fieldShown])
 
-  // Whose it is, for the pill that carries it once the person leaves.
+  // Whose it is, for the pill that carries it once the person leaves; said again as its composer shows, its dictation forgotten meanwhile.
   useEffect(() => {
-    handlesOf(key).to = to
-  }, [key, to])
+    if (showing) handlesOf(key).to = to
+  }, [key, to, showing])
 
   // The thread's composer shows: what is written down lands at its cursor, and nothing is carried. Leaving it, for another view or another face of this one, goes on listening, or writing down, carried with the person.
   useEffect(() => {
-    if (!showing) return
+    if (!fieldShown) return
     const held = handlesOf(key)
     held.shown += 1
     held.field = inputRef
@@ -477,8 +530,27 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
       if (held.field === inputRef) held.field = null
       composerShown(key, false)
       if (held.shown === 0 && sessionOf(key).phase !== 'idle') changeSession(key, { away: Date.now() })
+      letGoIfIdle(key)
     }
-  }, [key, showing, inputRef])
+  }, [key, fieldShown, inputRef])
+
+  // With no composer to say it to, the window itself is what shows: it listens wherever the person is, and is carried from the first word.
+  useEffect(() => {
+    if (!loose) return
+    const held = handlesOf(key)
+    held.shown += 1
+    return () => {
+      held.shown -= 1
+      if (held.shown === 0) {
+        held.recording?.cancel()
+        held.recording = null
+        held.writer?.close()
+        held.writer = null
+        stopClock(held)
+      }
+      letGoIfIdle(key)
+    }
+  }, [key, loose])
 
   // The shortcut: pressed, it starts or stops; held down, letting go stops. Only the composer shown last hears it.
   const pressedAt = useRef<number | null>(null)
@@ -497,11 +569,15 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
   })
   useEffect(() => {
     if (host.dictation === undefined || !showing) return
-    const me = Symbol('dictation')
-    claims.push(me)
-    const mine = () => claims.at(-1) === me
+    const me: Claim = {
+      press: () => shortcutDown(),
+      takes: () => sessionOf(key).phase === 'listening' || (inputRef.current !== null && document.activeElement === inputRef.current),
+    }
+    if (loose) windows = me
+    else composers.push(me)
+    const mine = () => heardBy() === me
     const onDown = (event: KeyboardEvent) => {
-      if (!mine() || event.key.toLowerCase() !== 'd' || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
+      if (!mine() || event.key.toLowerCase() !== 'd' || !commandDown(event) || !event.shiftKey || event.altKey) return
       event.preventDefault()
       if (!event.repeat) shortcutDown()
     }
@@ -512,11 +588,13 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
     window.addEventListener('keydown', onDown)
     window.addEventListener('keyup', onUp)
     return () => {
-      claims.splice(claims.indexOf(me), 1)
+      if (loose) {
+        if (windows === me) windows = null
+      } else composers.splice(composers.indexOf(me), 1)
       window.removeEventListener('keydown', onDown)
       window.removeEventListener('keyup', onUp)
     }
-  }, [host.dictation, showing])
+  }, [host.dictation, showing, loose, key, inputRef])
 
   if (host.dictation === undefined) return { dictation: undefined, tray: null, inputRef }
 
@@ -605,12 +683,15 @@ export function useDictation(key: string, options: DictationOptions = {}): Voice
       kbd: SHORTCUT,
       busy: phase === 'writing',
       // Written down while the person was away, and the draft not changed since.
-      arrived: arrived !== null && arrived === draft,
+      arrived: arrivedAsIs,
+      // What couldn't be written down, by identity: sending while it listens waits, and holds back if this fails.
+      failed,
       expanded: shown !== null,
       ...(download !== null && shown === null ? { progress: download.got / download.size } : {}),
       inputs: microphones,
       input: microphones.some((m) => m.id === input) ? input : null,
       onChooseInput: chooseInput,
+      onInputMenuOpenChange: setInputMenuOpen,
       onStart: () => void press(),
       onStop: stop,
     },

@@ -26,16 +26,13 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** A question and its buttons. */
-export const Question: Story = {}
-
 /** With more under the description: a list of what happens. */
 export const WithBody: Story = {
   args: {
     children: (
       <ul style={{ margin: 0, paddingLeft: 18 }}>
         <li>Its two tasks stop.</li>
-        <li>Their worktrees stay in ~/Althar/meridian.</li>
+        <li>Their worktrees stay in ~/Althar/kestrel.</li>
       </ul>
     ),
   },
@@ -47,7 +44,7 @@ export const Form: Story = {
     title: 'Rename the project',
     description: undefined,
     onSubmit: fn(),
-    children: <Field aria-label="Name" defaultValue="meridian" />,
+    children: <Field aria-label="Name" defaultValue="kestrel" />,
     actions: (
       <>
         <Button variant="quiet">Cancel</Button>

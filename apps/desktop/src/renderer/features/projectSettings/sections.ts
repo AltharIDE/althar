@@ -1,15 +1,17 @@
-import type { IconName } from '@althar/ui'
+import { PROJECT_SETTINGS_SECTIONS } from '@althar/contracts'
+import type { IconName } from '@althar/ui/foundations'
 
 /*
  * A project's settings, by what each is about, as its Settings view lists
- * them down its side and its address names them: what it is and how its
- * tasks work, and what its code and issues are; what its agents may do,
- * and what it runs; then what its coordinator keeps. A setting to come goes
+ * them down its side and its address names them: what it is, and what its
+ * code and issues are; how its tasks start, go and end; what its agents may
+ * do, and what it runs; then what its coordinator keeps. A setting to come goes
  * in the section it is about. Taking the project out of Althar isn't a
  * section: it is the one thing to do at the foot of the side.
  */
 
-export const PROJECT_SECTIONS = ['general', 'code', 'rules', 'running', 'notes'] as const
+/** As contracts lists them, so the agents' read_settings names the same sections (ADR-097). */
+export const PROJECT_SECTIONS = PROJECT_SETTINGS_SECTIONS
 
 export type ProjectSection = (typeof PROJECT_SECTIONS)[number]
 
@@ -23,19 +25,14 @@ export const HEADING = { title: 2, part: 3 } as const
 export const FIRST_PROJECT_SECTION: ProjectSection = 'general'
 
 /** The sections in their groups, a little apart down the side. */
-export const PROJECT_GROUPS: ReadonlyArray<ReadonlyArray<ProjectSection>> = [['general', 'code'], ['rules', 'running'], ['notes']]
+export const PROJECT_GROUPS: ReadonlyArray<ReadonlyArray<ProjectSection>> = [['general', 'code'], ['tasks', 'rules', 'running'], ['notes']]
 
-/** Each section's name and icon, and a line under its name only where the name doesn't say enough. */
-export const projectSectionText: Readonly<
-  Record<ProjectSection, { readonly title: string; readonly lede?: string; readonly icon: IconName }>
-> = {
+/** Each section's name and icon. */
+export const projectSectionText: Readonly<Record<ProjectSection, { readonly title: string; readonly icon: IconName }>> = {
   general: { title: 'General', icon: 'gear' },
   code: { title: 'Code and issues', icon: 'plug' },
-  rules: { title: 'Rules', lede: 'For every task, from its next request on.', icon: 'lock' },
+  tasks: { title: 'Tasks', icon: 'work' },
+  rules: { title: 'Rules', icon: 'lock' },
   running: { title: 'Running', icon: 'play' },
-  notes: {
-    title: 'Notes',
-    lede: 'What the coordinator remembers from your conversations. Every session starts with them.',
-    icon: 'quote',
-  },
+  notes: { title: 'Notes', icon: 'quote' },
 }

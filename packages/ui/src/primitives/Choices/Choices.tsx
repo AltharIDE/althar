@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { RadioGroup } from 'radix-ui'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { useControlName } from '../FormRow/FormRow'
 import s from './Choices.module.css'
 

@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, startTask } from './support'
+import { launch, openMadeProject, startTask, toFirstProject } from './support'
 
 /*
  * Anonymous usage data (ADR-036), from the app as someone uses it: what the
@@ -60,18 +60,31 @@ test('sends usage data while its switch is on, named events only, and nothing on
   try {
     // Althar opened, sent at once: on by default, and the first screen doesn't ask.
     await expect.poll(names).toContain('app_opened')
+    await expect.poll(names).toContain('app_window_opened')
+    expect(fake.events.find((event) => event.event === 'app_opened')?.properties).toMatchObject({ launch: 'foreground', install: 'new' })
     await expect(page.getByRole('switch', { name: 'Usage data' })).toHaveCount(0)
 
     // The first project, of the repository found, and a task started on it.
+    await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
-      .getByRole('checkbox', { name: /meridian/ })
+      .getByRole('checkbox', { name: /kestrel/ })
       .click()
     await page.getByRole('button', { name: /Make the project/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
-    await expect.poll(names).toEqual(expect.arrayContaining(['project_made', 'first_screen_done']))
+    await expect.poll(names).toContain('onboarding_project_attempt')
+    expect(names()).not.toContain('onboarding_completed')
+    await openMadeProject(page)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await expect.poll(names).toEqual(expect.arrayContaining(['project_made', 'first_screen_done', 'onboarding_completed']))
+    expect(fake.events.find((event) => event.event === 'onboarding_project_attempt')?.properties).toMatchObject({
+      source: 'folder',
+      outcome: 'created',
+    })
+    expect(fake.events.filter((event) => event.event === 'onboarding_step_seen').map((event) => event.properties.step)).toEqual(
+      expect.arrayContaining(['agents', 'project', 'code']),
+    )
     await startTask(page, 'Add a retry to the checkout call')
-    await expect.poll(names, { timeout: 20_000 }).toContain('task_started')
+    await expect.poll(names).toContain('task_started')
 
     // Each as this install, anonymous, with the app's version and system; nothing names the project, its folder, the task or
     // what was said.
@@ -80,7 +93,7 @@ test('sends usage data while its switch is on, named events only, and nothing on
     expect(first?.properties).toMatchObject({ $process_person_profile: false, $geoip_disable: true })
     expect(first?.properties.$app_version).toEqual(expect.any(String))
     const sent = JSON.stringify(fake.events)
-    for (const named of ['meridian', 'retry', 'checkout', home, repo]) expect(sent.toLowerCase()).not.toContain(named.toLowerCase())
+    for (const named of ['kestrel', 'retry', 'checkout', home, repo]) expect(sent.toLowerCase()).not.toContain(named.toLowerCase())
     expect(fake.events.find((event) => event.event === 'project_made')?.properties).toMatchObject({ repositories: 1 })
     // What went, to read.
     mkdirSync('test-results', { recursive: true })
@@ -93,17 +106,35 @@ test('sends usage data while its switch is on, named events only, and nothing on
     const usage = page.getByRole('main').getByRole('switch', { name: 'Usage data' })
     await usage.click()
     await expect(usage).toHaveAttribute('aria-checked', 'false')
+    const saved = () => page.evaluate(async () => ((await window.althar.preferences()) as { usageData: boolean }).usageData)
+    await expect.poll(saved).toBe(false)
     await page.screenshot({ path: 'test-results/settings-usage-data.png', animations: 'disabled' })
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
     const before = fake.requests.length
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
+    const off = fake.events.length
     await startTask(page, 'Name the limits better')
+    await expect(page.getByRole('article', { name: 'Name the limits better' }).getByText('Ready', { exact: true }).first()).toBeVisible()
     await expect(page.getByRole('button', { name: /Open task/ })).toHaveCount(2)
-    await page.waitForTimeout(3_000)
     expect(fake.requests.slice(before)).toEqual([])
+
+    // On again, the next task started is sent: the one started while it was off would have gone before it, and never does.
+    await page.keyboard.press('ControlOrMeta+Shift+Comma')
+    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
+    await usage.click()
+    await expect(usage).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(saved).toBe(true)
+    await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
+    await page
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: /^kestrel/ })
+      .click()
+    await startTask(page, 'Log the refunds')
+    const started = () => fake.events.slice(off).filter((event) => event.event === 'task_started')
+    await expect.poll(started).toHaveLength(1)
   } finally {
     await electronApp.close()
     await fake.close()
