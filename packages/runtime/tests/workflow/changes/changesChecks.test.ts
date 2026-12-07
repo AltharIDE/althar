@@ -1128,8 +1128,12 @@ describe('what failed, in full', () => {
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      // Given up on as running too long, and nothing asked: the person's, asked to look at them, never told they run. Read once
+      // the thread says so: as its pull request opens, before Althar reads its checks, it is ready too, as in a repository that
+      // has never had any.
+      const [opened] = yield* until(cards(projectId), (all) => all[0]?.change != null)
+      yield* until(notices(opened?.threadId ?? ''), (said) => said.some((title) => title.includes('still running after')))
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
-      // Given up on as running too long, and nothing asked: the person's, asked to look at them, never told they run.
       assert.strictEqual(readyWordOf({ ...ready!, change: ready!.change }), readyText.checksStuck)
       assert.lengthOf(waitingOn([ready!], []).ready, 1)
       yield* (yield* Errands).keepPressed(projectId, ready!.threadId, 'merge-when-green', 'Merge when checks pass', [
