@@ -1813,6 +1813,9 @@ export function TaskView({
             repository={request.checkout.repository}
             holdup={request.checkout.holdup}
             files={request.checkout.files}
+            untracked={request.checkout.untracked}
+            // A step a newer home names that this window doesn't know reads as changes: it still waits for them.
+            midway={request.checkout.midway === 'unknown' ? undefined : request.checkout.midway}
             branch={request.checkout.branch}
             onAnswer={(answer) => void model.answerCheckout(request.id, answer)}
           />

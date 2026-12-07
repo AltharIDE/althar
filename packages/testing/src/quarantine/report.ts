@@ -17,22 +17,20 @@ import { afterFix } from './afterFix'
 import { type Flaky, LABEL, titleOf } from './flaky'
 import { day, held, lapsesAt, summary } from './quarantine'
 
-const gh = (...args: ReadonlyArray<string>) => execFileSync('gh', args, { encoding: 'utf8' }).trim()
-
 /** The pull request, merge queue entry or branch this run is for. */
-const where = () => {
-  const ref = process.env.GITHUB_REF ?? ''
+const where = (env: NodeJS.ProcessEnv) => {
+  const ref = env.GITHUB_REF ?? ''
   const pull = /^refs\/pull\/(\d+)\//.exec(ref)
   if (pull) return `pull request #${pull[1]}`
   const queued = /gh-readonly-queue\/[^/]+\/pr-(\d+)-/.exec(ref)
   if (queued) return `the merge queue, for #${queued[1]}`
-  return process.env.GITHUB_REF_NAME ?? ref
+  return env.GITHUB_REF_NAME ?? ref
 }
 
 /** What the job's reporters wrote, one entry a test: a job that runs a test more than once reports it once. */
-const found = (report: string | undefined) => {
+const found = (path: string | undefined) => {
   try {
-    const lines = report !== undefined && existsSync(report) ? readFileSync(report, 'utf8').split('\n') : []
+    const lines = path !== undefined && existsSync(path) ? readFileSync(path, 'utf8').split('\n') : []
     return new Map(
       lines
         .filter((line) => line.trim() !== '')
@@ -45,24 +43,33 @@ const found = (report: string | undefined) => {
   }
 }
 
-const tests = found(process.env.FLAKY_REPORT)
-const repository = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}`
+/**
+ * Writes the job's summary, and files what its tests found, as the file's comment says, from the job's environment.
+ * `gh` runs gh and gives what it printed.
+ */
+export const report = (
+  env = process.env,
+  gh = (...args: ReadonlyArray<string>) => execFileSync('gh', args, { encoding: 'utf8' }).trim(),
+) => {
+  const tests = found(env.FLAKY_REPORT)
+  const repository = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`
 
-try {
-  const said = summary(
-    held(),
-    [...tests.values()].filter((test) => test.quarantined !== undefined),
-    repository,
-  )
-  if (said !== '' && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, said)
-} catch (error) {
-  process.stdout.write(`::warning title=Quarantined tests::Couldn't write the job's summary: ${String(error).split('\n')[0]}\n`)
-}
-
-if (tests.size > 0) {
   try {
-    const run = `${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`
-    const context = `${process.env.RUNNER_OS ?? 'CI'}, job ${process.env.GITHUB_JOB ?? '?'}, ${where()}.\n\n${run}`
+    const said = summary(
+      // Not undefined, which would read this process's QUARANTINE whatever `env` says.
+      held(env.QUARANTINE ?? ''),
+      [...tests.values()].filter((test) => test.quarantined !== undefined),
+      repository,
+    )
+    if (said !== '' && env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, said)
+  } catch (error) {
+    process.stdout.write(`::warning title=Quarantined tests::Couldn't write the job's summary: ${String(error).split('\n')[0]}\n`)
+  }
+
+  if (tests.size === 0) return
+  try {
+    const run = `${repository}/actions/runs/${env.GITHUB_RUN_ID}`
+    const context = `${env.RUNNER_OS ?? 'CI'}, job ${env.GITHUB_JOB ?? '?'}, ${where(env)}.\n\n${run}`
     gh('label', 'create', LABEL, '--color', 'D93F0B', '--description', 'A test that failed, then passed when CI ran it again', '--force')
     const known = JSON.parse(
       gh('issue', 'list', '--label', LABEL, '--state', 'all', '--limit', '1000', '--json', 'number,title,state'),
@@ -83,7 +90,7 @@ if (tests.size > 0) {
       else if (issue) {
         let containsFix = true
         try {
-          containsFix = afterFix(gh, process.env.GITHUB_REPOSITORY ?? '', issue.number, process.env.GITHUB_SHA)
+          containsFix = afterFix(gh, env.GITHUB_REPOSITORY ?? '', issue.number, env.GITHUB_SHA)
         } catch (error) {
           process.stdout.write(
             `::warning title=Flaky tests::Couldn't check whether #${issue.number}'s fix was tested: ${String(error).split('\n')[0]}\n`,
@@ -116,3 +123,5 @@ if (tests.size > 0) {
     process.stdout.write(`::warning title=Flaky tests::Couldn't file the flaky tests as issues: ${String(error).split('\n')[0]}\n`)
   }
 }
+
+if ((process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/report.ts')) report()

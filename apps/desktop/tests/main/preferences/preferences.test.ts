@@ -33,6 +33,7 @@ describe('the app’s preferences kept in the profile', () => {
       accent: 'althar',
       openAtLogin: false,
       keepWorkingOnClose: false,
+      inTraySaid: false,
       browserLinks: 'local',
       browserCookies: 'task',
       taskFolders: null,

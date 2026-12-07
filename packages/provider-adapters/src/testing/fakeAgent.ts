@@ -1309,13 +1309,16 @@ const playRole = async (
         })
         return 'Those are the two states.'
       }
-      // Asked to start an artifact (`[lead:artifact]`), it starts one whose own chat draws the store screenshots.
-      if (text.includes('[lead:artifact]') && available.has('start_artifact'))
-        return await call('start_artifact', {
+      // Asked to start an artifact (`[lead:artifact]`), it starts one whose own chat draws the store screenshots, and without
+      // `[lead:finish]` ends its turn there, its step not done.
+      if (text.includes('[lead:artifact]') && available.has('start_artifact')) {
+        const started = await call('start_artifact', {
           title: 'Store screenshots',
           request: 'Screenshots for the store listing. [lead:canvas-store]',
           lead: { agent: 'claude-code' },
         })
+        if (!text.includes('[lead:finish]')) return started
+      }
       // Asked to draw (`[lead:canvas]`), it writes three of the project's canvases in its folder and publishes them (ADR-104):
       // a document of directions with a diagram in it, a chart as an SVG, and a page of the sign-in, which opens beside it.
       // Asked again (`[lead:canvas-again]`), it gets the directions, reads what the person said on them, changes them in

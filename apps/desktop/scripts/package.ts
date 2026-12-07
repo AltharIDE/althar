@@ -367,7 +367,9 @@ for (const arch of arches) {
                 description: 'Althar is an environment for running software projects with AI coding agents.',
                 syncDesktopName: true,
               },
-              deb: { recommends: ['libappindicator3-1', 'gnome-keyring | kwallet6 | kwallet'] },
+              // gdbus, which asks the session bus whether the desktop shows a tray (main/edge/edge.ts, `findTray`): Debian ships it apart
+              // from GLib itself. Fedora's glib2, which GTK brings, has it; an AppImage takes what the system has.
+              deb: { recommends: ['libappindicator3-1', 'libglib2.0-bin', 'gnome-keyring | kwallet6 | kwallet'] },
               rpm: { fpm: ['--rpm-tag', 'Recommends: gnome-keyring'] },
             }),
     },

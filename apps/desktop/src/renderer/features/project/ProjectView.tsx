@@ -1127,6 +1127,7 @@ export function ProjectView({
                         onBack={asides.back}
                         onOpenTask={onTask}
                         onMakeTask={asides.makeTask}
+                        movable={asides.movable}
                         failed={asideMoves.failed === null ? null : <AsideMoveFailed moves={asideMoves} className={s.failure} />}
                       />
                     ) : aside.kind === 'new' ? (

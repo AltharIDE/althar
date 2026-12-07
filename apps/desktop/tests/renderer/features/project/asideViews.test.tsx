@@ -13,7 +13,8 @@ import {
   useAsideMoves,
 } from '../../../../src/renderer/features/project/Asides'
 import { card, fakeClient, items, snapshot } from '../../../fixtures'
-import { withServices } from '../../../render'
+import { ServicesProvider } from '../../../../src/renderer/data/Services'
+import { servicesFor, withServices } from '../../../render'
 
 describe('the conversations above a project', () => {
   it('opens and clears recent or older asides, and keeps the open older one among the tabs', async () => {
@@ -248,7 +249,10 @@ describe('an aside’s own conversation', () => {
       getThread: vi.fn(async () => snapshot({ ...thread, task: { ...thread.task, scratch: true, request }, items: [items.you(first)] })),
     })
     const onMakeTask = vi.fn()
-    withServices(<AsideConversation threadId="th1" onBack={vi.fn()} onOpenTask={vi.fn()} onMakeTask={onMakeTask} failed={null} />, client)
+    withServices(
+      <AsideConversation threadId="th1" onBack={vi.fn()} onOpenTask={vi.fn()} onMakeTask={onMakeTask} movable failed={null} />,
+      client,
+    )
     expect(await screen.findByText(note)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Make it a task' }))
     expect(onMakeTask).toHaveBeenCalledWith('t1')
@@ -267,12 +271,34 @@ describe('an aside’s own conversation', () => {
         onBack={vi.fn()}
         onOpenTask={vi.fn()}
         onMakeTask={vi.fn()}
+        movable
         failed={<span>Last move refused</span>}
       />,
       client,
     )
     await screen.findByText('Last move refused')
     expect(screen.queryByRole('button', { name: 'Make it a task' })).toBeNull()
+  })
+
+  it('offers its move to the board only once the board has it, so the press has a card to put there', async () => {
+    const thread = snapshot()
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => snapshot({ ...thread, task: { ...thread.task, scratch: true }, items: [items.you('Why?')] })),
+    })
+    const onMakeTask = vi.fn()
+    const services = servicesFor(client)
+    const view = (movable: boolean) => (
+      <ServicesProvider value={services}>
+        <AsideConversation threadId="th1" onBack={vi.fn()} onOpenTask={vi.fn()} onMakeTask={onMakeTask} movable={movable} failed={null} />
+      </ServicesProvider>
+    )
+    const { rerender } = render(view(false))
+    // Its conversation is open, and the board hasn't read it yet: no move to make.
+    expect(await screen.findByText('Why?')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Make it a task' })).toBeNull()
+    rerender(view(true))
+    await userEvent.click(screen.getByRole('button', { name: 'Make it a task' }))
+    expect(onMakeTask).toHaveBeenCalledWith('t1')
   })
 })
 
