@@ -44,6 +44,7 @@ import { onRemote } from '../../kit/git/forks'
 import { change, fact, timestamp } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { blockersOf } from '../tasks/waits'
+import { tearDown } from '../launches/teardowns'
 import { removeWorktree } from './removal'
 
 /*
@@ -325,6 +326,7 @@ export const toWorktree = (spot: Spot) =>
  */
 export const toCheckout = (spot: Spot) =>
   Effect.gen(function* () {
+    if (existsSync(spot.path)) yield* tearDown(spot.id)
     if (existsSync(spot.path))
       yield* git(spot.repository, 'worktree', 'remove', '--force', '--force', spot.path).pipe(
         Effect.catch(() => removeFully(spot.path)),
@@ -875,8 +877,9 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
           yield* holdMove(one.spot, 'checkout', why)
           return { kind: 'waits', why } as Moved
         }
-        // Then each worktree goes, its branch in the checkout now.
+        // Then each worktree goes, its branch in the checkout now, what its setup started outside it undone first.
         for (const { spot, was } of switched) {
+          yield* tearDown(spot.id)
           yield* removeWorktree(spot.repository, spot.path)
           const returnsTo = was.branch ?? was.head
           yield* record(

@@ -587,7 +587,8 @@ export class Elsewhere extends Context.Service<
                 yield* projects.setRepository({
                   projectId: project.id,
                   repositoryId: setup.bindingId,
-                  setup: { copy: setup.copy, commands: setup.commands },
+                  // The tool's setup in place of the one kept, so no teardown of that one's is left to run after it.
+                  setup: { copy: setup.copy, commands: setup.commands, teardown: [] },
                 })
                 yield* sql`INSERT INTO brought_in ${sql.insert({
                   projectId: project.id,

@@ -5658,7 +5658,7 @@ Read this live turn’s origin, byPerson, the ids of its messages from the perso
 
 ### record_setup
 
-Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; and commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`). Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.
+Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`); and teardown, where they start something outside the folder that outlives it (a container, a database), what undoes it, such as `docker compose down --volumes`, which Althar runs in each task's folder just before the folder goes. Each task's folder names its own Compose stack (COMPOSE_PROJECT_NAME), so a teardown acts on that task's alone, though tasks' stacks still share this computer's ports: publish no fixed host port, or take it from the environment. Leave teardown out where nothing needs undoing, and never put in it what reaches past this computer, such as `terraform destroy`, which always asks. Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.
 
 ```json
 {
@@ -5671,6 +5671,12 @@ Records how your repository's folder gets ready to work in, for Althar to do the
       }
     },
     "commands": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "teardown": {
       "type": "array",
       "items": {
         "type": "string"

@@ -187,6 +187,8 @@ describe('a project’s settings', () => {
     expect(commands).toHaveProperty('value', 'bun install --frozen-lockfile')
     expect(screen.getByRole('textbox', { name: 'kestrel-api: files copied from your checkout' })).toHaveProperty('value', '.env')
     expect(screen.getByText('~/code/kestrel-api')).toBeTruthy()
+    // Its teardown beside them, what undoes what they started as each task's folder goes: none here.
+    expect(screen.getByRole('textbox', { name: 'kestrel-api: teardown' })).toHaveProperty('placeholder', 'Nothing to undo.')
     await userEvent.click(commands)
     await userEvent.type(commands, '{End}\nbunx playwright install chromium')
     await userEvent.tab()
@@ -194,7 +196,7 @@ describe('a project’s settings', () => {
       expect(client.setRepository).toHaveBeenCalledWith({
         projectId: 'p1',
         repositoryId: repositories[0]?.id,
-        setup: { copy: ['.env'], commands: ['bun install --frozen-lockfile', 'bunx playwright install chromium'] },
+        setup: { copy: ['.env'], commands: ['bun install --frozen-lockfile', 'bunx playwright install chromium'], teardown: [] },
       }),
     )
     // Clearing hands it back: the call is made and the lines say nothing is kept.
@@ -295,10 +297,15 @@ describe('a project’s settings', () => {
     expect(setRepository).toHaveBeenLastCalledWith({
       projectId: 'p1',
       repositoryId: repositories[0]?.id,
-      setup: { copy: ['.env', '.env.local'], commands: ['bun install --frozen-lockfile', 'make'] },
+      setup: { copy: ['.env', '.env.local'], commands: ['bun install --frozen-lockfile', 'make'], teardown: [] },
     })
     await waitFor(() =>
-      expect(kept[0]?.setup).toEqual({ copy: ['.env', '.env.local'], commands: ['bun install --frozen-lockfile', 'make'], by: 'person' }),
+      expect(kept[0]?.setup).toEqual({
+        copy: ['.env', '.env.local'],
+        commands: ['bun install --frozen-lockfile', 'make'],
+        teardown: [],
+        by: 'person',
+      }),
     )
     expect(files).toHaveProperty('value', '.env\n.env.local')
   })
