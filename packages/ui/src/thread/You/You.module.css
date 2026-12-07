@@ -157,6 +157,11 @@
   opacity: 1;
 }
 
+/* an image's chip and its Download over it */
+.held {
+  position: relative;
+  display: inline-flex;
+}
 .image {
   height: auto;
   width: 120px;

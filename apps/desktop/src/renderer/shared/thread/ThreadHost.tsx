@@ -20,6 +20,7 @@ import {
   type FoundCode,
   type ImageRef,
   Lightbox,
+  type PictureSaved,
   type ThreadShell,
   isMarkdownPath,
   TaskFace,
@@ -141,7 +142,20 @@ export const useThreadHost = (
   const [opened, setOpen] = useState<(CodeOpen & { readonly threadId: string | null }) | null>(null)
   const [canvas, setCanvas] = useState<(OpenCanvas & { readonly threadId: string | null }) | null>(null)
   const owner = page?.owner ?? null
-  const beside = usePage(owner, useServices().host.pages).where === 'beside' && conversation
+  const { host } = useServices()
+  const beside = usePage(owner, host.pages).where === 'beside' && conversation
+  // A picture's original saved on this computer, by Althar's address for it: what the window drew it from where that is its own copy.
+  const save = host.savePicture
+  const savePicture = useMemo(
+    () =>
+      save === undefined
+        ? undefined
+        : (image: ImageRef): Promise<PictureSaved> => {
+            const address = image.original ?? image.src
+            return address === undefined ? Promise.resolve({ kind: 'failed', why: text.unsaved }) : save(address, image.name)
+          },
+    [save],
+  )
   // A page opened beside the conversation takes the workbench from a document or a file; one of those opened takes it back.
   useEffect(() => {
     if (!beside) return
@@ -192,6 +206,7 @@ export const useThreadHost = (
   const shell = useMemo<ThreadShell>(
     () => ({
       openImage: (image, set = [image]) => setPictures({ set, at: Math.max(set.indexOf(image), 0) }),
+      ...(savePicture === undefined ? {} : { savePicture }),
       ...(documents
         ? {
             openDoc: (opened: DocRef) => {
@@ -223,7 +238,7 @@ export const useThreadHost = (
             openedCanvas: shownCanvas?.canvasId ?? null,
           }),
     }),
-    [documents, coded.shell, page, owner, threadId, shownCanvas?.canvasId],
+    [documents, coded.shell, page, owner, threadId, shownCanvas?.canvasId, savePicture],
   )
   const workbench: ThreadHost['workbench'] = (docPanel, over) => {
     // Over something, a sliver of it beside the panel is of no use: the panel takes it all, as wide as it can be.
@@ -271,7 +286,14 @@ export const useThreadHost = (
   }
   return {
     shell,
-    lightbox: pictures && <Lightbox images={pictures.set} defaultIndex={pictures.at} onClose={() => setPictures(null)} />,
+    lightbox: pictures && (
+      <Lightbox
+        images={pictures.set}
+        defaultIndex={pictures.at}
+        onClose={() => setPictures(null)}
+        {...(savePicture === undefined ? {} : { onSave: savePicture })}
+      />
+    ),
     doc,
     closeDoc: () => setDoc(null),
     code: open,
@@ -282,7 +304,11 @@ export const useThreadHost = (
   }
 }
 
-const text = { beside: '(opens beside the conversation)', outside: '(opens in your browser)' } as const
+const text = {
+  beside: '(opens beside the conversation)',
+  outside: '(opens in your browser)',
+  unsaved: 'This picture can’t be saved.',
+} as const
 
 export interface DocumentPanelProps {
   threadId: string
