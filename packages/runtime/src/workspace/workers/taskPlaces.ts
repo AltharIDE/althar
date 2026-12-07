@@ -296,10 +296,13 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       if (from !== 'home') {
         const checkpoint = config.workers?.checkpointWorktree
         const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
-        // Connected, whether or not the project still has it: only one that isn't is told to reconnect.
-        const enrolled = config.workers?.enrolled?.()?.find((one) => one.workerId === from)
-        const online = enrolled?.connected ?? workers.some((one) => one.workerId === from)
-        const putRight = online ? 'Try again' : 'Reconnect it and move it again'
+        // Connected as the refusal is said, whether or not the project still has it: only one that isn't is told to reconnect, so
+        // one that dropped while it was asked is.
+        const putRight = () => {
+          const enrolled = config.workers?.enrolled?.()?.find((one) => one.workerId === from)
+          const online = enrolled?.connected ?? (config.workers?.list(task.projectId) ?? workers).some((one) => one.workerId === from)
+          return online ? 'Try again' : 'Reconnect it and move it again'
+        }
         // Why it couldn't, as the worker or the home said it: logged with the task, the worker and the folder, and said.
         const reasons: Array<string> = []
         for (const folder of folders) {
@@ -311,8 +314,15 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           const saved = yield* Effect.exit(checkpoint({ workerId: from, projectId: task.projectId, worktree: folder.path }))
           if (Exit.isSuccess(saved)) continue
           const reason = reasonOf(saved.cause)
-          yield* Effect.logWarning('A worker couldn’t bring a task’s work home', saved.cause).pipe(
-            Effect.annotateLogs({ task: input.taskId, worker: from, worktree: folder.path, reason }),
+          // All it said, redacted, as what it said may quote a credential: never its cause as it came.
+          yield* Effect.logWarning('A worker couldn’t bring a task’s work home').pipe(
+            Effect.annotateLogs({
+              task: input.taskId,
+              worker: from,
+              worktree: folder.path,
+              reason,
+              detail: redact(Cause.pretty(saved.cause)),
+            }),
           )
           if (!reasons.includes(reason)) reasons.push(reason)
         }
@@ -320,7 +330,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         if (behind && input.fromLastTurn !== true)
           return yield* refuse(
             { why: 'close_failed', name: nameOf(from) },
-            `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} ${putRight}, or move it from what its last turn brought home.`,
+            `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} ${putRight()}, or move it from what its last turn brought home.`,
           )
         // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone; then
         // its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the last
@@ -338,7 +348,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             const why = Cause.findErrorOption(closed.cause)
             return yield* refuse(
               { why: 'close_failed', name: nameOf(from) },
-              `${Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`} ${putRight}, or move it from what its last turn brought home.`,
+              `${Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`} ${putRight()}, or move it from what its last turn brought home.`,
             )
           }
           stoppedThere += closed.value.stopped

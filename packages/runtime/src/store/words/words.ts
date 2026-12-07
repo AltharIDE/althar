@@ -520,13 +520,6 @@ const hostFailed = (error: unknown): string | undefined => {
   return code === undefined ? undefined : codeWords(code)
 }
 
-/**
- * Refused by a call in the window's own words, where nothing it did is in doubt: every `ApiError` but one that says its
- * outcome isn't confirmed (api/clients/apiCommands.ts).
- */
-export const refusedPlainly = (error: unknown) =>
-  tagOf(error) === 'ApiError' && !['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))
-
 /** Errors the person caused or can put right; anything else is worth the log. */
 export const expected = new Set([
   'FolderRefused',
@@ -586,3 +579,15 @@ export const expected = new Set([
   'AlreadyDelivered',
   'CommandIdReused',
 ])
+
+/**
+ * What an agent's tool says of a failure on a task (coordinator/taskActions.ts), in the words the window says it in: that
+ * nothing changed where that is certain, as for a refusal the person can put right or one a call made in the window's own
+ * words (`ApiError`); only the refusal's words where a call's outcome isn't confirmed (api/clients/apiCommands.ts). None for
+ * a failure of Althar's own, which goes on as it came.
+ */
+export const toolRefusalWords = (error: unknown, slug: string): string | undefined => {
+  const said = words(error, (agentId) => agentId)
+  if (tagOf(error) === 'ApiError' && ['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))) return said.message
+  return expected.has(said.reason) || tagOf(error) === 'ApiError' ? `Nothing changed for ${slug}: ${said.message}` : undefined
+}

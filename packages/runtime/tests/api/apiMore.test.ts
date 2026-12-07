@@ -13,7 +13,7 @@ import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Logger, References, Stream } from 'effect'
+import { Cause, Context, Deferred, Duration, Effect, Fiber, Layer, Logger, References, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
 
@@ -1955,10 +1955,20 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
         let failing: string | undefined
         let checkpoints = 0
         let checkedAt: string | undefined
-        // What the runtime logs, with what each line was annotated with.
-        const lines: Array<{ readonly message: unknown; readonly annotations: Readonly<Record<string, unknown>> }> = []
+        // Whether it drops as it is asked, as a worker whose connection fails under the checkpoint does.
+        let drops = false
+        // What the runtime logs, with its cause and what each line was annotated with.
+        const lines: Array<{
+          readonly message: unknown
+          readonly cause: string
+          readonly annotations: Readonly<Record<string, unknown>>
+        }> = []
         const logger = Logger.make((options) =>
-          lines.push({ message: options.message, annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) } }),
+          lines.push({
+            message: options.message,
+            cause: Cause.pretty(options.cause),
+            annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) },
+          }),
         )
         const { client, grant, context } = yield* connected({
           logged: Logger.layer([logger]),
@@ -1982,6 +1992,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
               Effect.suspend(() => {
                 checkpoints += 1
                 checkedAt = input.worktree
+                if (drops) online = false
                 return failing === undefined
                   ? Effect.void
                   : Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: failing }))
@@ -2012,20 +2023,31 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
         assert.strictEqual((yield* move(runner2)).kind, 'placed')
         // Its checkpoint fails with a reason: the person and the coordinator's tool hear it, the log has it with the task, the
         // worker and the folder, and the task stays.
-        failing = 'The worker did not return its workspace changes.'
+        // What it said after its first line quotes a credential, which no log keeps.
+        const token = ['ghp', 'Z'.repeat(24)].join('_')
+        failing = `The worker did not return its workspace changes.\ngit said: Authorization: Bearer ${token}`
         const why =
           'runner-2 couldn’t bring its work home, so it stays there: The worker did not return its workspace changes. Try again, or move it from what its last turn brought home.'
         assert.strictEqual((yield* Effect.flip(move('home'))).message, why)
         const before = lines.length
         assert.strictEqual(yield* runsOn('home'), `Nothing changed for ${task.slug}: ${why}`)
+        const logged = lines.slice(before).filter((line) => String(line.message).includes('A worker couldn’t bring a task’s work home'))
         assert.deepStrictEqual(
-          lines
-            .slice(before)
-            .filter((line) => String(line.message).includes('A worker couldn’t bring a task’s work home'))
-            .map((line) => line.annotations),
-          [{ task: task.id, worker: runner2, worktree: checkedAt, reason: 'The worker did not return its workspace changes.' }],
+          logged.map(({ annotations }) => [annotations.task, annotations.worker, annotations.worktree, annotations.reason]),
+          [[task.id, runner2, checkedAt, 'The worker did not return its workspace changes.']],
         )
+        // All it said is logged, redacted, and nothing the runtime logged has the credential as it came.
+        assert.include(String(logged[0]?.annotations.detail), 'git said: Authorization: Bearer [REDACTED]')
+        assert.isFalse(lines.some((line) => JSON.stringify(line).includes(token)))
         assert.strictEqual(yield* workerOf, runner2)
+        // Dropped while it was asked: told to reconnect it, as it is no longer connected when it is refused.
+        failing = 'The worker went away.'
+        drops = true
+        assert.strictEqual(
+          (yield* Effect.flip(move('home'))).message,
+          'runner-2 couldn’t bring its work home, so it stays there: The worker went away. Reconnect it and move it again, or move it from what its last turn brought home.',
+        )
+        drops = false
         // Not connected: what it keeps there is why, and reconnecting it puts it right.
         online = false
         failing =

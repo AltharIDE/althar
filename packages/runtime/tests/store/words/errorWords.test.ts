@@ -18,11 +18,11 @@ import { StartTimedOut } from '../../../src/sessions/state'
 import {
   agentSaid,
   expected,
-  refusedPlainly,
   signedOutWords,
   signInEndedWords,
   stuckWhyOf,
   summarize,
+  toolRefusalWords,
   unreachableWords,
   words,
 } from '../../../src/store/words/words'
@@ -146,13 +146,18 @@ describe('the words for what went wrong, for the refusals the API’s tests don�
     assert.strictEqual(said({ _tag: 'AutomationRefused', message: 'That automation is paused.' }), 'That automation is paused.')
   })
 
-  it('counts a refusal in the window’s words as one that changed nothing, but never one whose outcome isn’t confirmed', () => {
-    assert.isTrue(refusedPlainly({ _tag: 'ApiError', reason: 'Invalid', message: 'runner-2 isn’t connected now.' }))
-    assert.isFalse(
-      refusedPlainly({ _tag: 'ApiError', reason: 'CommandOutcomeUnknown', message: 'Althar stopped before it could confirm this action.' }),
+  it('tells an agent’s tool that nothing changed only where that is certain, never where a call’s outcome isn’t confirmed', () => {
+    assert.strictEqual(
+      toolRefusalWords({ _tag: 'ApiError', reason: 'Invalid', message: 'runner-2 isn’t connected now.' }, 'wander'),
+      'Nothing changed for wander: runner-2 isn’t connected now.',
     )
-    assert.isFalse(refusedPlainly({ _tag: 'ApiError', reason: 'CommandUnavailable', message: 'Althar could not record this action.' }))
-    assert.isFalse(refusedPlainly({ _tag: 'AutomationRefused', message: 'That automation is paused.' }))
+    const unknown = { _tag: 'ApiError', reason: 'CommandOutcomeUnknown', message: 'Althar stopped before it could confirm this action.' }
+    assert.strictEqual(toolRefusalWords(unknown, 'wander'), 'Althar stopped before it could confirm this action.')
+    const unrecorded = { _tag: 'ApiError', reason: 'CommandUnavailable', message: 'Althar could not record this action.' }
+    assert.strictEqual(toolRefusalWords(unrecorded, 'wander'), 'Althar could not record this action.')
+    // A refusal the person can put right changed nothing too; a failure of Althar’s own goes on as it came.
+    assert.match(toolRefusalWords({ _tag: 'CantMerge', reason: 'conflicts' }, 'wander') ?? '', /^Nothing changed for wander: /)
+    assert.isUndefined(toolRefusalWords(new Error('The disk is full.'), 'wander'))
   })
 
   it('names a file refused without a name as a file, and says one refused for a reason it doesn’t know', () => {

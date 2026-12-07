@@ -1,4 +1,4 @@
-import { ApiError, codedError, shipsToOpen, workerName } from '@althar/contracts'
+import { codedError, shipsToOpen, workerName } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, Duration, Effect, Layer, Option, Schema } from 'effect'
@@ -48,7 +48,7 @@ import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
 import { cancelWaitingTurn, upNextMove } from '../workflow/busy/upNextMoves'
 import { blockersOf, stopWaiting, waitFor } from '../workspace/tasks/waits'
-import { expected, refusedPlainly, words } from '../store/words/words'
+import { toolRefusalWords, words } from '../store/words/words'
 import { refusalWords } from '../store/tools/toolRefusal'
 import { whereaboutsOf } from '../store/plans/workerLookup'
 
@@ -1027,15 +1027,8 @@ export class TaskActions extends Context.Service<
             if (error instanceof ToolRefused) return Effect.fail(error)
             if (error instanceof PushRefused) return Effect.fail(new ToolRefused({ message: pushRefused(error) }))
             if (error instanceof CantMerge) return Effect.fail(new ToolRefused({ message: cantMerge(slug, error) }))
-            const said = words(error, (agentId) => agentId)
-            // What the runtime refused in the window's words (ApiError), as the window would say it: that nothing changed only
-            // where that is certain, never where its outcome isn't confirmed.
-            if (error instanceof ApiError && !refusedPlainly(error)) return Effect.fail(new ToolRefused({ message: said.message }))
-            return Effect.fail(
-              expected.has(said.reason) || error instanceof ApiError
-                ? new ToolRefused({ message: `Nothing changed for ${slug}: ${said.message}` })
-                : error,
-            )
+            const message = toolRefusalWords(error, slug)
+            return Effect.fail(message === undefined ? error : new ToolRefused({ message }))
           }),
         )
 
