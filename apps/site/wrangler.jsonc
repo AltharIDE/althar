@@ -2,9 +2,11 @@
   // The site on Cloudflare: static assets, and one Worker route. `bun run build`
   // writes dist/ with an HTML file per page (index.html, shifts.html), each
   // served at its path with no trailing slash, and 404.html, served with a 404
-  // for any address that isn't a page or a file. Only /seal/ and the app-link
-  // files reach the Worker (worker/index.ts): it draws the review seal pull
-  // requests show, and answers what lets a pairing link open Althar on a phone.
+  // for any address that isn't a page or a file. Only /seal/, the app-link
+  // files and Althar Cloud's sign-in pages reach the Worker (worker/index.ts):
+  // it draws the review seal pull requests show, answers what lets a pairing
+  // link open Althar on a phone, and passes the sign-in pages on to the cloud's
+  // control plane, at CONTROL_PLANE, once a var says where (controlPlane.ts).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "althar-site",
   "compatibility_date": "2026-09-26",
@@ -12,7 +14,32 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/seal/*", "/.well-known/*", "/apple-app-site-association"],
+    "run_worker_first": [
+      "/seal/*",
+      "/.well-known/*",
+      "/apple-app-site-association",
+      // Althar Cloud's sign-in pages, as worker/controlPlane.ts names them.
+      "/sign-in",
+      "/sign-in/*",
+      "/auth",
+      "/auth/*",
+      "/welcome",
+      "/welcome/*",
+      "/device",
+      "/device/*",
+      "/server",
+      "/server/*",
+      "/confirm",
+      "/confirm/*",
+      "/passkeys",
+      "/passkeys/*",
+      "/sign-out",
+      "/sign-out/*",
+      "/fonts",
+      "/fonts/*",
+      "/api/avatars",
+      "/api/avatars/*",
+    ],
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
   },

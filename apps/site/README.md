@@ -49,6 +49,8 @@ On Cloudflare (Workers Builds), connected to this repository:
 
 From a machine logged in with `bunx wrangler login`, `bun run deploy` builds and deploys the same way.
 
+Althar Cloud's sign-in pages (`/sign-in`, `/auth/…`, `/device`, `/server`, `/passkeys` and the rest) are at althar.ai too, drawn by the cloud's control plane. The Worker passes their paths on to it, where the `CONTROL_PLANE` var says it is (`worker/controlPlane.ts`); until it's set, they are this site's, which has nothing there.
+
 ## Where things live
 
 `src/` holds the two entries, `main.tsx` and `entryServer.tsx`, and the rest in folders by page and by what pages share; [structure.js](structure.js) names each. Beside those below, `changelog/` (the changelog and its takes), `notfound/`, `officeHours/`, `pair/` and `privacy/` each hold a page, and `styles/` the CSS every page starts from.
