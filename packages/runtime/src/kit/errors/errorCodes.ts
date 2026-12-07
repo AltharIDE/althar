@@ -209,6 +209,10 @@ const made = (error: unknown): unknown => {
     case 'DocumentRefused':
     case 'AccountRefused':
       return { _tag: tag, why: fieldOf(error, 'reason') }
+    case 'TableRefused': {
+      const line = fieldOf(error, 'line')
+      return { _tag: tag, why: fieldOf(error, 'reason'), ...(typeof line === 'number' ? { line } : {}) }
+    }
     case 'UnknownAgent':
       return { _tag: tag, agentId: text(error, 'agentId') }
     case 'OptionUnavailable':

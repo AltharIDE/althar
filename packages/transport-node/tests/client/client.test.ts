@@ -13,6 +13,7 @@ import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
 import { authenticateApiClient, readFrame } from '../../src/stream/authentication'
 import { apiClient, openLocalConnection } from '../../src/client/client'
+import { notListeningWords } from '../../src/client/endpoint'
 import { socketPort } from '../../src/stream/socketPort'
 import { openApiSocket } from '../../src/stream/socket'
 
@@ -136,6 +137,27 @@ describe('client connection boundaries', () => {
       }),
     ),
   )
+  it.live('says nothing listens where a crashed launch left its descriptor, and keeps the reason the bridge sends', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const root = mkdtempSync(join(tmpdir(), 'althar-client-test-'))
+        yield* Effect.addFinalizer(() => Effect.sync(() => removeTreeSync(root)))
+        mkdirSync(join(root, 'api'), { mode: 0o700 })
+        // A socket that is gone, as a launch that crashed leaves its descriptor naming.
+        const address =
+          process.platform === 'win32' ? `\\\\.\\pipe\\althar-gone-${process.pid}-${root.split(/[/\\]/).at(-1)}` : join(root, 'gone.sock')
+        writeFileSync(
+          join(root, 'api/endpoint.json'),
+          JSON.stringify({ protocol: 1, homeId, apiVersion: API_VERSION, address, secret: 'a'.repeat(64) }),
+          { mode: 0o600 },
+        )
+        const refused = yield* Effect.flip(Effect.scoped(openLocalConnection(root, homeId)))
+        assert.strictEqual(refused.reason, 'HostUnavailable')
+        assert.strictEqual(refused.message, notListeningWords(process.platform))
+      }),
+    ),
+  )
+
   it.live('rejects an RPC endpoint that changes identity, version or history home after authentication', () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -9,7 +9,7 @@ import { attachedSession, attachmentFailure, startCommand, type AttachedApi } fr
 import { parseAttachmentOptions } from '../../src/attachment/attachmentOptions'
 import { attachmentLines } from '../../src/attachment/attachmentInput'
 import { attachmentPrinter, terminalText } from '../../src/attachment/attachmentPrinter'
-import { messageOf } from '../../src/local/local'
+import { messageOf, startFailure } from '../../src/local/local'
 import { exitWhenWritten, terminalWrite } from '../../src/terminal/terminalWrite'
 
 const homeId = `home_${'1'.repeat(32)}`
@@ -158,6 +158,15 @@ describe('attached CLI', () => {
     const unknown = new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } })
     assert.strictEqual(attachmentFailure(unknown), 'PollClosed: That poll is closed.')
     assert.strictEqual(messageOf(Cause.fail(new ApiError({ reason: 'Rejected', message: 'Try again' }))), 'Rejected: Try again')
+  })
+  it('says how to join Althar’s work where it has the profile open, rather than its store’s tag', () => {
+    const profile = '/Users/ada/Library/Application Support/Althar'
+    assert.strictEqual(
+      // As the store refuses a second runtime on its file (`DatabaseInUse`, @althar/persistence-sqlite).
+      startFailure(Cause.fail({ _tag: 'DatabaseInUse', filename: `${profile}/althar.db` }), profile),
+      `Althar is open on this profile. Join its work instead: althar inspect --profile "${profile}" lists its projects, and althar attach --profile "${profile}" joins one. Or use another --profile for a session of its own.`,
+    )
+    assert.strictEqual(startFailure(Cause.fail(new ApiError({ reason: 'Rejected', message: 'Try again' })), profile), 'Rejected: Try again')
   })
   it.live('joins without starting an agent; /stop alone stops it, EOF only disconnects and command failures stay visible', () =>
     Effect.gen(function* () {

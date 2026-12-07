@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { DraftComposer } from '../../../../src/renderer/shared/composer/DraftComposer'
-import { draftOf, draftSent, setDraftText } from '../../../../src/renderer/shared/composer/drafts'
+import { draftOf, draftSent, focusDraft, setDraftText } from '../../../../src/renderer/shared/composer/drafts'
 
 /*
  * A composer whose words are its thread's draft: Undo in it goes back
@@ -45,5 +45,32 @@ describe('a draft’s composer', () => {
     undo()
     expect(field().value).toBe('')
     expect(draftOf('thread:command').text).toBe('')
+  })
+
+  it('takes the focus with its caret where it is asked, set before the focus that scrolls the field to it, focused already or not', async () => {
+    setDraftText('thread:focus', 'First.\n\nLast.')
+    render(composer('thread:focus'))
+    const caret = vi.spyOn(HTMLTextAreaElement.prototype, 'setSelectionRange')
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus')
+    const blur = vi.spyOn(HTMLTextAreaElement.prototype, 'blur')
+    const last = (spy: typeof caret | typeof focus | typeof blur) => spy.mock.invocationCallOrder.at(-1) ?? 0
+    try {
+      act(() => focusDraft('thread:focus', 6))
+      await waitFor(() => expect(document.activeElement).toBe(field()))
+      expect(field().selectionStart).toBe(6)
+      expect(last(caret)).toBeLessThan(last(focus))
+      expect(blur).not.toHaveBeenCalled()
+      // Focused already, a field scrolls to its caret only as it takes the focus again.
+      act(() => focusDraft('thread:focus', 0))
+      await waitFor(() => expect(field().selectionStart).toBe(0))
+      expect(blur).toHaveBeenCalledOnce()
+      expect(last(blur)).toBeLessThan(last(caret))
+      expect(last(caret)).toBeLessThan(last(focus))
+      expect(document.activeElement).toBe(field())
+    } finally {
+      caret.mockRestore()
+      focus.mockRestore()
+      blur.mockRestore()
+    }
   })
 })

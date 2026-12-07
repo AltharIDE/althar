@@ -53,6 +53,8 @@ describe('asides', () => {
     expect(asideWords('Which is safe to drop?', 'It backs off in two places.\nThe client waits.')).toBe(
       '> It backs off in two places.\n> The client waits.\n\nWhich is safe to drop?',
     )
+    // A blank line in what it quotes stays in the quote, as a composer's quote has it.
+    expect(asideWords('Which?', 'It backs off.\n\nThe client waits.')).toBe('> It backs off.\n>\n> The client waits.\n\nWhich?')
     expect(asideWords('Just this', null)).toBe('Just this')
   })
 

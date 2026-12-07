@@ -21,6 +21,16 @@ export interface DocRef {
   source?: string
   /** The document, as markdown. */
   body: string
+  /** A CSV or TSV's rows as far as they were read, where it is one: it opens as a table, and its body is nothing. */
+  table?: TableRef
+}
+
+/** A table's rows as far as they were read: its head, the first row, and the rows after it. */
+export interface TableRef {
+  readonly head: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  /** How many rows it has past its head; undefined while they are counted. */
+  readonly total?: number
 }
 
 export interface ImageRef {

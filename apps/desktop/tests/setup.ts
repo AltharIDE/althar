@@ -53,6 +53,9 @@ if (typeof window !== 'undefined') {
   for (const [name, value] of Object.entries(missing)) {
     if (!(name in Element.prototype)) Object.defineProperty(Element.prototype, name, { value, configurable: true })
   }
+  // A selection's range measures as an element does here: as nothing, at the corner.
+  if (!('getBoundingClientRect' in Range.prototype))
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { value: () => new DOMRect(), configurable: true, writable: true })
   afterEach(() => {
     cleanup()
     // What a view keeps in storage, like the person's pinned models, starts empty in each test, as do the drafts and dictation the window

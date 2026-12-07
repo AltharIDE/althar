@@ -468,6 +468,122 @@ describe('what an agent hands back, on a task', () => {
   })
 })
 
+describe('a CSV an agent hands back', () => {
+  const REPORT = '/w/kestrel/report.csv'
+  // Where the thread's agent works, the report is a file it can read as written.
+  const finding = vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
+    place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/retry-the-checkout' }] },
+    messages: messages.map(({ names }) => ({
+      found: names.includes(REPORT)
+        ? [
+            {
+              kind: 'file' as const,
+              name: REPORT,
+              path: 'report.csv',
+              byName: false,
+              bytes: 2048,
+              lines: 3,
+              content: 'text' as const,
+              changed: null,
+              since: null,
+            },
+          ]
+        : [],
+    })),
+  }))
+  const source = vi.fn(async ({ path }: { path: string }) => ({
+    path,
+    text: 'day,refunds\n2026-11-02,14\n2026-11-03,"9\n',
+    from: 1,
+    total: 3,
+    cut: false,
+  }))
+
+  it('shows its first rows on its card, opens beside the thread as a table, and reads its source only once it is asked for', async () => {
+    const user = userEvent.setup()
+    const { client } = fakeClient({ getThread: vi.fn(async () => handing()), findCode: finding, readCode: source })
+    withServices(<Task />, client)
+    const card = await screen.findByRole('article', { name: 'report.csv' })
+    expect(await within(card).findByRole('columnheader', { name: 'day' })).toBeTruthy()
+    expect(within(card).getByRole('cell', { name: '2026-11-03' })).toBeTruthy()
+    expect(client.readTable).toHaveBeenCalledWith({ threadId: 'th1', path: REPORT })
+    // Its first page is the whole of it: nothing is counted apart.
+    expect(client.countTableRows).not.toHaveBeenCalled()
+    await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
+    const panel = await screen.findByRole('complementary', { name: 'report.csv' })
+    expect(within(panel).getByText('2 rows')).toBeTruthy()
+    expect(within(panel).getByRole('columnheader', { name: 'refunds' }).style.textAlign).toBe('right')
+    expect(client.readCode).not.toHaveBeenCalled()
+    await user.click(within(panel).getByRole('radio', { name: 'Source' }))
+    expect(await within(panel).findByText(/2026-11-02,14/)).toBeTruthy()
+    expect(client.readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'report.csv' })
+  })
+
+  it('reads a long one a page at a time as the panel nears the end of its rows, and counts them apart', async () => {
+    const user = userEvent.setup()
+    const readTable = vi.fn(async ({ path, after }: { path: string; after?: { byte: number; line: number } }) =>
+      after === undefined
+        ? { path, bytes: 2_400_000, head: ['id'], rows: [['re_1'], ['re_2']], next: { byte: 18, line: 4 } }
+        : { path, bytes: 2_400_000, head: ['id'], rows: [['re_3']], next: null },
+    )
+    const { client } = fakeClient({ getThread: vi.fn(async () => handing()), readTable, countTableRows: vi.fn(async () => ({ rows: 3 })) })
+    withServices(<Task />, client)
+    const card = await screen.findByRole('article', { name: 'report.csv' })
+    expect(await within(card).findByText('1 more row')).toBeTruthy()
+    expect(within(card).getByText(/2\.3 MB/)).toBeTruthy()
+    await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
+    const panel = await screen.findByRole('complementary', { name: 'report.csv' })
+    expect(await within(panel).findByText('3 rows')).toBeTruthy()
+    expect(within(panel).queryByRole('cell', { name: 're_3' })).toBeNull()
+    // Scrolled within a screen of the end of the rows read: the next page is read, from where the first ended.
+    const rows = within(panel).getByRole('region', { name: 'report.csv' })
+    Object.defineProperty(rows, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(rows, 'clientHeight', { configurable: true, value: 600 })
+    rows.scrollTop = 200
+    act(() => {
+      rows.dispatchEvent(new Event('scroll'))
+    })
+    expect(await within(panel).findByRole('cell', { name: 're_3' })).toBeTruthy()
+    expect(readTable).toHaveBeenLastCalledWith({ threadId: 'th1', path: REPORT, after: { byte: 18, line: 4 } })
+  })
+
+  it('says plainly where it doesn’t read as a table, and opens to its source under that', async () => {
+    const user = userEvent.setup()
+    const broken = new ApiError({
+      reason: 'TableRefused',
+      message: 'This file stops reading as a table at line 3.',
+      code: { _tag: 'TableRefused', why: 'broken', line: 3 },
+    })
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => handing()),
+      readTable: vi.fn(async () => Promise.reject(broken)),
+      findCode: finding,
+      readCode: source,
+    })
+    withServices(<Task />, client)
+    const card = await screen.findByRole('article', { name: 'report.csv' })
+    expect(await within(card).findByText('This file stops reading as a table at line 3.')).toBeTruthy()
+    expect(within(card).queryByRole('table')).toBeNull()
+    await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
+    const panel = await screen.findByRole('complementary', { name: 'report.csv' })
+    expect(await within(panel).findByText('This file stops reading as a table at line 3.')).toBeTruthy()
+    expect(await within(panel).findByText(/"9/)).toBeTruthy()
+    expect(within(panel).queryByRole('radiogroup')).toBeNull()
+  })
+
+  it('is a plain file line where it can’t be read at all', async () => {
+    const gone = new ApiError({ reason: 'NotFound', message: 'That file isn’t there any more.', code: { _tag: 'NotFound', what: 'file' } })
+    const { client } = fakeClient({ getThread: vi.fn(async () => handing()), readTable: vi.fn(async () => Promise.reject(gone)) })
+    withServices(<Task />, client)
+    const card = await screen.findByRole('article', { name: 'report.csv' })
+    await waitFor(() => expect(client.readTable).toHaveBeenCalled())
+    await waitFor(() => expect(within(card).queryByRole('table')).toBeNull())
+    expect(within(card).getByText(/CSV · 2 KB/)).toBeTruthy()
+    expect(within(card).queryByText(/isn’t there/)).toBeNull()
+    expect(within(card).queryByRole('button', { name: 'Read in the panel' })).toBeNull()
+  })
+})
+
 describe('what an agent hands back, elsewhere', () => {
   it('in the coordinator’s thread: a command streams, and a picture opens in the lightbox, with no panel to open documents in', async () => {
     const user = userEvent.setup()

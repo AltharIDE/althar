@@ -136,7 +136,10 @@ const screensChanges = () => {
     const where = relative(renderer, file)
     // What the screens call: anything that isn't only a read, by its name, and what is named as one and isn't.
     for (const [, call] of source.matchAll(/client\s*\.([a-zA-Z]+)\(/g))
-      if (call !== undefined && (CHANGES_NAMED_AS_READS.has(call) || !/^(get|list|read|find|search|watch|status|check|look)/.test(call)))
+      if (
+        call !== undefined &&
+        (CHANGES_NAMED_AS_READS.has(call) || !/^(get|list|read|find|search|watch|status|check|look|count)/.test(call))
+      )
         made.set(call, where)
     // The window's own preferences, set by name, and those a map names.
     for (const [, key] of source.matchAll(/\bset\('([a-zA-Z]+)'/g)) if (key !== undefined) made.set(key, where)

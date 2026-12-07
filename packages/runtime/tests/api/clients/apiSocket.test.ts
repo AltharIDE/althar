@@ -165,6 +165,28 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
+  it.live('takes no call only the person’s own may make where its listener says so, as the desktop’s does, and says so', () =>
+    Effect.gen(function* () {
+      const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')), { admin: false })
+      const port = yield* openApiSocket(endpoint.address)
+      const identity = yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+      assert.strictEqual(identity.role, 'socket')
+      const api = yield* client(port)
+      // Anything running as the person reaches the desktop's socket: it pairs no device and opens no way in from elsewhere.
+      const calls = (yield* api.GetConnectionInfo({})).calls ?? []
+      for (const tag of ['SetPhoneAccess', 'CreatePairingCode', 'IssueDevicePairing', 'SetRelayReach', 'AddWorker'])
+        assert.notInclude(calls, tag)
+      for (const tag of ['ListProjects', 'SetAgentsAtOnce']) assert.include(calls, tag)
+      const refused = (effect: Effect.Effect<unknown, unknown>) =>
+        Effect.map(Effect.flip(effect), (error) => (error as { readonly reason?: string }).reason)
+      assert.strictEqual(yield* refused(api.SetPhoneAccess({ commandId: commandId(), on: true })), 'Forbidden')
+      assert.strictEqual(yield* refused(api.CreatePairingCode({})), 'Forbidden')
+      assert.strictEqual(yield* refused(api.SetRelayReach({ commandId: commandId(), on: true })), 'Forbidden')
+      // What a socket may make, it still makes.
+      yield* api.ListProjects()
+    }).pipe(Effect.scoped, Effect.provide(environment)),
+  )
+
   it.live('lets a socket set its home up: connect a code host or a tracker with a token and add an agent’s account', () => {
     const github = makeFakeService()
     return Effect.gen(function* () {

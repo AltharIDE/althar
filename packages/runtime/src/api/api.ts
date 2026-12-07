@@ -27,7 +27,7 @@ import { Instance } from '../store/instance/instance'
 import { Nudges } from '../read/host/nudges'
 import { ApiCommands } from './clients/apiCommands'
 import { ClientIdentities } from './clients/identities'
-import { CurrentClient, isAdmin, senderOf } from '../store/instance/clientContext'
+import { AdminListener, CurrentClient, isAdmin, senderOf } from '../store/instance/clientContext'
 import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
@@ -170,9 +170,15 @@ export const services = (options: Runtime.RuntimeLayerOptions) =>
 
 /**
  * One client's connection: the API served over its port, until the port closes. Each window gets one, and the command
- * line's own task one as a window's, which only its answers' decisions tell apart (`command_line`).
+ * line's own task one as a window's, which only its answers' decisions tell apart (`command_line`). `admin: false`
+ * where its listener takes no call whose rules say `admin`, even from the person's own (`AdminListener`).
  */
-export const connection = (port: PortLike, sender: DecisionSender, authenticated?: ClientIdentity) =>
+export const connection = (
+  port: PortLike,
+  sender: DecisionSender,
+  authenticated?: ClientIdentity,
+  { admin: listener = true }: { readonly admin?: boolean } = {},
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const instance = yield* Instance
@@ -238,6 +244,7 @@ export const connection = (port: PortLike, sender: DecisionSender, authenticated
                 Layer.succeed(ConnectionSender, authority),
                 Layer.succeed(AnswersFrom, answersFrom),
                 Layer.succeed(CurrentClient, identity),
+                Layer.succeed(AdminListener, listener),
               ),
             ),
           ),
@@ -252,7 +259,7 @@ export const connection = (port: PortLike, sender: DecisionSender, authenticated
               if (identity.role === 'socket' && !Context.get(rpc.annotations, SocketAllowed))
                 return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
               // Refused as the call's own failure, so a command's receipt keeps it as before.
-              const allowed = Context.get(rpc.annotations, AdminOnly) && !isAdmin(identity, instance) ? notAdmin() : effect
+              const allowed = Context.get(rpc.annotations, AdminOnly) && !(listener && isAdmin(identity, instance)) ? notAdmin() : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
               const positioned = Effect.flatMap(allowed, (value) => {
                 if (typeof value !== 'object' || value === null || !('cursor' in value) || typeof value.cursor !== 'number')

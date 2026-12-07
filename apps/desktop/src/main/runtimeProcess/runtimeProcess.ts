@@ -67,7 +67,7 @@ export interface RuntimeOptions {
   readonly mark: (stage: string, duration?: number, windowId?: number) => void
   /** Whether the first screen is up, or none will be: a runtime that starts after it is told so. */
   readonly firstScreenDrawn: () => boolean
-  /** Whether it reads the computer for the meter's trace while no window asks, once the preferences are read. */
+  /** Whether it reads the computer for the meter's trace while no window asks, and lets the command line in, once they are read. */
   readonly preferences: Pick<HeldPreferences, 'read' | 'now'>
   /** What the runtime says needs the person, as it says it. */
   readonly nudged: (event: AttentionEvent) => void
@@ -128,6 +128,9 @@ export const runtimeProcess = (options: RuntimeOptions) => {
   }
   /** Tells the runtime whether the meter is on (`showLoad`), so it reads the computer in the background for its trace only then. */
   const meter = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: options.preferences.now().showLoad })
+  /** Tells the runtime whether the command line reaches it (`commandLine`), so it opens its private socket or shuts it. */
+  const commandLine = (child: UtilityProcess | undefined) =>
+    child?.postMessage({ type: 'command-line', on: options.preferences.now().commandLine })
   /** Every window of Althar's on this computer's home: a preview's isn't one. */
   const localWindows = () => BrowserWindow.getAllWindows().filter((window) => options.mineLocal(window.webContents))
 
@@ -259,8 +262,12 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       void options.sendersStopped().finally(() => app.quit())
     })
     runtime = child
-    // Whether to read the computer for the meter's trace while no window asks, once the preferences are known.
-    void options.preferences.read.then(() => (runtime === child ? meter(child) : undefined))
+    // Once the preferences are known: whether to read the computer for the meter's trace while no window asks, and to let the command line in.
+    void options.preferences.read.then(() => {
+      if (runtime !== child) return
+      meter(child)
+      commandLine(child)
+    })
     if (options.firstScreenDrawn()) child.postMessage({ type: 'first-screen' })
   }
 
@@ -331,6 +338,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       }),
     /** Tells the runtime whether the meter is on, as the person just switched it. */
     meter: () => meter(runtime),
+    /** Tells the runtime whether the command line reaches it, as the person just switched it. */
+    commandLine: () => commandLine(runtime),
     listening,
   }
 }

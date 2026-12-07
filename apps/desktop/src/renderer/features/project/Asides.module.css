@@ -22,15 +22,6 @@
   overflow: hidden;
 }
 
-/* Words selected: the button that starts an aside about them */
-.ask {
-  position: fixed;
-  z-index: 50;
-  transform: translate(-50%, calc(-100% - 8px));
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
-}
-
 /* An aside on its way to the board */
 .ghost {
   position: fixed;

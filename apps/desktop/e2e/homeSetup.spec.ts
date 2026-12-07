@@ -141,7 +141,6 @@ const start = async (env: Readonly<Record<string, string>> = {}) => {
   const signed = release()
   writeFileSync(join(home, 'release.pub'), signed.key)
   const { electronApp, page } = await launch(home, {
-    ALTHAR_API_SOCKET: '1',
     ALTHAR_SSH_TOOLS: tools,
     ALTHAR_HOST_RELEASE_KEY: join(home, 'release.pub'),
     ALTHAR_HOST_RELEASE_MANIFEST: signed.manifest,

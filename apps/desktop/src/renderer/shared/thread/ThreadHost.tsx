@@ -39,8 +39,9 @@ import { type BenchWidth, PAGE_BENCH, useBenchWidth } from '../code/bench'
 import { pictureOf } from '../code/FilePicture'
 import { useImagesFollow } from '../code/finds'
 import { foundRead } from '../code/finds'
-import { wholePath } from '../items/handed'
+import { isTable, wholePath } from '../items/handed'
 import { type CodeOpen, useChangedFile, useCodeHost } from '../code/codeHost'
+import { TableDocument } from './TableDocument'
 
 /*
  * What a thread's screen offers the parts in it (the kit's ThreadShell): a
@@ -283,16 +284,7 @@ export const useThreadHost = (
 
 const text = { beside: '(opens beside the conversation)', outside: '(opens in your browser)' } as const
 
-/** A document in the side panel: as it was when it opened, then as it is now, read again at each `version`. */
-export function DocumentPanel({
-  threadId,
-  taskId,
-  worktree = null,
-  doc,
-  version,
-  onClose,
-  onOpen,
-}: {
+export interface DocumentPanelProps {
   threadId: string
   /** The task whose folder the document is in, for what it changed there; null for none. */
   taskId?: string | null
@@ -304,7 +296,15 @@ export function DocumentPanel({
   onClose: () => void
   /** Opens it in the person's editor; without it, there is no such button. */
   onOpen?: () => void
-}) {
+}
+
+/** A document in the side panel: as it was when it opened, then as it is now, read again at each `version`. A CSV or TSV reads as a table. */
+export function DocumentPanel(props: DocumentPanelProps) {
+  const source = props.doc.source ?? props.doc.path
+  return source !== undefined && isTable(source) ? <TableDocument {...props} /> : <MarkdownPanel {...props} />
+}
+
+function MarkdownPanel({ threadId, taskId, worktree = null, doc, version, onClose, onOpen }: DocumentPanelProps) {
   const { client } = useServices()
   // Read by which file it is, where the card said; otherwise by its path.
   const source = doc.source ?? doc.path

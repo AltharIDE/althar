@@ -108,8 +108,8 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       key: certificate('home.key'),
     }),
   )
-  // Its private API socket on, as `althar workers enroll` reaches it.
-  const { electronApp, page } = await launch(home, { ALTHAR_API_SOCKET: '1' })
+  // Its private API socket is on from the start, as `althar workers enroll` reaches it.
+  const { electronApp, page } = await launch(home)
   const main = page.getByRole('main')
   const workers: Array<{ close: () => void }> = []
   try {

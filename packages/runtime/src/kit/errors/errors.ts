@@ -430,6 +430,17 @@ export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()('Docu
 }) {}
 
 /**
+ * A table the window asked for that Althar won't read: a file that isn't a
+ * CSV or TSV, one outside the task's worktrees, one too large to show, or one
+ * that doesn't read as a table, from the line its row starts on.
+ */
+export class TableRefused extends Schema.TaggedError<TableRefused>()('TableRefused', {
+  path: Schema.String,
+  reason: Schema.Literals(['not_table', 'outside', 'too_large', 'broken']),
+  line: Schema.optional(Schema.Int),
+}) {}
+
+/**
  * An image sent with a message that Althar won't send: a kind other than
  * PNG, JPEG, GIF or WebP, one larger than a message's images may be, more
  * images than a message carries, one kept before that isn't there any more,
