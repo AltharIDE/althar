@@ -103,6 +103,11 @@ export interface RelayedDoorOptions {
   readonly key: Buffer
   /** The home's relay names, in order: the only names a phone may give in TLS and Host here. */
   readonly names: ReadonlyArray<string>
+  /**
+   * The home's door for its workers (PROTOCOL.md, section 9): its worker listener, which takes a connection whose TLS
+   * hasn't begun and runs it as one on its port, mutual TLS and all. None where the home takes no workers now.
+   */
+  readonly workers?: () => ((connection: Duplex, verified: () => void) => void) | null
 }
 
 export interface RelayedDoor {
@@ -123,6 +128,8 @@ interface Seen {
 
 /** A stream the door took, from its answer until it closes. */
 interface Relayed {
+  /** Which door it asked for by name: the API's, or the workers'. */
+  readonly door: RelayClient['door']
   readonly key: string
   readonly client: Seen
   readonly network: Seen
@@ -256,6 +263,7 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
       stream.cancel = cancel
       // Let go before it was taken, to make room for another.
       if (stream.done) return cancel()
+      if (stream.door === 'workers') return toWorkers(stream, duplex)
       let socket: TLSSocket
       try {
         socket = new TLSSocket(duplex, { isServer: true, secureContext, ALPNProtocols: ['http/1.1'], requestCert: false })
@@ -277,8 +285,32 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
       })
     }
 
+    /**
+     * A worker's stream goes to the home's worker listener as it came, its TLS not yet begun. Until the listener's mutual
+     * TLS is through, the worker's certificate checked, it waits as a phone's does before its device proof: let go if
+     * it isn't through in time, and first to make room. Through, it is held as a phone past its proof is.
+     */
+    const toWorkers = (stream: Relayed, duplex: Duplex) => {
+      const inject = given.workers?.() ?? null
+      if (!open || inject === null) return cut(stream)
+      duplex.once('close', () => cut(stream))
+      try {
+        inject(duplex, () => {
+          if (stream.done || stream.through) return
+          stream.secure = true
+          stream.through = true
+          stream.client.waiting--
+          stream.network.waiting--
+        })
+      } catch {
+        cut(stream)
+      }
+    }
+
     const answer: RelayDoor = (client: RelayClient): RelayAnswer => {
       if (!open) return { status: 503 }
+      // A home that takes no workers has no door for them.
+      if (client.door === 'workers' && (given.workers?.() ?? null) === null) return { status: 404 }
       const now = clock.currentTimeMillisUnsafe()
       const key = relayedClientKey(client.address)
       const byClient = seenOf(clients, key, now)
@@ -292,7 +324,16 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
         seen.open++
         seen.waiting++
       }
-      const stream: Relayed = { key, client: byClient, network: byNetwork, at: now, secure: false, through: false, done: false }
+      const stream: Relayed = {
+        door: client.door,
+        key,
+        client: byClient,
+        network: byNetwork,
+        at: now,
+        secure: false,
+        through: false,
+        done: false,
+      }
       held.add(stream)
       return { status: 200, take: (duplex, cancel) => take(stream, duplex, cancel) }
     }
@@ -382,7 +423,7 @@ export const relayEventLog = (event: RelayLinkEvent): Effect.Effect<void> => {
   }
 }
 
-export interface RelayOptions extends Pick<RelayedDoorOptions, 'certificate' | 'key'> {
+export interface RelayOptions extends Pick<RelayedDoorOptions, 'certificate' | 'key' | 'workers'> {
   /** The relay's zone: althar-relay.net, or a self-hosted relay's. */
   readonly domain: string
   /** The home's relay key, which its pass names. */
@@ -427,6 +468,7 @@ export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiErr
       certificate: given.certificate,
       key: given.key,
       names: relayNamesOf(instance.homeId, first.signed.pass.regions, given.domain),
+      ...(given.workers === undefined ? {} : { workers: given.workers }),
     })
     // The link asking for a new pass, as the relay says the pass is ending or refuses it, sends the home to look for one at once.
     const asked = yield* Queue.dropping<void>(1)

@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { tmpdir } from 'node:os'
 
 import { pairingRegistrationMessage } from '@althar/contracts'
+import { AgentStartFailed } from '@althar/provider-adapters'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
@@ -11,14 +12,25 @@ import { ClientIdentities } from '../../../src/api/clients/identities'
 import { DevicePairings } from '../../../src/api/clients/devicePairings'
 import { RuntimeConfig, WebCrypto } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
+import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
 
-const base = Instance.layer.pipe(
-  Layer.provideMerge(Ledger.layer),
-  Layer.provideMerge(Database.layer({ filename: ':memory:' })),
-  Layer.provideMerge(WebCrypto),
-  Layer.provideMerge(Layer.succeed(RuntimeConfig, { worktreeRoot: tmpdir(), appVersion: 'test', deviceName: 'Host' })),
-)
-const env = DevicePairings.layer.pipe(Layer.provideMerge(ClientIdentities.layer), Layer.provideMerge(base))
+const baseWith = (workers?: WorkerExecutionPlatform) =>
+  Instance.layer.pipe(
+    Layer.provideMerge(Ledger.layer),
+    Layer.provideMerge(Database.layer({ filename: ':memory:' })),
+    Layer.provideMerge(WebCrypto),
+    Layer.provideMerge(
+      Layer.succeed(RuntimeConfig, {
+        worktreeRoot: tmpdir(),
+        appVersion: 'test',
+        deviceName: 'Host',
+        ...(workers === undefined ? {} : { workers }),
+      }),
+    ),
+  )
+const envWith = (workers?: WorkerExecutionPlatform) =>
+  DevicePairings.layer.pipe(Layer.provideMerge(ClientIdentities.layer), Layer.provideMerge(baseWith(workers)))
+const env = envWith()
 const token = () => randomBytes(32).toString('base64url')
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const request = (homeId: string, invitation: string) => {
@@ -177,4 +189,33 @@ describe('pairing codes the home makes for a window', () => {
       assert.strictEqual((yield* Effect.flip(pairings.create())).reason, 'PhonesCantReach')
     }).pipe(Effect.provide(env)),
   )
+})
+
+describe('relay names the home gives its workers', () => {
+  const names = [`h-${'a'.repeat(32)}.eu.althar-relay.net`, `h-${'a'.repeat(32)}.na.althar-relay.net`]
+
+  it.effect('tells its workers its relay names as its door gives them, again as they change, and none once it closes', () => {
+    const told: Array<ReadonlyArray<string>> = []
+    return Effect.gen(function* () {
+      const pairings = yield* DevicePairings
+      // No relay yet: nothing to tell.
+      assert.deepStrictEqual(told, [])
+      yield* pairings.relayed(names)
+      assert.deepStrictEqual(told, [names])
+      yield* pairings.relayed(names.slice(1))
+      assert.deepStrictEqual(told.at(-1), names.slice(1))
+      yield* pairings.relayed(null)
+      assert.deepStrictEqual(told.at(-1), [])
+    }).pipe(
+      Effect.provide(
+        envWith({
+          list: () => [],
+          open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this test.' })),
+          relayNames: (given) => {
+            told.push([...given])
+          },
+        }),
+      ),
+    )
+  })
 })

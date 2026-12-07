@@ -30,6 +30,7 @@ import {
   Folder,
   Frame,
   InfoCircle,
+  Key,
   GitBranch,
   GitCommit,
   GitCompare,
@@ -44,7 +45,9 @@ import {
   LinkSlash,
   List,
   Lock,
+  LogOut,
   LongArrowDownLeft,
+  Mail,
   MediaImage,
   Microphone,
   NavArrowDown,
@@ -82,6 +85,7 @@ import {
   Terminal,
   Tools,
   TriangleFlag,
+  User,
   ViewGrid,
   WarningCircle,
   WifiOff,
@@ -173,6 +177,14 @@ export const ICONS = {
   cloud: Cloud,
   /** A home's connection that dropped. */
   unlinked: LinkSlash,
+  /** The person, as their Althar account knows them: their profile. */
+  person: User,
+  /** A way to sign in to Althar: a passkey. */
+  key: Key,
+  /** An email address, and a code sent to it. */
+  mail: Mail,
+  /** Signs out of Althar on this computer. */
+  signOut: LogOut,
   agents: Community,
   copy: Copy,
   clip: Attachment,

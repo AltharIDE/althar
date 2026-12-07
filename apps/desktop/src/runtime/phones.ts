@@ -99,6 +99,9 @@ export const tlsFor = (profile: string, name: string) =>
     return next
   })
 
+/** The certificate and key phones pinned, at this Mac's name now: the relayed door answers with them too. */
+export const tlsHere = (profile: string) => Effect.flatMap(hostHere, (name) => tlsFor(profile, name))
+
 /**
  * Lets a window switch phones in and out of the runtime's home, and opens the
  * listener at once where the person had let them in before.

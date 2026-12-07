@@ -4,6 +4,7 @@ use std::{
     io::BufRead,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use tokio::{
@@ -17,6 +18,7 @@ use tonic::transport::Channel;
 
 use crate::{
     agent::{CHUNK_BYTES, Failure},
+    althar_relay::PreviewPace,
     grpc::control_client,
     wire::{AgentPreviewRequest, agent_preview_request::Payload},
 };
@@ -105,11 +107,14 @@ fn listening_in(group: &Path, port: u16) -> io::Result<SocketAddr> {
     Err(refused())
 }
 
+/// Carries a preview of the run's server on `port` over `channel`, both ways, until either side ends it: at `pace` where it
+/// is given, as through Althar's relay, and as fast as it goes otherwise.
 pub(crate) async fn forward_preview(
     channel: Channel,
     tunnel_id: String,
     group: PathBuf,
     port: u16,
+    pace: Option<Arc<PreviewPace>>,
 ) -> Result<(), Failure> {
     let first = group.clone();
     let address = timeout(
@@ -139,12 +144,16 @@ pub(crate) async fn forward_preview(
     .await??
     .into_inner();
     let (mut local_input, mut local_output) = connection.into_split();
+    let paced = pace.clone();
     let upload = async move {
         let mut bytes = [0; CHUNK_BYTES];
         loop {
             let count = local_input.read(&mut bytes).await?;
             if count == 0 {
                 return Ok::<(), Failure>(());
+            }
+            if let Some(pace) = &paced {
+                pace.pace(count).await;
             }
             send.send(AgentPreviewRequest {
                 payload: Some(Payload::Data(bytes[..count].to_vec())),
@@ -156,6 +165,10 @@ pub(crate) async fn forward_preview(
         while let Some(frame) = peer.message().await? {
             if frame.data.is_empty() || frame.data.len() > CHUNK_BYTES {
                 return Err(refused().into());
+            }
+            // No faster than its pace: what the home sends meanwhile waits in the stream's window, then at the home.
+            if let Some(pace) = &pace {
+                pace.pace(frame.data.len()).await;
             }
             local_output.write_all(&frame.data).await?;
         }
