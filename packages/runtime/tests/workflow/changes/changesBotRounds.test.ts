@@ -34,7 +34,11 @@ const started = (github: FakeService, working: string) =>
       rows.filter((row) => row.prompt?.includes('a review bot this project trusts') === true),
     )
     const botsHeld = Effect.map(cards(projectId), (all) => all.find((card) => card.taskId === taskId)?.botsHeld ?? null)
-    const holdId = Effect.map(cards(projectId), (all) => all.find((card) => card.taskId === taskId)?.botHold ?? '')
+    /** The hold the card shows, once it does: the card is rebuilt after a turn ends, a beat behind the lead going idle. */
+    const holdId = until(
+      Effect.map(cards(projectId), (all) => all.find((card) => card.taskId === taskId)?.botHold ?? ''),
+      (hold) => hold !== '',
+    )
     const look = Effect.gen(function* () {
       yield* changes.refresh(taskId)
       yield* changes.refresh(taskId)
