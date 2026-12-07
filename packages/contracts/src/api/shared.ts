@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations/automations'
+import { FromAutomation, HeardAutomationCard } from '../automations/automations'
 import { CanvasKind } from '../canvases/canvases'
 import { HeardCode } from '../versions/errorCodes'
 import { MESSAGE_FILES } from '../messages/files'
@@ -54,21 +54,39 @@ export const OtherTask = Schema.Struct({ taskId: Schema.String, title: Schema.St
 export type OtherTask = typeof OtherTask.Type
 
 /**
+ * A step of git's a checkout is in the middle of (ADR-091): a merge, a rebase, a cherry-pick, a revert, or patches being applied
+ * (`am`). Open: a newer home may name another.
+ */
+export const CheckoutMidway = OpenLiterals(['merge', 'rebase', 'cherry-pick', 'revert', 'am'], 'unknown')
+export type CheckoutMidway = typeof CheckoutMidway.Type
+
+/**
  * What a Local task waits for before it starts (ADR-091): a checkout another
- * task works in (`taken`, by that task), or the person committing what isn't
- * committed in it, as they chose (`changes`).
+ * task works in (`taken`, by that task), or the person's checkout itself
+ * (`changes`): what isn't committed in it, as they chose to wait for it; the
+ * step of git's it is in the middle of, finished (`midway`); or files git
+ * doesn't track there, which the task's branch has and git won't switch
+ * over, moved or removed (`overwrites`, DEV-322). A home before DEV-322 sends
+ * neither, and a client before it reads both as changes to commit.
  */
 export const CheckoutWait = Schema.Union([
   Schema.Struct({ why: Schema.Literal('taken'), by: OtherTask }),
-  Schema.Struct({ why: Schema.Literal('changes'), repository: Schema.String }),
+  Schema.Struct({
+    why: Schema.Literal('changes'),
+    repository: Schema.String,
+    midway: Schema.optional(CheckoutMidway),
+    /** The files, a folder of them with its slash, as git named them: the first it would refuse over, or all of them. */
+    overwrites: Schema.optional(Schema.Array(Schema.String)),
+  }),
 ])
 export type CheckoutWait = typeof CheckoutWait.Type
 
 /**
  * What Althar asks before a Local task takes a repository's checkout
- * (ADR-091): it has changes not committed (`changes`, which files), or is
- * on a branch of the person's own (`branch`), which it never switches
- * without asking. `base` is the branch tasks start from.
+ * (ADR-091): it has changes not committed (`changes`, which files git
+ * tracks), or is on a branch of the person's own (`branch`), which it never
+ * switches without asking. `base` is the branch tasks start from. Files git
+ * doesn't track never hold a task back (DEV-322).
  */
 export const CheckoutAsk = Schema.Struct({
   repository: Schema.String,
@@ -76,6 +94,14 @@ export const CheckoutAsk = Schema.Struct({
   files: Schema.Array(Schema.String),
   branch: Schema.NullOr(Schema.String),
   base: Schema.String,
+  /**
+   * For changes: the files git doesn't track there, which stay as they are: how many, and the top-level folders most of them
+   * are in, the most first, none where they are spread out. Absent where there are none, and from a home before DEV-322,
+   * whose `files` has them among the rest.
+   */
+  untracked: Schema.optional(Schema.Struct({ count: Schema.Int, folders: Schema.Array(Schema.String) })),
+  /** For changes: a step of git's the checkout is in the middle of, which counts as them; absent where there is none. */
+  midway: Schema.optional(CheckoutMidway),
 })
 export type CheckoutAsk = typeof CheckoutAsk.Type
 
@@ -1115,6 +1141,22 @@ export const GalleryUpdate = Schema.Struct({
 export type GalleryUpdate = typeof GalleryUpdate.Type
 
 /**
+ * A file of the repository's own instructions for its reviewers that a review was given (docs/decisions/reviews.md,
+ * "The repository's review instructions"): `REVIEW.md` at its root, or `.althar/review.md`, read from its default branch,
+ * never from the change under review. `cut` where it was too long to give whole, and only its start was given.
+ */
+export const ReviewInstructions = Schema.Struct({
+  /** Its repository, by name. */
+  repository: Schema.String,
+  /** From the repository's root. */
+  path: Schema.String,
+  /** The branch it was read from: the repository's default. */
+  branch: Schema.String,
+  cut: Schema.Boolean,
+})
+export type ReviewInstructions = typeof ReviewInstructions.Type
+
+/**
  * What a step reported when it ended: the lead's summary of its work or of
  * settling a review, or the review's verdict and findings. The person reads
  * this rather than the work itself.
@@ -1148,6 +1190,8 @@ export const StepResultItem = Schema.Struct({
      * major findings, under Major only). Absent for any other.
      */
     afterMerge: Schema.optional(Schema.Struct({ url: Schema.String, words: Schema.String, kept: Schema.optional(Schema.Boolean) })),
+    /** For a review: the repository's own instructions its reviewer was given, in the order it read them. Absent where it has none. */
+    instructions: Schema.optional(Schema.Array(ReviewInstructions)),
     /** Who reported it, for a review. */
     agentId: Schema.NullOr(Schema.String),
     /**
@@ -2159,6 +2203,8 @@ export const ReviewDraftCard = Schema.Struct({
   automation: Schema.optional(Schema.NullOr(Schema.Struct({ ...FromAutomation.fields, postsReviews: Schema.Boolean }))),
   /** Which revision of the draft this is, which Post sends (`PostReviewDraft`); absent on a card written before it was said. */
   revision: Schema.optional(Schema.Int),
+  /** The repository's own instructions its lead was given as it drafted it. Absent where it has none. */
+  instructions: Schema.optional(Schema.Array(ReviewInstructions)),
 })
 export type ReviewDraftCard = typeof ReviewDraftCard.Type
 
@@ -2210,7 +2256,7 @@ export const SetupItem = Schema.Struct({
 export const AutomationItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('automation'),
-  content: AutomationCard,
+  content: HeardAutomationCard,
 })
 
 /**

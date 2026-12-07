@@ -4,6 +4,7 @@
  */
 
 export * from './Composer/Composer'
+export * from './Composer/history'
 export * from './Commands/commands'
 export { CommandPanel, type CommandPanelProps, type CommandRow, commandRows } from './Commands/CommandPanel'
 export * from './Comments/Comments'

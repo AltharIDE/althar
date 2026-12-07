@@ -39,10 +39,7 @@ import { structure as workerProtocol } from '../packages/worker-protocol/structu
 const pathOf = (entry) => (typeof entry === 'string' ? entry : entry.path)
 
 /** The folder a glob starts from: its path up to the name that holds its first wildcard. */
-const globFolder = (glob) => {
-  const first = glob.search(/[*?[{]/)
-  return first < 0 ? glob : glob.slice(0, Math.max(0, glob.lastIndexOf('/', first)))
-}
+const globFolder = (glob) => glob.slice(0, Math.max(0, glob.lastIndexOf('/', glob.search(/[*?[{]/))))
 
 /** A layers table as a structure table: its entries at the root, and the folders its entries name. */
 export const fromLayers = (table) => {

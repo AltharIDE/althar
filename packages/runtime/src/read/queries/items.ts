@@ -345,7 +345,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
       const { step, verdict, findings, model } = content
       const agentId = content.agentId ?? ''
       const gallery = galleryUpdateIn(content.gallery)
-      const afterMerge = content.afterMerge
+      const { afterMerge, instructions } = content
       return {
         ...base,
         kind: 'step_result',
@@ -377,6 +377,8 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           ...(afterMerge?.url === undefined || afterMerge.url === ''
             ? {}
             : { afterMerge: { url: afterMerge.url, words: afterMerge.words ?? '', ...(afterMerge.kept === true ? { kept: true } : {}) } }),
+          // A review says which of the repository's own instructions its reviewer went by.
+          ...(instructions === undefined || instructions.length === 0 ? {} : { instructions }),
           agentId: agentId === '' ? null : agentId,
           ...(model === undefined || model === null || model === '' ? {} : { model }),
         },
