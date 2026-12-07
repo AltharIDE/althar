@@ -9,7 +9,7 @@ import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { migrations } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Clock, Deferred, Effect, Fiber, Layer } from 'effect'
+import { Clock, Deferred, Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -54,9 +54,9 @@ type Services = { readonly github?: FakeService; readonly linear?: FakeService; 
 /** Filings unpaced, each asked of its tracker at once and never again, but where a test paces them as Althar does. */
 const unpaced = { gap: 0, longest: 0, tries: 1, backoff: 0 }
 
-const withQueries = (services: Services, database = ':memory:', pacing = unpaced) =>
+const withQueries = (services: Services, database = ':memory:', pacing = unpaced, more: Parameters<typeof runtime>[2] = {}) =>
   Queries.layer.pipe(
-    Layer.provideMerge(runtime(database, {}, { connectors: fakeConnectors(services) })),
+    Layer.provideMerge(runtime(database, {}, { connectors: fakeConnectors(services), ...more })),
     Layer.provide(Layer.succeed(IssuePacing, pacing)),
   )
 
@@ -902,7 +902,10 @@ describe('issue drafts', () => {
   })
 
   describe('paced on their tracker', () => {
-    const paced = (services: Services, database?: string) => withQueries(services, database, issuePace)
+    // Their search index looks for what changed once a minute, not every 300 milliseconds: these tests move their clock on,
+    // by an hour at most, and each look in it would run.
+    const paced = (services: Services, database?: string) =>
+      withQueries(services, database, issuePace, { finderEvery: Duration.minutes(1) })
     const cardOf = (projectId: string, title: string) =>
       Effect.map(cardsOf(projectId), (cards) => cards.find((one) => one.title === title) ?? assert.fail(`no card ${title}`))
     /** Waits for the card of a title to be there and pass the check: one drafted as it is filed is there only once its call drafts it. */
