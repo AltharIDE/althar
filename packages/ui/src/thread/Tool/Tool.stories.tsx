@@ -115,12 +115,46 @@ export const DeclinedByRules: Story = {
 
 /** Allowed on another device than this one, such as the person's phone: the row says which, quietly. */
 export const AllowedElsewhere: Story = {
-  args: { kind: ToolKind.Run, verb: 'Ran', target: 'fly deploy --app kestrel-staging', meta: 'Allowed from iPhone', took: '41s' },
+  args: {
+    kind: ToolKind.Run,
+    verb: 'Ran',
+    target: 'fly deploy --app kestrel-staging',
+    meta: undefined,
+    answeredFrom: 'iPhone',
+    took: '41s',
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Allowed from iPhone')).toBeInTheDocument()
+  },
 }
 
 /** Said no to on another device: the row says which, after "Denied". */
 export const DeclinedElsewhere: Story = {
-  args: { ...Declined.args, why: 'from iPhone' },
+  args: { ...Declined.args, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('from iPhone')).toBeInTheDocument()
+  },
+}
+
+/* a computer paired by code is named by its hostname, which can run long */
+const LONG_DEVICE = 'Kestrel’s MacBook Pro (16-inch, 2024) in the studio upstairs, by the window that looks over the yard'
+
+/** Allowed on a device with a long name, in a narrow column: the name gives way, cut short, and says it all on hover. */
+export const AllowedElsewhereLongName: Story = {
+  args: { ...AllowedElsewhere.args, answeredFrom: LONG_DEVICE },
+  decorators: [(Story) => <div style={{ width: 420 }}>{Story()}</div>],
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`Allowed from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
+}
+
+/** Denied on a device with a long name, in a narrow column: cut short after "Denied", and whole on hover. */
+export const DeclinedElsewhereLongName: Story = {
+  args: { ...DeclinedElsewhere.args, answeredFrom: LONG_DEVICE },
+  decorators: AllowedElsewhereLongName.decorators,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
 }
 
 /** A command written over several lines, such as a script fed in with a heredoc: the row shows its first line and says there is more. */

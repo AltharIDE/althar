@@ -111,11 +111,6 @@ export const text = {
     signIn: 'Sign in',
   },
   readSkill: (names: ReadonlyArray<string>) => `read skill ${names.join(', ')}`,
-  /** On a call the person answered elsewhere than this window: where, after Denied, or as it ran. */
-  answered: {
-    allowed: (device: string) => `Allowed from ${device}`,
-    denied: (device: string) => `from ${device}`,
-  },
   /** A sub-agent's row, after what it was asked: its kind, where the agent says, and how many calls it has made. */
   subAgent: (type: string | undefined, calls: number) =>
     [type, calls === 0 ? null : calls === 1 ? '1 call' : `${calls} calls`].filter((one) => one != null).join(' · '),
@@ -341,7 +336,7 @@ function CallView({
 }: {
   part: Extract<Part, { kind: 'tool' }>
   threadId: string
-  /** The device the person answered it on, where that wasn't this window: after Denied, or beside what it says as it ran. */
+  /** Where the person answered it, where that wasn't this window: after Denied, or beside what it says as it ran. */
   elsewhere: string | undefined
 }) {
   const [open, setOpen] = useState(part.state === ToolState.Running && part.ran !== null)
@@ -370,32 +365,16 @@ function CallView({
       <></>
     ) : undefined
   const ways = useContext(ThreadWaysContext)
-  const declined = part.state === ToolState.Declined
-  const said =
-    part.mcp !== undefined ? (
-      <McpServer name={part.mcp.server} brand={serverBrand(part.mcp.server)} />
-    ) : part.toolKind === ToolKind.Run && part.skills !== undefined ? (
-      text.readSkill(part.skills.names)
-    ) : undefined
-  const allowed = elsewhere === undefined || declined ? undefined : text.answered.allowed(elsewhere)
-  const why = part.why ?? (elsewhere !== undefined && declined ? text.answered.denied(elsewhere) : undefined)
   const tool = (
     <Tool
       kind={part.toolKind}
       verb={part.verb}
       target={part.target}
       state={part.state}
-      {...(said === undefined && allowed === undefined
-        ? {}
-        : {
-            meta: (
-              <>
-                {said}
-                {allowed !== undefined && <span>{allowed}</span>}
-              </>
-            ),
-          })}
-      {...(why === undefined ? {} : { why })}
+      {...(part.toolKind === ToolKind.Run && part.skills !== undefined ? { meta: text.readSkill(part.skills.names) } : {})}
+      {...(part.mcp === undefined ? {} : { meta: <McpServer name={part.mcp.server} brand={serverBrand(part.mcp.server)} /> })}
+      {...(part.why === undefined ? {} : { why: part.why })}
+      {...(elsewhere === undefined ? {} : { answeredFrom: elsewhere })}
       {...(part.command === null ? {} : { copy: part.command })}
       {...(part.state === ToolState.Failed && part.exit !== null ? { exit: part.exit } : {})}
       open={open}

@@ -33,7 +33,7 @@ import { worktreeFacts } from './worktrees'
  */
 
 /** A decision `d`'s client and device `v`, as JSON, where the person gave it over a client of theirs; else null. */
-const ANSWERED_FROM = `CASE WHEN d.sender_kind IN ('window', 'paired_device', 'socket') AND v.id IS NOT NULL
+const ANSWERED_FROM = `CASE WHEN d.sender_kind IN ('window', 'paired_device', 'socket', 'command_line') AND v.id IS NOT NULL
   THEN json_object('kind', d.sender_kind, 'deviceId', v.id, 'device', v.name) END`
 
 export type Store =

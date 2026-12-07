@@ -23,15 +23,18 @@ export const callKindOf = (call: { readonly kind: string; readonly stuck: { read
             ? kindWords.waiting
             : kindWords.stuck
 
+/** Where an answer was given at the command line, said in place of the computer's name. */
+export const COMMAND_LINE = 'the command line'
+
 /**
  * Where the person answered a call or a question, where it wasn't in this window: the device they answered on, by the
- * name it was paired by. This window is the home's own (`here` none), or one on another computer's home, its connection
- * that device's; nothing for an answer given here, or from before Althar kept where.
+ * name it was paired by, or the command line. This window is the home's own (`here` none), or one on another computer's
+ * home, its connection that device's; nothing for an answer given here, or from before Althar kept where.
  */
 export const answeredElsewhere = (from: AnsweredFrom | undefined, here: ClientIdentity | undefined): string | undefined => {
   if (from === undefined) return undefined
   const mine = here === undefined ? from.kind === 'window' : from.kind === here.role && from.deviceId === here.deviceId
-  return mine ? undefined : from.device
+  return mine ? undefined : from.kind === 'command_line' ? COMMAND_LINE : from.device
 }
 
 /** Where a call waits, in words: its task, or the conversation with the coordinator, for a question the coordinator asks. */

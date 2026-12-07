@@ -1681,14 +1681,14 @@
         "kind": {
           "anyOf": [
             {
-              "enum": ["window", "paired_device", "socket"],
+              "enum": ["window", "paired_device", "socket", "command_line"],
               "type": "string"
             },
             {
               "allOf": [
                 {
                   "not": {
-                    "enum": ["window", "paired_device", "socket"]
+                    "enum": ["window", "paired_device", "socket", "command_line"]
                   }
                 }
               ],

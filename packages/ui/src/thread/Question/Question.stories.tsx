@@ -222,11 +222,13 @@ export const AnsweredElsewhere: Story = {
   },
 }
 
-/** Several answered elsewhere: where, once, under the first. */
+/** Several answered elsewhere: where, once, after them all, as it was for them all. */
 export const AnsweredSeveralElsewhere: Story = {
   args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: 'iPhone' },
   play: async ({ canvasElement }) => {
+    const [line] = within(canvasElement).getAllByText('Answered from iPhone')
     await expect(within(canvasElement).getAllByText('Answered from iPhone')).toHaveLength(1)
+    await expect(line?.nextElementSibling).toBeNull()
   },
 }
 
@@ -266,6 +268,24 @@ export const WithdrawnLongNarrow: Story = {
 export const AnsweredLongNarrow: Story = {
   args: { parts: [LONG_PART], defaultAnswer: { build: { optionIds: ['a'] } } },
   decorators: [(Story) => <div style={{ width: 260 }}>{Story()}</div>],
+}
+
+/* a computer paired by code is named by its hostname, which can run long */
+const LONG_DEVICE = 'Kestrel’s MacBook Pro (16-inch, 2024) in the studio upstairs'
+
+/** Answered on a device with a long name, at a narrow width: the name cut short, and whole on hover. */
+export const AnsweredElsewhereLongNarrow: Story = {
+  args: { ...AnsweredLongNarrow.args, answeredFrom: LONG_DEVICE },
+  decorators: AnsweredLongNarrow.decorators,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`Answered from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
+}
+
+/** Several answered on it, at a narrow width: once, after them all, cut short the same. */
+export const AnsweredSeveralElsewhereLongNarrow: Story = {
+  args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: LONG_DEVICE },
+  decorators: AnsweredLongNarrow.decorators,
 }
 
 /** Answered, then taken back: the question asks again, with what was picked. */

@@ -789,12 +789,12 @@ export const AgentTextItem = Schema.Struct({
 })
 
 /**
- * Where the person gave an answer: over which kind of client (their window, a device they paired, or the home's socket,
- * as the command line and a window on another computer reach it), and from which device, by its id and the name it was
- * paired by. A client says where only of an answer given elsewhere than itself.
+ * Where the person gave an answer: over which kind of client (their window, a device they paired, the home's socket, as
+ * a window on another computer reaches it, or the command line's own task), and from which device, by its id and the
+ * name it was paired by. A client says where only of an answer given elsewhere than itself.
  */
 export const AnsweredFrom = Schema.Struct({
-  kind: OpenLiterals(['window', 'paired_device', 'socket'], 'unknown'),
+  kind: OpenLiterals(['window', 'paired_device', 'socket', 'command_line'], 'unknown'),
   deviceId: Schema.String,
   device: Schema.String,
 })

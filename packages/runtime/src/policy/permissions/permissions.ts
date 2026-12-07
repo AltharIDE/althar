@@ -10,7 +10,7 @@ import {
   type ProviderSessionState,
   transition,
 } from '@althar/domain'
-import { hostOf, type MessageSender, plainTitle } from '@althar/contracts'
+import { hostOf, plainTitle } from '@althar/contracts'
 import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import { answerFor, type PermissionDecision, type PermissionMeanings, type PermissionRequest } from '@althar/provider-adapters'
 import { Cause, Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
@@ -28,7 +28,7 @@ import { Policies, type Remembered, ruleSetOf } from '../policies'
 import { runRules } from '../../workspace/tasks/automated'
 import { touchCard } from '../../store/threads/cards'
 import { change, fact, timestamp } from '../../store/records/records'
-import { type DecidedFrom, decidedFrom } from '../../store/records/envelope'
+import { type DecidedFrom, type DecisionSender, decidedFrom } from '../../store/records/envelope'
 import {
   type Always,
   type AlwaysScope,
@@ -221,7 +221,7 @@ export class Permissions extends Context.Service<
      */
     answer(input: {
       readonly envelope: CommandEnvelope
-      readonly sender?: MessageSender
+      readonly sender?: DecisionSender
       readonly attentionId: string
       readonly decision: 'allow' | 'reject'
       readonly reason?: string

@@ -28,10 +28,16 @@ export const envelope = (commandType: string, payload: unknown, commandId?: stri
   })
 
 /**
+ * The kind of client an answer came over, as its decision keeps it: a connection's sender, or the command line, whose
+ * own task is served as a window, with a window's powers (`Host.serve`), and whose answers alone say it was there.
+ */
+export type DecisionSender = MessageSender | { readonly kind: 'command_line' }
+
+/**
  * Where an answer came from, as its decision keeps it: the kind of client it came over, and the device that sent it, as
  * its envelope says. Without a sender, Althar gave it itself, from no device.
  */
-export const decidedFrom = (sender: MessageSender | undefined, said?: CommandEnvelope) =>
+export const decidedFrom = (sender: DecisionSender | undefined, said?: CommandEnvelope) =>
   sender === undefined || sender.kind === 'internal' || said === undefined
     ? { senderKind: 'internal' as const, senderDeviceId: null }
     : { senderKind: sender.kind, senderDeviceId: said.deviceId }

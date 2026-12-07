@@ -1,4 +1,3 @@
-import type { MessageSender } from '@althar/contracts'
 import { type CommandEnvelope, Ids, newId, type ProjectId } from '@althar/domain'
 import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import {
@@ -20,7 +19,7 @@ import { Instance } from '../../store/instance/instance'
 import { Live } from '../../store/instance/live'
 import { moveSession, releaseSession } from './permissions'
 import { change, fact, timestamp } from '../../store/records/records'
-import { decidedFrom } from '../../store/records/envelope'
+import { type DecisionSender, decidedFrom } from '../../store/records/envelope'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
 
@@ -188,7 +187,7 @@ export class Questions extends Context.Service<
     /** The person's answer, field by field; its decision keeps the client it came over (`sender`) and the envelope's device. */
     answer(input: {
       readonly envelope: CommandEnvelope
-      readonly sender?: MessageSender
+      readonly sender?: DecisionSender
       readonly attentionId: string
       readonly answers: Readonly<Record<string, FieldAnswer>>
       /** Kept, not told yet: there is no place for the agent to carry on (workflow/busy/busy.ts). */
@@ -317,7 +316,7 @@ export class Questions extends Context.Service<
 
       const answer = (input: {
         readonly envelope: CommandEnvelope
-        readonly sender?: MessageSender
+        readonly sender?: DecisionSender
         readonly attentionId: string
         readonly answers: Readonly<Record<string, FieldAnswer>>
         readonly keep?: boolean

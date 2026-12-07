@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, clientProtocol, emitterPort, type MessageSender, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
+import { Api, clientProtocol, emitterPort, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 import { scenarios } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Duration, Effect, Layer } from 'effect'
@@ -17,17 +17,19 @@ import { ClientIdentities } from '../../src/api/clients/identities'
 import { Folders } from '../../src/workspace/projects/folders'
 import { Instance } from '../../src/store/instance/instance'
 import { Secrets } from '../../src/connections/secrets'
+import type { DecisionSender } from '../../src/store/records/envelope'
 
 import { fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
 
 /*
  * An answer given over a second connection (DEV-132): the person's phone, paired with the home, answers what the window
- * shows as waiting. The record keeps who answered and from which device, and the window's thread says where.
+ * shows as waiting, and so does the command line's own task, served as a window. The record keeps who answered and from
+ * which device, and the window's thread says where.
  */
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-/** One runtime, and two clients of it: the app's window, and a phone paired with the home. */
+/** One runtime, and three clients of it: the app's window, a phone paired with the home, and the command line. */
 const connected = Effect.gen(function* () {
   const context = yield* Layer.build(
     services({
@@ -44,7 +46,7 @@ const connected = Effect.gen(function* () {
       checksAppear: Duration.zero,
     }),
   )
-  const client = (sender: MessageSender) =>
+  const client = (sender: DecisionSender) =>
     Effect.gen(function* () {
       const channel = new MessageChannel()
       yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -65,6 +67,7 @@ const connected = Effect.gen(function* () {
   return {
     window: yield* client({ kind: 'window' }),
     phone: yield* client({ kind: 'paired_device', deviceId: phone.deviceId }),
+    terminal: yield* client({ kind: 'command_line' }),
     phoneId: phone.deviceId,
     home: { personId: instance.personId, deviceId: instance.deviceId },
     grant: (path: string) => Context.get(context, Folders).allow(path),
@@ -80,7 +83,7 @@ describe('an answer given over another connection', () => {
   it.live('keeps who answered and from which device, and the thread says where', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { window, phone, phoneId, home, grant, store } = yield* connected
+        const { window, phone, terminal, phoneId, home, grant, store } = yield* connected
         const project = yield* window.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
         // Asking about more than what can't be undone, so a deploy asks.
         yield* window.SetProjectRules({ commandId: commandId(), projectId: project.id, allowEverything: false })
@@ -88,9 +91,9 @@ describe('an answer given over another connection', () => {
         const { threadId } = task
         yield* window.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
         yield* until(window.GetThread({ threadId }), (thread) => idle(thread) && thread.items.length > 0)
-        const asking = (body: string) =>
+        const asking = (body: string, by = window) =>
           Effect.gen(function* () {
-            yield* window.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
+            yield* by.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
             const waiting = yield* until(window.GetThread({ threadId }), (thread) => thread.attention.length === 1)
             return waiting.attention[0]
           })
@@ -140,6 +143,21 @@ describe('an answer given over another connection', () => {
         const turnedDown = refused.items.find((item) => item.kind === 'tool_call' && item.content.declined)
         assert.deepStrictEqual(turnedDown?.kind === 'tool_call' ? turnedDown.content.answeredFrom : undefined, {
           kind: 'window',
+          deviceId: home.deviceId,
+          device: 'Test Mac',
+        })
+
+        // The command line asks and answers with a window's powers, and its answer is kept as the command line's.
+        const fromTerminal = yield* asking(scenarios.commandChoices, terminal)
+        yield* terminal.Answer({ commandId: commandId(), attentionId: fromTerminal?.id ?? '', decision: 'allow' })
+        const ran = yield* settled
+        assert.deepStrictEqual(yield* decided(fromTerminal?.id ?? ''), [
+          { decidedByActorId: home.personId, senderKind: 'command_line', senderDeviceId: home.deviceId },
+        ])
+        // The deploy it allowed, after the lead's question, whose call the thread shows last.
+        const deployed = ran.items.findLast((item) => item.kind === 'tool_call' && item.content.title === 'Run make deploy')
+        assert.deepStrictEqual(deployed?.kind === 'tool_call' ? deployed.content.answeredFrom : undefined, {
+          kind: 'command_line',
           deviceId: home.deviceId,
           device: 'Test Mac',
         })

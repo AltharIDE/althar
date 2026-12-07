@@ -196,6 +196,21 @@ describe('an answer given elsewhere than this window', () => {
     expect(screen.queryByText(/from Studio/)).toBeNull()
   })
 
+  it('says the command line, not the computer’s name, for an answer given there', async () => {
+    const terminal = { kind: 'command_line' as const, deviceId: 'dev_mac', device: 'Studio' }
+    show([
+      items.you('Ship it'),
+      items.question({ ...answered, answeredFrom: terminal }),
+      items.tool({ ...deploy, answeredFrom: terminal }),
+      items.tool({ ...refused, answeredFrom: terminal }),
+    ])
+    expect(screen.getByText('Answered from the command line')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /orked/ }))
+    expect(screen.getByText('Allowed from the command line')).toBeTruthy()
+    expect(screen.getByText('from the command line')).toBeTruthy()
+    expect(screen.queryByText(/Studio/)).toBeNull()
+  })
+
   it('in a window on another computer’s home, takes its own answers as here, and the home’s window’s as elsewhere', () => {
     const identity = { homeId: 'home_studio', actorId: 'act_you', deviceId: 'dev_laptop', role: 'socket' as const }
     const { client } = fakeClient({

@@ -1,10 +1,10 @@
-import { AlwaysScope, PermissionApproval, plainTitle, type ClientIdentity, codedError, type MessageSender } from '@althar/contracts'
+import { AlwaysScope, PermissionApproval, plainTitle, type ClientIdentity, codedError } from '@althar/contracts'
 import { canonicalJson, sha256Hex } from '@althar/persistence-sqlite'
 import { Clock, Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { ApiCommands } from './apiCommands'
-import { CurrentClient } from '../../store/instance/clientContext'
+import { CurrentClient, senderOf } from '../../store/instance/clientContext'
 import { ClientIdentities } from './identities'
 import { Instance } from '../../store/instance/instance'
 import { Permissions } from '../../policy/permissions/permissions'
@@ -92,9 +92,7 @@ export const networkPermissionApprovals = (origin: URL, credentials: ApprovalCre
             yield* identities.check(identity)
             const said = yield* envelope('attention.answer', decision, commandId).pipe(Effect.provideService(CurrentClient, identity))
             // Kept as from the device that asked for the confirmation, over the connection it asked on.
-            const sender: MessageSender =
-              identity.role === 'paired_device' ? { kind: 'paired_device', deviceId: identity.deviceId } : { kind: identity.role }
-            yield* permissions.answer({ ...decision, envelope: said, sender }).pipe(Effect.mapError(unavailable))
+            yield* permissions.answer({ ...decision, envelope: said, sender: senderOf(identity) }).pipe(Effect.mapError(unavailable))
           }),
         })
       }).pipe(Effect.mapError(unavailable))
