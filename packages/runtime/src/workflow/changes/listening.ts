@@ -113,7 +113,7 @@ export interface ChangeListeningDependencies {
     taskId: string,
     url: string,
   ) => Effect.Effect<{ id: string; projectId: ProjectId; content: Asked }[], SqlError.SqlError, SqlClient.SqlClient>
-  readonly baseMoved: Effect.Effect<void>
+  readonly baseMoved: (projectId: string) => Effect.Effect<void>
   readonly behindAny: (path: string, commits: ReadonlyArray<string>, tips: ReadonlyArray<string>) => Effect.Effect<boolean>
   readonly bringInWaiting: (
     link: LinkRow,
@@ -1445,7 +1445,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         if (after.state === 'merged' && before.state !== 'merged') {
           yield* Effect.andThen(
             Effect.andThen(
-              Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved),
+              Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
               Effect.andThen(retargetAbove(link, before), bringInWaiting(link, before)).pipe(
                 Effect.catchCause((cause) => Effect.logWarning('Could not point what was stacked on a merged change elsewhere', cause)),
               ),

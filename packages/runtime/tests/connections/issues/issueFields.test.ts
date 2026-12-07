@@ -431,6 +431,30 @@ describe("an issue's fields read against its tracker", () => {
         title: 'New',
         description: 'Body',
       })
+      // Its labels and project are all to add; a milestone is of any project, and one of none is said against them all.
+      const filed = yield* read({ labels: { add: ['ui'] }, project: 'Search' }, { issue: null })
+      assert.deepStrictEqual(filed.change, { labels: { add: [UI], remove: [] }, project: { id: 'p2', name: 'Search' } })
+      assert.deepStrictEqual((yield* read({ milestone: 'Gamma' }, { issue: null })).left, [
+        'no milestone called “Gamma”. It has: Beta, Launch',
+      ])
+    }),
+  )
+
+  it.effect('reads people with no other word for them, and one on the issue without a name', () =>
+    Effect.gen(function* () {
+      const LINUS: Choice = { id: 'u7', name: 'Linus' }
+      const result = yield* readFields(
+        {
+          tracker: trackerOf({ assignees: 'many', login: 'grace' }),
+          product: 'linear',
+          name: 'Linear',
+          issue: { ...ISSUE, assignees: [{ id: 'u8', login: 'margaret', name: null, bot: false }] },
+          choices: (field, wanted) => (field === 'assignee' ? Effect.succeed([LINUS, ...CHOICES.assignee]) : choices(field, wanted)),
+        },
+        { assignee: 'me', unassign: ['Linus'] },
+      )
+      // The person by the login they sign in with; Linus isn't on it, so there is no one to take off.
+      assert.deepStrictEqual(result.change, { assignee: { add: [GRACE], remove: [] } })
     }),
   )
 

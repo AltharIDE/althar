@@ -471,6 +471,18 @@ export const quitAnyway = async (electronApp: ElectronApplication, child: ChildP
   await exited
 }
 
+/**
+ * Closes the window as the person does, by its close button, and waits until it is gone. Playwright's own close ends the
+ * page under the window, which never hears that it is closing: whether an activation or a Quit just after finds it gone,
+ * and opens another, hangs on how far its teardown got, and one that finds it still there opens none. Closed as a person
+ * closes it, it is closing from the first.
+ */
+export const closeWindow = async (electronApp: ElectronApplication, page: Page) => {
+  const closed = page.waitForEvent('close')
+  await (await electronApp.browserWindow(page)).evaluate((window) => window.close())
+  await closed
+}
+
 /** A section of the project's settings: Settings, the last of its views in its header, then the section down the side. */
 export const projectSettings = async (page: Page, section: 'General' | 'Code and issues' | 'Tasks' | 'Rules' | 'Running' | 'Notes') => {
   await page

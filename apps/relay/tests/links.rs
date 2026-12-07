@@ -294,6 +294,43 @@ async fn a_renewal_soon_after_the_last_waits_and_the_newest_is_taken() {
 }
 
 #[tokio::test]
+async fn a_renewal_that_cant_be_read_is_older_or_doesnt_hold_is_ignored_and_a_revoked_one_ends_the_link()
+ {
+    let world = World::new();
+    let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
+    let now = world.clock.now();
+    let held = pass_lasting(now, Duration::from_secs(3600));
+    let mut home = linked(&world, &node, HomeOptions::with_pass(held)).await;
+    assert_eq!(
+        home.next_control(Duration::from_secs(5))
+            .await
+            .map(|frame| frame["type"].clone()),
+        Some(json!("expiring"))
+    );
+    // Issued `issued` from now, until two hours on.
+    let renewal = |issued: i64, edit: &dyn Fn(&mut serde_json::Value)| {
+        signed_pass(|pass| {
+            pass["issuedAt"] = json!(now.add_millis(issued).to_string());
+            pass["notBefore"] = json!(now.add_millis(issued).to_string());
+            pass["notAfter"] = json!(now.add_millis(7_200_000).to_string());
+            edit(pass);
+        })
+    };
+    home.send(json!({"type": "pass", "pass": "not a pass"}));
+    // Older than the pass the link holds, issued an hour ago.
+    home.send(json!({"type": "pass", "pass": renewal(-7_200_000, &|_| {})}));
+    // For another region only.
+    home.send(json!({"type": "pass", "pass": renewal(0, &|pass| pass["regions"] = json!(["na"]))}));
+    // None of those ended the link, or said anything: a revoked one, sent last, ends it.
+    home.send(json!({"type": "pass", "pass": renewal(0, &|pass| pass["serial"] = json!("17"))}));
+    assert_eq!(
+        home.next_control(Duration::from_secs(5)).await,
+        Some(json!({"type": "refused", "reason": "revoked"}))
+    );
+    assert!(home.ends_within(Duration::from_secs(5)).await);
+}
+
+#[tokio::test]
 async fn a_home_that_floods_the_control_stream_is_closed() {
     let world = World::new();
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
