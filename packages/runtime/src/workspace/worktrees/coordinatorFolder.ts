@@ -3,13 +3,13 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { removeFully, SANDBOX_SECRETS } from '@althar/provider-adapters'
-import { Effect, Option } from 'effect'
+import { Cause, Clock, Duration, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from '../../store/instance/config'
 import { TOOLCHAINS } from '../../kit/files/locations'
 import { GitFailed, NotFound } from '../../kit/errors/errors'
-import { commitOf, git, gitWithin } from '../../kit/git/git'
+import { commitOf, fetchedInto, git, gitWithin } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { startOf } from '../projects/startsFrom'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -24,14 +24,36 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
  *
  * A copy is a repository of its own (ADR-058): its git folder, made again
  * for every turn, borrows the person's repository's objects to read, and its
- * only remote is a bare mirror of that repository's refs Althar keeps beside
- * the folder, out of the coordinator's reach. So the coordinator's `git
- * fetch` and `git tag` write only the copy, and reach no network, nor the
- * person's checkout. Althar fetches the project's remote into the person's
- * repository first, and its refs into the mirror; the copy's fetch brings
- * what that has. Nothing the coordinator left in the git folder, its config,
- * hooks or refs, is ever read by Althar's own git.
+ * only remote is a bare mirror Althar keeps beside the folder, out of the
+ * coordinator's reach, of the code host's branches as that repository last
+ * fetched them, and this computer's tags. So the coordinator's `git fetch`
+ * and `git tag` write only the copy, and reach no network, nor the person's
+ * checkout. Althar fetches the project's remote into the person's repository
+ * first, and its refs into the mirror; the copy's fetch brings what that
+ * has, never the person's own branches (DEV-324), but in a repository with
+ * no remote, which has no host to show. Where the remote doesn't answer, the
+ * copy says so, and when it was last fetched. Nothing the coordinator left
+ * in the git folder, its config, hooks or refs, is ever read by Althar's own
+ * git.
  */
+
+/**
+ * How a copy's remote was brought up to date as it was made: all its host's branches fetched now; only the one it is
+ * checked out at, with Althar's own sign-in, where the person's git couldn't reach the host; or none, so it is as Althar
+ * last fetched them, at `lastFetched` (null where it never did, or now). A repository with no remote isn't `hosted`, and
+ * its copy's remote shows this computer's branches.
+ */
+export interface CopyFetched {
+  readonly fetched: 'all' | 'base' | 'none'
+  readonly lastFetched: number | null
+  readonly hosted: boolean
+}
+
+/** As Althar's own sign-in reaches a remote of the repository, where a connection does: null where none does. */
+export type SignedIn = (
+  repository: string,
+  remote: string,
+) => Effect.Effect<{ readonly url: string; readonly header: string | null } | null, unknown>
 
 export interface CoordinatorFolder {
   readonly folder: string
@@ -40,13 +62,15 @@ export interface CoordinatorFolder {
    * or the folder inside it the project is about (`within`), and `root` the
    * copy's root.
    */
-  readonly repositories: ReadonlyArray<{
-    readonly name: string
-    readonly path: string
-    readonly root: string
-    readonly within: string | null
-    readonly base: string
-  }>
+  readonly repositories: ReadonlyArray<
+    {
+      readonly name: string
+      readonly path: string
+      readonly root: string
+      readonly within: string | null
+      readonly base: string
+    } & CopyFetched
+  >
   /**
    * Secret paths its sandbox and read tools deny. Ordinary files are readable
    * anywhere (ADR-097); writes remain held to the coordinator's own folder.
@@ -99,8 +123,42 @@ export const readsOf = (place: {
   return { allowed: [...new Set(allowed)], denied: [...new Set(denied)] }
 }
 
-/** What a copy's fetch brings from the person's repository: its branches, each remote's as last fetched, and its tags. */
+/** What a copy's fetch brings from where it fetches: its branches, each remote's as last fetched, and its tags. */
 const MIRRORED = ['+refs/heads/*:refs/heads/*', '+refs/remotes/*:refs/remotes/*', '+refs/tags/*:refs/tags/*']
+
+/** Whether the repository has a remote at all: one with none has no code host. */
+const hasRemote = (repository: string) => Effect.map(git(repository, 'remote'), (remotes) => remotes.trim() !== '')
+
+/**
+ * What a mirror takes of the person's repository: the branches of `remote`, the code host its work starts from, as its
+ * own, as the repository last fetched them, but its HEAD, which would be a branch named HEAD; each remote's; and its tags,
+ * this computer's, some perhaps never pushed. Never the person's own branches, which the host may not have, or have moved
+ * past, as after a merge or a history rewrite (DEV-324), but in a repository with no remote: there is no host to show.
+ */
+const mirroredFrom = (repository: string, remote: string) =>
+  Effect.map(hasRemote(repository), (hosted) => [
+    ...(hosted ? [`+refs/remotes/${remote}/*:refs/heads/*`, `^refs/remotes/${remote}/HEAD`] : ['+refs/heads/*:refs/heads/*']),
+    '+refs/remotes/*:refs/remotes/*',
+    '+refs/tags/*:refs/tags/*',
+  ])
+
+/**
+ * Where Althar keeps when it last fetched all of a copy's remote, beside its mirror, where only Althar writes: git's own
+ * FETCH_HEAD can't say, as a fetch that fails writes it too. None for a copy fetched from the repository itself.
+ */
+const stampOf = (repository: string, from: string) => (from === repository ? null : `${from.replace(/\.git$/, '')}.fetched`)
+
+/** When Althar last fetched all of a copy's remote, as its stamp says: null where it never did. */
+const lastFetchOf = (stamp: string | null) =>
+  Effect.sync(() => {
+    if (stamp === null) return null
+    try {
+      const at = Number(readFileSync(stamp, 'utf8'))
+      return Number.isFinite(at) ? at : null
+    } catch {
+      return null
+    }
+  })
 
 /** What a path is now, without following a link: the coordinator may have left anything there. */
 const kindOf = (path: string): 'none' | 'folder' | 'file' | 'other' => {
@@ -167,18 +225,18 @@ const borrow = (gitFolder: string, objects: string) =>
 /**
  * A bare mirror of `repository`'s refs at `path`, which a copy fetches from
  * rather than the person's checkout: made if it isn't there, borrowing the
- * repository's objects, and brought up to date with its branches, each
- * remote's and its tags. Only Althar writes it, out of the coordinator's
- * folder.
+ * repository's objects, and brought up to date with what it last fetched of
+ * `remote`'s branches, as its own, each remote's and its tags. Only Althar
+ * writes it, out of the coordinator's folder.
  */
-export const freshMirror = (repository: string, path: string) =>
+export const freshMirror = (repository: string, path: string, remote = 'origin') =>
   Effect.gen(function* () {
     if (!existsSync(join(path, 'HEAD'))) {
       mkdirSync(path, { recursive: true })
       yield* git(path, 'init', '--quiet', '--bare', '--template=')
     }
     yield* borrow(path, yield* objectsOf(repository))
-    yield* git(path, 'fetch', '--quiet', '--prune', repository, ...MIRRORED)
+    yield* git(path, 'fetch', '--quiet', '--prune', repository, ...(yield* mirroredFrom(repository, remote)))
   })
 
 /**
@@ -187,25 +245,77 @@ export const freshMirror = (repository: string, path: string) =>
  * there), or offline as this computer has it: made if it isn't there, its
  * git folder made again, and anything written in it since thrown away, but
  * what git ignores, such as installed packages. Its fetch comes from `from`,
- * a mirror of the repository's (`freshMirror`), or the repository itself.
- * The coordinator answers only once its copies are made, so the remote gets
- * `within` milliseconds: one slow or asking for a host key costs that, and
- * the copy is made from the last fetch.
+ * a mirror of the repository's (`freshMirror`), or the repository itself,
+ * its own branches and all. The coordinator answers only once its copies
+ * are made, so the remote gets `within` milliseconds: one slow or asking for
+ * a host key costs that. Where the person's git can't reach it, `base` is
+ * fetched with Althar's own sign-in (`signedIn`), where a connection reaches
+ * the host; failing that, the copy is made from the last fetch. How it was
+ * fetched, for the coordinator to be told.
  */
-export const freshCopy = (repository: string, path: string, base: string, from = repository, remote = 'origin', within = 15_000) =>
+export const freshCopy = (
+  repository: string,
+  path: string,
+  base: string,
+  from = repository,
+  remote = 'origin',
+  within = 15_000,
+  signedIn?: SignedIn,
+) =>
   Effect.gen(function* () {
-    // Every branch of the remote, so the copy's `git fetch` has them all as of this turn; offline, the repository as it is.
-    const fetched = yield* gitWithin(within, repository, 'fetch', '--quiet', remote).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    )
+    const hosted = yield* hasRemote(repository).pipe(Effect.orElseSucceed(() => false))
+    const tracking = `refs/remotes/${remote}/${base}`
+    const stamp = stampOf(repository, from)
+    const asked = yield* Clock.currentTimeMillis
+    // Every branch of the remote, so the copy's `git fetch` has them all as of this turn. Pruned only as the person's own git
+    // prunes (`fetch.prune`): the remote's branches here are theirs, and Althar's own reads go by them too.
+    const fetched =
+      hosted &&
+      (yield* gitWithin(within, repository, 'fetch', '--quiet', remote).pipe(
+        Effect.as(true),
+        Effect.catch((failed) =>
+          Effect.as(Effect.logWarning(`Could not fetch ${remote} for the coordinator's copy`, Cause.fail(failed)), false),
+        ),
+      ))
+    // The branch it is checked out at, with Althar's own sign-in, as the conflict sweep fetches it: the person's git may
+    // not reach the host from here, as with no SSH agent the app can use, where Althar's connection does.
+    const signed =
+      hosted &&
+      !fetched &&
+      signedIn !== undefined &&
+      (yield* signedIn(repository, remote).pipe(
+        Effect.flatMap((target) =>
+          target === null
+            ? Effect.succeed(false)
+            : Effect.as(Effect.timeout(fetchedInto(repository, target, base, tracking), Duration.millis(within)), true),
+        ),
+        Effect.catch((failed) =>
+          Effect.as(
+            Effect.logWarning(`Could not fetch ${base} for the coordinator's copy with Althar's sign-in`, Cause.fail(failed)),
+            false,
+          ),
+        ),
+      ))
     const there = (ref: string) => commitOf(repository, ref).pipe(Effect.option)
-    const fresh = fetched ? yield* there(`refs/remotes/${remote}/${base}`) : Option.none()
-    // Offline, the branch here, else the remote's as last fetched: one only upstream has no branch here until a task makes it.
+    const fresh = fetched || signed ? yield* there(tracking) : Option.none()
+    // Offline, the remote's as last fetched, as the mirror has it, never the person's own branch, which may be behind it or
+    // rewritten away (DEV-324); else the branch here, in a repository that never fetched it.
     const commit = Option.isSome(fresh)
       ? fresh.value
-      : yield* commitOf(repository, `refs/heads/${base}`).pipe(Effect.catch(() => commitOf(repository, `refs/remotes/${remote}/${base}`)))
-    yield* copyAt(repository, path, commit, from)
+      : yield* commitOf(repository, tracking).pipe(Effect.catch(() => commitOf(repository, `refs/heads/${base}`)))
+    if (fetched && stamp !== null)
+      yield* Effect.ignore(
+        Effect.try(() => {
+          mkdirSync(dirname(stamp), { recursive: true })
+          writeFileSync(stamp, String(asked))
+        }),
+      )
+    yield* copyAt(repository, path, commit, from, remote)
+    return {
+      fetched: fetched ? 'all' : signed ? 'base' : 'none',
+      lastFetched: fetched ? null : yield* lastFetchOf(stamp),
+      hosted,
+    } satisfies CopyFetched
   })
 
 /** A turn ending and a replacement session starting can refresh the same copy; neither may remove the other's git folder. */
@@ -217,14 +327,15 @@ export const whileCopyHolds = <A, E, R>(root: string, read: Effect.Effect<A, E, 
 /**
  * A copy of `repository` at `path`, detached at `commit`, as `freshCopy`
  * makes one: its git folder made again, borrowing the repository's objects,
- * and anything written in it since thrown away, but what git ignores.
+ * and anything written in it since thrown away, but what git ignores. A
+ * mirror at `from` shows `remote`'s branches.
  */
-export const copyAt = (repository: string, path: string, commit: string, from = repository) =>
+export const copyAt = (repository: string, path: string, commit: string, from = repository, remote = 'origin') =>
   copies.withLock(
     resolve(path),
     Effect.gen(function* () {
       const objects = yield* objectsOf(repository)
-      if (from !== repository) yield* freshMirror(repository, from)
+      if (from !== repository) yield* freshMirror(repository, from, remote)
       yield* clearedFor(repository, path)
       // No template: no sample hooks, nothing but what git needs.
       yield* git(path, 'init', '--quiet', '--template=', ...(commit.length === 64 ? ['--object-format=sha256'] : []))
@@ -256,8 +367,11 @@ export const copyAt = (repository: string, path: string, commit: string, from = 
 /** Where a project's coordinator folder is, by the project's slug: its copies are in it, each by its repository's. */
 export const coordinatorFolderAt = (worktreeRoot: string, slug: string) => join(worktreeRoot, slug, '.coordinator')
 
-/** The project's coordinator folder, made if it isn't there, and each repository fresh from its default branch. */
-export const coordinatorFolder = (projectId: string) =>
+/**
+ * The project's coordinator folder, made if it isn't there, and each repository fresh from its default branch: from its
+ * host with Althar's own sign-in (`signedIn`) where the person's git can't reach it.
+ */
+export const coordinatorFolder = (projectId: string, signedIn?: SignedIn) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
@@ -290,13 +404,14 @@ export const coordinatorFolder = (projectId: string) =>
         // Where its tasks start (ADR-093): the branch the project works toward, on a fork's upstream where its work goes there.
         const { remote, base } = yield* startOf({ ...binding, toward: binding.workToward })
         const path = join(folder, binding.slug)
-        yield* freshCopy(binding.repository, path, base, join(mirrors, `${binding.slug}.git`), remote)
+        const fetched = yield* freshCopy(binding.repository, path, base, join(mirrors, `${binding.slug}.git`), remote, 15_000, signedIn)
         return {
           name: binding.name,
           path: binding.within === null ? path : join(path, binding.within),
           root: path,
           within: binding.within,
           base,
+          ...fetched,
         }
       }),
     )

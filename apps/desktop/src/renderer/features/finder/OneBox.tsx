@@ -6,6 +6,7 @@ import type { FinderQuery, SearchDocument } from '@althar/contracts'
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { Button, Kbd } from '@althar/ui/primitives'
 
+import { useReadChosen } from '../../data/intent'
 import type { Go } from './model'
 import {
   type Act,
@@ -460,6 +461,9 @@ export function OneBox({
     `${query === '' ? '' : `${ranking.shown}|${ranking.results[0]?.entry.id}|${ranking.pending}`}|${scope?.scope.id}|${asking}|${acting?.entry.id}|${filter}`,
     backTo.current,
   )
+  // The task chosen, by the keys or the pointer, is read ahead as it stays chosen: Enter opens it on what the window holds.
+  const chosen = acting === null ? entries.find((one) => one.id === list.selected?.key)?.go : undefined
+  useReadChosen(chosen?.to === 'task' ? chosen.slug : undefined)
 
   useLayoutEffect(() => {
     const job = after.current

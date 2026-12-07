@@ -3,23 +3,26 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { DevicePairings } from './clients/devicePairings'
+import { RelayReaches } from './clients/relayReach'
 import { RuntimeConfig } from '../store/instance/config'
 import { Instance } from '../store/instance/instance'
 import { ClientIdentities } from './clients/identities'
-import { isAdmin } from '../store/instance/clientContext'
+import { AdminListener, isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
 /**
- * Which clients may reach the home: pairing a device, the phone, and the devices and sockets registered.
- * Includes the connection info a client reads about itself.
+ * Which clients may reach the home: pairing a device, the phone, reaching it from anywhere through Althar's relay, and
+ * the devices and sockets registered. Includes the connection info a client reads about itself.
  */
 export const devicesHandlers = ({ identity, api }: ApiKit) =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const identities = yield* ClientIdentities
     const pairings = yield* DevicePairings
+    const reaches = yield* RelayReaches
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
+    const listener = yield* AdminListener
     return {
       GetConnectionInfo: () =>
         api(
@@ -36,7 +39,7 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               apiVersion: API_VERSION,
               appVersion: config.appVersion,
               position: { homeId: instance.homeId, cursor: last?.cursor ?? 0, checkpoint: last?.checkpoint ?? null },
-              ...(identity.role === 'socket' ? { calls: [...socketCallsOf(isAdmin(identity, instance))] } : {}),
+              ...(identity.role === 'socket' ? { calls: [...socketCallsOf(listener && isAdmin(identity, instance))] } : {}),
               // What this home has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],
               ...(relays.length === 0 ? {} : { relays: [...relays] }),
@@ -48,6 +51,10 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
       GetPairingStatus: ({ tokenHash }) => pairings.status(tokenHash),
       GetPhoneAccess: () => pairings.access(),
       SetPhoneAccess: ({ on }) => pairings.setAccess(on),
+      GetRelayReach: () => reaches.read(),
+      SetRelayReach: ({ on }) => reaches.set(on),
+      NewRelayKey: () => reaches.newKey(),
+      ReportUnreached: ({ at }) => reaches.missed(identity.deviceId, at),
       RevokeConnectionDevice: ({ deviceId }) => pairings.revokeConnection(deviceId),
       ListClientDevices: (options) => identities.list(options),
       RegisterClientDevice: ({ name, publicKey, role }) => identities.register({ name, publicKey, role }),

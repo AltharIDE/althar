@@ -316,7 +316,7 @@ async fn stop(tools: &Tools) -> Outcome {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{fs, path::Path};
 
     #[test]
     fn reads_the_units_state() {
@@ -419,10 +419,18 @@ mod tests {
             fs::write(dir.join(format!("state{i}")), state.replace(';', "\n")).unwrap();
         }
         fs::write(dir.join("journal"), journal).unwrap();
+        // Written by a process of its own: one this process held open to write could be copied into a child another test
+        // starts at that moment, held there until that child runs its program, and running the script then fails, "Text file
+        // busy".
         let script = |name: &str, body: String| {
             let path = dir.join(name);
-            fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            let written = std::process::Command::new("sh")
+                .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+                .arg(&path)
+                .arg(format!("#!/bin/sh\n{body}"))
+                .status()
+                .unwrap();
+            assert!(written.success());
             path.into_os_string()
         };
         let d = dir.display();

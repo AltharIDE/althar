@@ -347,6 +347,17 @@ on the repository a fork sends its pull requests to.
   Publishing opens nothing new for an attached pull request.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
+- **Where its work went upstream:** when a task's pull request on its fork
+  closes, Althar asks the host for the open pull requests from the same
+  branch on the fork into the repository the fork came from, as when the
+  work went there by hand. Where there is exactly one, and the task's branch
+  already has its head, the task follows it as if attached, and its thread
+  says so in a line ("Following PR #12 on meridian/api, from the same
+  branch"). None, or several, and nothing changes: the person attaches one.
+  The look is owed with the close, in the transaction that saves it, so a
+  restart looks again; where the host couldn't answer, it looks again a few
+  times, waiting longer each time. One the task follows already is left as
+  it is, and one another task follows stays that task's, with no line.
 - From the task's menu (Attach a pull request…), or with
   `attach_pull_request`. `draft_task` takes a pull request, so a task
   drafted to answer a review starts on its head. `find_pull_requests` lists
@@ -419,6 +430,35 @@ it:**
 It comes to the person only with a reason: the lead's line, or "test still
 fails after 3 fixes by the lead". Never a bare "Checks failed". The board
 card shows only the check that fails.
+
+**The change says how its checks went** (DEV-200), on its Change card on
+the task's Outputs and nowhere else: not on its board card or in its
+thread, as a measure is no dashboard. Once its checks pass on its head, their
+line says after them, quieter, "on the first push", "on every push" or
+"after 2 fixes", on the line of what merging needs where its host says that,
+and on each repository's stop of a track, merged too. It is counted by head,
+since the push that opened the pull request, from what Althar heard of it
+(the link's `pushed`, `checks_running`, `checks` and `review` observations)
+and from its thread once it was open:
+
+- a push is a head Althar saw: one it pushed, whose checks it saw running or
+  finished (though they were cancelled, or it was pushed over before they
+  ended), or that a review was heard at;
+- a fix is a push after a head that was sent back, whatever sent it, as the
+  ticket counts its rounds: its checks failed there and never passed (a
+  failure that passed when run again was the checks', not the change's); a
+  reviewer on its host asked for changes there and didn't approve it there
+  after (a review that only comments asks nothing); or its lead was asked
+  for changes while it stood, by a review step's findings or by the person,
+  in its thread from their window or a paired device, Ask for changes among
+  it (Althar's own words to the lead ask nothing). One push that answered
+  several is one fix, as the lead's fixes count it, whoever pushed it, and
+  an ask on its head counts once a push answers it;
+- it is said only while the checks pass on its head, merged too, so it never
+  stands beside a failure or checks still running, and not at all for a pull
+  request with no checks, or one attached to the task, whose first push
+  Althar didn't see. A merge queue's build is the queue's, not the pull
+  request's, and isn't counted, nor is a review after the merge.
 
 **Logs:** the failed-checks card shows the end of each failed check's log,
 or why Althar couldn't read it, with a link to the check's page. The lead
@@ -818,6 +858,14 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 7 Dec 2026: a task whose pull request on its fork closed follows the one
+  pull request open from the same branch into the repository the fork came
+  from, as if attached; none or several, and the person attaches one
+  (DEV-169).
+- 7 Dec 2026: a change says how its checks went on its Change card: on the
+  first push, on every push, or after so many fixes, each a push after its
+  checks failed or someone asked for changes: a reviewer on its host, a
+  review step's findings or the person (DEV-200).
 - 1 Dec 2026: Trello signs in by OAuth 2.0 with PKCE, through Althar's own
   app (a public, non-Power-Up client), where a build has its id; the
   Power-Up key and token stay beside it, and alone without one.

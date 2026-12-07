@@ -6,10 +6,11 @@ import { ApiError, PAGE, type ThreadItem, type ThreadSnapshot } from '@althar/co
 
 import type { Client } from '../../../../src/renderer/data/client'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
+import { GATHER } from '../../../../src/renderer/data/feed'
 import { doing } from '../../../../src/renderer/features/task/outputs/actions'
 import { presses, type TaskModel, useTask } from '../../../../src/renderer/features/task/useTask'
 import { unmovedText } from '../../../../src/renderer/shared/calls/calls'
-import { change, changed, fakeClient, items, snapshot } from '../../../fixtures'
+import { change, changed, fakeClient, items, snapshot, streamed } from '../../../fixtures'
 import { servicesFor } from '../../../render'
 import { queuedOf, queueShown, readingLocallyOf } from '../../../../src/renderer/shared/items/items'
 
@@ -249,6 +250,62 @@ describe('what a task hears', () => {
     vi.mocked(client.getThread).mockClear()
     act(() => emit(changed('task', 't1')))
     await waitFor(() => expect(client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
+  })
+
+  it('reads a change it heard as its screen shows again, though it hid before reading it and hears nothing more (`KeptScreens`)', async () => {
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => snapshot()) })
+    const services = servicesFor(client)
+    let mode: 'visible' | 'hidden' = 'visible'
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ServicesProvider value={services}>
+        <Activity mode={mode}>{children}</Activity>
+      </ServicesProvider>
+    )
+    const { result, rerender } = renderHook(() => useTask('th1'), { wrapper })
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    act(() => emit(changed('thread_item', 'i9')))
+    mode = 'hidden'
+    rerender()
+    await act(() => new Promise((resolve) => setTimeout(resolve, GATHER * 2)))
+    expect(client.getThreadItem).not.toHaveBeenCalled()
+    mode = 'visible'
+    rerender()
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'th1', itemId: 'i9' }))
+  })
+
+  it('reads its latest page again as its kept screen shows again only where something of it was said meanwhile (`KeptScreens`)', async () => {
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => snapshot()) })
+    const services = servicesFor(client)
+    let mode: 'visible' | 'hidden' = 'visible'
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ServicesProvider value={services}>
+        <Activity mode={mode}>{children}</Activity>
+      </ServicesProvider>
+    )
+    const { result, rerender } = renderHook(() => useTask('th1'), { wrapper })
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    const pages = () => vi.mocked(client.getThread).mock.calls.filter(([asked]) => asked.limit === undefined).length
+    const away = (meanwhile: () => void) => {
+      mode = 'hidden'
+      rerender()
+      act(meanwhile)
+      mode = 'visible'
+      rerender()
+    }
+    const read = pages()
+    // Other tasks at work, in its project too, while the person looks elsewhere: it is as it was.
+    away(() => {
+      emit(changed('thread_item', 'x1', 'th2'))
+      emit(streamed('x2', 'Working', 'th2'))
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, GATHER * 2)))
+    expect(pages()).toBe(read)
+    // What Althar runs of its project changed meanwhile, which its head says: read again.
+    away(() => emit({ _tag: 'Launches', projectId: 'p1', launches: [] }))
+    await waitFor(() => expect(pages()).toBe(read + 1))
+    // Its lead said something meanwhile: read again.
+    away(() => emit(streamed('i3', 'On it')))
+    await waitFor(() => expect(pages()).toBe(read + 2))
   })
 
   it('says nothing of an item its thread keeps for Althar alone, such as what its lead could see: it draws nothing of it', async () => {

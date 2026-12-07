@@ -9,7 +9,7 @@ import {
 import { createServer as createTcp, connect as tcpConnect, type Server, type Socket } from 'node:net'
 import { createServer as createTls, type TLSSocket } from 'node:tls'
 
-import { readRelayName, relayHomeName, relayLinkName, relayPassSigningInput, SignedRelayPass } from '@althar/contracts'
+import { readRelayName, relayHomeName, relayWorkerName, relayLinkName, relayPassSigningInput, SignedRelayPass } from '@althar/contracts'
 import { Schema } from 'effect'
 
 import { issueCertificate, newKey } from '../src/https/selfSigned'
@@ -382,7 +382,8 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
       if (read?.kind !== 'home' || link === undefined) return void phone.destroy()
       const stream = link.session.request({
         ':method': 'CONNECT',
-        ':authority': `${relayHomeName(read.home, read.region, options.domain)}:443`,
+        // The name the phone asked for, its door's, as the relay passes it on (PROTOCOL.md, section 3.5).
+        ':authority': `${(read.door === 'workers' ? relayWorkerName : relayHomeName)(read.home, read.region, options.domain)}:443`,
         'althar-client': relay.assert ?? phone.remoteAddress ?? '',
         'althar-relay-node': options.node,
       })

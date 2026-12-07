@@ -16,9 +16,11 @@ import { CarriedAtFoot, CarriedBack, CarriedPlace } from '../../shared/dictation
 import { LooseDictation, type Place, placeLoose } from '../../shared/dictation/Loose'
 import { PlanBar } from '../usage/PlanBar'
 import { SignInEnding } from '../usage/SignInEnding'
+import { SignedOutLine } from '../../shared/account/SignedOutLine'
 import { useWindowChrome } from '../../shared/window/useWindowChrome'
 import { useOnline } from '../../shared/window/useOnline'
 import type { Destination } from '../../shared/dictation/sessions'
+import { LinkDrafts } from './LinkDrafts'
 import { tabsStoreOf } from './store'
 import { beside, byNumber } from './tabs'
 import s from './Tabs.module.css'
@@ -196,6 +198,7 @@ function TabsBar({
           <PlanBar open={usage.open} onOpenChange={usage.set} />
           {!online && <Offline />}
           <SignInEnding />
+          <SignedOutLine />
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
       }
@@ -354,6 +357,8 @@ export function TabsFrame({ children }: { children: ReactNode }) {
               <CarriedAtFoot />
               {/* Dictation from anywhere: it listens here where no composer shows. */}
               <LooseDictation projectId={current} />
+              {/* A link that drafts a task in a project, said here where it can't be followed as it is. */}
+              <LinkDrafts onNewProject={newProject} />
             </TabBarContext.Provider>
           </NewTabContext.Provider>
         </VisitContext.Provider>

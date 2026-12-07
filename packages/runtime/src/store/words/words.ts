@@ -308,6 +308,7 @@ export const words = (
       case 'ProjectRefused':
         return "Althar can't change the project that way."
       case 'DocumentRefused':
+      case 'TableRefused':
         return 'Althar can’t show that file here.'
       case 'ImageRefused':
         return "Althar can't send that image."
@@ -564,6 +565,7 @@ export const expected = new Set([
   'RepositoryRefused',
   'ProjectRefused',
   'DocumentRefused',
+  'TableRefused',
   'ImageRefused',
   'FileRefused',
   'NotFound',

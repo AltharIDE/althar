@@ -31,7 +31,9 @@ cargo clippy --locked -p althar-relay --all-targets -- -D warnings
 cargo test --locked -p althar-relay
 ```
 
-The unit tests sit beside the code and run against `testdata/vectors.json` where the protocol has vectors. `tests/` runs real nodes in-process on loopback, with certificates made for each test: a fake home that links with a pass signed by the vectors' key and serves its own TLS, and a client that reaches it through one node or two and checks the home's certificate by its pin. `RELAY_TEST_LOG=1` shows the nodes' logs when a test needs explaining. The whole suite takes about ten seconds.
+CI runs the tests under `cargo llvm-cov --locked -p althar-relay --all-targets --fail-under-lines 90` instead, which fails under 90% of the crate's lines (it needs cargo-llvm-cov and the toolchain's `llvm-tools`); `tests/binary.rs` runs the built binary, so `main.rs` counts too.
+
+The unit tests sit beside the code and run against `testdata/vectors.json` where the protocol has vectors. `tests/` runs real nodes in-process on loopback, with certificates made for each test: a fake home that links with a pass signed by the vectors' key and serves its own TLS, and a client that reaches it through one node or two and checks the home's certificate by its pin. `RELAY_TEST_LOG=1` shows the nodes' logs when a test needs explaining. The whole suite takes about twelve seconds.
 
 `fuzz/` holds cargo-fuzz targets for everything the node reads before anyone is authenticated: the ClientHello, the PROXY header, server names, and the link's frames and passes. It isn't in the workspace, as cargo-fuzz needs nightly:
 
@@ -99,7 +101,7 @@ client_addresses = false              # see "What the relay keeps" below
 
 ## Deploy
 
-**DNS.** The zone is the relay's own registrable domain. Each region has one name, `<region>.<domain>`, with an A or AAAA record per node, a TTL of 30 seconds and health checks against `/readyz`. Nothing else is published: `link.<region>.<domain>` and `h-<home>.<region>.<domain>` appear only in TLS, so a lookup tells a resolver nothing about which home a client wants.
+**DNS.** The zone is the relay's own registrable domain. Each region has one name, `<region>.<domain>`, with an A or AAAA record per node, a TTL of 30 seconds and health checks against `/readyz`. Nothing else is published: `link.<region>.<domain>`, `h-<home>.<region>.<domain>` (a home's API) and `w-<home>.<region>.<domain>` (the same home, for its workers) appear only in TLS, so a lookup tells a resolver nothing about which home a client wants.
 
 **CAA.** Allow only `dns-01` validation by Althar's own ACME account (`0 issue "<ca>; accountUri=<account>; validationmethods=dns-01"`), so nothing the relay carries can obtain a certificate for the zone. The node also refuses ALPN `acme-tls/1` on passthrough, so it never answers a TLS-ALPN-01 challenge for a home.
 

@@ -40,3 +40,13 @@ export interface QuitQuestion {
   readonly background: boolean
   readonly update: string | null
 }
+
+/**
+ * What closing Althar's last window does (DEV-122). On a Mac, nothing: the runtime and its work carry on, as Mac apps do.
+ * Elsewhere it leaves Althar in the system tray where the system shows one, carries on where the person chose to keep
+ * working in the background, and otherwise quits, asking first while work runs.
+ */
+export type LastClosed = 'stay' | 'tray' | 'quit'
+
+export const lastClosedDoes = (platform: NodeJS.Platform, tray: boolean, keepingOn: boolean): LastClosed =>
+  platform === 'darwin' ? 'stay' : tray ? 'tray' : keepingOn ? 'stay' : 'quit'

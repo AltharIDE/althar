@@ -72,7 +72,10 @@ import { ComputersSection } from './computer/ComputersSection'
 import { ModelsView } from './agents/ModelsView'
 import { QuickCards } from './QuickCards'
 import { ChangedBy } from './setting/ChangedBy'
+import { AccountDeletionBanner } from './account/AccountDeletionBanner'
 import { AccountSection } from './account/AccountSection'
+import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
+import { YourAccountCard } from './account/YourAccountCard'
 import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
@@ -93,7 +96,7 @@ import { PLACES, useStorage } from './computer/useStorage'
 import { type RunOutside, useRunOutside } from './tasks/useRunOutside'
 import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
-import { ServersSection, SkillsSection } from './agents/ToolSections'
+import { OwnSetupSection, ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
 
 /*
@@ -133,6 +136,8 @@ export interface SettingsPageProps {
   worker?: string
   /** Opens a computer out in Computers, or none: all of them. */
   onComputer?: (id: string | null) => void
+  /** Your account's sign-in, asked for in the address (`signIn`), started: the address forgets the ask, so nothing starts it again. */
+  onSignInTaken?: () => void
 }
 
 export function SettingsPage({
@@ -147,6 +152,7 @@ export function SettingsPage({
   agent: shown,
   worker,
   onComputer,
+  onSignInTaken,
 }: SettingsPageProps) {
   const preferences = usePreferences()
   const sounds = useSounds()
@@ -198,8 +204,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
+      {...(home.remote ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
+          {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
+          {!home.remote && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
@@ -215,6 +224,8 @@ export function SettingsPage({
         looks={looks}
         home={home}
         {...(asked === undefined ? {} : { asked })}
+        accountAsked={signIn === CLOUD_SIGN_IN}
+        {...(onSignInTaken === undefined ? {} : { onSignInTaken })}
         {...(onTask === undefined ? {} : { onTask })}
         {...(onWhatsNew === undefined ? {} : { onWhatsNew })}
         lit={focus === 'task-folders'}
@@ -246,6 +257,8 @@ function SectionBody({
   looks,
   home,
   asked,
+  accountAsked,
+  onSignInTaken,
   onTask,
   onWhatsNew,
   lit,
@@ -262,6 +275,9 @@ function SectionBody({
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
   asked?: string
+  /** Sent here to sign in to Althar again, as the window's bar does: until it is taken. */
+  accountAsked: boolean
+  onSignInTaken?: () => void
   onTask?: (threadId: string) => void
   onWhatsNew?: () => void
   /** The task folders' row comes into view and lights for a moment: the person was sent there to free space. */
@@ -275,7 +291,7 @@ function SectionBody({
   const { client } = useServices()
   switch (section) {
     case 'account':
-      return <AccountSection />
+      return <AccountSection signInAsked={accountAsked} {...(onSignInTaken === undefined ? {} : { onTaken: onSignInTaken })} />
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':
@@ -449,6 +465,8 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
             <>
               <AgentAccounts agent={chosen} start={start} signIn={accounts} readOnly={!signsIn} />
+              {/* What of the person's own setup it doesn't load, where the home reads their agents' tools at all. */}
+              {canCall(client, 'GetAgentTools') && <OwnSetupSection agentId={chosen.id} />}
             </>
           ) : (
             <AgentInstall
@@ -486,7 +504,7 @@ const opensAtLogin = platform === 'darwin' || platform === 'win32'
 /**
  * How Althar works on this computer. In a window on another computer's home, only what is this computer's own: keeping
  * it awake, the bar's load, opening at login and dictation; the home's agents at once and task folders are under
- * Computers, and its automations under Tasks.
+ * Computers, and its automations under Tasks. Whether the command line reaches it shows only in its own window.
  */
 function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
@@ -532,6 +550,16 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             glyph={<Icon name="automation" size={15} />}
             checked={preferences.openAtLogin}
             onChange={(on) => set('openAtLogin', on)}
+          />
+        )}
+        {/* The command line reaches this computer's own runtime, so the switch is in its own window. */}
+        {own && (
+          <SettingSwitch
+            title={text.commandLineTitle}
+            note={text.commandLineNote}
+            glyph={<Icon name="terminal" size={15} />}
+            checked={preferences.commandLine}
+            onChange={(on) => set('commandLine', on)}
           />
         )}
         {own && paused !== null && (

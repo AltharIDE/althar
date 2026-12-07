@@ -59,7 +59,8 @@ export const structure = {
     { path: 'words', purpose: 'What a client says: of an error, from its code, and of a tool call' },
     {
       path: 'projects',
-      purpose: "A project's ink, its tasks' branch and title names by a pattern, and its lead's sandbox as its rules write it",
+      purpose:
+        "A project's ink, its tasks' branch and title names by a pattern, its lead's sandbox as its rules write it, and a link that drafts a task in it",
     },
     {
       path: 'testing',

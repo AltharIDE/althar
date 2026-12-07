@@ -1,13 +1,14 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { QueryClient } from '@tanstack/react-query'
 
 import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
+import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
-import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
+import { usePress } from '../../data/press'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
@@ -29,7 +30,8 @@ import s from './Asides.module.css'
  * lead get ready while the person writes and its one pill is keyed by that id
  * from the first frame; the coordinator's composer sends its first words to
  * it, which name it.
- * Words the coordinator said, selected, start one about them. One that leaves
+ * Words the coordinator said, selected, start one about them, its Ask in an
+ * aside beside Quote (shared/conversation/QuoteSelected). One that leaves
  * Scratch for the board, by its agent's work or the person's word, flies to
  * its card there, and the coordinator's conversation keeps a line of it.
  */
@@ -38,7 +40,6 @@ export const asidesText = {
   newPlaceholder: 'Ask on the side',
   quotePlaceholder: 'Ask about this, on the side',
   dropQuote: 'Drop the quote',
-  askAside: 'Ask in an aside',
   quoting: 'Quoting the coordinator',
   asked: (when: string) => `Asked ${when}`,
   clearFailed: (title: string, why: string) => `Couldn’t clear ${title}. ${why}`,
@@ -50,16 +51,24 @@ export const asidesText = {
   lead: 'Lead',
 }
 
-/** An aside the person moved, before the board says so: cleared, or made a task. */
-type Move = 'clear' | 'task'
+/**
+ * An aside the person moved, before the board says so: cleared, made a task, or, cleared before it began while it waits for its
+ * checkout, held on the board, Up next, as the runtime holds it rather than throw it away (DEV-322).
+ */
+type Move = 'clear' | 'task' | 'hold'
+
+/** Whether an aside waits for its checkout before it starts: a card asking about it, or a wait the person chose or Althar keeps. */
+const waitsToStart = (task: BoardTask, board: BoardSnapshot | null) =>
+  task.waitsForCheckout != null || (board?.calls.some((call) => call.taskId === task.taskId && call.kind === 'checkout') ?? false)
 
 /** How long a move the runtime took waits for the board to say so, before the board is believed again. */
 const BELIEVED = 10_000
 
 /**
  * The person's moves on asides, shown at once (UI is instant): one cleared is gone from the board's tasks, one made a task is
- * on the board as work, from the press until the board's own read says so. One the runtime refused comes back, and `failed`
- * says why. `over` is the board as the person sees it, which the lanes, the pills and the flights are drawn from.
+ * on the board as work, and one cleared that waits for its checkout is held on it, Up next, its card gone, from the press until
+ * the board's own read says so. One the runtime refused comes back, and `failed` says why. `over` is the board as the person
+ * sees it, which the lanes, the pills and the flights are drawn from.
  */
 export function useAsideMoves(client: Client, read: BoardSnapshot | null, projectId: string | null = null) {
   // Once the board acknowledged a move, its optimistic mask goes. A slower read started before it must not undo that
@@ -70,6 +79,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
   const board = read !== null && !newer && newest.board !== null && read.cursor < newest.board.cursor ? newest.board : read
   const [moves, setMoves] = useState<ReadonlyMap<string, Move>>(new Map())
   const [failed, setFailed] = useState<string | null>(null)
+  const press = usePress()
   const drop = (taskId: string) =>
     setMoves((now) => {
       if (!now.has(taskId)) return now
@@ -97,37 +107,46 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
               if (move === undefined) return [task]
               if (move === 'clear') return []
               const { scratch: _, ...work } = task
-              return [work]
+              return [move === 'hold' ? { ...work, phase: 'held', waitsForCheckout: null } : work]
             }),
+            // A held one's card about its checkout is withdrawn with it.
+            calls: board.calls.filter((call) => call.kind !== 'checkout' || call.taskId === null || moves.get(call.taskId) !== 'hold'),
           },
     [board, moves],
   )
-  const act = (move: Move, tasks: ReadonlyArray<BoardTask>) => {
+  /** A clear the runtime answered without taking it off Scratch (something of it opened meanwhile) says so. */
+  const checkCleared = async (task: BoardTask, title: string) => {
+    // A read of the board's own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
+    // By its task's state, as the store has it: its card can still be the one worked out as it settled, its lead not yet stopped,
+    // until the board works it out again, which the move waits for.
+    if (projectId !== null) {
+      const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
+      const now = after?.tasks.find((one) => one.taskId === task.taskId)
+      if (now !== undefined && now.scratch === true && now.state === 'open') {
+        drop(task.taskId)
+        setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
+        return
+      }
+    }
+    setTimeout(() => drop(task.taskId), BELIEVED)
+  }
+  const act = (move: 'clear' | 'task', tasks: ReadonlyArray<BoardTask>) => {
     if (tasks.length === 0) return
     setFailed(null)
-    setMoves((now) => new Map([...now, ...tasks.map((task) => [task.taskId, move] as const)]))
     for (const task of tasks) {
       const title = task.title === '' ? 'the aside' : `“${task.title}”`
-      void (move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null })).then(
-        async () => {
-          // A clear the runtime answered without settling it (something of it opened meanwhile) says so: a read of the board's
-          // own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
-          if (move === 'clear' && projectId !== null) {
-            const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
-            const now = after?.tasks.find((one) => one.taskId === task.taskId)
-            if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
-              drop(task.taskId)
-              setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
-              return
-            }
-          }
-          setTimeout(() => drop(task.taskId), BELIEVED)
-        },
-        (error: unknown) => {
+      // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
+      const shown: Move = move === 'clear' && waitsToStart(task, board) ? 'hold' : move
+      void press({
+        show: () => setMoves((now) => new Map([...now, [task.taskId, shown] as const])),
+        send: () =>
+          move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null }),
+        kept: () => void (move === 'clear' ? checkCleared(task, title) : setTimeout(() => drop(task.taskId), BELIEVED)),
+        back: (error) => {
           drop(task.taskId)
           setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, messageOf(error)))
         },
-      )
+      })
     }
   }
   return {
@@ -232,14 +251,8 @@ export const asideTitle = (words: string) => {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), TITLE / 2)).trimEnd()}…`
 }
 
-/** The person's words to start an aside with, under what they quoted of the coordinator. */
-export const asideWords = (words: string, quote: string | null) =>
-  quote === null
-    ? words
-    : `${quote
-        .split('\n')
-        .map((line) => `> ${line}`)
-        .join('\n')}\n\n${words}`
+/** The person's words to start an aside with, under what they quoted of the coordinator, quoted as a composer quotes it. */
+export const asideWords = (words: string, quote: string | null) => (quote === null ? words : `${asQuote(quote)}\n\n${words}`)
 
 /** Whether two leads are the same agent, model and effort. */
 const sameLead = (a: PlanStep, b: PlanStep) => a.agentId === b.agentId && a.model === b.model && (a.effort ?? null) === (b.effort ?? null)
@@ -295,6 +308,11 @@ export function useAsides({
   const first = open.kind === 'new' ? open.taskId : sent !== null && !sentDone ? sent : null
   // Who leads the new one open: the person's pick for it, or else the coordinator's composer's.
   const own = open.kind === 'new' && picked?.taskId === open.taskId ? picked.lead : lead
+  // An aside as the board has it, which a pill and a move are of: on Scratch, or one that waits on the person, which is still
+  // an aside though the board lists it under Needs you. None until the board has read it.
+  const held = (taskId: string) =>
+    scratch.find((candidate) => candidate.taskId === taskId) ??
+    tasks.find((candidate) => candidate.taskId === taskId && opensInPlace(candidate))
 
   const start = (taskId: string, quote: string | null) => {
     if (projectId === null || lead === null) return
@@ -323,12 +341,8 @@ export function useAsides({
   /** A pill: the coordinator's conversation, by null, or an aside's. */
   const pick = (taskId: string | null) => {
     if (open.kind === 'new' && open.taskId === taskId) return
-    // One that waits on the person is still an aside, though the board lists it under Needs you: its card's Answer opens it here.
-    const one =
-      taskId === null
-        ? undefined
-        : (scratch.find((candidate) => candidate.taskId === taskId) ??
-          tasks.find((candidate) => candidate.taskId === taskId && opensInPlace(candidate)))
+    // One that waits on the person opens here too, as its card's Answer opens it.
+    const one = taskId === null ? undefined : held(taskId)
     if (one === undefined) return setOpened(COORDINATOR)
     setOpened(
       one.unsaid === true
@@ -411,12 +425,15 @@ export function useAsides({
    */
   const clear = (taskIds: ReadonlyArray<string>) => {
     if (open.kind !== 'coordinator' && taskIds.includes(open.taskId)) setOpened(COORDINATOR)
-    moves.clear(scratch.filter((one) => taskIds.includes(one.taskId) && one.unsaid !== true))
+    moves.clear(taskIds.flatMap((taskId) => held(taskId) ?? []).filter((one) => one.unsaid !== true))
   }
 
-  /** Make it a task: it flies to the board at once, as work, and the pane goes back to the coordinator. */
+  /**
+   * Make it a task: it flies to the board at once, as work, and the pane goes back to the coordinator. Offered on the one open
+   * once the board has it (`movable`): until then there is no card of it to put there.
+   */
   const makeTask = (taskId: string) => {
-    const one = scratch.find((candidate) => candidate.taskId === taskId)
+    const one = held(taskId)
     if (one === undefined) return
     if (open.kind !== 'coordinator' && open.taskId === taskId) setOpened(COORDINATOR)
     moves.makeTask(one)
@@ -438,6 +455,8 @@ export function useAsides({
     say,
     clear,
     makeTask,
+    /** Whether the aside open can be made a task now: the board has it, so the press puts its card there at once. */
+    movable: open.kind === 'aside' && held(open.taskId) !== undefined,
     back: () => setOpened(COORDINATOR),
     dropQuote: () => setOpened((current) => (current.kind === 'new' ? { ...current, quote: null } : current)),
   }
@@ -612,6 +631,7 @@ export function AsideConversation({
   onBack,
   onOpenTask,
   onMakeTask,
+  movable,
   failed,
 }: {
   threadId: string
@@ -619,6 +639,8 @@ export function AsideConversation({
   onOpenTask: (threadId: string) => void
   /** Make it a task: it leaves for the board at once (`useAsides`). */
   onMakeTask: (taskId: string) => void
+  /** Whether the board has it to make a task of (`useAsides`): its move is offered from then. */
+  movable: boolean
   /** Why the person's last move on an aside failed, over the composer; null for none. */
   failed: ReactNode
 }) {
@@ -636,7 +658,7 @@ export function AsideConversation({
       onOpenTask={onOpenTask}
       aside={{
         bar:
-          task === undefined || task.scratch !== true || task.phase === 'settled' ? null : (
+          task === undefined || task.scratch !== true || task.phase === 'settled' || !movable ? null : (
             <AsideMoves
               onMakeTask={() => onMakeTask(task.id)}
               {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
@@ -648,63 +670,22 @@ export function AsideConversation({
   )
 }
 
+/** A quote's words as its few lines over the composer read them: its code's fences, its backticks and its quote marks left out. */
+const glimpseOf = (quote: string) =>
+  quote
+    .split('\n')
+    .filter((line) => !/^`{3,}\s*$/.test(line))
+    .map((line) => line.replace(/^(?:>\s?)+/, ''))
+    .join('\n')
+    .replace(/`+/g, '')
+
 /** What a new aside quotes of the coordinator, over the composer, with a way to drop it. */
 export function AsideQuote({ quote, onDrop }: { quote: string; onDrop: () => void }) {
   return (
     <div className={s.quote}>
       <Icon name="quote" size={12} />
-      <span className={s.quoteText}>{quote}</span>
+      <span className={s.quoteText}>{glimpseOf(quote)}</span>
       <IconButton icon="close" size="small" label={asidesText.dropQuote} onClick={onDrop} />
     </div>
-  )
-}
-
-/** Words the coordinator said, selected in its conversation: a button over them that starts an aside about them. */
-export function AskInAside({ within, onAsk }: { within: RefObject<HTMLElement | null>; onAsk: (quote: string) => void }) {
-  const [at, setAt] = useState<{ x: number; y: number; text: string } | null>(null)
-  useEffect(() => {
-    const look = () => {
-      const selection = document.getSelection()
-      const text = selection?.toString().trim() ?? ''
-      const root = within.current
-      if (selection === null || selection.rangeCount === 0 || text === '' || root === null) return setAt(null)
-      const range = selection.getRangeAt(0)
-      const node = range.commonAncestorContainer
-      const element = node instanceof Element ? node : node.parentElement
-      // Only what an agent said: a turn, in the coordinator's conversation.
-      const turn = element?.closest('article')
-      if (turn == null || !root.contains(turn)) return setAt(null)
-      const rect = range.getBoundingClientRect()
-      setAt({ x: rect.left + rect.width / 2, y: rect.top, text })
-    }
-    const later = () => setTimeout(look, 0)
-    const gone = () => setAt(null)
-    document.addEventListener('mouseup', later)
-    document.addEventListener('keyup', later)
-    document.addEventListener('scroll', gone, true)
-    return () => {
-      document.removeEventListener('mouseup', later)
-      document.removeEventListener('keyup', later)
-      document.removeEventListener('scroll', gone, true)
-    }
-  }, [within])
-  if (at === null) return null
-  return createPortal(
-    <div className={s.ask} style={{ left: at.x, top: at.y }}>
-      <Button
-        size="small"
-        icon="quote"
-        // Pressed, the selection stays until the aside takes it.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          onAsk(at.text.length > 600 ? `${at.text.slice(0, 600)}…` : at.text)
-          document.getSelection()?.removeAllRanges()
-          setAt(null)
-        }}
-      >
-        {asidesText.askAside}
-      </Button>
-    </div>,
-    document.body,
   )
 }

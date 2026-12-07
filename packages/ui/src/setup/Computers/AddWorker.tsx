@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { type ReactNode, useId } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { AskCard } from '../../primitives/Ask/Ask'
@@ -196,6 +196,11 @@ export interface AddWorkerDialogProps {
   /** Check again is pressed and not yet answered. */
   checking?: boolean | undefined
   onClose: () => void
+  /**
+   * At its foot, over SSH: reaching the home through Althar's relay from another network, where it isn't yet (RelayOffer).
+   * Not with a code, which a worker uses at the home's own address.
+   */
+  relay?: ReactNode
   text?: Partial<AddWorkerText> | undefined
 }
 
@@ -223,6 +228,7 @@ export function AddWorkerDialog({
   onCheck,
   checking = false,
   onClose,
+  relay,
   text,
 }: AddWorkerDialogProps) {
   const t = { ...addWorkerText, ...text }
@@ -372,6 +378,7 @@ export function AddWorkerDialog({
         )}
         {unreached && <span className={s.addressHint}>{t.staysAdded}</span>}
         {chosen === 'code' && !blocked && <WorkerCode code={code} home={home} t={t} />}
+        {chosen === 'ssh' && relay}
       </div>
     </Dialog>
   )

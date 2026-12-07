@@ -231,6 +231,11 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'DocumentRefused', why: 'not_markdown' }, said: 'Only markdown documents open here. Open the file in your editor.' },
   { code: { _tag: 'DocumentRefused', why: 'outside' }, said: 'This file isn’t in the task’s worktree.' },
   { code: { _tag: 'DocumentRefused', why: 'too_large' }, said: 'This document is too large to show here. Open it in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'not_table' }, said: 'Only CSV and TSV files show as a table. Open the file in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'outside' }, said: 'This file isn’t in the task’s worktree.' },
+  { code: { _tag: 'TableRefused', why: 'too_large' }, said: 'This file is too large to show as a table. Open it in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'broken' }, said: 'This file doesn’t read as a table.' },
+  { code: { _tag: 'TableRefused', why: 'broken', line: 1204 }, said: 'This file stops reading as a table at line 1,204.' },
   { code: { _tag: 'ImageRefused', why: 'unsupported' }, said: "An image isn't a PNG, JPEG, GIF or WebP image." },
   { code: { _tag: 'ImageRefused', why: 'unsupported', name: 'shot.png' }, said: "shot.png isn't a PNG, JPEG, GIF or WebP image." },
   { code: { _tag: 'ImageRefused', why: 'too_large' }, said: 'An image is over 5 MB.' },
@@ -626,6 +631,13 @@ const HOME: ReadonlyArray<PinnedSentence> = [
     },
     (why) => ({ _tag: 'PhonesRefused', why }),
   ),
+  ...byWhy(
+    {
+      unsaved: 'Althar couldn’t save whether this computer is reached from anywhere. Check the profile’s folder and try again.',
+      key: 'Althar couldn’t keep this computer’s relay key. Check the profile’s folder and try again.',
+    },
+    (why) => ({ _tag: 'RelayRefused', why }),
+  ),
 ]
 
 /** A pull request attached to a task, refused: PR #12, on northwind/web. */
@@ -898,6 +910,32 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
  * computer, or says what a worker, a fetch, the merge line or an agent's file said.
  */
 const WORK: ReadonlyArray<PinnedSentence> = [
+  { code: { _tag: 'CloudRefused', why: 'unreachable' }, said: 'Althar couldn’t reach Althar Cloud. Check your connection, and try again.' },
+  {
+    code: { _tag: 'CloudRefused', why: 'signed_out' },
+    said: 'This computer isn’t signed in to Althar any more. Sign in again, and try again.',
+  },
+  { code: { _tag: 'CloudRefused', why: 'name_malformed' }, said: 'A name is 1 to 200 characters, on one line.' },
+  {
+    code: { _tag: 'CloudRefused', why: 'handle_malformed' },
+    said: 'A handle is lowercase letters, numbers and single hyphens between them, up to 39 characters.',
+  },
+  { code: { _tag: 'CloudRefused', why: 'handle_taken', handle: 'admin' }, said: '@admin is taken.' },
+  { code: { _tag: 'CloudRefused', why: 'handle_taken' }, said: 'That handle is taken.' },
+  { code: { _tag: 'CloudRefused', why: 'picture_unreadable' }, said: 'That isn’t a picture Althar can use. Choose a PNG, JPEG or WebP.' },
+  {
+    code: { _tag: 'CloudRefused', why: 'picture_too_large' },
+    said: 'That picture is too large. Choose one under 5 MB, at most 8192 pixels on a side.',
+  },
+  { code: { _tag: 'CloudRefused', why: 'confirm' }, said: 'Confirm it’s you with your passkey first.' },
+  { code: { _tag: 'CloudRefused', why: 'sign_in_again' }, said: 'Sign in again first: this needs a sign-in from the last 10 minutes.' },
+  { code: { _tag: 'CloudRefused', why: 'sole_owner' }, said: 'You’re the only owner of an organization. Hand it on, or delete it, first.' },
+  { code: { _tag: 'CloudRefused', why: 'gone' }, said: 'That isn’t on your account any more.' },
+  {
+    code: { _tag: 'CloudRefused', why: 'another_account' },
+    said: 'This computer is signed in to another Althar account now, so nothing was changed.',
+  },
+  { code: { _tag: 'CloudRefused', why: 'refused' }, said: 'Althar Cloud didn’t take that. Try again.' },
   { code: { _tag: 'PresetRefused', why: 'nothing_kept' }, said: 'Say which task, or what parts, to keep.' },
   { code: { _tag: 'PresetRefused', why: 'name_taken', name: 'Quick' }, said: 'Another preset is called Quick.' },
   ...byWhy(

@@ -141,6 +141,9 @@ const connected = (
         disk: () => Effect.succeed(ROOMY_DISK),
         // A pull request with no checks has none: no test waits for a host to show them.
         checksAppear: Duration.zero,
+        // What waits for a checkout is looked at again every tenth of a second, not every five, as in the runtime the other tests
+        // use (support.ts): a task that works Local goes back to its branch as soon as what held the checkout has stopped.
+        local: { every: Duration.millis(100) },
       }),
     )
     let boundSender: MessageSender = options.sender ?? { kind: 'window' }
@@ -540,7 +543,7 @@ describe('the API', () => {
     ),
   )
 
-  it.live('streams a command’s output, then reads what it printed and the document the agent wrote', () =>
+  it.live('streams a command’s output, then reads what it printed, the document the agent wrote and a table beside it', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
@@ -584,6 +587,32 @@ describe('the API', () => {
         const document = yield* client.ReadDocument({ threadId: task.threadId, path })
         assert.deepStrictEqual([document.lines, document.body.startsWith('# Notes')], [8, true])
         assert.deepStrictEqual((yield* client.ReadDocument({ threadId: task.threadId, path: 'docs/notes.md' })).body, document.body)
+        // A table beside it reads a page at a time, and is counted; one that breaks says where, in the window's words.
+        const folder = join(path, '..', '..')
+        writeFileSync(join(folder, 'report.csv'), 'day,refunds\n2026-11-02,14\n2026-11-03,"9"\n')
+        writeFileSync(join(folder, 'broken.csv'), 'day,refunds\n2026-11-02,"14\n')
+        assert.deepStrictEqual(yield* client.ReadTable({ threadId: task.threadId, path: 'report.csv' }), {
+          path: 'report.csv',
+          bytes: 41,
+          head: ['day', 'refunds'],
+          rows: [
+            ['2026-11-02', '14'],
+            ['2026-11-03', '9'],
+          ],
+          next: null,
+        })
+        assert.deepStrictEqual(yield* client.CountTableRows({ threadId: task.threadId, path: join(folder, 'report.csv') }), { rows: 2 })
+        const broken = yield* Effect.flip(client.CountTableRows({ threadId: task.threadId, path: 'broken.csv' }))
+        assert.instanceOf(broken, ApiError)
+        if (broken instanceof ApiError)
+          assert.deepStrictEqual(
+            [broken.message, broken.code],
+            ['This file stops reading as a table at line 2.', { _tag: 'TableRefused', why: 'broken', line: 2 }],
+          )
+        assert.strictEqual(
+          (yield* Effect.flip(client.ReadTable({ threadId: task.threadId, path: 'docs/notes.md' }))).message,
+          'Only CSV and TSV files show as a table. Open the file in your editor.',
+        )
         // What the message handed back: a file it points at, and a picture.
         const said = thread.items.findLast((item) => item.kind === 'agent_message')
         assert.deepStrictEqual(
