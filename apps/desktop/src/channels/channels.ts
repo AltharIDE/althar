@@ -112,7 +112,7 @@ export interface Asks {
   'althar:clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:pick-clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:open-folder-access': () => boolean
-  /** A picture in a thread, its full-size original by its address, saved where the person chooses, on a name made from `name` (places/savePicture.ts). */
+  /** A picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), saved where the person chooses, on a name made from `name` (places/savePicture.ts). */
   'althar:save-picture': (address: string, name: string) => PictureSaved
 
   // A store the runtime can't serve, and where Althar keeps its data and new tasks' folders.

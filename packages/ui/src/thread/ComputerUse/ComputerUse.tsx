@@ -11,6 +11,7 @@ import { Kbd } from '../../primitives/Kbd/Kbd'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Problem } from '../../primitives/Problem/Problem'
 import { ImageView } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { type ImageRef, useThreadShell } from '../Shell/Shell'
 import s from './ComputerUse.module.css'
 
@@ -290,6 +291,7 @@ function Session({
                 <ImageView image={image} className={s.shot} />
               </span>
             )}
+            <SavePicture image={image} className={s.save} />
             <figcaption className={s.caption}>{t.latest(latest.of)}</figcaption>
           </figure>
         )}

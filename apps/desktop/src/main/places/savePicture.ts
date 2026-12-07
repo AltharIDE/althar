@@ -13,7 +13,10 @@ import { pictureAsked } from './pictureAddress'
  * one a lead showed): its full-size original, as the window draws it, by its
  * address (althar-picture://shot/<digest>). Main reads it through the
  * window's own session, so a window on another home has it as it draws it,
- * from what it fetched of that home's pictures. The save dialog opens in
+ * from what it fetched of that home's pictures. A picture the window holds
+ * itself, with nothing kept behind it (the latest frame of a task's use of
+ * this computer), comes as its own bytes, a `data:image/…;base64` address,
+ * and is saved as it is. The save dialog opens in
  * Downloads, on the picture's own name with the extension its bytes say. The
  * window names no path, and nothing but a picture is written.
  */
@@ -29,6 +32,23 @@ export const pictureFileName = (name: string, type: PictureType): string =>
 
 const failed = (why: string): PictureSaved => ({ kind: 'failed', why })
 
+/** The most a picture the window sends as its own bytes may be: far past any screen's frame. */
+const LARGEST = 64 * 1024 * 1024
+
+/** A picture's own bytes, as the window holds them: base64 in a data address of a picture's type. */
+const DATA = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/]*={0,2})$/
+
+/** Where the original is: by Althar's address, read through the window's session, or given in the address itself; null for anything else. */
+const sourceOf = (address: unknown): { readonly fetch: string } | { readonly bytes: Uint8Array } | null => {
+  if (typeof address !== 'string') return null
+  const asked = pictureAsked(address)
+  // Only the whole picture: never a smaller copy.
+  if (asked !== null) return asked.width === null ? { fetch: address } : null
+  if (address.length > (LARGEST / 3) * 4 + 64) return null
+  const data = DATA.exec(address)?.[1]
+  return data === undefined ? null : { bytes: new Uint8Array(Buffer.from(data, 'base64')) }
+}
+
 /** The original's bytes, through the session the window draws it in; null where it can't be had. */
 const original = async (contents: WebContents, address: string): Promise<Uint8Array | null> => {
   try {
@@ -40,10 +60,10 @@ const original = async (contents: WebContents, address: string): Promise<Uint8Ar
 }
 
 export const savePicture = async (contents: WebContents, address: unknown, name: unknown): Promise<PictureSaved> => {
-  // Only the whole picture, by Althar's own address for it: never a smaller copy, nor anywhere else.
-  const asked = typeof address === 'string' ? pictureAsked(address) : null
-  if (typeof address !== 'string' || asked === null || asked.width !== null) return failed('This picture can’t be saved.')
-  const bytes = await original(contents, address)
+  // The whole picture, by Althar's own address for it or as its own bytes: never a smaller copy, nor anywhere else.
+  const source = sourceOf(address)
+  if (source === null) return failed('This picture can’t be saved.')
+  const bytes = 'bytes' in source ? source.bytes : await original(contents, source.fetch)
   const type = bytes === null ? null : pictureType(bytes)
   if (bytes === null || type === null) return failed('Couldn’t find this picture.')
   const window = BrowserWindow.fromWebContents(contents)

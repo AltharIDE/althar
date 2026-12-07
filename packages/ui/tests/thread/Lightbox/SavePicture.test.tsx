@@ -7,7 +7,8 @@ import { Gallery } from '../../../src/thread/Gallery/Gallery'
 import { Lightbox } from '../../../src/thread/Lightbox/Lightbox'
 import { type ImageRef, type PictureSaved, ThreadShellProvider } from '../../../src/thread/Shell/Shell'
 import { Shots } from '../../../src/thread/Shots/Shots'
-import { AttachmentKind } from '../../../src/foundations/vocabulary'
+import { AttachmentKind, ComputerPhase } from '../../../src/foundations/vocabulary'
+import { ComputerUse } from '../../../src/thread/ComputerUse/ComputerUse'
 import { You } from '../../../src/thread/You/You'
 
 /** A save the test answers when it chooses, as the person picking where it goes. */
@@ -76,6 +77,21 @@ describe('SavePicture', () => {
       </ThreadShellProvider>,
     )
     expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  })
+})
+
+describe('ComputerUse', () => {
+  it('offers its latest frame to download, as it is', async () => {
+    const user = userEvent.setup()
+    const { save } = answering()
+    const image = { name: 'Primary display', src: 'data:image/png;base64,AAAA' }
+    render(
+      <ThreadShellProvider value={{ openImage: () => {}, savePicture: save }}>
+        <ComputerUse phase={ComputerPhase.Active} activity="Reading Reader" latest={{ of: 'Primary display', image }} />
+      </ThreadShellProvider>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ src: image.src }))
   })
 })
 

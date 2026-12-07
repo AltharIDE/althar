@@ -49,13 +49,31 @@ describe('savePicture', () => {
     expect(new Uint8Array(readFileSync(path))).toEqual(JPEG)
   })
 
+  it('saves a picture the window holds itself, given as its own bytes, as it is', async () => {
+    const { contents, fetch } = window(null)
+    const path = join(downloads, 'frame.png')
+    showSaveDialog.mockResolvedValue({ canceled: false, filePath: path })
+    const frame = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`
+    expect(await savePicture(contents, frame, 'Primary display')).toEqual({ kind: 'saved' })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(showSaveDialog.mock.calls[0]?.[0]).toMatchObject({ defaultPath: join(downloads, 'Primary display.png') })
+    expect(new Uint8Array(readFileSync(path))).toEqual(PNG)
+  })
+
   it('writes nothing where the person cancels', async () => {
     showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
     expect(await savePicture(window(PNG).contents, ADDRESS, 'Board')).toEqual({ kind: 'cancelled' })
   })
 
   it('saves only a whole picture by Althar’s own address: never a smaller copy, nor anything else', async () => {
-    for (const address of [`${ADDRESS}?w=1120`, 'file:///etc/passwd', 'https://example.com/a.png', 42]) {
+    for (const address of [
+      `${ADDRESS}?w=1120`,
+      'file:///etc/passwd',
+      'https://example.com/a.png',
+      'data:text/html;base64,PGgxPg==',
+      'data:image/svg+xml;base64,PHN2Zz4=',
+      42,
+    ]) {
       const { contents, fetch } = window(PNG)
       expect(await savePicture(contents, address, 'Board')).toEqual({ kind: 'failed', why: 'This picture can’t be saved.' })
       expect(fetch).not.toHaveBeenCalled()
@@ -66,6 +84,11 @@ describe('savePicture', () => {
   it('says so where the picture can’t be had, or isn’t a picture, before asking where it goes', async () => {
     expect(await savePicture(window(null).contents, ADDRESS, 'Board')).toEqual({ kind: 'failed', why: 'Couldn’t find this picture.' })
     expect(await savePicture(window(new Uint8Array([1, 2, 3])).contents, ADDRESS, 'Board')).toEqual({
+      kind: 'failed',
+      why: 'Couldn’t find this picture.',
+    })
+    // Bytes that say they're a picture and aren't.
+    expect(await savePicture(window(null).contents, 'data:image/png;base64,AQID', 'Board')).toEqual({
       kind: 'failed',
       why: 'Couldn’t find this picture.',
     })

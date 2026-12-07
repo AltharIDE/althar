@@ -1,9 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 
 import { type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+import { artifactPath } from '@althar/runtime/artifacts'
 
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, say, startTask, still, toConversation } from './support'
@@ -81,6 +83,19 @@ const offered = (electronApp: ElectronApplication) => electronApp.evaluate(() =>
 /** A PNG's size, from its header: the original, not a smaller copy. */
 const sizeOf = (bytes: Buffer) => ({ width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) })
 
+const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+/** The digest a picture in the thread is drawn by, from the address of its smaller copy: the original's, as the store keeps it. */
+const digestShown = async (picture: Locator) => /shot\/([0-9a-f]{64})/.exec((await picture.getAttribute('src')) ?? '')?.[1]
+
+/** Waits for a file saved into `into` by name, and takes it, so the same name saved again is seen afresh. */
+const taken = async (into: string, name: string) => {
+  await expect.poll(() => existsSync(join(into, name))).toBe(true)
+  const bytes = readFileSync(join(into, name))
+  rmSync(join(into, name))
+  return bytes
+}
+
 /** The part of the window around `around`, at 1×, with room. */
 const shoot = async (page: Page, around: Locator, path: string, room = 12) => {
   const box = await around.boundingBox()
@@ -104,7 +119,8 @@ test('saves a picture in a conversation, sent or shown, from the thread and from
 
     // The coordinator: a screenshot the person sends, saved from their own message, its original as they sent it.
     await composer(page).click()
-    await drop(page, composer(page), { name: 'refunds.png', bytes: png(640, 400) })
+    // Wider than the smaller copy the thread draws it from (1120), so the original and that copy differ.
+    await drop(page, composer(page), { name: 'refunds.png', bytes: png(1800, 900) })
     await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'refunds.png' })).toBeVisible()
     await startTask(page, 'Fix the refunds layout', '[lead:finish] [lead:edit]')
     const sent = page.getByRole('button', { name: 'View refunds.png' }).first()
@@ -117,10 +133,18 @@ test('saves a picture in a conversation, sent or shown, from the thread and from
     await still(page)
     await shoot(page, chip, 'test-results/save-picture-sent-light.png', 40)
     await download.click()
-    await expect.poll(() => readdirSync(into)).toContain('refunds.png')
-    expect(sizeOf(readFileSync(join(into, 'refunds.png')))).toEqual({ width: 640, height: 400 })
+    const artifacts = join(home, 'profile', 'artifacts')
+    const fromThread = await taken(into, 'refunds.png')
+    expect(sizeOf(fromThread)).toEqual({ width: 1800, height: 900 })
+    // What was saved is the original the store keeps, byte for byte.
+    expect(existsSync(artifactPath(artifacts, digestOf(fromThread)))).toBe(true)
+    // And from the lightbox, the same.
+    await sent.click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click()
+    expect(digestOf(await taken(into, 'refunds.png'))).toBe(digestOf(fromThread))
+    await page.keyboard.press('Escape')
     const downloads = await electronApp.evaluate(({ app }) => app.getPath('downloads'))
-    expect(await offered(electronApp)).toEqual([join(downloads, 'refunds.png')])
+    expect(await offered(electronApp)).toEqual([join(downloads, 'refunds.png'), join(downloads, 'refunds.png')])
 
     // A task's lead shows pictures: each saved from the thread, and from the lightbox, the one showing.
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
@@ -138,9 +162,13 @@ test('saves a picture in a conversation, sent or shown, from the thread and from
     await still(page)
     await shoot(page, figure.locator('xpath=..'), 'test-results/save-picture-shown-light.png', 44)
     await shownDownload.click()
-    await expect.poll(() => readdirSync(into)).toContain('before.png')
+    const beforeSaved = await taken(into, 'before.png')
     await expect(figure.getByRole('button', { name: 'Downloaded' })).toBeVisible()
-    expect(sizeOf(readFileSync(join(into, 'before.png'))).width).toBe(480)
+    expect(digestOf(beforeSaved)).toBe(await digestShown(before.getByRole('img')))
+    // Read before the lightbox opens: the thread behind it is hidden from assistive technology meanwhile.
+    const afterDigest = await digestShown(
+      round.getByRole('button', { name: 'View Checkout after the retry: it goes through full size' }).getByRole('img'),
+    )
 
     await before.click()
     const dialog = page.getByRole('dialog')
@@ -148,7 +176,7 @@ test('saves a picture in a conversation, sent or shown, from the thread and from
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('dialog', { name: 'after.png' })).toBeVisible()
     await dialog.getByRole('button', { name: 'Download', exact: true }).click()
-    await expect.poll(() => readdirSync(into)).toContain('after.png')
+    expect(digestOf(await taken(into, 'after.png'))).toBe(afterDigest)
     await expect(dialog.getByRole('button', { name: 'Downloaded' })).toBeVisible()
     await still(page)
     await page.screenshot({ path: 'test-results/save-picture-lightbox-light.png', scale: 'css' })

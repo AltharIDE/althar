@@ -290,7 +290,7 @@ export interface Host {
   readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */
   readonly editorPicture: (id: string) => Promise<string | null>
-  /** Saves a picture in a thread, its full-size original by its address (`althar-picture://`), where the person chooses on this computer. */
+  /** Saves a picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), where the person chooses on this computer. */
   readonly savePicture?: (address: string, name: string) => Promise<PictureSaved>
   /** The Mac's alert sounds a notification can play, by name; none off a Mac. */
   readonly sounds: () => Promise<ReadonlyArray<string>>
