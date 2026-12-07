@@ -65,6 +65,7 @@ export function ReviewedWith({ instructions }: { instructions: ReadonlyArray<Rev
       {cut !== undefined && (
         <>
           {reportText.onlyStart}
+          {repositories.length > 1 && reportText.whose(cut.repository)}
           <code>{cut.path}</code>
           {reportText.tooLong}
         </>

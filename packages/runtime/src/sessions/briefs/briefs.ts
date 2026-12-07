@@ -16,7 +16,12 @@ import { LAST_MESSAGE_COORDINATOR, LAST_MESSAGE_LEAD, LAST_MESSAGE_REVIEWER } fr
 import { notesOf } from '../../store/threads/notes'
 import { PAGE_VIEW_BRIEF } from '../../kit/bridges/pageBridge'
 import { type Policies, worksInOf } from '../../policy/policies'
-import { instructionsSection, taskInstructions } from '../../policy/reviewInstructions'
+import {
+  changeReviewInstructions,
+  mergedReviewInstructions,
+  pullRequestReviewInstructions,
+  reviewInstructionsInBrief,
+} from '../../policy/reviewInstructions'
 import { LEAD_PLANS_FROM_PRESETS, PARTS_CHANGE, PLAN_FROM_PRESETS } from '../../agents/models/presetBrief'
 import { evidenceFolderOf } from '../../workspace/worktrees/reviewCopy'
 import { type Reviewed, reviewOf, reviewBrief as reviewingBrief } from '../../connections/codeHosts/reviewing'
@@ -148,7 +153,14 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
    */
   const reviewTaskBrief = (thread: TaskThread, review: Reviewed) =>
     Effect.gen(function* () {
-      const instructions = yield* taskInstructions(thread.taskId, { deviceId: instance.deviceId, access: 'read' })
+      // From its default branch; from where its change started where it had merged already, as that branch has the change now.
+      const instructions = yield* reviewInstructionsInBrief(
+        pullRequestReviewInstructions(
+          thread.taskId,
+          { url: review.url, mergedFrom: review.merged === true ? review.baseCommit : null },
+          instance.deviceId,
+        ),
+      )
       return [
         ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust, instructions }),
         ...askedFor(thread),
@@ -160,13 +172,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
   const reviewBrief = (thread: ReviewThread) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      // The repository's own instructions for its reviewers, from its default branch: never the change's, which may rewrite them.
-      const instructions = instructionsSection(
-        yield* taskInstructions(thread.taskId, {
-          deviceId: instance.deviceId,
-          access: 'write',
-          only: thread.repositories.map((repository) => repository.name),
-        }),
+      // The repository's own instructions for its reviewers, from its default branch: never the change's, which may rewrite
+      // them; after a merge, as that branch stood before the change, which it has now. Its report names them read alike.
+      const instructions = yield* reviewInstructionsInBrief(
+        thread.merged === undefined
+          ? changeReviewInstructions(thread.taskId, instance.deviceId)
+          : mergedReviewInstructions(thread.taskId, thread.merged.url, instance.deviceId),
       )
       const instructed = instructions === null ? [] : [instructions]
       const [lead] = yield* sql<{ content: string }>`

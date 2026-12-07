@@ -5,7 +5,6 @@ import { SqlClient } from 'effect/sql'
 import { Connections } from '../connections'
 import { NotFound } from '../../kit/errors/errors'
 import { addReadCopy } from '../../kit/git/git'
-import { type Instructions, instructionsSection } from '../../policy/reviewInstructions'
 import { roomFor } from '../../workspace/worktrees/room'
 import { LAST_MESSAGE_REVIEWING } from '../../store/threads/lastMessage'
 import { LOGS_TO_LEAD, logForLead, readLog } from './checkLogs'
@@ -44,6 +43,8 @@ export const Reviewed = Schema.Struct({
   base: Schema.String,
   /** Where its change starts here: where its head meets its base, or its base where they never meet. */
   baseCommit: Schema.String,
+  /** It had merged when Althar fetched it, as a review after its merge reads it: its base has its change now. */
+  merged: Schema.optional(Schema.Boolean),
   additions: Schema.NullOr(Schema.Int),
   deletions: Schema.NullOr(Schema.Int),
   changedFiles: Schema.NullOr(Schema.Int),
@@ -109,12 +110,13 @@ export const reviewBrief = (task: {
   readonly cwd: string
   readonly review: Reviewed
   readonly trust?: 'safe' | 'full' | null
-  readonly instructions?: Instructions | null
+  /** The repository's own instructions for its reviewers, as the brief says them (policy/reviewInstructions.ts). */
+  readonly instructions?: string | null
 }) => {
   const { review } = task
   const trust = task.trust ?? null
   const name = pullRequestWords(review)
-  const instructions = instructionsSection(task.instructions ?? null)
+  const instructions = task.instructions ?? null
   return [
     `You are reviewing someone else's pull request, in Althar: ${review.author}'s ${name}, "${review.title}", on ${review.repository.join('/')}, into ${review.base}. Althar keeps the task's record and answers your permission requests.`,
     review.outside

@@ -47,7 +47,7 @@ describe('what a reviewer went by', () => {
     report([REVIEW_MD, { ...REVIEW_MD, path: '.althar/review.md' }, { repository: 'web', path: 'REVIEW.md', branch: 'trunk', cut: true }])
     expect(
       lineOf(
-        'Reviewed with api’s REVIEW.md and .althar/review.md from main, and web’s REVIEW.md from trunk. Only the start of REVIEW.md was given: it’s too long.',
+        'Reviewed with api’s REVIEW.md and .althar/review.md from main, and web’s REVIEW.md from trunk. Only the start of web’s REVIEW.md was given: it’s too long.',
       ),
     ).toBeTruthy()
   })

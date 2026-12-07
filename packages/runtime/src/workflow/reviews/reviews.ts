@@ -33,7 +33,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { commitOf, fetchedRefs, gitOutcome } from '../../kit/git/git'
 import { gitSummary } from '../../kit/git/gitSaid'
 import { Instance } from '../../store/instance/instance'
-import { followed, instructionsSection, taskInstructions } from '../../policy/reviewInstructions'
+import { pullRequestReviewInstructions, reviewInstructionsFollowed, reviewInstructionsInBrief } from '../../policy/reviewInstructions'
 import { freeSlug, slugify } from '../../workspace/projects/projects'
 import { logForLead, logPage, LOGS_TO_LEAD, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import {
@@ -716,6 +716,7 @@ export class Reviews extends Context.Service<
               head: head.value,
               base: pull.target,
               baseCommit,
+              ...(pull.state === 'merged' ? { merged: true } : {}),
               additions: pull.additions,
               deletions: pull.deletions,
               changedFiles: pull.changedFiles,
@@ -1134,8 +1135,14 @@ export class Reviews extends Context.Service<
           const verdict = startingVerdict(asked.verdict, review.outside)
           const drafter = yield* drafterOf(access.threadId)
           const account = yield* accountOf(review)
-          // The repository's own instructions its lead was given, which its card names.
-          const instructions = followed(yield* taskInstructions(taskId, { deviceId: instance.deviceId, access: 'read' }))
+          // The repository's own instructions its lead was given for this pull request, which its card names.
+          const instructions = reviewInstructionsFollowed(
+            yield* pullRequestReviewInstructions(
+              taskId,
+              { url: review.url, mergedFrom: review.merged === true ? review.baseCommit : null },
+              instance.deviceId,
+            ),
+          )
           const content = {
             suggested: asked.verdict,
             verdict,
@@ -1833,8 +1840,11 @@ export class Reviews extends Context.Service<
               severity: 'info',
               title: `Reviews ${author}’s ${name}, “${pull.title}”, beside its own work.`,
             })
-            // The repository's own instructions for its reviewers go with it, as a review task's brief gives them.
-            const instructions = instructionsSection(yield* taskInstructions(input.taskId, { deviceId: instance.deviceId, access: 'read' }))
+            // The repository's own instructions for its reviewers go with it, as a review task's brief gives them, or that they
+            // couldn't be read: its copy is made already, and asked again it is `already`.
+            const instructions = yield* reviewInstructionsInBrief(
+              pullRequestReviewInstructions(input.taskId, { url: pull.url, mergedFrom: null }, instance.deviceId),
+            )
             yield* sessions
               .send({
                 envelope: yield* envelope('thread.send', { threadId: task.threadId }),

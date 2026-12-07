@@ -1053,6 +1053,7 @@ export class Sessions extends Context.Service<
           return {
             role: 'reviewer',
             merged: {
+              url: review.url,
               words: review.number === null ? 'the pull request' : `#${review.number}`,
               bringsBack: review.bringsBack === 'all' ? 'all' : 'major',
             },
