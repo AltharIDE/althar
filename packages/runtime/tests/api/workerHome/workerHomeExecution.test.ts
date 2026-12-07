@@ -458,8 +458,9 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         assert.include((yield* Effect.flip(capture(input))).message, 'did not return its staged files')
         reachable = false
         assert.strictEqual((yield* Effect.flip(running.checkpoint)).message, 'Worker disconnected.')
-        outcome(exit)
-        assert.deepStrictEqual(yield* running.transport.exited, { code: null, signal: 'SIGTERM' })
+        const problem = 'Could not start the configured agent: permission denied.'
+        outcome({ ...exit, outcome: AgentRunOutcome.START_FAILED, problem })
+        assert.deepStrictEqual(yield* running.transport.exited, { code: null, signal: null, reason: problem })
       }),
     )
     assert.strictEqual(stopping, 1)

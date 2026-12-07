@@ -1654,6 +1654,8 @@ export const workerExecution = (
                 (result) => ({
                   code: result.exitCode ?? null,
                   signal: result.outcome === AgentRunOutcome.STOPPED ? 'SIGTERM' : null,
+                  // What the worker said of it, as where it couldn't launch the agent once the run was ready.
+                  ...(result.problem ? { reason: result.problem } : {}),
                 }),
                 () => ({ code: null, signal: null }),
               ),
