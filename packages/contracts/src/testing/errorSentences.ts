@@ -231,6 +231,11 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'DocumentRefused', why: 'not_markdown' }, said: 'Only markdown documents open here. Open the file in your editor.' },
   { code: { _tag: 'DocumentRefused', why: 'outside' }, said: 'This file isn’t in the task’s worktree.' },
   { code: { _tag: 'DocumentRefused', why: 'too_large' }, said: 'This document is too large to show here. Open it in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'not_table' }, said: 'Only CSV and TSV files show as a table. Open the file in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'outside' }, said: 'This file isn’t in the task’s worktree.' },
+  { code: { _tag: 'TableRefused', why: 'too_large' }, said: 'This file is too large to show as a table. Open it in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'broken' }, said: 'This file doesn’t read as a table.' },
+  { code: { _tag: 'TableRefused', why: 'broken', line: 1204 }, said: 'This file stops reading as a table at line 1,204.' },
   { code: { _tag: 'ImageRefused', why: 'unsupported' }, said: "An image isn't a PNG, JPEG, GIF or WebP image." },
   { code: { _tag: 'ImageRefused', why: 'unsupported', name: 'shot.png' }, said: "shot.png isn't a PNG, JPEG, GIF or WebP image." },
   { code: { _tag: 'ImageRefused', why: 'too_large' }, said: 'An image is over 5 MB.' },
@@ -626,6 +631,13 @@ const HOME: ReadonlyArray<PinnedSentence> = [
     },
     (why) => ({ _tag: 'PhonesRefused', why }),
   ),
+  ...byWhy(
+    {
+      unsaved: 'Althar couldn’t save whether this computer is reached from anywhere. Check the profile’s folder and try again.',
+      key: 'Althar couldn’t keep this computer’s relay key. Check the profile’s folder and try again.',
+    },
+    (why) => ({ _tag: 'RelayRefused', why }),
+  ),
 ]
 
 /** A pull request attached to a task, refused: PR #12, on northwind/web. */
@@ -924,6 +936,7 @@ const WORK: ReadonlyArray<PinnedSentence> = [
     said: 'This computer is signed in to another Althar account now, so nothing was changed.',
   },
   { code: { _tag: 'CloudRefused', why: 'refused' }, said: 'Althar Cloud didn’t take that. Try again.' },
+  { code: { _tag: 'InstructionsRefused', why: 'long', most: 4000 }, said: 'Instructions are at most 4,000 characters.' },
   { code: { _tag: 'PresetRefused', why: 'nothing_kept' }, said: 'Say which task, or what parts, to keep.' },
   { code: { _tag: 'PresetRefused', why: 'name_taken', name: 'Quick' }, said: 'Another preset is called Quick.' },
   ...byWhy(

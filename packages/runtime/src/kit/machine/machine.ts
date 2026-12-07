@@ -14,7 +14,8 @@ import type { PressureReading } from './resourcePressure'
  * system has: every core's time so far from Node; memory in use from
  * `vm_stat` on a Mac, counted as Activity Monitor does (apps, wired and
  * compressed, not cache), and from /proc/meminfo on Linux; the memory
- * pressure macOS reports, from `sysctl`; and every process with its parent,
+ * pressure macOS reports, from `sysctl`, each by its path, as an app's PATH
+ * may lack it; and every process with its parent,
  * when it started, its CPU time and its memory. A process's CPU time counts
  * what the children it has reaped used too, so work that started and ended
  * between two readings isn't lost: on a Mac the kernel says it to a small
@@ -70,6 +71,31 @@ export const workOf = (work: {
   readonly projectId: string
   readonly taskId: string | null
 }) => (work.taskId === null ? `${work.kind}:${work.projectId}` : `task:${work.taskId}`)
+
+/** The variable Docker Compose names a stack by, its containers, networks and volumes after it. */
+export const COMPOSE = 'COMPOSE_PROJECT_NAME'
+
+/**
+ * The stack name a task's folder gives what starts in it (`<project>-<task>`, as the folder is
+ * `<root>/<project>/<task>`): its own, so tasks' stacks of the same repository never take each other's containers, nor
+ * the person's from their own checkout, which Compose names after the repository's folder. As Compose takes it: lower
+ * case, letters, digits, dashes and underscores, from a letter or a digit.
+ */
+export const composeOf = (taskFolder: string): string => {
+  const parts = taskFolder.split(/[\\/]+/).filter((part) => part !== '')
+  return parts
+    .slice(-2)
+    .join('-')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+}
+
+/** What a process started for a task's folder is told of its stack, in its environment; nothing where the folder names none. */
+export const composeEnvOf = (taskFolder: string): Readonly<Record<string, string>> => {
+  const name = composeOf(taskFolder)
+  return name === '' ? {} : { [COMPOSE]: name }
+}
 
 /** What `workOf` said, read back; null for anything else. */
 export const workIn = (
@@ -336,16 +362,30 @@ const output = (command: string, args: ReadonlyArray<string>, failing = false): 
     }
   })
 
-const memoryOn = (platform: NodeJS.Platform): Effect.Effect<Reading['memory']> =>
+/** The Mac's own commands, by their paths: a PATH that lacks them, as an app's may, finds nothing else by their names. */
+const VM_STAT = '/usr/bin/vm_stat'
+const SYSCTL = '/usr/sbin/sysctl'
+
+/** The memory pressure macOS reports; null elsewhere, or where it can't be read. */
+const levelOn = (platform: NodeJS.Platform): Effect.Effect<MemoryPressure | null> =>
+  platform === 'darwin'
+    ? Effect.map(output(SYSCTL, ['-n', 'kern.memorystatus_vm_pressure_level']), (level) => (level === null ? null : pressureOf(level)))
+    : Effect.succeed(null)
+
+/**
+ * Memory in use and all of it, as the system counts it, without what it keeps as cache; null where it can't be read so.
+ * On a Mac only `vm_stat` says it: Node's free memory is the pages nothing holds, which macOS keeps near none on purpose,
+ * so read from it a Mac would seem all but full (DEV-326). Elsewhere Node's figure leaves cache out, and stands in.
+ */
+const memoryOn = (platform: NodeJS.Platform): Effect.Effect<Reading['memory'] | null> =>
   Effect.gen(function* () {
     const total = totalmem()
-    // Elsewhere, and where these can't be read, free memory is all Node says: on a Mac it counts cache as in use.
-    const fallback = { used: Math.max(0, total - freemem()), total }
     if (platform === 'darwin') {
-      const text = yield* output('vm_stat', [])
+      const text = yield* output(VM_STAT, [])
       const used = text === null ? null : usedOfVmStat(text)
-      return used === null ? fallback : { used: Math.min(used, total), total }
+      return used === null ? null : { used: Math.min(used, total), total }
     }
+    const fallback = { used: Math.max(0, total - freemem()), total }
     if (platform === 'linux') {
       const text = yield* Effect.promise(() => readFile('/proc/meminfo', 'utf8').catch(() => null))
       return (text === null ? null : memoryOfMeminfo(text)) ?? fallback
@@ -358,15 +398,12 @@ export const readPressure = (platform: NodeJS.Platform = process.platform): Effe
   Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis
     const cores = coresOf(cpus())
-    const [memory, level] = yield* Effect.all(
-      [memoryOn(platform), platform === 'darwin' ? output('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']) : Effect.succeed(null)],
-      { concurrency: 'unbounded' },
-    )
+    const [memory, pressure] = yield* Effect.all([memoryOn(platform), levelOn(platform)], { concurrency: 'unbounded' })
     return {
       at,
       cores,
       memory,
-      pressure: level === null ? null : pressureOf(level),
+      pressure,
       contention: platform === 'win32' ? null : (loadavg()[0] ?? 0) / Math.max(1, cores.count),
     }
   })
@@ -426,15 +463,12 @@ export const readMachine = (platform: NodeJS.Platform = process.platform, lean =
     const at = yield* Clock.currentTimeMillis
     const cores = coresOf(cpus())
     if (lean) return { at, cores, memory: { used: 0, total: 0 }, pressure: null, ...(yield* processesOn(platform)) }
-    const [memory, level, listing] = yield* Effect.all(
-      [
-        memoryOn(platform),
-        platform === 'darwin' ? output('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']) : Effect.succeed(null),
-        processesOn(platform),
-      ],
-      { concurrency: 'unbounded' },
-    )
-    return { at, cores, memory, pressure: level === null ? null : pressureOf(level), ...listing }
+    const [memory, pressure, listing] = yield* Effect.all([memoryOn(platform), levelOn(platform), processesOn(platform)], {
+      concurrency: 'unbounded',
+    })
+    // The meter draws what Node says where the system can't say more: what keeps agents waiting never reads it (resourcePressure.ts).
+    const total = totalmem()
+    return { at, cores, memory: memory ?? { used: Math.max(0, total - freemem()), total }, pressure, ...listing }
   })
 
 /** How many pids go to one reading of their environments: a command line has room for them. */

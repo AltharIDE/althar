@@ -40,6 +40,8 @@ const cloud = () => {
     /** How many calls are turned away before the token is renewed. */
     turnedDown: 0,
     unreachable: false,
+    /** Every call on the person's session is answered with this status and reason, as a cloud failing says it. */
+    outage: null as { status: number; reason: string } | null,
     /** The person proved it is them with their passkey lately. */
     confirmed: false,
     /** Signed in already: signing in again is a new session, with tokens of its own. */
@@ -91,6 +93,8 @@ const cloud = () => {
     const authorization = new Headers(init?.headers).get('authorization')
     calls.push({ path, method, body, bytes, authorization })
     if (state.unreachable) throw new Error('getaddrinfo ENOTFOUND cloud.test')
+    if (state.outage !== null && path.startsWith('/api/me'))
+      return Response.json({ error: 'unavailable', reason: state.outage.reason }, { status: state.outage.status })
     if (path === '/api/device/code')
       return Response.json({
         deviceCode: 'secret-device-code',
@@ -380,6 +384,29 @@ describe('this computer’s Althar account, signed in', () => {
     }).pipe(Effect.provide(layer), onTestClock)
   })
 
+  it.effect('says which session is kept: a new sign-in or a sign-out moves it; a renewal or a profile edit leaves it', () => {
+    const { calls, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* CloudAccount
+      const signedOut = yield* account.session
+      yield* signedIn
+      const first = yield* account.session
+      expect(first).not.toBe(signedOut)
+      // Its tokens renewed, and the person's name changed: the same session.
+      yield* TestClock.adjust(Duration.minutes(10))
+      yield* account.authorized('/me/sessions', { method: 'GET' })
+      expect(calls.some((call) => call.path === '/api/token' && call.body?.refreshToken !== undefined)).toBe(true)
+      yield* account.changeProfile({ name: 'Mara' })
+      expect(yield* account.session).toBe(first)
+      // Signed in again, as the same person: another session.
+      yield* signedIn
+      const second = yield* account.session
+      expect(second).not.toBe(first)
+      yield* account.signOut
+      expect(yield* account.session).not.toBe(second)
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
   it.effect('gives the rest of the runtime a call on the session, renewed as its own are, and says when nobody is signed in', () => {
     const { calls, state, layer } = cloud()
     return Effect.gen(function* () {
@@ -390,11 +417,20 @@ describe('this computer’s Althar account, signed in', () => {
       const answered = yield* account.authorized('/me/sessions', { method: 'GET' })
       expect(answered.ok && Array.isArray(answered.body)).toBe(true)
       expect(calls.findLast((call) => call.path === '/api/me/sessions')?.authorization).toBe('Bearer access-2')
-      // Refused as the cloud says it, unreached as null, and ended as signed out, which signs this computer out.
-      expect(yield* account.authorized('/me/deletion')).toEqual({ ok: false, reason: 'confirm_it_is_you' })
+      // Refused as the cloud says it, with its status, unreached as null, and ended as signed out, which signs this
+      // computer out.
+      expect(yield* account.authorized('/me/deletion')).toEqual({ ok: false, reason: 'confirm_it_is_you', status: 403 })
       state.unreachable = true
-      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: null })
+      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: null, status: null })
       state.unreachable = false
+      // A cloud failing with a reason of its own still says it failed, by its status, so a caller asks again.
+      state.outage = { status: 503, reason: 'service_unavailable' }
+      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({
+        ok: false,
+        reason: 'service_unavailable',
+        status: 503,
+      })
+      state.outage = null
       state.ended = true
       state.renewal = 'session_ended'
       expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: 'signed_out' })

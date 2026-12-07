@@ -194,6 +194,16 @@ export const homeStore = (profile: string) => {
         const renamed = { ...found, name: label }
         return { homes: homes.map((one) => (one.id === id ? renamed : one)), result: renamed }
       }),
+    /** A home's relay names, as it said them: kept where they changed, for reaching it from anywhere (`connection/bridge.ts`). */
+    relayed: (id: string, relays: ReadonlyArray<string>) =>
+      change((homes) => {
+        const found = homes.find((one) => one.id === id)
+        if (found?.https === undefined || JSON.stringify(found.https.relays ?? []) === JSON.stringify(relays))
+          return { homes, result: undefined }
+        const { relays: _was, ...https } = found.https
+        const changed = { ...found, https: relays.length === 0 ? https : { ...https, relays: [...relays] } }
+        return { homes: homes.map((one) => (one.id === id ? changed : one)), result: undefined }
+      }),
     /** A saved home reached another way: its identity stays, only how SSH reaches it changes. */
     change: (id: string, ssh: SshHomeTarget) =>
       change((homes) => {

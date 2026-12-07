@@ -33,7 +33,7 @@ import { useServices } from '../../data/Services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { pillOf, runIdOf } from '../../shared/tasks/running'
 import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items/items'
@@ -62,8 +62,9 @@ import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
-import { composerComment, drop, useComments } from '../../shared/composer/comments'
+import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
+import { QuoteSelected } from '../../shared/conversation/QuoteSelected'
 import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
 import { AutomationsView } from '../automations/AutomationsView'
@@ -96,7 +97,6 @@ import {
   AsideQuote,
   AsidesBar,
   passagesOf,
-  AskInAside,
   asidesText,
   COORDINATOR,
   opensInPlace,
@@ -296,6 +296,8 @@ export interface ProjectSettingsActions {
   readonly section?: ProjectSection
   /** Althar's own settings, at its code hosts and trackers, where connections are managed. */
   readonly onConnections: () => void
+  /** Althar's own settings, at the person's instructions for every project. */
+  readonly onInstructions?: () => void
 }
 
 /** The thread of the newest task card waiting for a free agent, if any. */
@@ -700,7 +702,7 @@ export function ProjectView({
   /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go. */
   const startAside = (body: string) => {
     if (body.trim() === '') return
-    setDraft('')
+    draftSent(draftOf)
     void asides.say(body).then(
       (went) => {
         if (!went) setDraft((current) => (current === '' ? body : current))
@@ -731,7 +733,7 @@ export function ProjectView({
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator.
     if (clearing.command(body)) {
-      setDraft('')
+      draftSent(draftOf)
       return
     }
     // A new aside: the coordinator's composer starts it, with what it quotes, and it opens.
@@ -870,7 +872,7 @@ export function ProjectView({
             pages.reopen(about, id)
           }
         }}
-        onRemoveComment={(id) => drop(draftOf, id)}
+        onRemoveComment={(id) => takeOff(draftOf, id)}
         {...(busy && talkingTo.kind !== 'new' ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy && talkingTo.kind !== 'new'}
         queued={queued}
@@ -1080,6 +1082,7 @@ export function ProjectView({
               connectionsNeedYou={settingsNeedYou}
               runnables={coordinator?.runnables ?? null}
               onConnections={settings.onConnections}
+              {...(settings.onInstructions === undefined ? {} : { onInstructions: settings.onInstructions })}
             />
           </div>
         ) : (
@@ -1127,6 +1130,7 @@ export function ProjectView({
                         onBack={asides.back}
                         onOpenTask={onTask}
                         onMakeTask={asides.makeTask}
+                        movable={asides.movable}
                         failed={asideMoves.failed === null ? null : <AsideMoveFailed moves={asideMoves} className={s.failure} />}
                       />
                     ) : aside.kind === 'new' ? (
@@ -1234,7 +1238,7 @@ export function ProjectView({
                             </ThreadShellProvider>
                           </Thread>
                         </ConversationFace>
-                        <AskInAside within={coordinatorFace} onAsk={asides.begin} />
+                        <QuoteSelected within={coordinatorFace} composer={composing} dictation={voice.dictation} onAsk={asides.begin} />
                       </div>
                     )}
                   </>

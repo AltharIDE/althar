@@ -1,6 +1,6 @@
 import { emitterPort, type ClientIdentity, type PortLike } from '@althar/contracts'
 import { join } from 'node:path'
-import { openSshConnection, openHttpsConnection, signDeviceMessage, type DeviceKey, type SshRuntime } from '@althar/transport-node'
+import { openHomeConnection, openSshConnection, signDeviceMessage, type DeviceKey, type SshRuntime } from '@althar/transport-node'
 import { Deferred, Effect } from 'effect'
 
 import type { RemoteHome } from '../homes/homes'
@@ -20,7 +20,7 @@ export const bridgeHome = (home: RemoteHome, front: PortLike, ready: (identity: 
       const connection =
         home.https === undefined
           ? yield* openSshConnection({ ...home.ssh, homeId: home.homeId }, sshRuntime())
-          : yield* openHttpsConnection(home.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
+          : yield* openHomeConnection(home.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
       const done = yield* Deferred.make<void>()
       const end = () => {
         Deferred.doneUnsafe(done, Effect.void)

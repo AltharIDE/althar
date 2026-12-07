@@ -49,10 +49,11 @@ import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
 import { useAppVersion } from '../../shared/window/appVersion'
-import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
-import { useHomeName } from '../homes/useHomes'
+import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { device, platform } from '../../shared/words/device'
+import { useHomeName } from '../../shared/words/homeName'
 import { choosing, edgePlaces, edgeWords } from '../../shared/window/edge'
 import { useEditorPictures, useEditorsRead } from '../../shared/code/OpenIn'
 import { usePlaces } from '../../shared/computers/usePlaces'
@@ -96,8 +97,10 @@ import { PLACES, useStorage } from './computer/useStorage'
 import { type RunOutside, useRunOutside } from './tasks/useRunOutside'
 import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
-import { ServersSection, SkillsSection } from './agents/ToolSections'
+import { OwnSetupSection, ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
+import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
+import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
 /*
  * Althar's settings, as a tab of the window beside the home's. Down the
@@ -110,6 +113,13 @@ import { AgentCatalogSection } from './agents/AgentCatalogSection'
  * where it was made, and what was kept comes back. Nothing here says what
  * is running: settings are calm.
  */
+
+/** The person's instructions for every project, where the window's home doesn't show them here. */
+const unshownInstructions: Unshown = {
+  icon: 'pencil',
+  title: (home: string) => `Your instructions for every project stay on ${home} for now`,
+  line: `${farText('them')} Its agents there still follow them.`,
+}
 
 export interface SettingsPageProps {
   start: StartModel
@@ -165,6 +175,8 @@ export function SettingsPage({
   const accounts = useAccountSignIn(start)
   // Here too, so a choice still being kept outlasts a look at another section; where Althar shows is asked again as its section opens.
   const looks: Looks = { appIcon: useAppIcon(), edge: useEdgePlace(section === 'appearance') }
+  // And what the person is writing of their instructions, unsaved, so a look at another section loses none of it.
+  const instructions = useInstructions(null)
   const agents = start.status?.agents ?? []
   // Asked to sign an agent in again: its tab opens with its signed-out account's sign-in started, which takes focus. Once.
   const [asked, setAsked] = useState(signIn ?? shown)
@@ -222,6 +234,7 @@ export function SettingsPage({
         accounts={accounts}
         connections={connections}
         looks={looks}
+        instructions={instructions}
         home={home}
         {...(asked === undefined ? {} : { asked })}
         accountAsked={signIn === CLOUD_SIGN_IN}
@@ -255,6 +268,7 @@ function SectionBody({
   accounts,
   connections,
   looks,
+  instructions,
   home,
   asked,
   accountAsked,
@@ -271,6 +285,8 @@ function SectionBody({
   accounts: AccountSignInModel
   connections: ConnectionsModel
   looks: Looks
+  /** The person's instructions for every project, as they are being written. */
+  instructions: InstructionsModel
   /** The home the window is on, whose sections are its own. */
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
@@ -306,6 +322,19 @@ function SectionBody({
         <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
         <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+      )
+    case 'instructions':
+      // A home's own, shown to a window on another computer as they stand: only its own window changes them.
+      return (
+        <HomeHolds
+          reads={['GetInstructions']}
+          changes={['SetInstructions']}
+          unshown={unshownInstructions}
+          since={LAST_WITHOUT_INSTRUCTIONS}
+          behind={behindText.instructions}
+        >
+          <InstructionsSection model={instructions} />
+        </HomeHolds>
       )
     case 'code-hosts':
       return <CodeHostsSection model={connections} />
@@ -465,6 +494,8 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
             <>
               <AgentAccounts agent={chosen} start={start} signIn={accounts} readOnly={!signsIn} />
+              {/* What of the person's own setup it doesn't load, where the home reads their agents' tools at all. */}
+              {canCall(client, 'GetAgentTools') && <OwnSetupSection agentId={chosen.id} />}
             </>
           ) : (
             <AgentInstall
@@ -502,7 +533,7 @@ const opensAtLogin = platform === 'darwin' || platform === 'win32'
 /**
  * How Althar works on this computer. In a window on another computer's home, only what is this computer's own: keeping
  * it awake, the bar's load, opening at login and dictation; the home's agents at once and task folders are under
- * Computers, and its automations under Tasks.
+ * Computers, and its automations under Tasks. Whether the command line reaches it shows only in its own window.
  */
 function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
@@ -548,6 +579,16 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             glyph={<Icon name="automation" size={15} />}
             checked={preferences.openAtLogin}
             onChange={(on) => set('openAtLogin', on)}
+          />
+        )}
+        {/* The command line reaches this computer's own runtime, so the switch is in its own window. */}
+        {own && (
+          <SettingSwitch
+            title={text.commandLineTitle}
+            note={text.commandLineNote}
+            glyph={<Icon name="terminal" size={15} />}
+            checked={preferences.commandLine}
+            onChange={(on) => set('commandLine', on)}
           />
         )}
         {own && paused !== null && (

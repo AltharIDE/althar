@@ -423,7 +423,7 @@ export const PROJECTS: DocPage = {
       title: 'Removing a project',
       blocks: [
         {
-          p: '**Remove from Althar…** is at the foot of a project’s settings, and in its menu on Home. Its tasks under way stop, and its conversation and tasks go. Its folders, worktrees and branches stay; open its folder again, and it’s a new project.',
+          p: '**Remove from Althar…** is at the foot of a project’s settings, and in its menu on Home. Its tasks under way stop, and its conversation and tasks go. Its folders, worktrees and branches stay. Add its folder again and the project comes back as you left it: its conversation, its tasks with their worktrees, and its settings.',
         },
         {
           p: 'Finished tasks’ folders go by themselves, on the wait you choose in **Settings › Work on this computer**. A folder with work not committed or never pushed, or something running in it, is held back until you remove it yourself. A removed project’s worktrees stay until you delete them.',
@@ -830,6 +830,9 @@ export const HOMES: DocPage = {
         {
           p: '**Open Althar at login** starts it with no window on a Mac and on Windows, so automations run. **Keep this computer awake while work runs**, in **Settings › Work on this computer**, stops idle sleep, though not on battery unless you say so. Closing a laptop’s lid still sleeps it, and that stops every agent.',
         },
+        {
+          p: 'While Althar is open, the command line reaches its home here through a private socket only your user can open. So can anything else running as you, agents included. None of it can speak for you or let a device in: pairing a phone or a computer, adding a worker and reaching Althar from anywhere stay in its window. Turn off **Let the command line reach Althar**, in the same section, to close it.',
+        },
       ],
     },
     {
@@ -847,12 +850,22 @@ export const HOMES: DocPage = {
           ],
         },
         {
-          p: 'By hand, from a release or a checkout built from source, initialise a profile, install the service and wait for it:',
+          p: `By hand, download \`althar-host-<version>-linux-<arch>.tar.gz\`, x64 or arm64, from the newest \`host-v\` [release](${LINKS.releases}), or [build it from source](${LINKS.repo}/blob/main/apps/host/README.md#build-and-initialize). Unpack it where it can stay, since its service runs it from there, and give it a launcher:`,
         },
         {
-          code: `althar-host init --project /absolute/path/to/repository --json
-althar-host install-service --start
-althar-host status --wait --json   # "state":"ready", and the home's ID`,
+          code: `mkdir -p ~/althar-host && cd ~/althar-host
+tar -xzf ~/althar-host-<version>-linux-<arch>.tar.gz
+printf '#!/bin/sh\\nexec "%s/node/bin/node" "%s/dist/althar-host.js" "$@"\\n' "$PWD" "$PWD" > althar-host
+chmod 700 althar-host`,
+        },
+        { p: 'Then initialise a profile, install the service and wait for it:' },
+        {
+          code: `./althar-host init --project /absolute/path/to/repository --json
+./althar-host install-service --start
+./althar-host status --wait --json   # "state":"ready", and the home's ID`,
+        },
+        {
+          p: 'Then connect to it over SSH, with the launcher’s whole path as **althar-host on the host** under **Connection options**, or [pair it](#pairing).',
         },
         { note: 'Homes are still experimental. Expect some rough edges, and use Report a problem to tell us what you run into.' },
       ],

@@ -13,6 +13,7 @@ import {
   goalRefused,
   pairingRefused,
   phonesRefused,
+  relayRefused,
   snapshotRequired,
   workersOff,
   workspaceSnapshotRefused,
@@ -37,6 +38,7 @@ import {
   publishRefused,
   repositoriesNeeded,
   repositoryRefused,
+  tableRefused,
 } from './projectWords'
 import {
   attachRefused,
@@ -294,6 +296,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return `Althar has no agent called ${code.agentId}.`
     case 'DocumentRefused':
       return documentRefused[code.why]
+    case 'TableRefused':
+      return tableRefused(code)
     case 'ImageRefused':
       return imageRefused(code)
     case 'FileRefused':
@@ -378,6 +382,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
         : `${elsewhere[code.agent]} still has this conversation open in another window. Close it there and send again.`
     case 'PhonesRefused':
       return phonesRefused[code.why]
+    case 'RelayRefused':
+      return relayRefused[code.why]
     case 'WorkersOff':
       return workersOff[code.why]
     // In the words of what manages the home's workers, which the home says.
@@ -389,6 +395,10 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return agentConnectionRefused[code.why]
     case 'GoalRefused':
       return goalRefused[code.why]
+    case 'InstructionsRefused':
+      return code.why === 'long' && code.most !== undefined
+        ? `Instructions are at most ${code.most.toLocaleString('en')} characters.`
+        : undefined
     case 'PresetRefused':
       return presetRefused(code)
     case 'CloudRefused':

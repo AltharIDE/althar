@@ -290,6 +290,35 @@ describe('GitHub as a code host', () => {
     }),
   )
 
+  it.effect('says who made a commit: the account GitHub links its author to, else an app by its address, else a person', () =>
+    Effect.gen(function* () {
+      const author = (name: string, email: string) => ({ author: { name, email, date: '2026-12-07T09:00:00Z' } })
+      const { host } = github([
+        [
+          'GET',
+          `${REPO}/commits/fixed`,
+          {
+            json: {
+              author: { id: 209825114, login: 'claude[bot]', type: 'Bot' },
+              commit: author('claude[bot]', '209825114+claude[bot]@users.noreply.github.com'),
+            },
+          },
+        ],
+        ['GET', `${REPO}/commits/mine`, { json: { author: { id: 5, login: 'you', type: 'User' }, commit: author('You', 'you@x') } }],
+        [
+          'GET',
+          `${REPO}/commits/unlinked`,
+          { json: { author: null, commit: author('autofix', '114827586+autofix-ci[bot]@users.noreply.github.com') } },
+        ],
+        ['GET', `${REPO}/commits/stranger`, { json: { author: null, commit: author('Dana', 'dana@x') } }],
+      ])
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'fixed'), { id: '209825114', login: 'claude[bot]', name: null, bot: true })
+      assert.isFalse((yield* host.madeBy(repository, 'mine'))?.bot)
+      assert.deepInclude(yield* host.madeBy(repository, 'unlinked'), { login: 'autofix', bot: true })
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'stranger'), { id: 'dana@x', login: 'Dana', name: 'Dana', bot: false })
+    }),
+  )
+
   it.effect('merges without the queue only on the explicit action and fresh bypass permission, at the head shown', () =>
     Effect.gen(function* () {
       let allowed = true
@@ -896,6 +925,30 @@ describe('GitHub as a code host', () => {
       assert.strictEqual((yield* host.openChange(repository, change)).number, 12)
       assert.strictEqual((sent[0]?.body as { head: string } | undefined)?.head, 'you:althar/mer-231')
       assert.strictEqual((yield* host.findChange(repository, 'althar/mer-231', fork))?.number, 12)
+    }),
+  )
+
+  it.effect('finds every pull request open from a fork’s branch, one into each branch it goes to', () =>
+    Effect.gen(function* () {
+      const fork: Repository = { ...repository, id: '9', path: ['you', 'api'], webUrl: 'https://github.com/you/api' }
+      const { host } = github([
+        [
+          'GET',
+          /\/repos\/meridian\/api\/pulls\?state=open&head=you%3Aalthar%2Fmer-231$/,
+          { json: [pull(), pull({ number: 13, base: { ref: 'release/0.8' } })] },
+        ],
+        ['GET', /\/repos\/meridian\/api\/pulls\?state=open&head=you%3Aother$/, { json: [] }],
+      ])
+      const found = yield* host.findChanges(repository, 'althar/mer-231', fork)
+      assert.deepStrictEqual(
+        found.map((change) => [change.number, change.target]),
+        [
+          [12, 'main'],
+          [13, 'release/0.8'],
+        ],
+      )
+      assert.strictEqual((yield* host.findChange(repository, 'althar/mer-231', fork))?.number, 12)
+      assert.lengthOf(yield* host.findChanges(repository, 'other', fork), 0)
     }),
   )
 

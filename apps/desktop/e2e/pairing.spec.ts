@@ -155,7 +155,6 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
   progress('Native pairing: standalone host ready')
   const clientRoot = mkdtempSync(join(tmpdir(), 'althar-pairing-client-'))
   const clientEnvironment = {
-    ALTHAR_API_SOCKET: '1',
     ALTHAR_NATIVE_KEYRING: '1',
     // macOS resolves the logged-in user's keychain through its home. Keep that OS context on the isolated CI runner;
     // launch still supplies this test's own profile, worktrees and provider home.

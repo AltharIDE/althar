@@ -47,6 +47,7 @@ import type { PlanUsage } from '../../agents/accounts/planUsage'
 import type { Sessions } from '../../sessions/sessions'
 import { turnAgentOff } from '../../sessions/turningOff'
 import { notesOf } from '../../store/threads/notes'
+import { instructionsOf } from '../../policy/instructions'
 import type { Permissions } from '../../policy/permissions/permissions'
 import { newProjectDefaultsOf, plansAndReviewsOf, setNewProjectDefaults, setPlansAndReviews } from '../../policy/plansAndReviews'
 import {
@@ -751,6 +752,14 @@ export class SettingsTools extends Context.Service<
             }),
         },
         {
+          id: 'project/instructions',
+          title: 'Instructions',
+          scope: 'project',
+          note: "The person's own instructions for this project, in their words, which every brief gives after those for every project (althar/instructions). Only the person changes them, in the project's settings.",
+          fields: {},
+          read: (projectId) => Effect.map(instructionsOf(projectId), (set) => ({ instructions: set.body })),
+        },
+        {
           id: 'project/notes',
           title: 'Notes',
           scope: 'project',
@@ -877,6 +886,14 @@ export class SettingsTools extends Context.Service<
                 })
               }
             }),
+        },
+        {
+          id: 'althar/instructions',
+          title: 'Instructions',
+          scope: 'althar',
+          note: "The person's own instructions for every project, in their words, which every brief gives before the project's (project/instructions). Only the person changes them, in Settings.",
+          fields: {},
+          read: () => Effect.map(instructionsOf(null), (set) => ({ instructions: set.body })),
         },
         {
           id: 'althar/code-hosts',
@@ -1531,7 +1548,7 @@ export class SettingsTools extends Context.Service<
           defineTool({
             name: 'read_settings',
             roles: POOL,
-            description: `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
+            description: `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/instructions, project/notes) and Althar's own (althar/agents, althar/skills, althar/instructions, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
             input: {
               type: 'object',
               properties: {
@@ -1596,7 +1613,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   renameProject: 'project/general.name',
   setProjectInk: 'project/general.ink',
   createBranch: 'person: makes a branch on the code host, for Work toward; workToward names one that is there',
-  removeProject: "person: removing the project can't be undone",
+  removeProject: 'person: removing the project stops its agents, and only adding its folder again brings it back',
   // project/code
   setProjectTracker: 'project/code.tracker',
   setRepository: 'project/code.repositories',
@@ -1608,6 +1625,8 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   addParentRemote: 'person: adds a remote to the person’s clone, for the repository a fork came from; never done for them',
   // project/rules
   setProjectRules: 'project/rules.never',
+  // project/instructions and althar/instructions
+  setInstructions: "person: the person's own instructions are their words, which no agent changes (project/instructions says so)",
   // project/notes
   editProjectNote: 'tool:keep_note',
   dropProjectNote: 'tool:drop_note',
@@ -1669,6 +1688,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   keepAwake: 'window: kept in the window on this computer',
   awakeOnBattery: 'window: kept in the window on this computer',
   openAtLogin: 'window: kept in the window on this computer',
+  commandLine: 'window: kept in the window on this computer, and what reaches it over its socket is the person’s',
   showLoad: 'window: kept in the window on this computer',
   // althar/tasks, althar/pull-requests
   setPlansAndReviews: 'althar/tasks.countdown',

@@ -332,6 +332,37 @@ describe('GitLab as a code host', () => {
     }),
   )
 
+  it.effect('finds every merge request open from a fork’s branch, and none of the project’s own of that name', () =>
+    Effect.gen(function* () {
+      const fork: Repository = { ...repository, id: '99', path: ['you', 'api'], webUrl: 'https://gitlab.com/you/api' }
+      const { host } = gitlab([
+        [
+          'GET',
+          `${PROJECT}/merge_requests?state=opened&source_branch=althar%2Fmer-231`,
+          {
+            json: [
+              request({ iid: 11, source_project_id: 34675721 }),
+              request({ source_project_id: 99 }),
+              request({ iid: 13, source_project_id: 99, target_branch: 'release/0.8' }),
+            ],
+          },
+        ],
+      ])
+      const found = yield* host.findChanges(repository, 'althar/mer-231', fork)
+      assert.deepStrictEqual(
+        found.map((change) => [change.number, change.target]),
+        [
+          [12, 'main'],
+          [13, 'release/0.8'],
+        ],
+      )
+      assert.deepStrictEqual(
+        (yield* host.findChanges(repository, 'althar/mer-231')).map((change) => change.number),
+        [11],
+      )
+    }),
+  )
+
   it.effect('asks again while GitLab hasn’t yet taken in a branch pushed a moment ago, and opens it once it has', () =>
     Effect.gen(function* () {
       // GitLab's answer for a branch it doesn't know (yet), as it gave it for fnt/wiki's.
@@ -741,6 +772,27 @@ describe('GitLab as a code host', () => {
       assert.isTrue(yield* host.contains(repository, change, 'tip'))
       assert.isFalse(yield* host.contains(repository, change, 'newer'))
       assert.lengthOf(sent, 3)
+    }),
+  )
+
+  it.effect('says who made a commit as git names them: a bot by the address GitLab gives its access tokens and service accounts', () =>
+    Effect.gen(function* () {
+      const commit = (name: string, email: string) => ({ json: { id: 'abc', author_name: name, author_email: email } })
+      const { host } = gitlab([
+        ['GET', `${PROJECT}/repository/commits/token`, commit('Claude', 'project_34675721_bot_3f9a0c@noreply.gitlab.com')],
+        ['GET', `${PROJECT}/repository/commits/older`, commit('Fixer', 'project34675721_bot2@noreply.gitlab.example.com')],
+        ['GET', `${PROJECT}/repository/commits/service`, commit('CI', 'service_account_group_7_8c1d@noreply.gitlab.com')],
+        ['GET', `${PROJECT}/repository/commits/mine`, commit('You Person', 'you@x')],
+      ])
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'token'), {
+        id: 'project_34675721_bot_3f9a0c@noreply.gitlab.com',
+        login: 'Claude',
+        name: 'Claude',
+        bot: true,
+      })
+      assert.isTrue((yield* host.madeBy(repository, 'older'))?.bot)
+      assert.isTrue((yield* host.madeBy(repository, 'service'))?.bot)
+      assert.isFalse((yield* host.madeBy(repository, 'mine'))?.bot)
     }),
   )
 

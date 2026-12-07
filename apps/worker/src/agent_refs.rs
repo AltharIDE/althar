@@ -570,6 +570,96 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn takes_a_bundle_a_frame_at_a_time_then_sets_its_refs_or_says_why_it_cant()
+    -> io::Result<()> {
+        use crate::{agent::CHUNK_BYTES, wire::AgentFileRef, wire::AgentRefsPut};
+        let temp = tempfile::tempdir()?;
+        // Where the checkout really is, as the worker's own folders are: a temporary folder may be reached by a link.
+        let root = temp.path().canonicalize()?;
+        let (home, checkout, start, main) = fixture(&root).await?;
+        let sent = root.join("refs.bundle");
+        bundle(&home, &sent, &["refs/remotes/origin/main"], &start).await?;
+        let bytes = fs::read(&sent)?;
+        let file = AgentFileRef {
+            run_id: "run_1".into(),
+            file_id: "file_1".into(),
+        };
+        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let put = |sha256: &[u8]| AgentRefsPut {
+            file: Some(file.clone()),
+            size: bytes.len() as u32,
+            sha256: sha256.to_vec(),
+            refs: vec![one("refs/remotes/origin/main", &main)],
+            ..Default::default()
+        };
+        let take_all = |transfer: &mut RefsTransfer| {
+            bytes
+                .chunks(CHUNK_BYTES)
+                .map(|piece| transfer.take(piece))
+                .collect::<io::Result<Vec<_>>>()
+                .map(|taken| taken.ends_with(&[true]))
+        };
+        let mut whole = RefsTransfer::new(Some(checkout.clone()), put(digest.as_ref()));
+        assert!(whole.is(Some(&file)));
+        assert_eq!(whole.file(), Some(file.clone()));
+        assert!(take_all(&mut whole)?);
+        // More than it said is the home's mistake.
+        assert!(whole.take(b"more").is_err());
+        assert_eq!(whole.finish().await, Ok(()));
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "origin/main"])
+                .await?
+                .trim(),
+            main
+        );
+        // Nothing of it is left beside the checkout.
+        assert!(!root.join(".file_1.refs").exists());
+
+        // What can't go is still taken, a frame at a time, then said in words the home shows.
+        let mut changed = RefsTransfer::new(Some(checkout.clone()), put(&[0; 32]));
+        assert!(take_all(&mut changed)?);
+        assert_eq!(
+            changed.finish().await,
+            Err("The bundle the home sent didn't arrive whole.".into())
+        );
+        let mut nowhere = RefsTransfer::new(None, put(digest.as_ref()));
+        assert!(take_all(&mut nowhere)?);
+        assert_eq!(
+            nowhere.finish().await,
+            Err("The run has no such repository on the worker.".into())
+        );
+        let empty = RefsTransfer::new(
+            Some(checkout.clone()),
+            AgentRefsPut {
+                size: 0,
+                ..put(digest.as_ref())
+            },
+        );
+        assert!(empty.complete());
+        assert_eq!(
+            empty.finish().await,
+            Err("The home sent an empty bundle.".into())
+        );
+        let unrooted = RefsTransfer::new(Some(PathBuf::from("/")), put(digest.as_ref()));
+        assert_eq!(
+            unrooted.finish().await,
+            Err("The run's checkout has no folder around it.".into())
+        );
+        // Where its bundle would go is taken.
+        fs::write(root.join(".file_1.refs"), "")?;
+        let crowded = RefsTransfer::new(Some(checkout), put(digest.as_ref()));
+        let Err(problem) = crowded.finish().await else {
+            panic!("It brought refs it had no room for");
+        };
+        assert!(
+            problem.starts_with("The worker couldn't make room for what the home sent"),
+            "{problem}"
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn refuses_a_send_it_lacks_the_start_of_and_refs_it_may_not_set() -> io::Result<()> {
         let temp = tempfile::tempdir()?;

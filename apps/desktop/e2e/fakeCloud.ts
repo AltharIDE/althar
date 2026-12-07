@@ -5,8 +5,9 @@ import type { AddressInfo } from 'node:net'
  * Althar Cloud's account API, faked on this computer for a spec, as its routes answer (althar-cloud's routes/api.rs):
  * signing in by a code the spec confirms in the browser's place, as whoever it names; sessions whose tokens rotate
  * as they are renewed; who is signed in, their ways in and where they're signed in; and deleting the account, which
- * asks for a sign-in from the last ten minutes, as it does of a person with no passkey. The app reaches it through
- * ALTHAR_CLOUD_ORIGIN.
+ * asks for a sign-in from the last ten minutes, as it does of a person with no passkey; and a computer's relay key,
+ * taken, and its relay pass, which it fails to give (503, with a reason of its own), so the relay keeps asking and never
+ * dials Althar's relay, or refuses once as a spec says. The app reaches it through ALTHAR_CLOUD_ORIGIN.
  */
 
 export interface CloudPerson {
@@ -33,6 +34,11 @@ export const fakeCloud = async () => {
   const codes = new Map<string, string | null>()
   let made = 0
   let signOuts = 0
+  /** Each computer's relay key, by its home, as the person's account keeps it. */
+  const relayKeys = new Map<string, string>()
+  let passesAsked = 0
+  /** The reasons the next passes are refused with, in turn, as the cloud says them. */
+  const passRefusals: Array<string> = []
   const next = (prefix: string) => `${prefix}_${(made += 1)}`
 
   const tokensOf = (session: Session) => ({
@@ -131,6 +137,17 @@ export const fakeCloud = async () => {
         signOuts += 1
         return answer(response, 204)
       default: {
+        const keyFor = /^PUT \/api\/me\/computers\/([^/]+)\/relay-key$/.exec(said)?.[1]
+        if (keyFor !== undefined && typeof body.key === 'string') {
+          relayKeys.set(keyFor, body.key)
+          return answer(response, 200, {})
+        }
+        if (/^POST \/api\/me\/computers\/[^/]+\/relay-pass$/.test(said)) {
+          passesAsked += 1
+          const refusal = passRefusals.shift()
+          if (refusal !== undefined) return refuse(response, refusal)
+          return answer(response, 503, { error: 'unavailable', reason: 'service_unavailable' })
+        }
         const ended = /^DELETE \/api\/me\/sessions\/(.+)$/.exec(said)?.[1]
         const place = sessions.find((one) => one.id === ended && one.person === me.id)
         if (place === undefined) return refuse(response, 'not_found')
@@ -171,6 +188,11 @@ export const fakeCloud = async () => {
     },
     deletionOf: (person: string) => people.get(person)?.deletion ?? null,
     signOuts: () => signOuts,
+    /** How many computers' relay keys the account has, and how often a relay pass was asked for. */
+    relayKeys: () => relayKeys.size,
+    passesAsked: () => passesAsked,
+    /** The next relay pass is refused, as the cloud refuses it: `home_removed` where this computer was unlinked. */
+    refusePass: (reason: string) => void passRefusals.push(reason),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }

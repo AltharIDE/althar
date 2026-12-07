@@ -182,10 +182,10 @@ export interface CoordinatorThread {
 export interface ReviewThread {
   readonly role: 'reviewer'
   /**
-   * A review after a merge (workflow/reviews/mergeReviews.ts): the pull request that merged, as its host names it, and what of its findings
-   * come back to the person: only blocking and major ones (`major`), or any (`all`).
+   * A review after a merge (workflow/reviews/mergeReviews.ts): the pull request that merged, by its link and as its host names it, and
+   * what of its findings come back to the person: only blocking and major ones (`major`), or any (`all`).
    */
-  readonly merged?: { readonly words: string; readonly bringsBack: 'major' | 'all' } | undefined
+  readonly merged?: { readonly url: string; readonly words: string; readonly bringsBack: 'major' | 'all' } | undefined
   readonly threadId: string
   readonly projectId: ProjectId
   readonly taskId: string
@@ -442,6 +442,11 @@ export interface Running {
    */
   timeTold?: TimeTold | undefined
   /**
+   * A lead's or the coordinator's: the person's own instructions as it was last given them (policy/instructions.ts), null
+   * where there were none; undefined before its brief, or since a compaction, which may have left them out.
+   */
+  instructionsTold?: string | null | undefined
+  /**
    * Who leads it from its next turn, where the person or a tool changed that while it worked or waited (`changeLead`): taken up
    * between turns, as what is said to it next is delivered, never in one.
    */
@@ -526,6 +531,7 @@ export const markCompacted = (running: Running) => {
   if (thread.role === 'coordinator' || (thread.role === 'task' && thread.review === null && thread.helper === undefined))
     running.compacted = Symbol()
   running.timeTold = undefined
+  running.instructionsTold = undefined
 }
 
 /** Keeps what the agent last said of its context, including compaction it initiated itself. */

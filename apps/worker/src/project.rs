@@ -360,3 +360,58 @@ impl ProjectUnit {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn reads_one_command_from_a_private_file_outside_its_checkout() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let checkout = root.join("checkout");
+        fs::create_dir(&checkout)?;
+        let executable = root.join("run.sh");
+        fs::write(&executable, "#!/bin/sh\n")?;
+        let project = "proj_0123456789abcdef0123456789abcdef";
+        let write = |path: &Path, text: &str| {
+            fs::write(path, text)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        };
+        let config = root.join("project");
+        let lines = |name: &str, checkout: &Path| {
+            format!(
+                "{project}\n{name}\n{}\n{}\ntest\n--quiet\n",
+                checkout.display(),
+                executable.display()
+            )
+        };
+        write(&config, &lines("unit-tests", &checkout))?;
+        let read = ProjectConfig::read(&config)?;
+        assert_eq!(read.checkout, checkout);
+        assert_eq!(read.args, ["test", "--quiet"]);
+        let command = |project_id: &str, command_name: &str| ProjectCommand {
+            project_id: project_id.into(),
+            command_name: command_name.into(),
+        };
+        assert!(read.matches(&command(project, "unit-tests")));
+        assert!(!read.matches(&command(project, "deploy")));
+        assert!(!read.matches(&command(
+            "proj_ffffffffffffffffffffffffffffffff",
+            "unit-tests"
+        )));
+        // A name that isn't one, a checkout that isn't there, and the file kept in the checkout it names.
+        for (path, text) in [
+            (&config, lines("-tests", &checkout)),
+            (&config, lines("unit tests", &checkout)),
+            (&config, lines("unit-tests", Path::new("checkout"))),
+            (&config, lines("unit-tests", &root.join("missing"))),
+            (&checkout.join("project"), lines("unit-tests", &checkout)),
+        ] {
+            write(path, &text)?;
+            assert!(ProjectConfig::read(path).is_err(), "{text}");
+        }
+        Ok(())
+    }
+}

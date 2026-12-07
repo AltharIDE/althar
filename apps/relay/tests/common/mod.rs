@@ -80,6 +80,11 @@ pub fn home_name(region: &str) -> String {
     format!("h-{}.{region}.{DOMAIN}", home_id().hex())
 }
 
+/// That home's name for its workers in a region.
+pub fn workers_name(region: &str) -> String {
+    format!("w-{}.{region}.{DOMAIN}", home_id().hex())
+}
+
 /// Signs `message` with the key grown from `seed`.
 pub fn sign(seed: &str, message: &[u8]) -> String {
     let seed = keys::decode(seed).unwrap_or_default();
@@ -253,9 +258,32 @@ impl World {
         pin
     }
 
-    /// The configuration of node `name`, as a file would say it, with `extra` appended to the top level (before
-    /// any table) and `tables` after.
+    /// The configuration of node `name`, read from its file's text, with the timings the tests wait on shortened.
     pub fn config(&self, options: &NodeOptions) -> Config {
+        let text = self.config_text(options);
+        let mut config = match Config::parse(&text, self.folder.path()) {
+            Ok(config) => config,
+            Err(error) => panic!("the test's configuration doesn't parse: {error}"),
+        };
+        config.timings.ping = options.ping;
+        config.timings.pass_recheck = Duration::from_millis(50);
+        config.timings.renewal_spacing = options.renewal_spacing;
+        config.timings.stream_open = Duration::from_secs(5);
+        config.timings.close_grace = options.close_grace;
+        config.timings.lookup = Duration::from_secs(2);
+        config.timings.peer_request = Duration::from_secs(2);
+        config.timings.peer_backoff = Duration::from_millis(200);
+        config.timings.trust_fetch = Duration::from_secs(2);
+        config.trust.every = options.trust_every;
+        if let Some(drain) = options.drain {
+            config.drain = drain;
+        }
+        config
+    }
+
+    /// The configuration of node `name`, as a file would say it, with `extra` appended to the top level (before
+    /// any table) and `tables` after; the files it names are written beside it.
+    pub fn config_text(&self, options: &NodeOptions) -> String {
         let name = options.name;
         let (chain, key) = self.public.issue(&[
             &format!("link.{}.{DOMAIN}", options.region),
@@ -310,23 +338,7 @@ impl World {
         text += &format!("{}\n", options.limits);
         text += "[drain]\ngrace_seconds = 1\ntimeout_seconds = 5\n";
         text += "[log]\nformat = \"text\"\nlevel = \"debug\"\nclient_addresses = true\n";
-        let mut config = match Config::parse(&text, self.folder.path()) {
-            Ok(config) => config,
-            Err(error) => panic!("the test's configuration doesn't parse: {error}"),
-        };
-        config.timings.ping = options.ping;
-        config.timings.pass_recheck = Duration::from_millis(50);
-        config.timings.renewal_spacing = options.renewal_spacing;
-        config.timings.stream_open = Duration::from_secs(5);
-        config.timings.close_grace = options.close_grace;
-        config.timings.lookup = Duration::from_secs(2);
-        config.timings.peer_request = Duration::from_secs(2);
-        config.timings.peer_backoff = Duration::from_millis(200);
-        config.timings.trust_fetch = Duration::from_secs(2);
-        if let Some(drain) = options.drain {
-            config.drain = drain;
-        }
-        config
+        text
     }
 
     /// Starts a node on `listeners`, with `bundle` stored as its trust if given.
@@ -378,6 +390,8 @@ pub struct NodeOptions {
     pub top: String,
     pub limits: String,
     pub trust_url: Option<(String, PathBuf)>,
+    /// How often the trust URL is fetched.
+    pub trust_every: Duration,
     pub ping: Duration,
     pub drain: Option<althar_relay::config::DrainSettings>,
     /// How long a link that was told why it ends is held open for its home to hear it.
@@ -397,6 +411,7 @@ impl NodeOptions {
             top: String::new(),
             limits: String::new(),
             trust_url: None,
+            trust_every: Duration::from_secs(1),
             ping: Duration::from_secs(1),
             drain: None,
             close_grace: Duration::from_millis(500),
@@ -574,11 +589,24 @@ impl Default for HomeOptions {
     }
 }
 
+/// A client's stream as a fake home was asked to open it: the `CONNECT`'s `:authority`, and its headers.
+pub struct Opened {
+    pub authority: String,
+    pub headers: HeaderMap,
+}
+
+impl Opened {
+    /// A header's value, as text.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name)?.to_str().ok()
+    }
+}
+
 /// A linked fake home.
 pub struct Home {
     pub welcome: Value,
     pub control: mpsc::UnboundedReceiver<Value>,
-    pub clients: mpsc::UnboundedReceiver<HeaderMap>,
+    pub clients: mpsc::UnboundedReceiver<Opened>,
     to_relay: mpsc::UnboundedSender<Value>,
     pub ended: CancellationToken,
     pub hang_up: CancellationToken,
@@ -778,7 +806,7 @@ async fn serve_home(
     server: Arc<ServerConfig>,
     control: mpsc::UnboundedSender<Value>,
     mut from_test: mpsc::UnboundedReceiver<Value>,
-    clients: mpsc::UnboundedSender<HeaderMap>,
+    clients: mpsc::UnboundedSender<Opened>,
     ended: CancellationToken,
     hang_up: CancellationToken,
 ) {
@@ -815,7 +843,7 @@ async fn serve_home(
                         });
                         continue;
                     }
-                    let _ = clients.send(request.headers().clone());
+                    let _ = clients.send(Opened { authority, headers: request.headers().clone() });
                     let response = Response::builder().status(options.status).body(()).unwrap_or_default();
                     let Ok(send) = respond.send_response(response, options.status != StatusCode::OK) else { continue };
                     if options.status == StatusCode::OK {
@@ -992,7 +1020,12 @@ pub async fn echo_round<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, messa
 
 /// Whether a client reaches the home and its echo, within ten seconds.
 pub async fn reaches_home(world: &World, address: SocketAddr, region: &str) -> bool {
-    match client(world, address, &home_name(region), &[b"h2"], None).await {
+    reaches(world, address, &home_name(region)).await
+}
+
+/// Whether a client asking for `name` reaches the home and its echo, within ten seconds.
+pub async fn reaches(world: &World, address: SocketAddr, name: &str) -> bool {
+    match client(world, address, name, &[b"h2"], None).await {
         Ok(mut stream) => echo_round(&mut stream, b"are you there").await,
         Err(_) => false,
     }

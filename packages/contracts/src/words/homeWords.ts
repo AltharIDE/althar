@@ -64,6 +64,13 @@ export const phonesRefused = {
   unknown: undefined,
 } as const satisfies Record<CodeOf<'PhonesRefused'>['why'], string | undefined>
 
+/** Reach this computer from anywhere not changed as asked, by why. */
+export const relayRefused = {
+  unsaved: 'Althar couldn’t save whether this computer is reached from anywhere. Check the profile’s folder and try again.',
+  key: 'Althar couldn’t keep this computer’s relay key. Check the profile’s folder and try again.',
+  unknown: undefined,
+} as const satisfies Record<CodeOf<'RelayRefused'>['why'], string | undefined>
+
 export const approvalRefused = {
   unverified: 'This approval could not be verified. Open it again from Althar.',
   unavailable: 'This approval is unavailable. Open the request in Althar again.',

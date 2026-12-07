@@ -4,7 +4,7 @@ import { constants, type OutgoingHttpHeaders } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import { connect, createSecureContext, createServer as createTlsServer, type PeerCertificate, type Server, TLSSocket } from 'node:tls'
 
-import { relayHomeName } from '@althar/contracts'
+import { relayHomeName, relayWorkerName } from '@althar/contracts'
 import { waitFor } from '@althar/testing'
 import { isoAfter } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -199,14 +199,18 @@ describe('a home’s link to the relay', () => {
         assert.deepStrictEqual(node.hellos[0]?.pass, pass)
         const name = relayHomeName(home.homeId, 'eu', DOMAIN)
         assert.strictEqual(yield* phone(node, name), 'hello')
-        assert.deepStrictEqual(clients, [{ address: '127.0.0.1', node: 'eu-1' }])
+        assert.deepStrictEqual(clients, [{ address: '127.0.0.1', node: 'eu-1', door: 'api' }])
         node.assert = '2001:DB8::7'
         assert.strictEqual(yield* phone(node, name, 'again'), 'again')
-        assert.deepStrictEqual(clients[1], { address: '2001:db8::7', node: 'eu-1' })
+        assert.deepStrictEqual(clients[1], { address: '2001:db8::7', node: 'eu-1', door: 'api' })
+        // A worker asks for the home's door for its workers by its w- name: the door hears which.
+        node.assert = undefined
+        yield* phone(node, relayWorkerName(home.homeId, 'eu', DOMAIN), 'worker')
+        assert.deepStrictEqual(clients[2], { address: '127.0.0.1', node: 'eu-1', door: 'workers' })
         statuses.push(429, 503)
         assert.isNull(yield* phone(node, name))
         assert.isNull(yield* phone(node, name))
-        assert.deepStrictEqual(node.answered, [200, 200, 429, 503])
+        assert.deepStrictEqual(node.answered, [200, 200, 200, 429, 503])
         // Closing its scope closes the link.
         yield* Scope.close(scope, Exit.void)
         yield* Effect.promise(() => node.links[0]?.closed ?? Promise.resolve())
@@ -391,11 +395,12 @@ describe('a home’s link to the relay', () => {
           // A message of a type it doesn't know is ignored, and so are fields it doesn't know; one it knows, written wrong, ends the link.
           node.links[0]?.send({ type: 'news', about: 'something later' })
           node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000), renewAt: 'a field from later' })
+          // It tells of the ending, then asks for a pass, each reported in turn: the ask is the last of it.
           yield* until(
-            () => told('expiring'),
-            (count) => count === 1,
+            () => events,
+            (seen) => seen.some((event) => event.type === 'needs-pass' && event.why === 'expiring'),
           )
-          assert.isTrue(events.some((event) => event.type === 'needs-pass' && event.why === 'expiring'))
+          assert.strictEqual(told('expiring'), 1)
           // Said again, it is nothing new: the home acts on it once a pass.
           for (let again = 0; again < 5; again++) node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
           // An instant in any form but the protocol's is a message written wrong.

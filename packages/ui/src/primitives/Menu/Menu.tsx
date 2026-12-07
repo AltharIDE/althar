@@ -111,7 +111,10 @@ export function Menu({
           {...(boundary === null ? {} : { collisionBoundary: boundary })}
           loop
           onCloseAutoFocus={(event) => {
-            if (returnFocus !== undefined && !returnFocus()) event.preventDefault()
+            // Focus goes back to its button once it has gone, unless it was put somewhere since, as into another menu opened
+            // while this one went: taken from there, it would close that menu.
+            const since = document.activeElement !== null && document.activeElement !== document.body
+            if (since || (returnFocus !== undefined && !returnFocus())) event.preventDefault()
           }}
           /*
            * Going, it is inert: the pointer leaving an item as it stops taking

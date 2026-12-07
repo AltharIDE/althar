@@ -211,9 +211,12 @@ type Answer =
 /**
  * What the cloud answered a call made on this computer's session (`authorized`): its body; or why not, as the cloud
  * said it (`status_…` where it gave no reason), `signed_out` where nobody is signed in or the session ended, and null
- * where the cloud couldn't be reached.
+ * where the cloud couldn't be reached; with the HTTP status it answered with, where it answered, so a caller tells a
+ * cloud that failed (5xx) or asked it to slow down (429) from one that refused, whatever reason it gave.
  */
-export type CloudAnswer = { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly reason: string | null }
+export type CloudAnswer =
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly reason: string | null; readonly status?: number | null | undefined }
 
 /** A call to the cloud: its method (POST unless said), a JSON body or raw bytes, and the session's token. */
 interface Ask {
@@ -272,6 +275,12 @@ export class CloudAccount extends Context.Service<
      * elsewhere, or who it is changed), as the window is told. Nothing of the account in it: read it again.
      */
     readonly changes: Stream.Stream<void>
+    /**
+     * For the rest of the runtime, as the relay: which session is kept here, as a number that moves each time a sign-in
+     * keeps one, or it is forgotten. Its tokens' renewal, or an edit to who it is, leaves it: so a change on `changes`
+     * with the same person and another number is a new sign-in.
+     */
+    readonly session: Effect.Effect<number>
   }
 >()('@althar/runtime/CloudAccount') {
   static readonly layer: Layer.Layer<CloudAccount, never, RuntimeConfig | Secrets | Live> = Layer.effect(
@@ -719,13 +728,14 @@ export class CloudAccount extends Context.Service<
 
       return CloudAccount.of({
         changes: Stream.unwrap(Effect.map(changed.listen, Stream.fromQueue)),
+        session: Effect.sync(() => era),
         authorized: (path, init = {}) =>
           onSession(path, {
             ...(init.method === undefined ? {} : { method: init.method }),
             ...(init.body === undefined ? {} : { body: init.body }),
           }).pipe(
             Effect.map(({ answer }): CloudAnswer =>
-              answer.ok ? answer : { ok: false, reason: answer.status === null ? null : answer.reason },
+              answer.ok ? answer : { ok: false, reason: answer.status === null ? null : answer.reason, status: answer.status },
             ),
             // Signed out, or signed in to another account since it was asked: the session it was asked on ended.
             Effect.catch((refusal) =>
