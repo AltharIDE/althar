@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import type { ActorId, ProjectId, WorksIn } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { holds } from '@althar/provider-adapters/testing'
-import { Duration, Effect, Layer, Option } from 'effect'
+import { Cause, Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from '../../../src/store/instance/config'
@@ -29,6 +29,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { summarize } from '../../../src/store/words/words'
 import { callTool, notices, repository, runtime, until } from '../../support/support'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 
@@ -149,7 +150,9 @@ describe('a task working Local', () => {
       const asked = yield* place(task.taskId, 'checkout')
       assert.deepInclude(asked, { kind: 'asks' })
       if (asked.kind !== 'asks') return
-      assert.deepInclude(asked.ask, { holdup: 'changes', files: ['README.md', 'notes.txt'], branch: 'main', base: 'main' })
+      // Only what git tracks is a change: the untracked file is counted, and holds nothing back (DEV-322).
+      assert.deepInclude(asked.ask, { holdup: 'changes', files: ['README.md'], branch: 'main', base: 'main' })
+      assert.deepStrictEqual(asked.ask.untracked, { count: 1, folders: [] })
       assert.strictEqual(branchOf(root), 'main')
       assert.strictEqual(git(root, 'stash', 'list'), '')
 
@@ -162,6 +165,108 @@ describe('a task working Local', () => {
       git(root, 'commit', '-q', '-m', 'Mine')
       assert.deepStrictEqual(yield* place(task.taskId, 'checkout', waiting), { kind: 'ready' })
       assert.strictEqual(branchOf(root), (yield* spotOf(task.taskId)).branch)
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('takes a checkout with only untracked files without asking, and leaves them as they are (DEV-322)', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(root)
+      const task = yield* drafted(projectId, 'Fast-forward dev')
+      mkdirSync(join(root, 'Claude outputs'))
+      writeFileSync(join(root, 'Claude outputs', 'design.png'), 'png')
+      writeFileSync(join(root, 'Vrankly.code-workspace'), '{}\n')
+      const untracked = () => git(root, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard')
+      assert.deepStrictEqual(yield* place(task.taskId, 'checkout'), { kind: 'ready' })
+      const taken = yield* spotOf(task.taskId)
+      assert.strictEqual(branchOf(root), taken.branch)
+      assert.strictEqual(untracked(), 'Claude outputs/design.png\nVrankly.code-workspace')
+
+      // Settled, it goes back over them: they were never the task's, nor in its way.
+      yield* settle(task.taskId)
+      assert.strictEqual(yield* giveBackSpot(yield* spotOf(task.taskId)), 'back')
+      assert.strictEqual(branchOf(root), 'main')
+      assert.strictEqual(untracked(), 'Claude outputs/design.png\nVrankly.code-workspace')
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('names tracked changes and counts untracked files by the folders most are in; midway, waits for git’s step', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(root)
+      const task = yield* drafted(projectId, 'Fix the login')
+      writeFileSync(join(root, 'README.md'), '# Mine\n')
+      for (const [folder, count] of [
+        ['dist', 5],
+        ['build', 3],
+        ['tmp', 1],
+      ] as const) {
+        mkdirSync(join(root, folder))
+        for (let n = 0; n < count; n++) writeFileSync(join(root, folder, `out-${n}.js`), '')
+      }
+      writeFileSync(join(root, 'notes.txt'), 'todo\n')
+      const asked = yield* place(task.taskId, 'checkout')
+      assert.deepInclude(asked.kind === 'asks' ? asked.ask : {}, {
+        holdup: 'changes',
+        files: ['README.md'],
+        untracked: { count: 10, folders: ['dist', 'build'] },
+      })
+
+      // In the middle of a merge, with nothing git tracks changed: it waits for the merge, and there is nothing to commit.
+      git(root, 'checkout', '--', 'README.md')
+      writeFileSync(join(root, '.git', 'MERGE_HEAD'), `${git(root, 'rev-parse', 'HEAD')}\n`)
+      const merging = yield* place(task.taskId, 'checkout')
+      assert.deepInclude(merging.kind === 'asks' ? merging.ask : {}, { holdup: 'changes', files: [], midway: 'merge' })
+      assert.strictEqual(branchOf(root), 'main')
+      rmSync(join(root, '.git', 'MERGE_HEAD'))
+      assert.deepStrictEqual(yield* place(task.taskId, 'checkout'), { kind: 'ready' })
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('says plainly where git won’t switch over a file it doesn’t track, taking the checkout and giving it back', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(root)
+      // The person's branch has no README.md, and they keep one of their own there, untracked: main's would overwrite it.
+      git(root, 'switch', '-q', '-c', 'mine')
+      git(root, 'rm', '-q', 'README.md')
+      git(root, 'commit', '-q', '-m', 'No README')
+      writeFileSync(join(root, 'README.md'), '# My own notes\n')
+      const task = yield* drafted(projectId, 'Fix the login')
+      const asked = yield* place(task.taskId, 'checkout')
+      assert.deepInclude(asked.kind === 'asks' ? asked.ask : {}, { holdup: 'branch', branch: 'mine' })
+      const refused = yield* Effect.flip(place(task.taskId, 'checkout', answered(asked, 'switch')))
+      assert.strictEqual(
+        summarize(Cause.fail(refused)),
+        'git switch: it would overwrite README.md, which git doesn’t track. Move or remove it, then try again.',
+      )
+      assert.strictEqual(branchOf(root), 'mine')
+      assert.strictEqual(readFileSync(join(root, 'README.md'), 'utf8'), '# My own notes\n')
+      assert.strictEqual((yield* spotOf(task.taskId)).state, 'preparing')
+
+      // Taken from main, then given back where main's README.md would overwrite one the person keeps untracked: it stays, said once.
+      rmSync(join(root, 'README.md'))
+      git(root, 'switch', '-q', 'main')
+      const other = yield* drafted(projectId, 'Dark mode')
+      assert.deepStrictEqual(yield* place(other.taskId, 'checkout'), { kind: 'ready' })
+      const taken = yield* spotOf(other.taskId)
+      git(root, 'rm', '-q', 'README.md')
+      git(root, 'commit', '-q', '-m', 'No README here either')
+      writeFileSync(join(root, 'README.md'), '# Mine again\n')
+      yield* settle(other.taskId)
+      const told = new Set<string>()
+      const once = (spot: { readonly id: string }) => (told.has(spot.id) ? true : (told.add(spot.id), false))
+      assert.strictEqual(yield* giveBackSpot(yield* spotOf(other.taskId), once), 'changes')
+      assert.strictEqual(yield* giveBackSpot(yield* spotOf(other.taskId), once), 'changes')
+      assert.strictEqual(branchOf(root), taken.branch)
+      const stays = (yield* notices(other.threadId)).filter((one) => one.title === `${taken.name} stays on ${taken.branch}`)
+      assert.deepStrictEqual(
+        stays.map((one) => one.description),
+        ['Going back to main would overwrite README.md, which git doesn’t track. It goes back once it’s moved or removed.'],
+      )
+      rmSync(join(root, 'README.md'))
+      assert.strictEqual(yield* giveBackSpot(yield* spotOf(other.taskId), once), 'back')
+      assert.strictEqual(branchOf(root), 'main')
     }).pipe(Effect.provide(byHand()))
   })
 
@@ -440,6 +545,13 @@ describe('a Local plan', () => {
       return board.tasks.find((task) => task.taskId === taskId)
     })
 
+  /** The task as the coordinator's read_task says it: what it waits for before it starts among the rest (DEV-322). */
+  const readByCoordinator = (projectId: ProjectId, taskId: string) =>
+    Effect.gen(function* () {
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      return yield* callTool({ role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null }, 'read_task', { task: taskId })
+    })
+
   it.live('waits on its card for the task in the checkout, and starts once that one is settled', () => {
     const root = repository()
     return Effect.gen(function* () {
@@ -456,6 +568,10 @@ describe('a Local plan', () => {
       )
       assert.deepStrictEqual(waiting?.waitsForCheckout, { why: 'taken', by: { taskId: first.taskId, title: firstTitle } })
       assert.deepInclude(waiting, { phase: 'running', local: true, continues: true })
+      assert.include(
+        yield* readByCoordinator(projectId, second.taskId),
+        `It hasn't started: it works Local, and waits for ${firstTitle}, which works in the person's checkout now.`,
+      )
       assert.deepInclude(waiting?.plan, { worksIn: 'checkout', localTaken: { taskId: first.taskId, title: firstTitle } })
 
       // Settle a finished task, as merging does: not a step still waiting for its lead's report or a queued reminder.
@@ -543,6 +659,11 @@ describe('a Local plan', () => {
       )
       // What the person saw is kept with the ask: their answer holds for that checkout only.
       const spot = yield* spotOf(task.taskId)
+      // The coordinator reads what its card asks, so it starts no other task for the same work meanwhile.
+      assert.include(
+        yield* readByCoordinator(projectId, task.taskId),
+        `It hasn't started: ${spot.name}'s checkout has uncommitted changes on main (1 file git tracks: README.md), and its card asks the person whether to wait until they are committed, or start in a worktree. It starts once they answer: don't start another task for the same work.`,
+      )
       assert.deepStrictEqual((JSON.parse(call?.payload ?? '{}') as { seen?: unknown }).seen, {
         spotId: spot.id,
         branch: 'main',
@@ -556,6 +677,10 @@ describe('a Local plan', () => {
       const waiting = yield* until(cardOf(projectId, task.taskId), (card) => card?.waitsForCheckout != null, 'it waits for the commit')
       assert.deepStrictEqual(waiting?.waitsForCheckout, { why: 'changes', repository: spot.name })
       assert.strictEqual(branchOf(root), 'main')
+      assert.include(
+        yield* readByCoordinator(projectId, task.taskId),
+        `It hasn't started: it waits, as the person chose, until the changes in ${spot.name}'s checkout are committed.`,
+      )
 
       git(root, 'commit', '-q', '-am', 'Mine')
       yield* until(spotOf(task.taskId), (one) => one.state === 'ready', 'it takes the checkout')

@@ -6058,8 +6058,54 @@
           "enum": ["changes", "branch"],
           "type": "string"
         },
+        "midway": {
+          "anyOf": [
+            {
+              "enum": ["merge", "rebase", "cherry-pick", "revert"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["merge", "rebase", "cherry-pick", "revert"]
+                  }
+                }
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repository": {
           "type": "string"
+        },
+        "untracked": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "count": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "folders": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["count", "folders"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["repository", "holdup", "files", "branch", "base"],

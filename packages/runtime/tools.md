@@ -5549,7 +5549,7 @@ The settings the Settings screens show, as the person sees them: this project's 
 
 ### read_task
 
-A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; and what its review found. It only reads.
+A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what it waits for before it starts, as the person's answer about their checkout for a task that works Local; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; and what its review found. It only reads.
 
 ```json
 {

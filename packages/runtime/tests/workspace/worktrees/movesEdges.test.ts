@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
@@ -228,8 +228,10 @@ describe('a move held by the person’s checkout', () => {
       // Nothing waits: nothing to call off.
       yield* runs.dropMove({ envelope: yield* Runtime.envelope('task.drop_move', { taskId: task.taskId }), taskId: task.taskId })
       assert.lengthOf(yield* waitsKept(task.taskId), 0)
+      // The person's two files, staged: changes git tracks. Untracked, they would hold nothing (DEV-322).
       writeFileSync(join(working, 'Board.tsx'), 'export {}\n')
       writeFileSync(join(working, 'Lane.tsx'), 'export {}\n')
+      git(working, 'add', 'Board.tsx', 'Lane.tsx')
       const both = `Moves to Local once Board.tsx and Lane.tsx are committed in ${basename(working)}’s checkout.`
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'waits', why: both })
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'waits', why: both })
@@ -242,17 +244,42 @@ describe('a move held by the person’s checkout', () => {
         [both],
       )
       // One committed, it waits for the other, and says so.
-      git(working, 'add', 'Board.tsx')
-      git(working, ...as, 'commit', '-q', '-m', 'Board')
+      git(working, ...as, 'commit', '-q', '-m', 'Board', '--', 'Board.tsx')
       const one = `Moves to Local once Lane.tsx is committed in ${basename(working)}’s checkout.`
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'waits', why: one })
       yield* until(notices(task.threadId), (said) => said.some((line) => line.title === one))
       // Both committed, it moves by itself.
-      git(working, 'add', 'Lane.tsx')
       git(working, ...as, 'commit', '-q', '-m', 'Lane')
       const moved = yield* until(changeOf(task.taskId, null), (now) => now.kind === 'checkout')
       assert.isNull(moved.movingTo)
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), moved.branch)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+})
+
+describe('a checkout with files git doesn’t track (DEV-322)', () => {
+  it.live('moves to Local over them, and waits, said in words, where the task’s branch would overwrite one', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      // The task's branch has a Board.tsx; the person keeps one of their own, untracked, beside an untracked note.
+      const worktree = (yield* changeOf(task.taskId, null)).path
+      writeFileSync(join(worktree, 'Board.tsx'), 'export const board = 1\n')
+      git(worktree, 'add', 'Board.tsx')
+      git(worktree, ...as, 'commit', '-q', '-m', 'Board')
+      writeFileSync(join(working, 'Board.tsx'), '// mine\n')
+      writeFileSync(join(working, 'notes.txt'), 'mine\n')
+      const why = `Moves to Local once Board.tsx, which git doesn’t track in ${basename(working)}’s checkout, is moved or removed.`
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'waits', why })
+      assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
+      assert.strictEqual(readFileSync(join(working, 'Board.tsx'), 'utf8'), '// mine\n')
+      // Moved aside, it moves; the note, in nothing's way, stays as it was.
+      rmSync(join(working, 'Board.tsx'))
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      const local = yield* changeOf(task.taskId, null)
+      assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), local.branch)
+      assert.strictEqual(readFileSync(join(working, 'notes.txt'), 'utf8'), 'mine\n')
+      assert.strictEqual(git(working, 'status', '--porcelain'), '?? notes.txt')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })
@@ -308,9 +335,10 @@ describe('a task Local from a detached checkout', () => {
         yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }),
         'The task works Local: move it to a worktree first.',
       )
-      // The person's two files hold it there.
+      // The person's two files, staged, hold it there.
       writeFileSync(join(working, 'Board.tsx'), 'export {}\n')
       writeFileSync(join(working, 'Lane.tsx'), 'export {}\n')
+      git(working, 'add', 'Board.tsx', 'Lane.tsx')
       assert.deepStrictEqual(yield* move(task.taskId, 'worktree'), {
         kind: 'waits',
         why: 'Moves to a worktree once Board.tsx and Lane.tsx are committed.',

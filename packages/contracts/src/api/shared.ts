@@ -66,9 +66,10 @@ export type CheckoutWait = typeof CheckoutWait.Type
 
 /**
  * What Althar asks before a Local task takes a repository's checkout
- * (ADR-091): it has changes not committed (`changes`, which files), or is
- * on a branch of the person's own (`branch`), which it never switches
- * without asking. `base` is the branch tasks start from.
+ * (ADR-091): it has changes not committed (`changes`, which files git
+ * tracks), or is on a branch of the person's own (`branch`), which it never
+ * switches without asking. `base` is the branch tasks start from. Files git
+ * doesn't track never hold a task back (DEV-322).
  */
 export const CheckoutAsk = Schema.Struct({
   repository: Schema.String,
@@ -76,6 +77,14 @@ export const CheckoutAsk = Schema.Struct({
   files: Schema.Array(Schema.String),
   branch: Schema.NullOr(Schema.String),
   base: Schema.String,
+  /**
+   * For changes: the files git doesn't track there, which stay as they are: how many, and the top-level folders most of them
+   * are in, the most first, none where they are spread out. Absent where there are none, and from a home before DEV-322,
+   * whose `files` has them among the rest.
+   */
+  untracked: Schema.optional(Schema.Struct({ count: Schema.Int, folders: Schema.Array(Schema.String) })),
+  /** For changes: a step of git's the checkout is in the middle of, which counts as them; absent where there is none. */
+  midway: Schema.optional(OpenLiterals(['merge', 'rebase', 'cherry-pick', 'revert'], 'unknown')),
 })
 export type CheckoutAsk = typeof CheckoutAsk.Type
 

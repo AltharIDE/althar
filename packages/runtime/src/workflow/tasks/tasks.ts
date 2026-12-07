@@ -8,6 +8,8 @@ import { SqlClient } from 'effect/sql'
 
 import { moveAttention } from '../../store/records/attentionRequests'
 import { touchCard } from '../../store/threads/cards'
+import { addItem } from '../../store/threads/threads'
+import { shelve } from '../../workspace/tasks/scratch'
 import { Changes } from '../changes/changes'
 import { NotFound, TaskRefused } from '../../kit/errors/errors'
 import { bringBack as bringFoldersBack } from '../../workspace/worktrees/bringBack'
@@ -663,8 +665,8 @@ export class Tasks extends Context.Service<
           }
           const ready = yield* doneable(input.taskId)
           // Only a press of Done clears an aside as it stands, from the person's window or any client of theirs (MarkTaskDone): an
-          // agent's Done waits for what waits on the person.
-          if (ready === undefined) return input.clear === true ? yield* clearing(input) : false
+          // agent's Done waits for what waits on the person. One that hasn't begun, waiting for its checkout, is held instead.
+          if (ready === undefined) return input.clear === true && !(yield* holdingAside(input)) ? yield* clearing(input) : false
           const at = yield* timestamp
           const settled = yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -696,6 +698,36 @@ export class Tasks extends Context.Service<
           yield* launches.stopAll(ready.projectId, input.taskId)
           yield* leftBehind.settled(input.taskId)
           yield* touchCard(input.taskId)
+          return true
+        })
+
+      /**
+       * An aside cleared before it began, its first step held for its checkout (ADR-091): its card asking the person about
+       * their changes or their branch there, or waiting, as they chose, or for the task in it. Clearing it would throw away work
+       * the person never saw start (DEV-322), so it is held instead, what it asked withdrawn, and goes to the board, Up next,
+       * where it starts when they start it. Whether it was held so.
+       */
+      const holdingAside = (input: { readonly envelope: CommandEnvelope; readonly taskId: string }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [waiting] = yield* sql<{ planId: string; projectId: ProjectId; threadId: string }>`
+            SELECT p.id AS plan_id, k.project_id, h.id AS thread_id FROM tasks k
+            JOIN runs r ON r.task_id = k.id AND r.state = 'running'
+            JOIN task_plans p ON p.id = r.plan_id AND p.state = 'accepted'
+            JOIN threads h ON h.task_id = k.id AND h.kind = 'task'
+            WHERE k.id = ${input.taskId} AND k.shelf = 'scratch' AND k.state IN ('draft', 'open')
+              AND EXISTS (SELECT 1 FROM workflow_executions e JOIN nodes n ON n.execution_id = e.id
+                JOIN node_attempts a ON a.node_id = n.id
+                WHERE e.run_id = r.id AND a.state = 'held' AND a.hold_reason = 'checkout')`
+          // Held by its plan's own Hold, as its row Up next would be: its run taken back, unless it began meanwhile.
+          if (waiting === undefined || !(yield* plans.hold(waiting.planId, input.envelope.actorId))) return false
+          yield* shelve(input.taskId, null, input.envelope.actorId)
+          yield* addItem({ projectId: waiting.projectId, threadId: waiting.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: 'Held, Up next on the board',
+            description: 'It starts when you start it.',
+          })
           return true
         })
 

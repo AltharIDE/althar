@@ -8,7 +8,7 @@ import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { withFolder } from './bringBack'
-import { type Checkout, giveBack, holdupOf, isClean, readCheckout, takeCheckout } from './checkouts'
+import { type Checkout, giveBack, holdupOf, isClean, listed, readCheckout, takeCheckout, untrackedOf, wouldOverwrite } from './checkouts'
 import { RuntimeConfig } from '../../store/instance/config'
 import { makeScratch } from './firstWrite'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -386,16 +386,19 @@ const givingBack = (was: Spot, told: (spot: Spot) => boolean, atWork: AtWork) =>
     if (!overHere(spot) || (yield* atWork).has(spot.taskId)) return 'held' as const
     const returnsTo = yield* returnsToOf(spot)
     const gave = yield* giveBack(spot.repository, spot.branch, returnsTo)
-    if (gave.kind === 'changes' && spot.removed === 1) {
+    if ((gave.kind === 'changes' || gave.kind === 'overwrites') && spot.removed === 1) {
       yield* record(spot, { returnedAt: yield* timestamp }, 'workspace.returned', { to: returnsTo, moved: false, left: true })
       return 'left' as const
     }
-    if (gave.kind === 'changes') {
+    if (gave.kind === 'changes' || gave.kind === 'overwrites') {
+      const one = gave.files.length === 1
       if (!told(spot))
         yield* say(
           spot,
           `${spot.name} stays on ${spot.branch}`,
-          `${listed(gave.files)} ${gave.files.length === 1 ? 'has' : 'have'} uncommitted changes. It goes back to ${shortRef(returnsTo)} once they’re committed.`,
+          gave.kind === 'changes'
+            ? `${listed(gave.files)} ${one ? 'has' : 'have'} uncommitted changes. It goes back to ${shortRef(returnsTo)} once they’re committed.`
+            : `Going back to ${shortRef(returnsTo)} would overwrite ${listed(gave.files)}, which git doesn’t track. It goes back once ${one ? 'it’s' : 'they’re'} moved or removed.`,
         )
       return 'changes' as const
     }
@@ -414,14 +417,6 @@ const returnsToOf = (spot: Spot) =>
 
 /** A commit, as a branch it went back to may be, short; a branch as it is. */
 const shortRef = (ref: string) => (/^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 7) : ref)
-
-/** Files in a sentence: the first three, and how many more. */
-const listed = (files: ReadonlyArray<string>) => {
-  const shown = files.slice(0, 3)
-  const more = files.length - shown.length
-  if (more > 0) return `${shown.join(', ')} and ${more} more`
-  return shown.length <= 1 ? (shown[0] ?? 'Files') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
-}
 
 /** What a checkout is on, in words: its branch, or the commit it is detached at. */
 const onOf = (checkout: Checkout) => checkout.branch ?? checkout.head.slice(0, 7)
@@ -502,11 +497,17 @@ const placing = (
         )?.answer
       if (holdup?.kind === 'changes') {
         if (agreed('changes') === 'wait') return { kind: 'changes', repository: spot.name } as Placed
-        return {
-          kind: 'asks',
-          ask: { repository: spot.name, holdup: 'changes', files: holdup.files, branch: was.branch, base },
-          seen,
-        } as Placed
+        // Its files git tracks, by name; those it doesn't, which stay as they are, only counted (DEV-322).
+        const ask: CheckoutAsk = {
+          repository: spot.name,
+          holdup: 'changes',
+          files: holdup.files,
+          branch: was.branch,
+          base,
+          ...(was.untracked.length === 0 ? {} : { untracked: untrackedOf(was.untracked) }),
+          ...(was.midway === null ? {} : { midway: was.midway }),
+        }
+        return { kind: 'asks', ask, seen } as Placed
       }
       const onBranch = holdup?.kind === 'branch' ? agreed('branch') : undefined
       if (holdup?.kind === 'branch' && onBranch !== 'switch' && onBranch !== 'from_branch')
@@ -678,6 +679,13 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
             yield* holdMove(spot, 'checkout', why)
             return { kind: 'waits', why } as Moved
           }
+          // Untracked files hold nothing back, but git won't switch over one the task's branch has: read before its worktree goes.
+          const over = yield* wouldOverwrite(spot.repository, was, spot.branch)
+          if (over.length > 0) {
+            const why = `Moves to Local once ${listed(over)}, which git doesn’t track in ${spot.name}’s checkout, ${over.length === 1 ? 'is' : 'are'} moved or removed.`
+            yield* holdMove(spot, 'checkout', why)
+            return { kind: 'waits', why } as Moved
+          }
           const base = spot.toward ?? spot.base ?? 'main'
           const own = was.branch !== null && was.branch !== base && was.branch !== spot.base && was.branch !== spot.branch
           if (own && !(consent !== undefined && consent.branch === was.branch && consent.head === was.head)) {
@@ -747,6 +755,11 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
           )
           if (gave.kind === 'changes') {
             const why = 'Moves to a worktree once the checkout’s changes are committed.'
+            yield* holdMove(spot, 'worktree', why)
+            return { kind: 'waits', why } as Moved
+          }
+          if (gave.kind === 'overwrites') {
+            const why = `Moves to a worktree once ${listed(gave.files)}, which git doesn’t track, ${gave.files.length === 1 ? 'is' : 'are'} moved or removed.`
             yield* holdMove(spot, 'worktree', why)
             return { kind: 'waits', why } as Moved
           }

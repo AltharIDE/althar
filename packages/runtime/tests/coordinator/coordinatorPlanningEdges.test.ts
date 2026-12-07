@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { makeFakeService } from '@althar/connectors/testing'
@@ -17,8 +18,9 @@ import { Queries } from '../../src/read/queries/queries'
 import { Sessions } from '../../src/sessions/sessions'
 import { PlanParameters } from '../../src/store/plans/parameters'
 import * as Runtime from '../../src/runtime'
+import { Tasks } from '../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, turns, turnsFor, until } from '../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, notices, repository, runtime, turns, turnsFor, until } from '../support/support'
 
 const opened = (path: string) =>
   Effect.gen(function* () {
@@ -220,6 +222,52 @@ describe('coordinator tools that route a task or tracker request', () => {
       const [taskRow] = yield* sql<{ threadId: string }>`
         SELECT t.id AS thread_id FROM threads t JOIN tasks k ON k.id = t.task_id WHERE k.title = ${asked.title}`
       assert.isEmpty(yield* turns(taskRow?.threadId ?? ''))
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('holds a quick Local task cleared at its checkout card, Up next on the board, rather than throwing it away (DEV-322)', () => {
+    const path = repository()
+    const readme = join(path, 'README.md')
+    writeFileSync(readme, '# The person’s unsaved checkout\n')
+    return Effect.gen(function* () {
+      const { projectId, coordinator } = yield* opened(path)
+      const sql = yield* SqlClient.SqlClient
+      yield* callTool(coordinator, 'start_task', { title: 'Fast-forward dev', works_in: 'local', lead: { agent: 'codex' } })
+      const [task] = yield* sql<{ id: string; threadId: string }>`
+        SELECT k.id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+        WHERE k.title = 'Fast-forward dev' AND k.shelf = 'scratch'`
+      const taskId = task?.id ?? ''
+      const asks = sql<{ state: string }>`SELECT state FROM attention_requests WHERE task_id = ${taskId} AND kind = 'checkout'`
+      assert.deepStrictEqual(yield* asks, [{ state: 'open' }])
+
+      // Its pill's ×, its card unanswered: it isn't settled, but held, off Scratch and Up next on the board, its card withdrawn.
+      const envelope = yield* Runtime.envelope('task.mark_done', { taskId })
+      assert.isFalse(yield* (yield* Tasks).markDone({ envelope, taskId, clear: true }))
+      const [after] = yield* sql<{ state: string; shelf: string | null }>`SELECT state, shelf FROM tasks WHERE id = ${taskId}`
+      assert.notInclude(['done', 'abandoned'], after?.state)
+      assert.isNull(after?.shelf)
+      assert.deepStrictEqual(yield* asks, [{ state: 'withdrawn' }])
+      const board = yield* Effect.orDie((yield* Queries).board(projectId))
+      const card = board.tasks.find((one) => one.taskId === taskId)
+      assert.deepInclude(card, { phase: 'held' })
+      const said = yield* notices(task?.threadId ?? '')
+      assert.deepInclude(said.at(-1), { title: 'Held, Up next on the board', description: 'It starts when you start it.' })
+      // The person's checkout is as they left it, and nothing of the task began.
+      assert.strictEqual(readFileSync(readme, 'utf8'), '# The person’s unsaved checkout\n')
+      assert.isEmpty(yield* turns(task?.threadId ?? ''))
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('tells the coordinator a quick Local task waits on the person’s answer about their branch', () => {
+    const path = repository()
+    return Effect.gen(function* () {
+      const { coordinator } = yield* opened(path)
+      yield* Effect.sync(() => execFileSync('git', ['switch', '-q', '-c', 'feature/onboarding'], { cwd: path }))
+      yield* callTool(coordinator, 'start_task', { title: 'Try Local', works_in: 'local', lead: { agent: 'codex' } })
+      assert.match(
+        yield* callTool(coordinator, 'read_task', { task: 'try-local' }),
+        /It hasn't started: .+'s checkout is on feature\/onboarding, a branch of the person's, and its card asks them whether to switch it/,
+      )
     }).pipe(Effect.provide(withQueries()))
   })
 

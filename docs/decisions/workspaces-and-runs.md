@@ -76,13 +76,28 @@ person's checkout. So a task may work Local, in each repository's own clone
   coordinator is told who works Local now and is asked to plan in a worktree
   meanwhile, saying why, unless the task can wait.
 - **Althar never switches a checkout with uncommitted changes, and never
-  stashes, resets or cleans it.** Clean and on its default branch, Althar
-  makes the task's branch, checks it out and remembers where it was
-  (`returns_to`). With uncommitted changes it asks the person (wait until
-  they're committed, or start in a worktree). On a branch of the person's
-  own it asks: the task's branch from where tasks start, start from the
-  person's branch, or a worktree. An answer holds only while the checkout
-  stays as it was when asked.
+  stashes, resets or cleans it.** Uncommitted changes are files git tracks:
+  changed, staged or deleted, or a merge, rebase, cherry-pick or revert
+  under way. Clean and on its default branch, Althar makes the task's
+  branch, checks it out and remembers where it was (`returns_to`). With
+  uncommitted changes it asks the person (wait until they're committed, or
+  start in a worktree); its card lists them by name, and in the middle of a
+  merge or a rebase it waits for that to finish instead. On a branch of the
+  person's own it asks: the task's branch from where tasks start, start
+  from the person's branch, or a worktree. An answer holds only while the
+  checkout stays as it was when asked.
+- **Untracked files never hold a task** (DEV-322). A design export or a
+  build's output that git doesn't track isn't the person's uncommitted
+  work, and a switch leaves it as it is, so a checkout with only untracked
+  files is clean: the task takes it without asking. Where the card asks
+  about tracked changes, it counts the untracked files under them, by the
+  top-level folders most are in ("412 untracked files, mostly in dist/ and
+  build/, stay as they are"), and never asks for them to be committed. Git
+  itself still refuses a switch that would overwrite an untracked file, and
+  Althar says so plainly, with the files and what to do: the task's start
+  stops with "it would overwrite notes.txt, which git doesn't track. Move or
+  remove it, then try again"; a move to Local waits, read before its
+  worktree goes; the checkout's way back waits, said once in the thread.
 - **The checkout goes back when the task is settled,** once nothing of the
   task still runs: switched back to the branch it was on, if it is clean and
   still on the task's branch. With uncommitted changes it stays, says so,
@@ -90,6 +105,15 @@ person's checkout. So a task may work Local, in each repository's own clone
   themselves stays where they put it. A settled task opened again carries on
   in a worktree, on its branch. Removing a project gives its checkouts back
   the same way.
+- **A Local task waiting to start isn't thrown away with its card.** An
+  aside the coordinator started Local whose pill's × is pressed before it
+  began, its card asking about the checkout or its step waiting for it, is
+  held rather than cleared: what it asked is withdrawn, and it goes to the
+  board, Up next, where it starts when the person starts it, or is
+  abandoned there. The coordinator's `read_task` says what a Local task
+  waits for before it starts (the person's answer about their checkout, or
+  the checkout itself), so it doesn't start another task for the same work
+  meanwhile.
 - **The person may edit while a task works there.** The lead is told the
   folder is the person's: commit only its own files, by name, and never
   switch branch, stash, reset, restore or clean. Git that would throw away
