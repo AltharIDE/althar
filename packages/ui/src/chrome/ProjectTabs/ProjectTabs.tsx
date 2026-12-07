@@ -25,7 +25,8 @@ import { type Dragging, useReorder } from '../../lib/motion/useReorder'
  * with the running arc while work runs there, and a violet dot after its
  * name while anything there waits on you; the home's has the dot while
  * anything waits in any project. How many is read out, not shown. Each tab
- * is as wide as its name; the × shows on the one pointed at. The + opens one
+ * is as wide as its name; the × shows on the one pointed at, where its dot
+ * was, the dot turning into it. The + opens one
  * of the other projects, or a new project in a tab of its own; with no other
  * project to open, it opens the new one at once. However many are open,
  * the home's tab stays put; the others give way together, down to their
