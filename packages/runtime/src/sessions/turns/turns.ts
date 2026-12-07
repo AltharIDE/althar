@@ -309,8 +309,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const { thread } = running
       if ((yield* sql`SELECT 1 FROM turn_undo_recoveries WHERE thread_id = ${thread.threadId} AND state = 'prepared' LIMIT 1`).length > 0)
         return false
-      // A session being replaced takes no more turns. Keep queued inputs for the replacement.
-      if (running.stopping || running.handover === 'under_way' || threads.get(thread.threadId) !== running) return false
+      // A session being replaced takes no more turns. Keep queued inputs for the replacement. Nor while its task moves: what
+      // waits goes where the task is once the move is over (`holdForMove`).
+      if (running.stopping || running.handover === 'under_way' || running.moving === true || threads.get(thread.threadId) !== running)
+        return false
       const idleCanStart = Effect.gen(function* () {
         if (inputBatches.pending(thread.threadId) || !(yield* idleDue(running)) || (yield* inputWaiting(thread.threadId))) return false
         return thread.role !== 'task' || (yield* runnableGoal(thread.threadId)) === null
@@ -799,8 +801,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       let prevented = false
       const streamed = yield* Effect.suspend(() => {
         // Preparation, the place's begun hook and the listening baseline can all yield. Ownership is checked at dispatch,
-        // so a stop or takeover during any of them never sends a prompt to the outgoing agent.
-        if (running.stopping || running.handover === 'under_way' || threads.get(thread.threadId) !== running) {
+        // so a stop or takeover during any of them never sends a prompt to the outgoing agent, nor a move that began meanwhile
+        // to the folder it is closing: what it would have read goes back to wait.
+        if (running.stopping || running.handover === 'under_way' || running.moving === true || threads.get(thread.threadId) !== running) {
           prevented = true
           return Effect.void
         }
@@ -1181,7 +1184,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         turnRunning: running?.turnRunning === true,
         handingOver: running?.handover === 'under_way',
         nextLead: running?.nextLead !== undefined,
-        moved: running?.moved === true,
+        moved: running?.moved === true || running?.moving === true,
         claimed: claimed !== undefined,
         compactQueued: yield* compactQueued(threadId),
         waitingForPlace: running === undefined && (waiting?.waits != null || busy !== undefined),

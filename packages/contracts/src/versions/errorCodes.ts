@@ -737,6 +737,8 @@ export const ErrorCode = OpenUnion(
      * Where a task runs, that can't be as asked: why, as a worker's own check or the task's plan finds it, with the
      * worker by name (`name`), how many repositories and the most it takes, its free disk, the lead's model, what its
      * sandbox or agent said (`problem`), and where the home is (`home`). One whose work couldn't come home its home says.
+     * Moved to Local while it runs on a worker (`on_worker`): it moves to the home first. Its worker connected but its work
+     * not come home (`kept_there`): it stays there with it, whatever the person said of its last turn, and `problem` says why.
      */
     Schema.Struct({
       _tag: Schema.Literal('PlacementRefused'),
@@ -765,6 +767,8 @@ export const ErrorCode = OpenUnion(
           'disk',
           'git',
           'model',
+          'on_worker',
+          'kept_there',
         ],
         'unknown',
       ),

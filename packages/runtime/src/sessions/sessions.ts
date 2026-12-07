@@ -486,6 +486,14 @@ export class Sessions extends Context.Service<
      * folder, handed the work so far. Nothing where no session is: the next starts there anyway.
      */
     moved(threadId: string, lead?: { readonly model?: string; readonly effort?: string }): Effect.Effect<void>
+    /**
+     * Holds the thread's turns while its task moves between the home and a worker, so none starts in the folder the move
+     * brings home and closes: `turn` where one runs now (the move waits for it to end), `held` where it is held now, `none`
+     * where no session holds the thread. What is said meanwhile waits; `moveDone` lets it go where the task is then.
+     */
+    holdForMove(threadId: string): Effect.Effect<'turn' | 'held' | 'none'>
+    /** A move held for (`holdForMove`) is over, made or not: what waits is taken up, where the task is now. */
+    moveDone(threadId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/Sessions') {
   static readonly layer: Layer.Layer<Sessions, never, Store> = Layer.effect(
@@ -3806,6 +3814,22 @@ export class Sessions extends Context.Service<
               running.movedLead = lead
               if (running.nextLead?.agentId === running.entry.definition.id) running.nextLead = undefined
             }
+          }),
+        // Read and held in one step, with nothing between: a turn that begins after this sees the hold at its dispatch.
+        holdForMove: (threadId) =>
+          Effect.sync(() => {
+            const running = threads.get(threadId)
+            if (running === undefined) return 'none' as const
+            if (running.turnRunning) return 'turn' as const
+            running.moving = true
+            return 'held' as const
+          }),
+        moveDone: (threadId) =>
+          Effect.suspend(() => {
+            const running = threads.get(threadId)
+            if (running === undefined || running.moving !== true) return Effect.void
+            running.moving = false
+            return Queue.offer(running.wake, undefined).pipe(Effect.asVoid)
           }),
         interrupt: (threadId, by, background = false) =>
           Effect.suspend(() => {

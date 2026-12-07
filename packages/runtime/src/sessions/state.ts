@@ -460,6 +460,11 @@ export interface Running {
    */
   moved: boolean
   /**
+   * Its task is moving now (between the home and a worker): no turn starts until the move is over, so nothing it does lands
+   * in the folder the move is bringing home and closing. What is said meanwhile waits, and goes where the task is then.
+   */
+  moving?: boolean
+  /**
    * Its agent turned off with work waiting, where to hand it on was looked for once (`leaveOff`): found nowhere, or its
    * handover failed, what waits stays queued rather than go to the agent. Cleared once the agent is on again.
    */
