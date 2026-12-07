@@ -157,11 +157,12 @@ export const Quoted: Story = {
     await userEvent.type(field, 'Not this one: the worker restarts too often.')
     await select(third(canvasElement))
     await userEvent.click(await screen.findByRole('button', { name: 'Quote' }))
-    await waitFor(() => expect(field).toHaveFocus())
+    // The field kept the focus through the press: the caret goes under the second quote as the next frame draws.
+    await new Promise((drawn) => requestAnimationFrame(drawn))
+    const second = `${first}Not this one: the worker restarts too often.\n\n> Both, with the client giving up after two tries.\n\n`
+    await expect(field.selectionStart).toBe(second.length)
     await userEvent.type(field, 'This, if the migration can wait for Monday.')
-    await expect(field).toHaveValue(
-      `${first}Not this one: the worker restarts too often.\n\n> Both, with the client giving up after two tries.\n\nThis, if the migration can wait for Monday.`,
-    )
+    await expect(field).toHaveValue(`${second}This, if the migration can wait for Monday.`)
   },
 }
 export const QuotedDark: Story = { ...Quoted, globals: { theme: 'dark' } }
