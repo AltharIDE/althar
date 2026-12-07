@@ -416,6 +416,18 @@ type Store = SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom
 
 const latest = (subject: string, kind: string) => Effect.map(notes(subject, kind), (all) => all.at(-1))
 
+/**
+ * Whether the host's queue sent a step back at this head since the person last put it back in (`queue_readmitted`): such a
+ * step waits for their word, and their fresh word takes it again, its errand and the steps after it as they were.
+ */
+const sentBackAt = (entry: Pick<Entry, 'errandId' | 'stepKey'>, head: string | null) =>
+  Effect.gen(function* () {
+    const readmitted = yield* latest(stepOf(entry), 'queue_readmitted')
+    return (yield* notes(stepOf(entry), 'queue_rejected')).some(
+      (one) => one.head === head && (readmitted === undefined || one.rowId > readmitted.rowId),
+    )
+  })
+
 export class MergeLine extends Context.Service<
   MergeLine,
   {
@@ -700,7 +712,7 @@ export class MergeLine extends Context.Service<
               return conflicting(`: ${entry.branch}’s ${words} sent it back`)
             // A queue build tests the head with the work ahead of it. Green checks on the PR's head do not supersede a
             // failed queue build. Keep the rejected head on the errand, so a restart or a host dropping its reason cannot
-            // silently put it back. A new request from the person has its own errand and authorization.
+            // silently put it back. Only the person's fresh word puts it back in (`queue_readmitted`).
             if (
               merging !== undefined &&
               merging.head === change.headSha &&
@@ -710,8 +722,7 @@ export class MergeLine extends Context.Service<
                 head: change.headSha,
                 queueSha: change.queueSha ?? null,
               })
-            const rejected = yield* notes(stepOf(entry), 'queue_rejected')
-            if (rejected.some((one) => one.head === change.headSha))
+            if (yield* sentBackAt(entry, change.headSha))
               return said(
                 {
                   state: 'waiting',
@@ -1444,6 +1455,29 @@ export class MergeLine extends Context.Service<
             return yield* refused(
               `${name} moved on to ${short(change.headSha)} since ${short(asked.head)}. Read it again before merging what nobody saw.`,
             )
+          // Sent back by the host's queue at this head on an errand of this thread's: the person's fresh word puts that step back
+          // in, as it is, so the errand goes on with the steps after it (a tag once it merges) and nothing else waits beside it.
+          for (const waiting of yield* provide(entriesOf(access.projectId)))
+            if (
+              waiting.state === 'open' &&
+              waiting.threadId === access.threadId &&
+              waiting.target.toLowerCase() === change.url.toLowerCase() &&
+              waiting.head === asked.head &&
+              (yield* provide(sentBackAt(waiting, asked.head)))
+            ) {
+              const current = yield* errands.turn(access)
+              if (access.role === 'reviewer' || !current.byPerson || !current.messages.includes(asked.message))
+                return yield* refused(
+                  "This needs the person's message in this turn, from the window or a paired device. News and socket messages cannot give their word.",
+                )
+              yield* provide(
+                note(access.projectId, stepOf(waiting), 'queue_readmitted', `readmitted:${asked.message}`, {
+                  head: asked.head,
+                  message: asked.message,
+                }),
+              )
+              return yield* step(access, waiting)
+            }
           const method = asked.method ?? repository.merges[0] ?? 'merge'
           if (repository.merges.length > 0 && !repository.merges.includes(method))
             return yield* refused(`${repository.path.join('/')} doesn’t allow ${method}: it allows ${repository.merges.join(', ')}.`)
@@ -1480,19 +1514,6 @@ export class MergeLine extends Context.Service<
             ],
           }
           const errandId = yield* errands.keep(access, asked.message, [kept])
-          // The person's fresh word to put it back in is what an errand the queue sent back at this head waited for: that one
-          // gives way to this, so only one goes on and nothing wakes a thread for the one left behind.
-          const words = queueWords(way)
-          for (const waiting of yield* provide(entriesOf(access.projectId)))
-            if (
-              waiting.errandId !== errandId &&
-              waiting.target.toLowerCase() === change.url.toLowerCase() &&
-              (yield* provide(notes(stepOf(waiting), 'queue_rejected'))).some((one) => one.head === waiting.head)
-            )
-              yield* errands.callOff(
-                waiting.errandId,
-                `Put back in ${change.target}’s ${words} on the person’s word, which a new errand keeps.`,
-              )
           const entry = (yield* provide(entriesOf(access.projectId))).find((one) => one.errandId === errandId)
           if (entry === undefined) return `That merge is settled already: read_errands shows what is still open.`
           return yield* step(access, entry)
