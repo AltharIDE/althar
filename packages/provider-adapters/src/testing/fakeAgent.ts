@@ -305,6 +305,11 @@ export interface FakeAgentOptions {
 
   /** Hold `session/new` open to exercise startup timeout cleanup. */
   readonly beforeNewSession?: () => Promise<void>
+  /**
+   * Said as Claude Code says each of the person's MCP servers' progress while `session/new` is open, before it answers:
+   * `say` sends a server's status as a notice, and the start is held until this returns.
+   */
+  readonly duringNewSession?: (say: (server: string, status: string) => Promise<void>) => Promise<void>
   /** Called with what each `session/new` asked for, as the agent received it: its added directories and `_meta` among it. */
   readonly sessionAsked?: (params: acp.NewSessionRequest) => void
   /** Hold `initialize` open, the first thing a connection asks, to exercise the same cleanup. */
@@ -1991,6 +1996,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
     .onRequest(acp.methods.agent.session.new, async ({ params, client }) => {
       if (options.slowStart !== undefined) await pause(options.slowStart)
       await options.beforeNewSession?.()
+      await options.duringNewSession?.((server, status) =>
+        Promise.resolve(
+          client.notify(acp.methods.client.session.update, {
+            sessionId: `fake-${created + 1}`,
+            update: {
+              sessionUpdate: 'session_info_update',
+              _meta: { claudeCode: { kind: 'mcpServerStatus', server, status } },
+            },
+          }),
+        ),
+      )
       options.sessionAsked?.(params)
       created += 1
       const sessionId = `fake-${created}`

@@ -323,7 +323,7 @@ export const words = (
       case 'InstallFailed':
         return text(error, 'summary')
       case 'SessionFailed': {
-        const summary = text(error, 'summary')
+        const summary = [text(error, 'stoppedOn'), text(error, 'summary')].filter((part) => part !== '').join(' ')
         return `${agentName(text(error, 'agentId'))} couldn't start.${summary === '' ? '' : ` ${summary}`}`
       }
       case 'EffortUnchanged': {

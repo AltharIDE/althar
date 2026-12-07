@@ -38,6 +38,8 @@ export const startStepWords = (step: StartStepName, agentName: string, servers?:
 /** Where a start that failed stopped, as a sentence that opens its cause: "It failed while opening the session." */
 export const startFailedWords = (step: StartStepName, agentName: string, servers?: StartServers): string => {
   // Its title already says it couldn't start: this says it was launching, not that it was starting.
-  const doing = step === 'agent' ? `Launching ${agentName}` : startStepWords(step, agentName, servers)
+  // Where its agent doesn't say each server's progress, loading them is part of opening the session, which is all that is known.
+  const opening = step === 'servers' && servers?.waiting === undefined
+  const doing = step === 'agent' ? `Launching ${agentName}` : startStepWords(opening ? 'session' : step, agentName, servers)
   return `It failed while ${doing.charAt(0).toLowerCase()}${doing.slice(1)}.`
 }

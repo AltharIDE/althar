@@ -430,6 +430,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       let reached: { readonly step: StartStepName; readonly servers?: StartServers } | undefined
       // The person's servers the agent hasn't said are up yet, where it says (`strategy.serverProgress`).
       const pendingServers = new Set<string>()
+      let heardServers: Promise<unknown> = Promise.resolve()
       const reach = (step: StartStepName, servers?: StartServers) => {
         reached = servers === undefined ? { step } : { step, servers }
         const said = reached
@@ -461,6 +462,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         yield* reach('sign_in')
         yield* accounts.prepare(account)
       }
+      // Everything from here, its skills and tools laid out and the adapter launched, is starting the agent.
+      yield* reach('agent')
       // The session's own scope, from here, so whatever it is given goes with it.
       const scope = yield* Scope.fork(sessionsScope, 'sequential')
       // Selected skills load in every ordinary role, on agents whose registry says how, in the session's own folder.
@@ -762,7 +765,6 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
-          yield* reach('agent')
           let agentCwd = cwdOf(thread)
           let homeWorktree: string | undefined
           if (selectedWorker !== null) {
@@ -859,7 +861,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               : {
                   onServerStatus: ({ server, status }: { readonly server: string; readonly status: string }) => {
                     if (status === 'pending' || !pendingServers.delete(server) || reached?.step !== 'servers') return
-                    void Effect.runPromise(run(reach('servers', { total: reached.servers?.total ?? 0, waiting: [...pendingServers] })))
+                    // The last one up, it opens the session; until then those still to come are named. Written in the order heard.
+                    const next =
+                      pendingServers.size === 0
+                        ? reach('session')
+                        : reach('servers', { total: reached.servers?.total ?? 0, waiting: [...pendingServers] })
+                    heardServers = heardServers.then(() => Effect.runPromise(run(next)))
                   },
                 }),
             // The lead and the coordinator may ask the person; a reviewer is given no way to, and decides for itself.
@@ -1020,10 +1027,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ? signInEndedWords
             : gone?.last !== undefined
               ? modelGoneWords(gone.name, whileWords(gone.last))
-              : // Whose copy to put right: Althar's, unless this launch drives the person's own (Codex's `CODEX_PATH`). After the
-                // step it stopped on, so the cause DEV-285 gives reads as where it happened.
-                `${stoppedOn === undefined ? '' : `${startFailedWords(stoppedOn.step, definition.name, stoppedOn.servers)} `}${summarize(started.cause, { bundled: definition.source === 'bundled' && !ownCopy })}`
+              : // Whose copy to put right: Althar's, unless this launch drives the person's own (Codex's `CODEX_PATH`).
+                summarize(started.cause, { bundled: definition.source === 'bundled' && !ownCopy })
           : folderGoneWords(folder)
+        // Where it stopped is said ahead of the cause where it is shown; the cause itself stays as classified (stuckWhyOf, localCauseOf).
+        const stepSaid =
+          stoppedOn === undefined || !existsSync(folder) ? undefined : startFailedWords(stoppedOn.step, definition.name, stoppedOn.servers)
         yield* sql.withTransaction(
           Effect.gen(function* () {
             if (processId !== undefined) yield* change('processes', processId, { state: 'unknown', endedAt: yield* timestamp })
@@ -1039,7 +1048,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           source: 'runtime',
           severity: 'error',
           title: `${definition.name} couldn't start.`,
-          ...(summary === '' ? {} : { description: summary }),
+          ...(summary === '' && stepSaid === undefined
+            ? {}
+            : { description: [stepSaid, summary].filter((part) => part !== undefined && part !== '').join(' ') }),
           // What it was started on: what waits for it is unsent, and Try again starts it so again (read/queries/queries.ts, sessions.ts).
           startFailed: { agentId: definition.id, model: model ?? null, effort: effort ?? null },
         })
@@ -1047,6 +1058,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           agentId: definition.id,
           reason,
           summary,
+          ...(stepSaid === undefined ? {} : { stoppedOn: stepSaid }),
           ...(gone !== undefined && model !== undefined ? { modelGone: model } : {}),
           // Refused its model, whether Althar knew it listed lately or not: handing on goes past it (sessions.ts).
           ...(model !== undefined && !signInEnded && modelRefused(started.cause, entry.definition) ? { modelRefused: model } : {}),
