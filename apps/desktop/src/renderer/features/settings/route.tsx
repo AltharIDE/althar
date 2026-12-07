@@ -56,6 +56,7 @@ function Settings() {
       }
       onTask={(threadId) => void navigate({ to: '/threads/$threadId', params: { threadId } })}
       onWhatsNew={() => void navigate({ to: '/althar' })}
+      onSignInTaken={() => void navigate({ to: '/settings/$section', params: { section }, search: {}, replace: true })}
     />
   )
 }

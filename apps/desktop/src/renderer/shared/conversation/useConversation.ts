@@ -291,16 +291,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     [cache, key],
   )
 
-  // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
-  // or shown again it would gather what it hears for a read that never comes.
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current)
-      timer.current = undefined
-    },
-    [],
-  )
-
   const fail = useCallback((failure: unknown) => {
     setError(messageOf(failure))
     given.current.noted?.(failure)
@@ -407,16 +397,30 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     void (head ? readHead(read) : readItems(read))
   }, [threadId, held, readHead, readItems])
 
+  // Hidden while its screen is kept (`KeptScreens`) as well as gone, it hears nothing: the read it gathered for waits, and
+  // its timer goes, or shown again it would gather what it hears for a read that never comes. Shown again, what it had
+  // gathered is read, though nothing more of it is heard: the screen reads itself whole again only where it missed something.
+  useEffect(() => {
+    const { head, kinds, items } = changed.current
+    if (head || kinds.size > 0 || items.size > 0) timer.current ??= setTimeout(readChanged, GATHER)
+    return () => {
+      clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [readChanged])
+
   useWatch((event) => {
     const own = given.current.hear?.(event, held(), setSnapshot)
     if (own === true) return
     if (own === undefined) {
       // A command's output as far as it has come is useOutputs'; plan usage is the plan gauge's and the pickers'; what the
       // coordinator drafts is useDrafts'; what its agent is still saying is useStreamed's; the terminals are the status
-      // line's; what Althar and an agent leave running is the screen's to hear, where it shows it.
+      // line's; what Althar and an agent leave running is the screen's to hear, where it shows it; the Althar account is
+      // Settings'.
       if (
         event._tag === 'Output' ||
         event._tag === 'PlanUsage' ||
+        event._tag === 'CloudAccount' ||
         event._tag === 'Drafting' ||
         event._tag === 'Streaming' ||
         event._tag === 'Terminals' ||

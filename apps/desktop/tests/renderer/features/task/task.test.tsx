@@ -4496,6 +4496,7 @@ describe('the face a task opens on', () => {
     // The person goes elsewhere while it says the rest; a page more is said, then their new message.
     view.rerender(kept('hidden'))
     getThread.mockResolvedValue(snapshot({ items: [{ ...items.you('Now fix the other one'), sequence: 2 + PAGE }], earlier: true }))
+    act(() => emit(changed('thread_item', 'new')))
     view.rerender(kept('visible'))
     await screen.findByText('Now fix the other one')
     expect(screen.queryByText(/It was in the merge/)).toBeNull()

@@ -8,6 +8,7 @@ import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
+import { usePress } from '../../data/press'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
@@ -50,8 +51,15 @@ export const asidesText = {
   lead: 'Lead',
 }
 
-/** An aside the person moved, before the board says so: cleared, or made a task. */
-type Move = 'clear' | 'task'
+/**
+ * An aside the person moved, before the board says so: cleared, made a task, or, cleared before it began while it waits for its
+ * checkout, held on the board, Up next, as the runtime holds it rather than throw it away (DEV-322).
+ */
+type Move = 'clear' | 'task' | 'hold'
+
+/** Whether an aside waits for its checkout before it starts: a card asking about it, or a wait the person chose or Althar keeps. */
+const waitsToStart = (task: BoardTask, board: BoardSnapshot | null) =>
+  task.waitsForCheckout != null || (board?.calls.some((call) => call.taskId === task.taskId && call.kind === 'checkout') ?? false)
 
 /** A move, and whether the board had the aside as it was made: one it never had isn't agreed by its absence. */
 type Moved = { readonly move: Move; readonly seen: boolean }
@@ -61,8 +69,9 @@ const BELIEVED = 10_000
 
 /**
  * The person's moves on asides, shown at once (UI is instant): one cleared is gone from the board's tasks, one made a task is
- * on the board as work, from the press until the board's own read says so. One the runtime refused comes back, and `failed`
- * says why. `over` is the board as the person sees it, which the lanes, the pills and the flights are drawn from.
+ * on the board as work, and one cleared that waits for its checkout is held on it, Up next, its card gone, from the press until
+ * the board's own read says so. One the runtime refused comes back, and `failed` says why. `over` is the board as the person
+ * sees it, which the lanes, the pills and the flights are drawn from.
  */
 export function useAsideMoves(client: Client, read: BoardSnapshot | null, projectId: string | null = null) {
   // Once the board acknowledged a move, its optimistic mask goes. A slower read started before it must not undo that
@@ -73,6 +82,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
   const board = read !== null && !newer && newest.board !== null && read.cursor < newest.board.cursor ? newest.board : read
   const [moves, setMoves] = useState<ReadonlyMap<string, Moved>>(new Map())
   const [failed, setFailed] = useState<string | null>(null)
+  const press = usePress()
   const drop = (taskId: string) =>
     setMoves((now) => {
       if (!now.has(taskId)) return now
@@ -101,62 +111,75 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
               if (move === undefined) return [task]
               if (move === 'clear') return []
               const { scratch: _, ...work } = task
-              return [work]
+              return [move === 'hold' ? { ...work, phase: 'held', waitsForCheckout: null } : work]
             }),
+            // A held one's card about its checkout is withdrawn with it.
+            calls: board.calls.filter(
+              (call) => call.kind !== 'checkout' || call.taskId === null || moves.get(call.taskId)?.move !== 'hold',
+            ),
           },
     [board, moves],
   )
+  /** A clear the runtime answered without taking it off Scratch (something of it opened meanwhile) says so. */
+  const checkCleared = async (task: Pick<BoardTask, 'taskId'>, title: string) => {
+    // A read of the board's own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
+    if (projectId !== null) {
+      const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
+      const now = after?.tasks.find((one) => one.taskId === task.taskId)
+      if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
+        drop(task.taskId)
+        setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
+        return
+      }
+    }
+    setTimeout(() => drop(task.taskId), BELIEVED)
+  }
   /**
    * `after`, by id, is what a move waits on before the runtime is told: an aside's first words, still on their way from here,
    * and the aside they went to once the runtime has them. Told first, it would settle the aside before them, and take them for
    * new work after (#941). Words that went with another start, as one that couldn't start at + is started again with them,
-   * take the move with them; words that didn't go leave it unsaid: nothing to clear, so its move just goes.
+   * take the move with them; words that didn't go leave it unsaid: nothing to clear, so its move just goes. Either way the move
+   * shows from the press.
    */
   const act = (
-    move: Move,
+    move: 'clear' | 'task',
     tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>,
     after?: ReadonlyMap<string, Promise<string | null>>,
   ) => {
     if (tasks.length === 0) return
     setFailed(null)
-    const seen = (taskId: string) => board?.tasks.some((one) => one.taskId === taskId) === true
-    setMoves((now) => new Map([...now, ...tasks.map((task) => [task.taskId, { move, seen: seen(task.taskId) }] as const)]))
     for (const task of tasks) {
+      const onBoard = board?.tasks.find((one) => one.taskId === task.taskId)
+      // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
+      const shown: Move = move === 'clear' && onBoard !== undefined && waitsToStart(onBoard, board) ? 'hold' : move
+      const moved: Moved = { move: shown, seen: onBoard !== undefined }
       const words = after?.get(task.taskId)
-      if (words === undefined) tell(move, task)
-      else
-        void words.then((to) => {
-          if (to === task.taskId) return tell(move, task)
-          drop(task.taskId)
-          if (to === null) return
-          setMoves((now) => new Map([...now, [to, { move, seen: false }]]))
-          tell(move, { taskId: to, title: task.title })
-        })
+      if (words === undefined) {
+        tell(move, task, moved)
+        continue
+      }
+      setMoves((now) => new Map([...now, [task.taskId, moved]]))
+      void words.then((to) => {
+        if (to === task.taskId) return tell(move, task, moved)
+        drop(task.taskId)
+        if (to === null) return
+        tell(move, { taskId: to, title: task.title }, { move, seen: false })
+      })
     }
   }
-  /** Tells the runtime of a move, and says why where it didn't take it. */
-  const tell = (move: Move, task: Pick<BoardTask, 'taskId' | 'title'>) => {
+  /** Tells the runtime of a move, shown as `moved`, and takes it back, saying why, where the runtime didn't take it. */
+  const tell = (move: 'clear' | 'task', task: Pick<BoardTask, 'taskId' | 'title'>, moved: Moved) => {
     const title = task.title === '' ? 'the aside' : `“${task.title}”`
-    void (move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null })).then(
-      async () => {
-        // A clear the runtime answered without settling it (something of it opened meanwhile) says so: a read of the board's
-        // own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
-        if (move === 'clear' && projectId !== null) {
-          const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
-          const now = after?.tasks.find((one) => one.taskId === task.taskId)
-          if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
-            drop(task.taskId)
-            setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
-            return
-          }
-        }
-        setTimeout(() => drop(task.taskId), BELIEVED)
-      },
-      (error: unknown) => {
+    void press({
+      show: () => setMoves((now) => (now.get(task.taskId) === moved ? now : new Map([...now, [task.taskId, moved]]))),
+      send: () =>
+        move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null }),
+      kept: () => void (move === 'clear' ? checkCleared(task, title) : setTimeout(() => drop(task.taskId), BELIEVED)),
+      back: (error) => {
         drop(task.taskId)
         setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, messageOf(error)))
       },
-    )
+    })
   }
   return {
     over,

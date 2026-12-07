@@ -63,7 +63,7 @@ import { useModels } from '../../data/models'
 import { contextMeter } from '../../shared/models/contextMeter'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { isGenerated } from '../../shared/tasks/generated'
 import { OpenIn, text as openInText, useEditors } from '../../shared/code/OpenIn'
@@ -145,7 +145,7 @@ import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
-import { composerComment, drop, isDiffDraft, takeComments, toLineComment, useComments } from '../../shared/composer/comments'
+import { composerComment, isDiffDraft, takeComments, takeOff, toLineComment, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
 import { useLead } from '../../shared/conversation/useLead'
 import { REQUEST, taskGraphOf } from './graph/graph'
@@ -414,6 +414,17 @@ export const openingFace = (snapshot: ThreadSnapshot): Face => {
     : 'talk'
 }
 
+/** What a task opens on as it stands: its face, the question it is kept to answer, and whether a permission waiting takes focus. */
+const opensOn = (snapshot: ThreadSnapshot) => {
+  const question = snapshot.attention.find((call) => call.kind === 'question')
+  return {
+    // A call waiting is answered in the conversation, ahead of a view picked earlier.
+    face: snapshot.attention.length > 0 ? 'talk' : (chosenFaces.get(snapshot.task.id) ?? openingFace(snapshot)),
+    asking: question?.id ?? null,
+    permitting: question === undefined && snapshot.attention.some((call) => call.kind === 'permission'),
+  }
+}
+
 const noLead: ModelInfo = { id: 'none', name: text.noLead, short: text.noLead, runtime: '', efforts: [] }
 
 /** The task's own say on its lead resolving conflicts, as its menu offers it: none goes by the project. */
@@ -542,6 +553,7 @@ export function TaskView({
   onConnections,
   onOpenTask,
   aside,
+  drawnAhead = false,
 }: {
   model: TaskModel
   /** Back where it was opened from, on Escape. */
@@ -576,6 +588,11 @@ export function TaskView({
       readonly onCanvas: (canvasId: string, version: number | null, follow: boolean) => void
     }
   }
+  /**
+   * Drawn ahead, hidden, as the person reached for it (`KeptStore.prepare`), and not shown yet: once shown, what it opens on
+   * is decided again, from the task as it is then.
+   */
+  drawnAhead?: boolean
 }) {
   // The computer its agents run on, by the window's name for it: This Mac, or the home's.
   const { title: home } = useHomeName()
@@ -669,12 +686,18 @@ export function TaskView({
   const [asking, setAsking] = useState<string | null | undefined>(undefined)
   // Without one, a permission waiting as it opens takes focus, so Enter answers it; one that comes later takes it only while nothing else has it.
   const [permitting, setPermitting] = useState(false)
+  // Drawn ahead, it opens on what it would open on now that it shows: the task may have moved since, as one ready meanwhile
+  // opens on its outputs. The person never saw what it was drawn on.
+  const [ahead, setAhead] = useState(drawnAhead)
+  if (ahead !== drawnAhead) {
+    setAhead(drawnAhead)
+    if (!drawnAhead) showFace(null)
+  }
   if (face === null && model.snapshot !== null) {
-    const question = model.snapshot.attention.find((call) => call.kind === 'question')
-    setAsking(question?.id ?? null)
-    setPermitting(question === undefined && model.snapshot.attention.some((call) => call.kind === 'permission'))
-    // A call waiting is answered in the conversation, ahead of a view picked earlier.
-    showFace(model.snapshot.attention.length > 0 ? 'talk' : (chosenFaces.get(model.snapshot.task.id) ?? openingFace(model.snapshot)))
+    const opening = opensOn(model.snapshot)
+    setAsking(opening.asking)
+    setPermitting(opening.permitting)
+    showFace(opening.face)
   } else if (permitting && model.snapshot !== null && !model.snapshot.attention.some((call) => call.kind === 'permission')) {
     // Those answered, one that comes later is like any other: it doesn't take focus from what is being typed.
     setPermitting(false)
@@ -1039,11 +1062,11 @@ export function TaskView({
     if (goal.action === 'show') {
       if (snapshot.task.goal != null) {
         setGoalExpanded(true)
-        setDraft('')
+        draftSent(kept)
       } else setDraft('/goal ')
       return true
     }
-    setDraft('')
+    draftSent(kept)
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
     if (starts && waiting !== null) who.keep()
@@ -1609,7 +1632,7 @@ export function TaskView({
             pages.reopen(taskId, id)
           }
         }}
-        onRemoveComment={(id) => drop(kept, id)}
+        onRemoveComment={(id) => takeOff(kept, id)}
         {...(busy ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy}
         queued={queued}
@@ -1787,6 +1810,9 @@ export function TaskView({
             repository={request.checkout.repository}
             holdup={request.checkout.holdup}
             files={request.checkout.files}
+            untracked={request.checkout.untracked}
+            // A step a newer home names that this window doesn't know reads as changes: it still waits for them.
+            midway={request.checkout.midway === 'unknown' ? undefined : request.checkout.midway}
             branch={request.checkout.branch}
             onAnswer={(answer) => void model.answerCheckout(request.id, answer)}
           />

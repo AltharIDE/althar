@@ -99,7 +99,7 @@ client_addresses = false              # see "What the relay keeps" below
 
 ## Deploy
 
-**DNS.** The zone is the relay's own registrable domain. Each region has one name, `<region>.<domain>`, with an A or AAAA record per node, a TTL of 30 seconds and health checks against `/readyz`. Nothing else is published: `link.<region>.<domain>` and `h-<home>.<region>.<domain>` appear only in TLS, so a lookup tells a resolver nothing about which home a client wants.
+**DNS.** The zone is the relay's own registrable domain. Each region has one name, `<region>.<domain>`, with an A or AAAA record per node, a TTL of 30 seconds and health checks against `/readyz`. Nothing else is published: `link.<region>.<domain>`, `h-<home>.<region>.<domain>` (a home's API) and `w-<home>.<region>.<domain>` (the same home, for its workers) appear only in TLS, so a lookup tells a resolver nothing about which home a client wants.
 
 **CAA.** Allow only `dns-01` validation by Althar's own ACME account (`0 issue "<ca>; accountUri=<account>; validationmethods=dns-01"`), so nothing the relay carries can obtain a certificate for the zone. The node also refuses ALPN `acme-tls/1` on passthrough, so it never answers a TLS-ALPN-01 challenge for a home.
 

@@ -123,6 +123,12 @@ export const serveHome = (
         ...dependencies,
         workers,
       })
+      homeId = host.homeId
+      // The home's own worker port falls back to a free one where it is taken; an operator's configured listener that
+      // can't start stops the home, as it always has, rather than leave it serving without the workers it was set up for.
+      // Open before the relay's door, as the desktop's is: the names the door gives its workers reach their pool.
+      worker = yield* listenWorkers(options, host.homeId)
+      keepRuns()
       const network = yield* readNetworkConfiguration(options.profile)
       let networkFingerprint: string | undefined
       if (network !== undefined) {
@@ -148,6 +154,8 @@ export const serveHome = (
                 relayKey: relay.key,
                 pass: relay.pass,
                 software: `althar-host ${HOST_VERSION}`,
+                // Its workers away from its network come through the relay too, by its w- name, to its worker port.
+                workers: () => worker?.inject ?? null,
                 renewal: readRelayPassFile(relay.passPath),
                 ...(relay.ca === undefined ? {} : { ca: relay.ca }),
               })
@@ -155,11 +163,6 @@ export const serveHome = (
         }).pipe(Effect.ensuring(Effect.sync(() => files.key.fill(0))))
         networkFingerprint = files.networkFingerprint
       }
-      homeId = host.homeId
-      // The home's own worker port falls back to a free one where it is taken; an operator's configured listener that
-      // can't start stops the home, as it always has, rather than leave it serving without the workers it was set up for.
-      worker = yield* listenWorkers(options, host.homeId)
-      keepRuns()
       const endpoint = yield* host.listenLocal(options.profile, networkFingerprint)
       yield* ready({
         homeId: endpoint.homeId,

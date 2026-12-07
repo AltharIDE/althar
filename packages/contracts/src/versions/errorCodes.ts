@@ -437,6 +437,8 @@ export const ErrorCode = OpenUnion(
       _tag: Schema.Literal('PhonesRefused'),
       why: OpenLiterals(['unsaved', 'certificate', 'port_taken', 'shut_unsaved'], 'unknown'),
     }),
+    /** Reach this computer from anywhere not changed as asked: the switch, or this computer's relay key, not saved. */
+    Schema.Struct({ _tag: Schema.Literal('RelayRefused'), why: OpenLiterals(['unsaved', 'key'], 'unknown') }),
     /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the home yet. */
     Schema.Struct({ _tag: Schema.Literal('PairingRefused'), why: OpenLiterals(['code', 'too_many', 'unreachable'], 'unknown') }),
     /** An approval the home couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */
@@ -475,6 +477,34 @@ export const ErrorCode = OpenUnion(
       why: OpenLiterals(['not_task', 'length', 'closed', 'attachments'], 'unknown'),
     }),
 
+    /**
+     * Althar Cloud refused a change to the person's account, or couldn't be asked: why, and the handle its words name
+     * where it was taken. `signed_out`: this computer isn't signed in any more; `confirm`: the person proves it is them
+     * with a passkey first; `sign_in_again`: with no passkey, a sign-in from the last ten minutes is that proof;
+     * `another_account`: asked of one account, while this computer has since signed in to another, so nothing was done.
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('CloudRefused'),
+      why: OpenLiterals(
+        [
+          'unreachable',
+          'signed_out',
+          'name_malformed',
+          'handle_malformed',
+          'handle_taken',
+          'picture_unreadable',
+          'picture_too_large',
+          'confirm',
+          'sign_in_again',
+          'sole_owner',
+          'gone',
+          'another_account',
+          'refused',
+        ],
+        'unknown',
+      ),
+      handle: Schema.optional(Schema.String),
+    }),
     /** A preset not kept: no task or parts said to keep, or another preset has its name. */
     Schema.Struct({
       _tag: Schema.Literal('PresetRefused'),

@@ -52,6 +52,10 @@ export const keys = {
   planUsage: ['planUsage'] as const,
   /** This computer's Althar account: who is signed in, read once a window, and set as a sign-in ends or the person signs out. */
   cloudAccount: ['cloudAccount'] as const,
+  /** The ways the person signs in to their Althar account, read from the cloud as Settings › Your account opens. */
+  cloudSignInWays: ['cloudSignInWays'] as const,
+  /** Where the person is signed in to their Althar account, read from the cloud as Settings › Your account opens. */
+  cloudPlaces: ['cloudPlaces'] as const,
   /** A project's automations, for its Automations tab and the dot on it. */
   automations: (projectId: string) => ['automations', projectId] as const,
   /** One automation, for its own page. */
@@ -205,6 +209,8 @@ export const reads = (client: Client) => ({
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
   cloudAccount: () => queryOptions({ queryKey: keys.cloudAccount, queryFn: () => client.getCloudAccount() }),
+  cloudSignInWays: () => queryOptions({ queryKey: keys.cloudSignInWays, queryFn: () => client.getCloudSignInWays() }),
+  cloudPlaces: () => queryOptions({ queryKey: keys.cloudPlaces, queryFn: () => client.getCloudPlaces() }),
   automations: (projectId: string) =>
     queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations({ projectId }) }),
   automation: (automationId: string) =>

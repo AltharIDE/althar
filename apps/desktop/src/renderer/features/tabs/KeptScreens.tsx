@@ -14,13 +14,15 @@ import { tabsStoreOf } from './store'
  * clocks, no measuring, and what it reads changes only in the window's
  * cache, so going back to it shows it at once, and it catches up from there.
  * A project whose tab closed, or that was removed, keeps no screen, nor do
- * its tasks; the home's stays.
+ * its tasks; the home's stays. A task's screen drawn ahead (`prepare`) is drawn
+ * hidden from the first, as React draws what is hidden, when nothing else is
+ * to be done: shown, it starts as a kept one shows again.
  */
 export function KeptScreens() {
   const { client } = useServices()
   const store = keptStoreOf(client)
   const tabs = tabsStoreOf(client)
-  const { screens, shown } = useSyncExternalStore(store.subscribe, store.get)
+  const { screens, shown, ahead } = useSyncExternalStore(store.subscribe, store.get)
   const { kept, threads } = useSyncExternalStore(tabs.subscribe, tabs.get)
   const open = kept?.open
   useEffect(() => {
@@ -32,14 +34,14 @@ export function KeptScreens() {
       return projectId === undefined || tabbed.has(projectId)
     })
   }, [store, open, threads, shown])
-  return screens.map(({ key, place, visit }) => (
+  return (ahead === null ? screens : [...screens, ahead]).map(({ key, place, visit }) => (
     <Activity key={key} mode={key === shown ? 'visible' : 'hidden'}>
       {place.kind === 'home' ? (
         <HomeScreen />
       ) : place.kind === 'project' ? (
         <ProjectScreen projectId={place.projectId} search={place.search} visit={visit} />
       ) : (
-        <TaskScreen threadId={place.threadId} />
+        <TaskScreen threadId={place.threadId} drawnAhead={key === ahead?.key} />
       )}
     </Activity>
   ))

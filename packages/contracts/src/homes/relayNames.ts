@@ -36,9 +36,20 @@ export const relayHomeName = (homeId: string, region: string, domain: string) =>
 /** A home's names, region by region, in the pass's order. */
 export const relayNamesOf = (homeId: string, regions: ReadonlyArray<string>, domain: string): ReadonlyArray<string> =>
   regions.map((region) => relayHomeName(homeId, region, domain))
+/** The same home's name for its workers in a region (PROTOCOL.md, section 1): `w-` where its API's is `h-`. */
+export const relayWorkerName = (homeId: string, region: string, domain: string) => `w-${homeId.slice('home_'.length)}.${region}.${domain}`
+/** A home's names for its workers, from its API's, in the same order. */
+export const relayWorkerNamesOf = (names: ReadonlyArray<string>): ReadonlyArray<string> =>
+  names.filter((name) => name.startsWith('h-')).map((name) => `w-${name.slice('h-'.length)}`)
+/** A home's worker names, read as a worker keeps them: `w-<32 hex>.<region>.<domain>`, lower-case. */
+export const RelayWorkerName = Schema.String.check(
+  Schema.isMaxLength(253),
+  Schema.isPattern(new RegExp(`^w-[0-9a-f]{32}\\.${REGION}\\.${DOMAIN}$`)),
+)
 
+/** A name under the relay's zone: a home's door (`api`, its `h-` name; `workers`, its `w-` name), or a link's. */
 export type RelayName =
-  | { readonly kind: 'home'; readonly home: string; readonly region: string }
+  | { readonly kind: 'home'; readonly home: string; readonly region: string; readonly door: 'api' | 'workers' }
   | { readonly kind: 'link'; readonly region: string }
 
 /** What a name under `domain` is, read as the relay reads a server name: any case, one trailing dot. Anything else is nothing. */
@@ -50,6 +61,8 @@ export const readRelayName = (given: string, domain: string): RelayName | undefi
   const [first, region] = labels
   if (labels.length !== 2 || first === undefined || region === undefined || !new RegExp(`^${REGION}$`).test(region)) return undefined
   if (first === 'link') return { kind: 'link', region }
-  const hex = /^h-([0-9a-f]{32})$/.exec(first)?.[1]
-  return hex === undefined ? undefined : { kind: 'home', home: `home_${hex}`, region }
+  const found = /^([hw])-([0-9a-f]{32})$/.exec(first)
+  const hex = found?.[2]
+  if (found === null || hex === undefined) return undefined
+  return { kind: 'home', home: `home_${hex}`, region, door: found[1] === 'w' ? 'workers' : 'api' }
 }

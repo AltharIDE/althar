@@ -180,6 +180,13 @@ export interface ChangeListeningDependencies {
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
     SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
+  /** As `saveSnapshot`, for one heard closed: what follows is owed with it, as where it was on the task's fork (ADR-052). */
+  readonly saveClosed: (
+    link: LinkRow,
+    snapshot: Snapshot,
+    by: string,
+    set?: Readonly<Record<string, unknown>>,
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store>
   readonly saveSnapshot: (
     link: LinkRow,
     snapshot: Snapshot,
@@ -1427,7 +1434,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           yield* arrive(link, { kind: 'ready', from: null, where: name, url: now.url })
         }
         const settled = after.state !== 'open'
-        yield* saveSnapshot(link, after, 'changeListening.poll', {
+        const save = before.state === 'open' && after.state === 'closed' ? dependencies.saveClosed : saveSnapshot
+        yield* save(link, after, 'changeListening.poll', {
           cursor: activity.cursor === '' ? link.cursor : activity.cursor,
           polledAt: yield* timestamp,
           ...(settled ? { listening: 0 } : {}),

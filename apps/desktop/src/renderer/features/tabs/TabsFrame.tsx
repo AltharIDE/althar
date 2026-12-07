@@ -16,6 +16,7 @@ import { CarriedAtFoot, CarriedBack, CarriedPlace } from '../../shared/dictation
 import { LooseDictation, type Place, placeLoose } from '../../shared/dictation/Loose'
 import { PlanBar } from '../usage/PlanBar'
 import { SignInEnding } from '../usage/SignInEnding'
+import { SignedOutLine } from '../../shared/account/SignedOutLine'
 import { useWindowChrome } from '../../shared/window/useWindowChrome'
 import { useOnline } from '../../shared/window/useOnline'
 import type { Destination } from '../../shared/dictation/sessions'
@@ -196,6 +197,7 @@ function TabsBar({
           <PlanBar open={usage.open} onOpenChange={usage.set} />
           {!online && <Offline />}
           <SignInEnding />
+          <SignedOutLine />
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
       }
