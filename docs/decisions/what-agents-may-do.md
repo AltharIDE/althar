@@ -350,9 +350,9 @@ any sandbox, as tools, so the agent asks Althar rather than stepping out:
   this computer or elsewhere, redirects followed; a `file:` address is
   refused. Where nothing draws pages, as on the command line, it says so.
 - **`rerun_check`** runs a task's failing checks again: an Actions job on
-  GitHub, a pipeline's job on GitLab. A check another service reports, and
-  every Bitbucket check, can't be run again from Althar, and the lead is told
-  so.
+  GitHub, a pipeline's job on GitLab, a whole pipeline on Bitbucket Cloud. A
+  check another service reports, and every Bitbucket Data Center check, can't
+  be run again from Althar, and the lead is told so.
 
 A review's lead of the repository's own people gets these as a task's lead
 does, and so does the coordinator, from the same pool

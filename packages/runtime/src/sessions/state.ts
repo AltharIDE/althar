@@ -184,10 +184,10 @@ export interface CoordinatorThread {
 export interface ReviewThread {
   readonly role: 'reviewer'
   /**
-   * A review after a merge (workflow/reviews/mergeReviews.ts): the pull request that merged, as its host names it, and what of its findings
-   * come back to the person: only blocking and major ones (`major`), or any (`all`).
+   * A review after a merge (workflow/reviews/mergeReviews.ts): the pull request that merged, by its link and as its host names it, and
+   * what of its findings come back to the person: only blocking and major ones (`major`), or any (`all`).
    */
-  readonly merged?: { readonly words: string; readonly bringsBack: 'major' | 'all' } | undefined
+  readonly merged?: { readonly url: string; readonly words: string; readonly bringsBack: 'major' | 'all' } | undefined
   readonly threadId: string
   readonly projectId: ProjectId
   readonly taskId: string

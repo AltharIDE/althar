@@ -276,14 +276,15 @@ describe('changing a part', () => {
       assert.strictEqual(yield* move('worktree'), `${task.slug} works in a worktree of its own now; its lead starts afresh there.`)
       assert.isNull((yield* workspacesOf(task.taskId))[0]?.kind ?? null)
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
-      // The person's file, not committed, holds the move out, and is never touched.
+      // The person's file, staged and not committed, holds the move out, and is never touched. Untracked, it would hold nothing (DEV-322).
       writeFileSync(join(working, 'Board.tsx'), 'export {}\n')
+      git(working, 'add', 'Board.tsx')
       assert.strictEqual(
         yield* move('checkout'),
         `${task.slug} moves once it can: Moves to Local once Board.tsx is committed in ${basename(working)}’s checkout.`,
       )
       assert.isNull((yield* workspacesOf(task.taskId))[0]?.kind ?? null)
-      assert.strictEqual(git(working, 'status', '--porcelain'), '?? Board.tsx')
+      assert.strictEqual(git(working, 'status', '--porcelain'), 'A  Board.tsx')
       // The task's header says the move waits, and why.
       assert.deepStrictEqual((yield* (yield* Queries).thread(task.threadId)).task.moving, {
         to: 'checkout',

@@ -31,7 +31,7 @@ import {
   type UnknownAgent,
 } from '../kit/errors/errors'
 import { Failures } from '../store/instance/failures'
-import { FollowUps, type Owed } from '../store/records/followUps'
+import { FollowUps, type Owed, type PersonSaid } from '../store/records/followUps'
 import { git } from '../kit/git/git'
 import { makeInputBatches } from './input/inputBatches'
 import { Instance } from '../store/instance/instance'
@@ -1053,6 +1053,7 @@ export class Sessions extends Context.Service<
           return {
             role: 'reviewer',
             merged: {
+              url: review.url,
               words: review.number === null ? 'the pull request' : `#${review.number}`,
               bringsBack: review.bringsBack === 'all' ? 'all' : 'major',
             },
@@ -2177,7 +2178,7 @@ export class Sessions extends Context.Service<
           // tasks' leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own.
           const personSays = input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device')
           // What follows from it is owed with it (store/records/followUps.ts): a launch that stops before it is done leaves it to the next.
-          let owed: Owed | undefined
+          let owed: Owed<PersonSaid> | undefined
           const accepted = yield* commands
             .execute({
               envelope: input.envelope,
