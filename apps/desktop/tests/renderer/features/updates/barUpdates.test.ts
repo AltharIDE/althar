@@ -37,6 +37,21 @@ describe('a worker’s update', () => {
     expect(workerUpdateOf(worker({ release: undefined }), '0.3.0')).toBeUndefined()
   })
 
+  // hermes-box's said "Getting 0.3.4" while it only waited, and never what it waited for.
+  it('waits, never says it is being got, while something runs there, and says what of its home’s it waits for', () => {
+    const waiting = worker({ update: { state: 'waiting', for: [{ taskId: 'tsk_1', title: 'Worker row load', why: 'commands' }] } })
+    expect(workerUpdateOf(waiting, '0.3.4')).toEqual({
+      state: 'afterTask',
+      to: '0.3.4',
+      waitsFor: [{ title: 'Worker row load', why: 'commands' }],
+    })
+    expect(workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4' })
+    expect(workerUpdateOf(worker({ connected: false, update: { state: 'waiting' } }), '0.3.4')).toEqual({
+      state: 'whenOnline',
+      to: '0.3.4',
+    })
+  })
+
   it('follows what its home says of an update asked for', () => {
     expect(workerUpdateOf(worker({ update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'running', to: '0.3.0', step: 'getting' })
     expect(workerUpdateOf(worker({ busy: true, task, update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'afterTask', to: '0.3.0' })

@@ -277,8 +277,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         }>`
             SELECT id, pull_request_url AS url, state, conflicts, ended, failure FROM conflict_resolutions WHERE task_id = ${taskId}
             ORDER BY created_at DESC, rowid DESC LIMIT 1`
-        // Under way; one that waits for its lead's work to come home is looked at again (`lookHomeAgain`).
-        if (latest?.state === 'resolving') return yield* Effect.as(lookHomeAgain(taskId), 'resolving' as const)
+        if (latest?.state === 'resolving') return 'resolving'
         // Waiting on the checks of the merge it pushed, the round is under way, unless what that merge brought in has moved
         // on and conflicts again (`targets`): then it is a new conflict, the lead's at once. Not yet known, it is looked for.
         if (latest?.state === 'checking') {
@@ -722,21 +721,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       })
 
     /** A round that waited for its lead's work, looked at again: settled once it has come home, or the task left its worker. */
-    const lookHomeAgain = (taskId: string) =>
+    const lookHomeAgain = (taskId: string): Effect.Effect<void, unknown, Store> =>
       Effect.suspend(() => {
         const waits = awaitingHome.get(taskId)
-        if (waits === undefined || lookingHome.has(taskId)) return Effect.void
-        lookingHome.add(taskId)
-        // Apart, one at a time: what looks at its pull request holds the task's lock already.
-        return Effect.asVoid(
-          Effect.forkIn(
-            provide(locked(taskId)(settleRound(waits.roundId))).pipe(Effect.ensuring(Effect.sync(() => lookingHome.delete(taskId)))),
-            scope,
-          ),
-        )
+        // Under the task's lock, as each look at it is.
+        return waits === undefined ? Effect.void : settleRound(waits.roundId)
       })
-    /** The tasks whose round waiting for home is being looked at again now. */
-    const lookingHome = new Set<string>()
 
     /** The tries of each round whose lead went on its own and was asked again, by round and attempt: once for each. */
     const lostOn = new Set<string>()
@@ -1009,7 +999,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if ((yield* worktreeOf(link.taskId, seen.url))?.heldAt != null) return false
         const first = yield* askable(link.taskId, seen.url, { force: how.force })
         if (first === 'off') return pressed.has(link.taskId) ? false : yield* Effect.as(forgetUnsent(link.taskId), false)
-        if (first === 'resolving') return false
+        // Under way; one that waits for its lead's work to come home is looked at again.
+        if (first === 'resolving') return yield* Effect.as(lookHomeAgain(link.taskId), false)
         // Turned off, nothing is merged here for it: where its host says it conflicts, its card says why it waits for the person.
         if (typeof first === 'object' && first.off === true)
           return now.conflicts === true
@@ -1524,6 +1515,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     return {
       askable,
+      lookHomeAgain,
       beginRound,
       busyUpTo,
       checked,

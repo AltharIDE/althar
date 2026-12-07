@@ -53,7 +53,7 @@ const ready: ProjectWorker = {
 const worker = (
   lead: Script,
   /** Its syncs fail, as where its connection to the home dropped; changed meanwhile, as its connection comes back. */
-  syncs: 'land' | 'fail' | { now: 'land' | 'fail' } = 'land',
+  syncs: 'land' | 'fail' | { now: 'land' | 'fail'; looks?: number } = 'land',
 ) => {
   let checkout: string | undefined
   let home: string | undefined
@@ -117,12 +117,14 @@ const worker = (
         yield* bring(input.worktree, checkout, input.refs)
         return 'brought' as const
       }),
-    checkpointWorktree: () =>
-      (typeof syncs === 'string' ? syncs : syncs.now) === 'land'
+    checkpointWorktree: () => {
+      if (typeof syncs !== 'string') syncs.looks = (syncs.looks ?? 0) + 1
+      return (typeof syncs === 'string' ? syncs : syncs.now) === 'land'
         ? bringHome
         : Effect.fail(
             new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'hermes-box isn’t connected.' }),
-          ),
+          )
+    },
   }
   return { platform, took, checkout: () => checkout }
 }
@@ -272,7 +274,7 @@ describe('a task on a worker bringing its branch up to date', () => {
   it.live('waits for the lead’s work on the worker to come home, said once, never asking it again, and settles once it has', () => {
     const working = repository()
     const lead = script({ lead: [[{ merge: 'main' }]] })
-    const syncs = { now: 'fail' as 'land' | 'fail' }
+    const syncs = { now: 'fail' as 'land' | 'fail', looks: 0 }
     const { platform } = worker(lead, syncs)
     return Effect.gen(function* () {
       const { taskId, threadId } = yield* onWorker(working, true)
@@ -292,8 +294,12 @@ describe('a task on a worker bringing its branch up to date', () => {
         [['resolving', 1]],
       )
       // Looked at again while it still can't come: nothing more is said, nor asked.
+      const looked = syncs.looks
       yield* (yield* Changes).resolveNow({ taskId }, true)
-      yield* Effect.sleep(Duration.millis(300))
+      yield* until(
+        Effect.sync(() => syncs.looks),
+        (looks) => looks > looked,
+      )
       assert.lengthOf(
         (yield* notices(threadId)).filter((notice) => notice.title === waits[0]?.title),
         1,

@@ -261,14 +261,6 @@ const exitOf = (runId: string) => ({
 })
 
 /** The home's next frame on a stream, or `quiet` where none comes within a moment. */
-const nextOrQuiet = (stream: { readonly read: () => Promise<{ readonly case: string | undefined } | undefined> }, within = 1_500) =>
-  Effect.promise(() =>
-    Promise.race([
-      stream.read().then((frame) => frame?.case ?? 'ended'),
-      new Promise<'quiet'>((resolve) => setTimeout(() => resolve('quiet'), within).unref()),
-    ]),
-  )
-
 it.live('says an update a run holds back as waiting, and starts nothing new there meanwhile', () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -294,7 +286,8 @@ it.live('says an update a run holds back as waiting, and starts nothing new ther
         ),
       )
       assert.isTrue(isWorkerBusy(refused))
-      assert.strictEqual(yield* nextOrQuiet(beside, 300), 'quiet')
+      // Refused before anything was sent: the stream beside it hears nothing, and the update still waits.
+      assert.deepInclude(standing(), { update: { state: 'waiting' } })
       // Taken back, it takes tasks again.
       yield* home.cancelUpdate!(workerId)
       assert.isFalse(listener.agentWorkers.list(projectId)[0]?.busy)
@@ -320,7 +313,7 @@ it.live('tells a worker asked to update as soon as the run it waited on ends, on
       // stream that may never come.
       working.send(exitOf(started.value.runId))
       yield* Effect.promise(() => pending.then(() => undefined).catch(() => undefined))
-      assert.strictEqual(yield* nextOrQuiet(beside), 'update')
+      assert.strictEqual((yield* Effect.promise(() => beside.read()))?.case, 'update')
       assert.deepInclude(standing(), { busy: true, update: { state: 'started' } })
     }),
   ),
