@@ -2,12 +2,12 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import type { CheckoutAnswer, CheckoutAsk, OtherTask, WorksIn } from '@althar/contracts'
-import type { ProjectId } from '@althar/domain'
+import type { ActorId, ProjectId } from '@althar/domain'
 import { removeFully } from '@althar/provider-adapters'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { withFolder } from './bringBack'
+import { bringBackFor, withFolder } from './bringBack'
 import {
   type Checkout,
   giveBack,
@@ -28,6 +28,7 @@ import {
   branchExists,
   changedFiles,
   commitOf,
+  currentBranch,
   git,
   gitOutcome,
   gitWith,
@@ -643,9 +644,9 @@ export const settledHolding = Effect.gen(function* () {
  * A settled Local task opened again whose checkout went back: it carries on
  * in a worktree of its own, on its branch, so nothing switches the person's
  * checkout under them again. One whose checkout never went back carries on
- * there.
+ * there. `when` says when it went back, as its thread is told.
  */
-export const reopenedSpot = (spot: Spot) =>
+export const reopenedSpot = (spot: Spot, when = 'when it was settled') =>
   Effect.gen(function* () {
     if (spot.kind !== 'checkout' || spot.returnedAt === null) return
     const folder = yield* taskFolderOf(spot)
@@ -656,7 +657,56 @@ export const reopenedSpot = (spot: Spot) =>
     yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, setup: null }, 'workspace.restored', {
       worksIn: 'worktree',
     })
-    yield* say(spot, `${spot.name}: carries on in a worktree`, `On ${spot.branch}, as your checkout went back when it was settled.`)
+    yield* say(spot, `${spot.name}: carries on in a worktree`, `On ${spot.branch}, as your checkout went back ${when}.`)
+  })
+
+/**
+ * A Local task of a project brought back (DEV-108), whose checkout went back
+ * as the project was removed, or was let go as it was: placed again before
+ * its lead starts, so it never starts in the checkout as it is now, on
+ * another branch, or another task's. A checkout still on the task's branch,
+ * as one let go with changes is, is the task's again; else the task carries
+ * on in a worktree of its own on its branch, as one reopened does. A settled
+ * task's is left as it is. Whether any moved to a worktree, to be set up.
+ */
+export const placeBroughtBack = (taskId: string) =>
+  Effect.gen(function* () {
+    const back = (spot: Spot) => spot.kind === 'checkout' && spot.returnedAt !== null && !overHere(spot)
+    const spots = (yield* spotsOf(taskId)).filter(back)
+    if (spots.length === 0) return false
+    return yield* lockingFor(
+      taskId,
+      spots.map((spot) => spot.repository),
+      Effect.gen(function* () {
+        let moved = false
+        for (const was of spots) {
+          // Read again under the lock: placed meanwhile, by another lead starting at once, it is as it is now.
+          const spot = yield* spotById(was.id)
+          if (spot === null || !back(spot)) continue
+          if ((yield* currentBranch(spot.repository)) === spot.branch) {
+            yield* record(spot, { returnedAt: null }, 'workspace.taken', { branch: spot.branch, broughtBack: true })
+            continue
+          }
+          yield* reopenedSpot(spot, 'when the project was removed')
+          moved = true
+        }
+        return moved
+      }),
+    )
+  })
+
+/**
+ * The folders of the task a thread is on, as an agent is to start on it: those removed come back (`bringBackFor`), and a
+ * Local task of a project brought back is placed again (`placeBroughtBack`). The task's id where any came back or was made, to
+ * be set up; else null.
+ */
+export const foldersBackFor = (threadId: string, actorId: ActorId) =>
+  Effect.gen(function* () {
+    const back = yield* bringBackFor(threadId, actorId)
+    const sql = yield* SqlClient.SqlClient
+    const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
+    if (thread?.taskId == null) return back
+    return (yield* placeBroughtBack(thread.taskId)) ? thread.taskId : back
   })
 
 /* ---- Moving a running task between a worktree and Local ---- */

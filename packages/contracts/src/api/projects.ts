@@ -250,6 +250,11 @@ export const FolderReading = Schema.Struct({
   repositories: Schema.Array(FoundRepository),
   /** The project it already is, when it was opened before. */
   project: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  /**
+   * A project removed from Althar there, and no other's now, which opening
+   * it with `bringBack` brings back as it was. An older home doesn't say.
+   */
+  removed: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** A folder that isn't a repository: whether it has nothing in it but what is hidden, as .DS_Store is. */
   empty: Schema.optional(Schema.Boolean),
   /** A folder that isn't a repository: where it is, as git would be started in it. */
@@ -589,7 +594,13 @@ export const ProjectsApi = RpcGroup.make(
    * A project made on purpose comes with the id the window made for it
    * (`projectId`, refused where it is taken), and is made even where its
    * folder is another project's already; with `ink`, in the ink the person
-   * chose, otherwise the runtime's pick (`inkFor`).
+   * chose, otherwise the runtime's pick (`inkFor`). A folder that was a
+   * project removed from Althar, and is no other's now, brings that project
+   * back as it was, under its own id and name; made on purpose, only with
+   * `bringBack`, which a window sends where it said so (`FolderReading`'s
+   * `removed`), and follows the project that comes back. An older window's,
+   * without it, makes the project it asked for, as it always did, so it
+   * never gets another id than the one it gave.
    */
   command(
     'OpenProject',
@@ -598,6 +609,7 @@ export const ProjectsApi = RpcGroup.make(
       name: Schema.optional(Schema.String),
       repositories: Schema.optional(Schema.Array(Schema.Struct({ grant: Schema.String, path: Schema.String }))),
       projectId: Schema.optional(NewProjectId),
+      bringBack: Schema.optional(Schema.Boolean),
       ink: Schema.optional(ProjectInk),
     },
     ProjectSummary,
@@ -615,7 +627,8 @@ export const ProjectsApi = RpcGroup.make(
   call('ListContainers', { connectionId: Schema.String }, Schema.Array(TrackerContainer), { socket: true }),
   /**
    * Removes a project from Althar: its agents stop, its plans don't start and
-   * its runs end. Its folders, its tasks' worktrees and their branches stay.
+   * its runs end. Its folders, its tasks' worktrees and their branches stay,
+   * and opening its folder again brings it back.
    */
   command('RemoveProject', { projectId: Schema.String }, Schema.Void, { socket: true }),
   /** A project's repositories, as this Mac has them. */

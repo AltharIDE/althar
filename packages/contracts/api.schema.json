@@ -12309,6 +12309,26 @@
             }
           ]
         },
+        "removed": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repositories": {
           "items": {
             "$ref": "#/$defs/FoundRepository"
@@ -35789,6 +35809,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "bringBack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
