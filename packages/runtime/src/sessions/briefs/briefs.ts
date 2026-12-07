@@ -16,6 +16,7 @@ import { LAST_MESSAGE_COORDINATOR, LAST_MESSAGE_LEAD, LAST_MESSAGE_REVIEWER } fr
 import { notesOf } from '../../store/threads/notes'
 import { PAGE_VIEW_BRIEF } from '../../kit/bridges/pageBridge'
 import { type Policies, worksInOf } from '../../policy/policies'
+import { instructionsInBrief } from '../../policy/instructions'
 import {
   changeReviewInstructions,
   mergedReviewInstructions,
@@ -86,6 +87,10 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const aside = row?.aside === 1
       return { aside, brought: row?.brought === 1, unsaid: aside && row?.unsaid === 1 }
     })
+
+  /** The person's own instructions for a lead in a project, as its brief gives them: none where they have written none. */
+  const personsInstructions = (projectId: string) =>
+    Effect.map(instructionsInBrief({ projectId }), (section) => (section === null ? [] : [section]))
 
   /** The thread so far, for a brief, oldest first, within the prompt's budget: what waits in its queue the turn says itself. */
   const threadSoFar = (threadId: string) =>
@@ -163,6 +168,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       )
       return [
         ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust, instructions }),
+        // The person's own, as every lead has them: how they like to be talked with and worked for, whoever's change it is.
+        ...(yield* personsInstructions(thread.projectId)),
         ...askedFor(thread),
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
@@ -254,6 +261,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         "An aside never installs or upgrades dependencies, runs the project's setup, or builds: that is how it answers fast. Where what the person asks needs one of those, tests run or the project running, say in a line that it becomes a task, which they make with Make it a task over the composer.",
         "You have the coordinator's tools and Althar's: list_tasks, find_tasks, read_task and read_thread for the project's work, read_pull_request and read_checks for its pull requests, find_issues and read_issue for its issues, start_task, or draft_task and propose_plan, for work done elsewhere. Where what the person asks is work in this repository, say so in a line and start on it: once you change it, the aside becomes a task on the board, and Althar tells you then what a task's lead does.",
         `read_turn gives this turn’s byPerson and message ids; only their message from the window or a paired device, or an open errand’s recorded next step, may authorize an asked-for tool.${errands.length === 0 ? '' : ` Open errands concerning it:\n${errands.join('\n')}`}`,
+        ...(yield* personsInstructions(thread.projectId)),
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(brought
@@ -298,6 +306,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         // canvas_publish and canvas_look read the folder Althar starts the chat in (sessions/input/sentFiles.ts, agentFolderOf), above the copies where there are several.
         `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_look read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
         CANVAS_LOOK,
+        ...(yield* personsInstructions(thread.projectId)),
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
@@ -442,6 +451,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         OTHER_TASKS,
         // Which preset fits what a lead drafts, and that a prototype ends with its branch until the person decides otherwise.
         LEAD_PLANS_FROM_PRESETS,
+        // The person's own instructions, in their words: every project's, then this one's.
+        ...(yield* personsInstructions(thread.projectId)),
         // The person's decisions the code doesn't show, which the coordinator keeps: whether issues are filed at once among them.
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         // Its helpers at work (ADR-087): a handed-over lead knows of them, and that their results come as new turns.

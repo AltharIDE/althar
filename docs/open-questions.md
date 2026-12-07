@@ -973,6 +973,12 @@ never under running work.
   ([reviews](decisions/reviews.md#the-repositorys-review-instructions)).
   What Althar learns from the person lives in its store, as the project's
   notes ([the coordinator](decisions/coordinator.md#the-projects-notes)).
+- [x] **The person's own instructions.** Settled on 7 December 2026: one set
+  for every project and one for each, which the person writes in Settings and
+  in the project's settings, given to the coordinator and every lead, never a
+  reviewer ([the person's setup](decisions/the-persons-setup.md#the-persons-instructions)).
+- [ ] **Instructions for a preset.** A third set, by the preset's id, which
+  the storage leaves room for. Wanted once presets are renamed?
 - [ ] **When a dismissal reaches `review.md`.** At dismissal, or once the
   knowledge candidate is accepted? Leaning: once accepted, with the line shown
   as pending until then.

@@ -83,8 +83,11 @@ export const CONNECTIONS = new Set(['connection', 'project'])
 /** What changes the skills as listed: a skill installed, updated, rolled back, switched or removed, from any window. */
 export const SKILLS = new Set(['skill'])
 
-/** The reads a setting an agent changed may end (ADR-097): who changed what, and the screens a project's settings are on. */
-const SETTING_READS = new Set(['settingChanges', 'rules', 'repositories', 'projectTracker'])
+/**
+ * The reads a setting an agent changed may end (ADR-097): who changed what, and the screens a project's settings are on;
+ * and the person's instructions, which only they change, from another window.
+ */
+const SETTING_READS = new Set(['settingChanges', 'rules', 'repositories', 'projectTracker', 'instructions'])
 
 /** Changes elsewhere in a project that move what a card in its coordinator's thread shows: a task's card, and what moves its head. */
 export const CARDS = new Set(['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'workspace'])

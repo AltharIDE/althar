@@ -296,6 +296,8 @@ export interface ProjectSettingsActions {
   readonly section?: ProjectSection
   /** Althar's own settings, at its code hosts and trackers, where connections are managed. */
   readonly onConnections: () => void
+  /** Althar's own settings, at the person's instructions for every project. */
+  readonly onInstructions?: () => void
 }
 
 /** The thread of the newest task card waiting for a free agent, if any. */
@@ -1080,6 +1082,7 @@ export function ProjectView({
               connectionsNeedYou={settingsNeedYou}
               runnables={coordinator?.runnables ?? null}
               onConnections={settings.onConnections}
+              {...(settings.onInstructions === undefined ? {} : { onInstructions: settings.onInstructions })}
             />
           </div>
         ) : (

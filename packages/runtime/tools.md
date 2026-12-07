@@ -5533,7 +5533,7 @@ How one of the project's repositories says it is released: its CI files that tag
 
 ### read_settings
 
-The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.
+The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/instructions, project/notes) and Althar's own (althar/agents, althar/skills, althar/instructions, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.
 
 ```json
 {

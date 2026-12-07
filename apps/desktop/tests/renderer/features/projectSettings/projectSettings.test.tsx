@@ -164,6 +164,7 @@ describe('a project’s settings', () => {
       'Tasks',
       'Rules',
       'Running',
+      'Instructions',
       'Notes',
       'Remove from Althar…',
     ])
@@ -684,6 +685,51 @@ describe('a project’s settings', () => {
     await userEvent.type(sheet('Notes').getByRole('textbox', { name: 'Note' }), ' And Jira.{Enter}')
     expect(await sheet('Notes').findByRole('alert')).toHaveProperty('textContent', 'A note is a sentence or two: at most 300 characters.')
     expect(await sheet('Notes').findByText('Issue drafts need an approval card, on Linear only.')).toBeTruthy()
+  })
+
+  it('keeps the person’s instructions for the project, with those for every project under them to read, and the way to Settings', async () => {
+    let kept = { everywhere: 'Write in British English.', project: 'Run the tests with bun.' }
+    const { client, router } = windowAt('/projects/p1', {
+      getInstructions: vi.fn(async ({ projectId }: { readonly projectId?: string } = {}) => [
+        { scope: 'everywhere' as const, body: kept.everywhere, changedAt: null },
+        ...(projectId === undefined ? [] : [{ scope: 'project' as const, body: kept.project, changedAt: null }]),
+      ]),
+      setInstructions: vi.fn(async ({ body }: { readonly projectId?: string; readonly body: string }) => {
+        if (body.length > 40) throw new ApiError({ reason: 'InstructionsRefused', message: 'Instructions are at most 4,000 characters.' })
+        kept = { ...kept, project: body }
+      }),
+    })
+    await openSettings('Instructions')
+    const field = await sheet('Instructions').findByRole('textbox', { name: 'Instructions' })
+    await waitFor(() => expect(field).toHaveProperty('value', 'Run the tests with bun.'))
+    expect(sheet('Instructions').getByText('Up to 4,000 characters')).toBeTruthy()
+    // Those for every project, only to be read here.
+    expect(sheet('Instructions').getByText('Write in British English.')).toBeTruthy()
+    // Nothing to save until it differs; saved, it shows at once, as said.
+    expect(sheet('Instructions').queryByRole('button', { name: 'Save' })).toBeNull()
+    await userEvent.type(field, '{Backspace}, not npm.  ')
+    await userEvent.click(sheet('Instructions').getByRole('button', { name: 'Save' }))
+    expect(client.setInstructions).toHaveBeenCalledWith({ projectId: 'p1', body: 'Run the tests with bun, not npm.' })
+    expect(field).toHaveProperty('value', 'Run the tests with bun, not npm.')
+    expect(sheet('Instructions').queryByRole('button', { name: 'Save' })).toBeNull()
+    // Written and left for another section, it is there on coming back.
+    await userEvent.type(field, ' Never force-push.')
+    await openSettings('Notes')
+    await openSettings('Instructions')
+    expect(sheet('Instructions').getByRole('textbox', { name: 'Instructions' })).toHaveProperty(
+      'value',
+      'Run the tests with bun, not npm. Never force-push.',
+    )
+    // One that doesn't hold comes back as written, saying why at the field.
+    await userEvent.click(sheet('Instructions').getByRole('button', { name: 'Save' }))
+    expect(await sheet('Instructions').findByRole('alert')).toHaveProperty('textContent', 'Instructions are at most 4,000 characters.')
+    expect(sheet('Instructions').getByRole('textbox', { name: 'Instructions' })).toHaveProperty(
+      'value',
+      'Run the tests with bun, not npm. Never force-push.',
+    )
+    // Those for every project are changed in Settings.
+    await userEvent.click(sheet('Instructions').getByRole('button', { name: 'Edit in Settings' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/instructions'))
   })
 
   it('puts a note back and says why when dropping it doesn’t hold', async () => {

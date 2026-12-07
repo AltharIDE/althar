@@ -31,6 +31,8 @@ export const keys = {
   rules: (projectId: string) => ['rules', projectId] as const,
   /** A project's notes, as its coordinator keeps them. */
   notes: (projectId: string) => ['notes', projectId] as const,
+  /** The person's instructions: every project's, then the project's where one is named. */
+  instructions: (projectId: string | null) => ['instructions', projectId] as const,
   vocabulary: (projectId: string) => ['vocabulary', projectId] as const,
   /** A project's repositories, as this Mac has them: read again whenever the project changes. */
   repositories: (projectId: string) => ['repositories', projectId] as const,
@@ -170,6 +172,11 @@ export const reads = (client: Client) => ({
     queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
   rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
   notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
+  instructions: (projectId: string | null) =>
+    queryOptions({
+      queryKey: keys.instructions(projectId),
+      queryFn: () => client.getInstructions(projectId === null ? {} : { projectId }),
+    }),
   // Read once a window, as someone first dictates in the project: the names change slowly, and nothing on the feed says when.
   vocabulary: (projectId: string) =>
     queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary({ projectId }) }),

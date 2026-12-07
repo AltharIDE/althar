@@ -98,6 +98,8 @@ import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
 import { ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
+import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
+import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
 /*
  * Althar's settings, as a tab of the window beside the home's. Down the
@@ -165,6 +167,8 @@ export function SettingsPage({
   const accounts = useAccountSignIn(start)
   // Here too, so a choice still being kept outlasts a look at another section; where Althar shows is asked again as its section opens.
   const looks: Looks = { appIcon: useAppIcon(), edge: useEdgePlace(section === 'appearance') }
+  // And what the person is writing of their instructions, unsaved, so a look at another section loses none of it.
+  const instructions = useInstructions(null)
   const agents = start.status?.agents ?? []
   // Asked to sign an agent in again: its tab opens with its signed-out account's sign-in started, which takes focus. Once.
   const [asked, setAsked] = useState(signIn ?? shown)
@@ -222,6 +226,7 @@ export function SettingsPage({
         accounts={accounts}
         connections={connections}
         looks={looks}
+        instructions={instructions}
         home={home}
         {...(asked === undefined ? {} : { asked })}
         accountAsked={signIn === CLOUD_SIGN_IN}
@@ -255,6 +260,7 @@ function SectionBody({
   accounts,
   connections,
   looks,
+  instructions,
   home,
   asked,
   accountAsked,
@@ -271,6 +277,8 @@ function SectionBody({
   accounts: AccountSignInModel
   connections: ConnectionsModel
   looks: Looks
+  /** The person's instructions for every project, as they are being written. */
+  instructions: InstructionsModel
   /** The home the window is on, whose sections are its own. */
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
@@ -306,6 +314,13 @@ function SectionBody({
         <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
         <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+      )
+    case 'instructions':
+      // A home's own, where it shows them to its window; an older one offers its update in their place.
+      return home.remote && !canCall(client, 'GetInstructions') ? (
+        <HomeBehind line={behindText.instructions} since={LAST_WITHOUT_HOME_SETTINGS} />
+      ) : (
+        <InstructionsSection model={instructions} />
       )
     case 'code-hosts':
       return <CodeHostsSection model={connections} />

@@ -22,6 +22,7 @@ import type { Limits, Out } from '../../agents/accounts/limits'
 import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
+import { givesInstructions, instructionsChanged, instructionsInBrief } from '../../policy/instructions'
 import { change, fact, timestamp } from '../../store/records/records'
 import { filesForTurn } from '../input/sentFiles'
 import {
@@ -573,8 +574,31 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         copiesNote !== null && (copiesNote !== copiesState(thread.projectId).told || brief !== undefined || records !== null)
           ? copiesNote
           : null
+      // A lead and the coordinator follow the person's own instructions from the turn after the person changes them
+      // (policy/instructions.ts): read as the turn is made, given whole with the brief, the records after a compaction or the
+      // brief of work an aside became, and otherwise first in the turn as they change. A brief made before they changed, as
+      // the coordinator's waiting for the person's first words, is told them too.
+      const instructionsBefore = running.instructionsTold
+      const instructionsNow =
+        knowsTime && !compacting
+          ? yield* instructionsInBrief({ projectId: thread.projectId }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logWarning('Could not read the person’s instructions', cause), instructionsBefore),
+              ),
+            )
+          : undefined
+      const instructionsNews =
+        instructionsNow === undefined || records !== null || becameWork !== null
+          ? null
+          : brief !== undefined
+            ? givesInstructions(brief.text, instructionsNow)
+              ? null
+              : instructionsChanged(instructionsNow)
+            : instructionsNow === instructionsBefore || (instructionsBefore === undefined && instructionsNow === null)
+              ? null
+              : instructionsChanged(instructionsNow)
       const withRecords = (...news: Array<string | null>) =>
-        [timeNews, records, copiesNews, ...news].filter((part) => part !== null).join('\n\n') || null
+        [timeNews, records, copiesNews, instructionsNews, ...news].filter((part) => part !== null).join('\n\n') || null
       const added = [setUp, asked === null ? null : sentWithWords(asked), knowsTime ? timeLine(timeNow, zone) : null].filter(
         (said) => said !== null && said !== '',
       )
@@ -690,6 +714,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         running.waitsForWords = undefined
         running.adoptedLead = undefined
         if (knowsTime && (brief !== undefined || timeNews !== null)) running.timeTold = { at: timeNow, zone }
+        if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
       running.turnRunning = true
       running.stoppedByPerson = false
@@ -1137,6 +1162,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if ((prevented || refused || held) && !compacting) {
         running.brief = brief
         running.timeTold = timeNews === null ? timeBefore : undefined
+        running.instructionsTold = instructionsBefore
       }
       // Refused, its prompt never went: what it spent before is the turn's that tries again.
       if (refused) running.before = spent

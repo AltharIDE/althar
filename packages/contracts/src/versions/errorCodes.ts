@@ -505,6 +505,12 @@ export const ErrorCode = OpenUnion(
       ),
       handle: Schema.optional(Schema.String),
     }),
+    /** The person's instructions not kept: longer than a set of them may be; `most` is the home's limit. */
+    Schema.Struct({
+      _tag: Schema.Literal('InstructionsRefused'),
+      why: OpenLiterals(['long'], 'unknown'),
+      most: Schema.optional(Schema.Int),
+    }),
     /** A preset not kept: no task or parts said to keep, or another preset has its name. */
     Schema.Struct({
       _tag: Schema.Literal('PresetRefused'),

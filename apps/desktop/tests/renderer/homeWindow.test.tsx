@@ -59,6 +59,7 @@ describe('a window on another computer’s home', () => {
     ['rules', 'Rules'],
     ['code', 'Repositories'],
     ['running', 'What it runs'],
+    ['instructions', 'For this project'],
     ['notes', 'Notes'],
   ])('shows and changes the project’s %s on the home, as this computer’s window does', async (section, shown) => {
     projectAt(section)

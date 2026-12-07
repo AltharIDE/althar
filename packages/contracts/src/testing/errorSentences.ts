@@ -931,6 +931,7 @@ const WORK: ReadonlyArray<PinnedSentence> = [
     said: 'This computer is signed in to another Althar account now, so nothing was changed.',
   },
   { code: { _tag: 'CloudRefused', why: 'refused' }, said: 'Althar Cloud didn’t take that. Try again.' },
+  { code: { _tag: 'InstructionsRefused', why: 'long', most: 4000 }, said: 'Instructions are at most 4,000 characters.' },
   { code: { _tag: 'PresetRefused', why: 'nothing_kept' }, said: 'Say which task, or what parts, to keep.' },
   { code: { _tag: 'PresetRefused', why: 'name_taken', name: 'Quick' }, said: 'Another preset is called Quick.' },
   ...byWhy(

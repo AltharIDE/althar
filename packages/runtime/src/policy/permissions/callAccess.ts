@@ -234,6 +234,9 @@ export const callAccess = {
   PickToolWay: personal,
   UndoToolSync: personal,
   SignInToolServer: personal,
+  // The person's own instructions, for every project and for each: their words, kept per profile, as their setup is.
+  GetInstructions: personal,
+  SetInstructions: personal,
   SetCoAuthor: personal,
   SetPostTeamReviews: personal,
   SetRunOutside: personal,
