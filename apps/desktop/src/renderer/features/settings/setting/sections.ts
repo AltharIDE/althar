@@ -5,8 +5,9 @@ import { device } from '../../../shared/words/device'
 
 /*
  * Althar's settings, by what each is about, as the Settings tab lists them
- * down its side and its address names them: the person's Althar account, on
- * this computer's own window only, since another home's would be that home's; the agents and the code hosts
+ * down its side and its address names them: the person's Althar account, as
+ * the card on top of the side opens it (in this computer's own window only,
+ * since another home's would be that home's); the agents and the code hosts
  * Althar works with, and the MCP servers and skills the agents are given;
  * then how its work goes (tasks, pull requests), where it runs (the home's
  * computers), its own ways (work on this computer, notifications, how it
@@ -34,7 +35,6 @@ export const FIRST_SECTION: Section = 'agents'
 
 /** The sections in their groups, a little apart down the side. */
 export const GROUPS: ReadonlyArray<ReadonlyArray<Section>> = [
-  ['account'],
   ['agents', 'mcp-servers', 'skills', 'code-hosts'],
   ['tasks', 'pull-requests', 'computers', 'this-mac', 'notifications', 'appearance', 'editor-and-browser'],
   ['about'],

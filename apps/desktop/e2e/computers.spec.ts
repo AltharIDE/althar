@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -87,17 +86,6 @@ test('lists the home with its readings, opens it to its Agents at once, and says
   }
 })
 
-/** A port free on this computer for the home's worker listener. */
-const freePort = () =>
-  new Promise<number>((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      server.close(() => (typeof address === 'object' && address !== null ? resolve(address.port) : reject(new Error('No port'))))
-    })
-  })
-
 test('shows an enrolled worker in the popover and Computers as it connects and drops, and removes it for good', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
@@ -107,20 +95,21 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
   const tls = join(home, 'tls')
   mkdirSync(tls, { mode: 0o700 })
   const certificate = workerCertificates(tls)
-  // Let the home take workers before it starts, as `althar workers configure` does.
-  const port = await freePort()
+  // Let the home take workers before it starts, as `althar workers configure` does, on a port it takes for itself and
+  // says. One found free here and let go is free only until another listener takes it, as one of the app's own may as it
+  // starts, and a worker would reach that one instead.
   await Effect.runPromise(
     configureWorkers(paths, {
       version: 1,
       address: '127.0.0.1',
-      port,
+      port: 0,
       ca: certificate('home-ca.pem'),
       certificate: certificate('home.pem'),
       key: certificate('home.key'),
     }),
   )
-  // Its private API socket on, as `althar workers enroll` reaches it.
-  const { electronApp, page } = await launch(home, { ALTHAR_API_SOCKET: '1' })
+  // Its private API socket is on from the start, as `althar workers enroll` reaches it.
+  const { electronApp, page } = await launch(home)
   const main = page.getByRole('main')
   const workers: Array<{ close: () => void }> = []
   try {
@@ -144,6 +133,18 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
         store.enroll(await workerCertificate(certificate('enrolled.pem')), projectId),
       ),
     )
+    // The port the home took, as it says where a worker reaches it once it has one enrolled.
+    const listening = () =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, homeId))
+            return Number(/:(\d+)$/u.exec((yield* api.GetWorkers({})).addresses?.[0] ?? '')?.[1] ?? 0)
+          }),
+        ),
+      )
+    await expect.poll(listening).toBeGreaterThan(0)
+    const port = await listening()
     const name = `Linux worker ${workerId.slice(-6)}`
     const hello: Parameters<ReturnType<typeof testAgentWorker>['hello']>[0] = {
       $typeName: 'althar.worker.v1.AgentWorkerHello',

@@ -7,6 +7,7 @@ import {
   editorPath,
   handedBy,
   documentVersions,
+  isTable,
   kindOf,
   linesOf,
   LINES_SHOWN,
@@ -186,6 +187,8 @@ describe('files, as people read them', () => {
     expect(shownPath('/elsewhere/a.md', '/w/kestrel')).toBe('/elsewhere/a.md')
     expect(shownPath('docs/a.md', null)).toBe('docs/a.md')
     expect([kindOf('a.md'), kindOf('a.MDX'), kindOf('a.parquet'), kindOf('Makefile')]).toEqual(['Markdown', 'MDX', 'PARQUET', 'File'])
+    expect([kindOf('a.csv'), kindOf('a.TSV')]).toEqual(['CSV', 'TSV'])
+    expect([isTable('a.csv'), isTable('b.TSV'), isTable('c.csv.md'), isTable('csv')]).toEqual([true, true, false, false])
     expect([bytesText(512), bytesText(2048), bytesText(3.5 * 1024 * 1024)]).toEqual(['512 B', '2 KB', '3.5 MB'])
   })
 

@@ -660,6 +660,18 @@ export interface Hosting {
   readonly autoMergesAtHead: boolean
   /** A check run again runs its whole pipeline again, on the same commit: Bitbucket Cloud's. */
   readonly rerunsWhole: boolean
+  /**
+   * Whether a comment's words mention an account, by its login as the host gives it (`Person.login`), as the host reads a
+   * mention: `@` and its handle, in any case, which on GitHub is an app's login without `[bot]` (`@claude` for
+   * `claude[bot]`), and on Data Center may be quoted (`@"name"`). Never in code, nor in a line quoted from someone else.
+   */
+  readonly mentions: (body: string, login: string) => boolean
+  /**
+   * The coding agents that answer a mention on this host with a push, by their logins as it gives them (`Person.login`):
+   * asked on a pull request, one is at work on its failed checks. Review and triage bots aren't: asked, they comment. A bot
+   * that already pushed to the pull request is one wherever it is, without being named here.
+   */
+  readonly codingAgents: ReadonlyArray<string>
   /** Its words for its own things, and for what it can't do. */
   readonly says: HostWords
   /** The calls Althar makes of its API past the model. */
@@ -682,6 +694,13 @@ export interface CodeHost extends HostReleases {
    * repository's own.
    */
   findChange(repository: Repository, source: string, from?: Repository): Effect.Effect<ChangeRequest | null, ConnectorFailed>
+  /**
+   * Every open change from a branch, as `findChange` finds the first: one
+   * into each of the repository's branches it goes to. Where a fork's
+   * branch went to the repository it came from, one is the change it went
+   * there as, and several leave it unsaid which.
+   */
+  findChanges(repository: Repository, source: string, from?: Repository): Effect.Effect<ReadonlyArray<ChangeRequest>, ConnectorFailed>
   /** Opens a change; one already open from the branch is returned instead of a second. From a fork's branch where `from` says. */
   openChange(
     repository: Repository,
@@ -761,6 +780,12 @@ export interface CodeHost extends HostReleases {
   branchHead(repository: Repository, branch: string): Effect.Effect<string, ConnectorFailed>
   /** Whether a change's branch has a commit in it already: up to date with its target where that is the target's head. */
   contains(repository: Repository, change: ChangeRequest, sha: string): Effect.Effect<boolean, ConnectorFailed>
+  /**
+   * Who made a commit, as the host knows them: the account it links the commit's author to, a bot or a person; where it
+   * links none, the author as git names them, a bot where the host's own bots sign so (GitLab's access tokens'
+   * addresses, a name in `[bot]`). Null where the host names no author. Read-only, one call.
+   */
+  madeBy(repository: Repository, sha: string): Effect.Effect<Person | null, ConnectorFailed>
   /**
    * Whether a change's head now is the merge `updateBranch` made from the
    * head `from`, a merge whose first parent is it, and whose second is

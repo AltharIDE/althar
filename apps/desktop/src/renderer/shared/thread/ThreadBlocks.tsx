@@ -57,6 +57,8 @@ import { RuleReceipt } from './RuleReceipt'
 import { SaidIn } from '../code/codeHost'
 import { issuePriority, issueStatus, productBrand, productName } from '../words/products'
 import { answersOf, partsOf, pickedOf, questionText } from '../calls/questions'
+import { answeredElsewhere } from '../calls/calls'
+import { useServices } from '../../data/Services'
 import type {
   ArrivalContent,
   AutomationCardContent,
@@ -322,14 +324,25 @@ function CompactedView({ block }: { block: Extract<Block, { kind: 'compacted' }>
 }
 
 function ToolView({ part, threadId }: { part: Extract<Part, { kind: 'tool' }>; threadId: string }) {
-  // One Althar has something to say under, refused or to a server that was down, stays the call it is, saying it.
-  const plain = part.refused === undefined && part.server === undefined && part.why === undefined
+  // Answered by the person elsewhere than this window: the row says where.
+  const elsewhere = answeredElsewhere(part.answeredFrom, useServices().client.connection?.identity)
+  // One Althar has something to say under, refused or to a server that was down, or answered elsewhere, stays the call it is, saying it.
+  const plain = part.refused === undefined && part.server === undefined && part.why === undefined && elsewhere === undefined
   if (plain && part.subAgent !== undefined) return <SubAgentView part={part} threadId={threadId} />
   if (plain && part.web !== undefined && part.state === ToolState.Done) return <WebView web={part.web} />
-  return <CallView part={part} threadId={threadId} />
+  return <CallView part={part} threadId={threadId} elsewhere={elsewhere} />
 }
 
-function CallView({ part, threadId }: { part: Extract<Part, { kind: 'tool' }>; threadId: string }) {
+function CallView({
+  part,
+  threadId,
+  elsewhere,
+}: {
+  part: Extract<Part, { kind: 'tool' }>
+  threadId: string
+  /** Where the person answered it, where that wasn't this window: after Denied, or beside what it says as it ran. */
+  elsewhere: string | undefined
+}) {
   const [open, setOpen] = useState(part.state === ToolState.Running && part.ran !== null)
   /* once opened, what it printed stays, so it doesn't vanish as the call folds */
   const [seen, setSeen] = useState(open)
@@ -365,6 +378,7 @@ function CallView({ part, threadId }: { part: Extract<Part, { kind: 'tool' }>; t
       {...(part.toolKind === ToolKind.Run && part.skills !== undefined ? { meta: text.readSkill(part.skills.names) } : {})}
       {...(part.mcp === undefined ? {} : { meta: <McpServer name={part.mcp.server} brand={serverBrand(part.mcp.server)} /> })}
       {...(part.why === undefined ? {} : { why: part.why })}
+      {...(elsewhere === undefined ? {} : { answeredFrom: elsewhere })}
       {...(part.command === null ? {} : { copy: part.command })}
       {...(part.state === ToolState.Failed && part.exit !== null ? { exit: part.exit } : {})}
       open={open}
@@ -635,6 +649,7 @@ function QuestionView({
   const [error, setError] = useState<string | null>(null)
   const parts = partsOf(question.fields)
   const title = question.fields.length > 1 ? { title: question.message } : {}
+  const elsewhere = answeredElsewhere(question.answeredFrom, useServices().client.connection?.identity)
   if (question.state === 'withdrawn')
     return <Question parts={parts} {...title} withdrawn={questionText.withdrawn[question.withdrawn ?? 'turn']} />
   const answer = question.answers === null ? sent : pickedOf(question.answers)
@@ -642,6 +657,7 @@ function QuestionView({
     <Question
       parts={parts}
       {...title}
+      {...(question.state === 'answered' && elsewhere !== undefined ? { answeredFrom: elsewhere } : {})}
       focusOnMount={focus}
       answer={question.state === 'answered' ? answer : sent}
       answering={answering}

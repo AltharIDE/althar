@@ -162,6 +162,7 @@ const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [R
   ],
   RepositoryRefused: [[/^There’s a folder named .+ already\. Choose another place, or rename the project\.$/, 'taken']],
   PresetRefused: [[/^Another preset is called .+\.$/, 'name_taken']],
+  CloudRefused: [[/^@.+ is taken\.$/, 'handle_taken']],
 }
 
 /** The why a refusal's words say of a code of that name: none where they're that code's without one; undefined where they aren't that code's. */

@@ -9,7 +9,18 @@ import { LOGO_BORE, LOGO_SECTION } from '@althar/ui/foundations'
 import { BORE, SECTION } from '../../../scripts/trayPictures'
 import { readAppIcon, writeAppIcon } from '../../../src/main/system/appIcon'
 import { darkPanel, isSchemeChange, parseScheme, parseSystemUsesLightTheme, restartAfter } from '../../../src/main/windows/colorScheme'
-import { edgeIn, markFile, notchIn, pointerOn, readEdge, sheetBounds, trayItems, writeEdge } from '../../../src/main/edge/edge'
+import {
+  edgeIn,
+  findTray,
+  markFile,
+  notchIn,
+  pointerOn,
+  readEdge,
+  saidYes,
+  sheetBounds,
+  trayItems,
+  writeEdge,
+} from '../../../src/main/edge/edge'
 
 /*
  * Where Althar shows while the person is in another app: the notch AppKit
@@ -177,5 +188,51 @@ describe('the monitor and the Windows taskbar', () => {
     expect(parseSystemUsesLightTheme(query('SystemUsesLightTheme', '0x1'))).toBe(true)
     expect(parseSystemUsesLightTheme(query('AppsUseLightTheme', '0x1'))).toBeUndefined()
     expect(parseSystemUsesLightTheme('ERROR: The system was unable to find the specified registry key or value.')).toBeUndefined()
+  })
+})
+
+describe('the tray', () => {
+  /** A session bus as gdbus answers it: whether a StatusNotifierWatcher is there, and whether a tray shows what it holds. */
+  const bus = (watcher: boolean, host: boolean) => {
+    const asked: string[] = []
+    const ask = async (args: ReadonlyArray<string>) => {
+      const method = args[args.indexOf('--method') + 1] ?? ''
+      asked.push(method)
+      if (method === 'org.freedesktop.DBus.NameHasOwner') return `(${watcher},)\n`
+      if (!watcher) throw new Error('GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown')
+      return `(<${host}>,)\n`
+    }
+    return { ask, asked }
+  }
+
+  it('reads gdbus’s yes, from a method and from a property', () => {
+    expect(saidYes('(true,)\n')).toBe(true)
+    expect(saidYes('(<true>,)')).toBe(true)
+    expect(saidYes('(false,)')).toBe(false)
+    expect(saidYes('(<false>,)')).toBe(false)
+    expect(saidYes('Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown')).toBe(false)
+  })
+
+  it('is always there on a Mac and on Windows, without asking', async () => {
+    const { ask, asked } = bus(false, false)
+    expect(await findTray('darwin', ask)).toBe(true)
+    expect(await findTray('win32', ask)).toBe(true)
+    expect(asked).toEqual([])
+  })
+
+  it('is there on Linux where the bus has a watcher and a tray shows what it holds, as KDE’s and Ubuntu’s do', async () => {
+    expect(await findTray('linux', bus(true, true).ask)).toBe(true)
+    // A watcher with nothing to show its marks.
+    expect(await findTray('linux', bus(true, false).ask)).toBe(false)
+  })
+
+  it('is not there on stock GNOME, which has no watcher, and none is started for the asking', async () => {
+    const { ask, asked } = bus(false, false)
+    expect(await findTray('linux', ask)).toBe(false)
+    expect(asked).toEqual(['org.freedesktop.DBus.NameHasOwner'])
+  })
+
+  it('is not there where the bus can’t be asked', async () => {
+    expect(await findTray('linux', () => Promise.reject(new Error('gdbus: not found')))).toBe(false)
   })
 })

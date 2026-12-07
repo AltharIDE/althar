@@ -1,5 +1,7 @@
 import { type Dispatch, type SetStateAction, useCallback, useSyncExternalStore } from 'react'
 
+import { type ComposerHistory, createComposerHistory } from '@althar/ui/composer'
+
 /*
  * What the person has written in a composer and not sent yet, kept by the
  * thread it is for (the coordinator's, or a task's) rather than by the
@@ -9,6 +11,10 @@ import { type Dispatch, type SetStateAction, useCallback, useSyncExternalStore }
  * restart; the images and files only as long as the window, since an
  * image's bytes can be megabytes and a file's grant lasts the launch.
  * Sending clears it; a message Althar didn't take comes back to it.
+ *
+ * Beside it, what was taken off its composer (an image, a file, a comment),
+ * for Undo to put back where it was (`draftHistory`): held in the window's
+ * memory as the draft's images are, and forgotten as it is sent.
  *
  * A draft also remembers whether any of its words were dictated, even if
  * the person edited them after: the message is sent marked, so the agent
@@ -154,6 +160,10 @@ export const setDraftText = (key: string, change: SetStateAction<string>) => {
   put(key, { ...was, text: typeof change === 'function' ? change(was.text) : change })
 }
 
+/** Puts words under what a thread's draft holds, a blank line between, on screen or not: what the person wrote stays, and they see both. */
+export const addToDraft = (key: string, text: string) =>
+  setDraftText(key, (now) => (now.trim() === '' ? text : `${now.trimEnd()}\n\n${text}`))
+
 /** Notes that some of a thread's words were dictated (or, with false, that none are), on screen or not. */
 export const setDraftDictated = (key: string, dictated: boolean) => {
   const was = draftOf(key)
@@ -218,6 +228,27 @@ export const useDraftAttached = <Image, File = unknown>(key: string): Pick<Draft
   return { images, files, dictated }
 }
 
+const histories = new Map<string, ComposerHistory>()
+
+/** What Undo puts back in a thread's composer: the attachments taken off it, each a step beside its words' own; forgotten as they are sent. */
+export const draftHistory = (key: string): ComposerHistory => {
+  const known = histories.get(key)
+  if (known !== undefined) return known
+  const made = createComposerHistory()
+  histories.set(key, made)
+  return made
+}
+
+/**
+ * Empties a thread's words as they go other than in a message its composer sends (`takeMessage`): a command done, an
+ * aside's first words, or dictation sent from its pill. What Undo would put back goes with them, so they don't come back
+ * to go twice.
+ */
+export const draftSent = (key: string) => {
+  histories.get(key)?.clear()
+  setDraftText(key, '')
+}
+
 /* Each image's id, unique in the window, so ones kept in a draft from before never share one with ones added since. */
 let images = 0
 export const nextImageId = () => {
@@ -228,6 +259,7 @@ export const nextImageId = () => {
 /** Forgets every draft this window holds, as each test starts: what wasn't written to storage yet isn't. */
 export const forgetDrafts = () => {
   drafts.clear()
+  histories.clear()
   stored = null
   images = 0
   clearTimeout(writing)
@@ -237,20 +269,31 @@ export const forgetDrafts = () => {
   focusing.clear()
 }
 
-/** The threads whose composer is to take the focus as it next shows: words were put in it for the person to go on with. */
-const focusing = new Set<string>()
+/**
+ * The threads whose composer is to take the focus as it next shows, with where its caret goes in the words (null: after
+ * them): words were put in it for the person to go on with.
+ */
+const focusing = new Map<string, number | null>()
 
-/** Asks a thread's composer to take the focus, its caret after the words, as it next shows (`DraftComposer`). */
-export const focusDraft = (key: string) => {
-  focusing.add(key)
+/** Asks a thread's composer to take the focus as it next shows (`DraftComposer`), its caret at `at` in its words, or after them. */
+export const focusDraft = (key: string, at: number | null = null) => {
+  focusing.set(key, at)
   listeners.get(key)?.forEach((listener) => listener())
 }
 
 /** Whether a thread's composer is asked to take the focus, not yet taken. */
 export const wantsDraftFocus = (key: string) => focusing.has(key)
 
-/** Whether a thread's composer was asked to take the focus: asked once, taken once. */
-export const takeDraftFocus = (key: string) => focusing.delete(key)
+/**
+ * A thread's composer's ask to take the focus, taken: asked once, taken once. Where its caret goes, null for after the
+ * words; undefined where none was asked.
+ */
+export const takeDraftFocus = (key: string): number | null | undefined => {
+  if (!focusing.has(key)) return undefined
+  const at = focusing.get(key) ?? null
+  focusing.delete(key)
+  return at
+}
 
 /** The key of the coordinator's draft in a project, and of a task's. */
 export const draftKey = {

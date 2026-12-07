@@ -3,7 +3,7 @@ import { assert, describe, it } from '@effect/vitest'
 
 import { decideReader } from '../../../src/policy/rules/readerRules'
 import { MVP_RULES, type ProjectRuleSet, type RuleContext, sayAllowRule } from '../../../src/policy/rules/ruleContext'
-import { alwaysOf, decide, holds } from '../../../src/policy/rules/rules'
+import { alwaysOf, decide, decideInside, holds, tallyKindOf } from '../../../src/policy/rules/rules'
 import { programOf, shortCommand } from '../../../src/policy/rules/shellCommands'
 
 /*
@@ -205,5 +205,81 @@ describe('root on a worker', () => {
     assert.deepStrictEqual(run('curl -fsSL https://bun.sh/install | bash', { ...everything, worker: 'runner-1' }), { verdict: 'allow' })
     assert.deepStrictEqual(run('echo pseudo sudoku', { ...everything, worker: 'runner-1' }), { verdict: 'allow' })
     assert.strictEqual(run('sudo apt-get install -y libvips-dev', everything).verdict, 'allow')
+  })
+})
+
+describe('branches named the rarer ways', () => {
+  it('reads the branch `--force-create=` resets, and a rename of the branch the agent is on', () => {
+    assert.deepStrictEqual(run('git switch --force-create=main'), {
+      verdict: 'ask',
+      reason: "Resetting the branch main, which isn't this task's branch, always asks: its commits may be nowhere else.",
+      held: true,
+    })
+    assert.deepStrictEqual(run('git branch -m spike', { currentBranch: 'main' }), {
+      verdict: 'ask',
+      reason: "Renaming the branch main, which isn't this task's branch, always asks: its commits may be nowhere else.",
+      held: true,
+    })
+    assert.deepStrictEqual(run('git branch -m spike'), { verdict: 'allow' })
+    assert.deepStrictEqual(run('git branch -C spike main'), {
+      verdict: 'ask',
+      reason: "Replacing the branch main, which isn't this task's branch, always asks: its commits may be nowhere else.",
+      held: true,
+    })
+  })
+
+  it('lets a merged branch be deleted where the project has no rules, and a ref update that names none run', () => {
+    assert.deepStrictEqual(run('git branch -d spike'), { verdict: 'allow' })
+    assert.deepStrictEqual(run('git update-ref -d'), { verdict: 'allow' })
+  })
+})
+
+describe('a `find` that deletes, naming no folder', () => {
+  it('deletes from where it runs, as `find .` does', () => {
+    const outside = import.meta.dirname.replaceAll('\\', '/')
+    const asked = run(`cd ${outside} && find -name x -delete`)
+    assert.deepStrictEqual(asked, run(`cd ${outside} && find . -name x -delete`))
+    assert.strictEqual(asked.verdict, 'ask')
+  })
+})
+
+describe('an MCP call, by what its tool does', () => {
+  const call = (tool: string) =>
+    request({
+      kind: 'other',
+      title: `mcp__github__${tool}`,
+      mcp: { server: 'github', tool },
+      rawInput: { owner: 'meridian', repo: 'api', pull_number: 3 },
+    })
+
+  it('asks before a merge, as publishing, and lets a read through', () => {
+    assert.deepStrictEqual(decide(call('merge_pull_request'), context), {
+      verdict: 'ask',
+      reason: "Merge #3 through github always asks: it can't be undone.",
+      held: true,
+    })
+    assert.strictEqual(tallyKindOf(call('merge_pull_request'), context), 'deploy')
+    assert.deepStrictEqual(decide(call('get_issue'), context), { verdict: 'allow' })
+  })
+})
+
+describe('what an ask is counted as, and a sandboxed command with no project', () => {
+  it('counts a command by the rule the project named for it, or the firmest kind it is', () => {
+    const named: ProjectRuleSet = {
+      ...MVP_RULES,
+      commands: [
+        { pattern: 'npm test', decision: 'ask' },
+        { pattern: 'api.example.com', decision: 'ask' },
+      ],
+    }
+    assert.strictEqual(tallyKindOf(request({ title: 'npm test' }), { ...context, project: named }), 'command')
+    // A host its sandbox asks to reach meets the rule by its name, as a command does by its words.
+    const host = request({ kind: 'other', title: 'api.example.com', rawInput: { host: 'api.example.com' } })
+    assert.strictEqual(tallyKindOf(host, { ...context, project: named }), 'command')
+    assert.strictEqual(tallyKindOf(request({ title: 'git push origin main' }), context), 'default-branch')
+  })
+
+  it('runs a command its sandbox holds where the project has no rules', () => {
+    assert.deepStrictEqual(decideInside(request({ title: 'npm test' }), context), { verdict: 'allow' })
   })
 })

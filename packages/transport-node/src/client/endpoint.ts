@@ -19,6 +19,17 @@ export const LocalApiEndpoint = Schema.Struct({
 export type LocalApiEndpoint = typeof LocalApiEndpoint.Type
 const unsafe = () =>
   transportError('UnsafeEndpoint', 'The private API descriptor is missing or unsafe. Check the profile and host service.')
+/** What nothing listening on a profile says, with this computer's section of Settings as the desktop names it on each system. */
+export const notListeningWords = (platform: string) =>
+  `Althar isn’t open on this profile, or doesn’t let the command line in. Open Althar, and if it’s open, turn on Let the command line reach Althar in Settings › Work on ${platform === 'darwin' ? 'this Mac' : platform === 'win32' ? 'this PC' : 'this computer'}. On a server, start the home’s service.`
+/**
+ * Nothing listens on the profile: Althar isn't open on it or doesn't let the command line in, or a home's service is
+ * stopped. No descriptor says so, as does one a crashed launch left, whose socket is gone; each keeps the reason it was
+ * refused with before, as the stdio bridge sends it on the wire.
+ */
+export const notListening = (reason: 'UnsafeEndpoint' | 'HostUnavailable') =>
+  transportError(reason, notListeningWords(process.platform), 'not_listening')
+const missing = (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 export const readLocalEndpoint = (profile: string, expectedHome?: string) =>
   Effect.tryPromise({
     try: async () => {
@@ -27,7 +38,10 @@ export const readLocalEndpoint = (profile: string, expectedHome?: string) =>
         [profile, 0o022],
         [join(profile, 'api'), 0o077],
       ] as const) {
-        const stat = await fs.lstat(directory)
+        // A profile that isn't there is one mistyped, not one nothing listens on.
+        const stat = await fs.lstat(directory).catch((error: unknown) => {
+          throw directory === profile ? unsafe() : error
+        })
         if (
           !stat.isDirectory() ||
           stat.isSymbolicLink() ||
@@ -62,5 +76,5 @@ export const readLocalEndpoint = (profile: string, expectedHome?: string) =>
         throw transportError('HomeMismatch', 'This profile belongs to a different Althar home. Check its identity before reconnecting.')
       return endpoint
     },
-    catch: (error) => (error instanceof TransportError ? error : unsafe()),
+    catch: (error) => (error instanceof TransportError ? error : missing(error) ? notListening('UnsafeEndpoint') : unsafe()),
   })

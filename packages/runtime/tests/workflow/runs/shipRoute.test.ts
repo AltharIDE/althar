@@ -696,6 +696,215 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
     }).pipe(Effect.provide(withHost(github)))
   })
 
+  it.live(
+    'opens its pull request, and waits where its merge queue refuses it before its checks start, then queues it once they pass',
+    () => {
+      let checksNow: ReadonlyArray<{ readonly name: string; readonly state: 'running' | 'passed' }> = []
+      const { working, github } = onGitHub({ ...requires('test'), checksFor: () => checksNow })
+      const sent = () => github.calls.filter((one) => one === 'merge').length
+      return Effect.gen(function* () {
+        const task = yield* opened(working, '[coordinator:plan-no-review]', 'none')
+        yield* (yield* Runs).reshape({ taskId: task.taskId, end: 'draft', actorId: (yield* Instance).personId })
+        github.mergeQueue()
+        // Just opened: no check has started, and GitHub won't queue it until its own have passed.
+        github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request Required status check "test" is expected.' })
+        commitIn(task.path, 'Retry twice')
+        assert.lengthOf(github.changes, 0)
+        yield* ship(task.taskId, { review: false, far: 'merge' })
+        yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
+        assert.lengthOf(github.changes, 1)
+        assert.isFalse(github.changes[0]?.draft)
+        assert.strictEqual(sent(), 1)
+        // They start, and run: it waits on them, and isn't sent again while they do.
+        checksNow = [{ name: 'test', state: 'running' }]
+        const looked = github.calls.filter((one) => one === 'checks').length
+        yield* until(
+          Effect.sync(() => github.calls.filter((one) => one === 'checks').length),
+          (count) => count >= looked + 2,
+        )
+        assert.strictEqual(sent(), 1)
+        assert.strictEqual((yield* shipRuns(task.taskId)).at(-1)?.state, 'running')
+        checksNow = [{ name: 'test', state: 'passed' }]
+        yield* until(shipRuns(task.taskId), (all) => all.at(-1)?.state === 'succeeded')
+        assert.deepStrictEqual(
+          github.merged.map((one) => [one.number, one.how]),
+          [[1, 'queue']],
+        )
+        assert.strictEqual(sent(), 2)
+        assert.isFalse((yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged')))
+      }).pipe(Effect.provide(withHost(github)))
+    },
+  )
+
+  it.live('waits where its merge queue refuses it as a push lands, its checks not started, and queues it once they pass', () => {
+    const { working, bare, github } = onGitHub(requires('test'))
+    const sent = () => github.calls.filter((one) => one === 'merge').length
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.mergeQueue()
+      github.setChecks(1, [])
+      github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request Required status check "test" is expected.' })
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
+      assert.strictEqual(sent(), 1)
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
+      yield* shipped(task.taskId)
+      assert.deepStrictEqual(
+        github.merged.map((one) => [one.number, one.how]),
+        [[1, 'queue']],
+      )
+      assert.strictEqual(sent(), 2)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('sends it once more where its merge queue refused it as its required check turned green', () => {
+    let checksNow: ReadonlyArray<{ readonly name: string; readonly state: 'running' | 'passed' }> = []
+    const { working, bare, github } = onGitHub({
+      ...requires('test'),
+      checksFor: () => checksNow,
+      // The check passes as GitHub refuses it for that check: read again, it is green.
+      waitsFor: (method) => (method === 'merge' ? Effect.sync(() => void (checksNow = [{ name: 'test', state: 'passed' }])) : Effect.void),
+    })
+    const sent = () => github.calls.filter((one) => one === 'merge').length
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      checksNow = [{ name: 'test', state: 'running' }]
+      github.mergeQueue()
+      github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request Required status check "test" is expected.' })
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.deepStrictEqual(
+        github.merged.map((one) => [one.number, one.how]),
+        [[1, 'queue']],
+      )
+      assert.strictEqual(sent(), 2)
+      assert.isFalse(
+        (yield* titles(task.threadId)).some((one) => one.startsWith('Shipped, but not merged') || one.startsWith('PR #1 merges once')),
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('says a denial at once, never waiting on checks for it', () => {
+    const { working, bare, github } = onGitHub()
+    const sent = () => github.calls.filter((one) => one === 'merge').length
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.mergeQueue()
+      github.setChecks(1, [])
+      github.failNext('merge', 'forbidden', undefined, 403, { message: 'Resource not accessible by integration' })
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.strictEqual(sent(), 1)
+      const said = yield* titles(task.threadId)
+      assert.isTrue(
+        said.some((one) => one.startsWith('Shipped, but not merged: GitHub won') && one.includes('Resource not accessible by integration')),
+      )
+      assert.isFalse(said.some((one) => one.startsWith('PR #1 merges once')))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('says its merge queue’s own reason where it refuses a pull request whose checks have passed, sent once more only', () => {
+    const { working, bare, github } = onGitHub({
+      ...requires('test'),
+      // GitHub refuses it each time: it conflicts.
+      waitsFor: (method) =>
+        method === 'merge'
+          ? Effect.sync(() =>
+              github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request is not mergeable: it has conflicts.' }),
+            )
+          : Effect.void,
+    })
+    const sent = () => github.calls.filter((one) => one === 'merge').length
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.mergeQueue()
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.strictEqual(sent(), 2)
+      assert.include(
+        yield* titles(task.threadId),
+        'Shipped, but not merged: GitHub said no: Pull request is not mergeable: it has conflicts.',
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('says a conflict its merge queue refused it for at once, its required check still running', () => {
+    let conflicting = false
+    const { working, bare, github } = onGitHub({
+      ...requires('test'),
+      conflictsOf: () => conflicting,
+      waitsFor: (method) =>
+        method === 'merge'
+          ? Effect.sync(() =>
+              github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request is not mergeable: it has conflicts.' }),
+            )
+          : Effect.void,
+    })
+    const sent = () => github.calls.filter((one) => one === 'merge').length
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.mergeQueue()
+      // Main moved on under it: GitHub says it conflicts, as its required check runs.
+      conflicting = true
+      github.setChecks(1, [{ name: 'test', state: 'running' }])
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.strictEqual(sent(), 1)
+      const said = yield* titles(task.threadId)
+      assert.include(said, 'Shipped, but not merged: GitHub said no: Pull request is not mergeable: it has conflicts.')
+      assert.isFalse(said.some((one) => one.startsWith('PR #1 merges once')))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('stops waiting on a required check that never starts, and says the refusal', () => {
+    const { working, bare, github } = onGitHub({
+      ...requires('test'),
+      waitsFor: (method) =>
+        method === 'merge'
+          ? Effect.sync(() =>
+              github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request Required status check "test" is expected.' }),
+            )
+          : Effect.void,
+    })
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.mergeQueue()
+      // Its workflow never runs: test is named, and never reported.
+      github.setChecks(1, [])
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
+      // Twenty looks on, a tenth of a second each here, it gives up on it.
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.include(
+        yield* titles(task.threadId),
+        'Shipped, but not merged: GitHub said no: Pull request Required status check "test" is expected.',
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('says a draft its host won’t mark ready, and is over', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

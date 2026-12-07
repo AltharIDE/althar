@@ -1632,6 +1632,15 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   startCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
   cancelCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
   signOutOfCloud: 'person: signing out of their Althar account is theirs',
+  changeCloudProfile: 'person: their Althar account is theirs',
+  setCloudPicture: 'person: their Althar account is theirs',
+  removeCloudPicture: 'person: their Althar account is theirs',
+  removeCloudPasskey: 'person: how they sign in to their Althar account is theirs, confirmed with their passkey',
+  unlinkCloudProvider: 'person: how they sign in to their Althar account is theirs, confirmed with their passkey',
+  endCloudPlace: 'person: where they’re signed in to their Althar account is theirs',
+  confirmCloudIdentity: 'person: proving it is them to their Althar account is theirs, in their browser',
+  scheduleCloudDeletion: 'person: deleting their Althar account is theirs, confirmed with their passkey',
+  cancelCloudDeletion: 'person: their Althar account is theirs',
   // althar/skills
   stageSkill: 'person: installing a skill is the person’s',
   approveSkill: 'person: installing a skill is the person’s',
@@ -1660,6 +1669,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   keepAwake: 'window: kept in the window on this computer',
   awakeOnBattery: 'window: kept in the window on this computer',
   openAtLogin: 'window: kept in the window on this computer',
+  commandLine: 'window: kept in the window on this computer, and what reaches it over its socket is the person’s',
   showLoad: 'window: kept in the window on this computer',
   // althar/tasks, althar/pull-requests
   setPlansAndReviews: 'althar/tasks.countdown',

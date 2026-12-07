@@ -202,8 +202,8 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     // First in the line before the place frees, or what was first starts in it.
     await expect(page.getByRole('button', { name: 'Waiting for a place, First in Up next' })).toBeVisible()
 
-    // The place frees: the line starts in the person's order, the review they put first (which reads in a turn), then the
-    // task, which keeps the place; the two older reviews wait on, oldest first.
+    // The place frees: the line starts in the person's order, the review they put first, which reads in a turn and so is
+    // theirs in Needs you once it has, then the task, which keeps the place; the two older reviews wait on, oldest first.
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
@@ -212,7 +212,8 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await page.getByRole('menuitem', { name: /Stop the task/ }).click()
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
-    await expect(running.getByRole('button', { name: `Review #3: ${PULLS[2] ?? ''}`, exact: true })).toBeVisible()
+    const needs = work.getByRole('region', { name: /^Needs you/ })
+    await expect(needs.getByRole('button', { name: `Review #3: ${PULLS[2] ?? ''}`, exact: true })).toBeVisible()
     await expect(running.getByRole('button', { name: /^Try the double jump/ })).toBeVisible()
     await expect(next.getByText('Check checkout', { exact: true })).toBeVisible()
     await expect(rows).toHaveCount(2)

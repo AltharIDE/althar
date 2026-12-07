@@ -23,7 +23,7 @@ use crate::{
     limits::client_key,
     link::{self, OpenError},
     metrics::Held,
-    names::{HomeId, Name},
+    names::{Door, HomeId, Name},
     node::{Node, Route},
     proxy::{self, Header},
     splice::{Limits, Meters, splice},
@@ -148,9 +148,9 @@ async fn handle(node: Arc<Node>, mut socket: TcpStream, peer: IpAddr) {
             node.metrics.connections.get("link").inc();
             link::serve(node, socket, raw, client, admitted).await;
         }
-        Some(Name::Home { home, region }) if region == node.config.region => {
+        Some(Name::Home { home, door, region }) if region == node.config.region => {
             drop(admitted);
-            passthrough(node, socket, client, home, &hello, raw, started).await;
+            passthrough(node, socket, client, home, door, &hello, raw, started).await;
         }
         _ => {
             drop(admitted);
@@ -181,12 +181,14 @@ async fn send_alert(socket: &mut TcpStream, description: u8) {
     .await;
 }
 
-/// Joins a client to its home's link, here or on a peer (§4).
+/// Joins a client to its home's link, here or on a peer (§4), by the name of the door it asked for.
+#[allow(clippy::too_many_arguments)]
 async fn passthrough(
     node: Arc<Node>,
     mut socket: TcpStream,
     client: IpAddr,
     home: HomeId,
+    door: Door,
     hello: &ClientHello,
     raw: Vec<u8>,
     started: Instant,
@@ -221,7 +223,7 @@ async fn passthrough(
         return;
     }
     node.metrics.connections.get("home").inc();
-    let authority = format!("{}:443", node.names.home(&home, &node.config.region));
+    let authority = format!("{}:443", node.names.home(&home, door, &node.config.region));
     let opened = match &route {
         Route::Here(link) => {
             link.open(
@@ -233,7 +235,7 @@ async fn passthrough(
             .await
         }
         Route::At(holder) => match &node.mesh {
-            Some(mesh) => mesh.forward(&node, &holder.node, &home, client).await,
+            Some(mesh) => mesh.forward(&node, &holder.node, &home, door, client).await,
             None => Err(OpenError::Closed),
         },
         Route::Nowhere => Err(OpenError::Closed),
@@ -285,6 +287,7 @@ async fn passthrough(
     .await;
     info!(
         %home,
+        ?door,
         client = %node.shown(client),
         to_home = spliced.to_home,
         to_client = spliced.to_client,

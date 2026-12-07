@@ -1,7 +1,7 @@
 /** A number as short as an SVG needs it: at most `places` decimals, no trailing zeros. */
 export function num(value: number, places = 2): string {
-  const rounded = Number(value.toFixed(places))
-  return String(Object.is(rounded, -0) ? 0 : rounded)
+  /* String(-0) is already '0' */
+  return String(Number(value.toFixed(places)))
 }
 
 export type Box = readonly [x: number, y: number, width: number, height: number]

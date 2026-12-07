@@ -617,6 +617,100 @@ mod tests {
     }
 
     #[test]
+    fn a_sets_setup_goes_to_its_agent_unit_as_arguments_and_is_read_back_the_same() -> io::Result<()>
+    {
+        use crate::{
+            agent_workspace_set::WorkspaceSet,
+            wire::{AgentRepositorySetup, AgentWorkspaceRepository, AgentWorkspaceSource},
+        };
+        let fixture = tempfile::tempdir()?;
+        let project = fixture.path().canonicalize()?.join("project");
+        let app = "ws_0123456789abcdef0123456789abcdef";
+        let lib = "ws_fedcba9876543210fedcba9876543210";
+        let repository = |workspace_id: &str, directory: &str| AgentWorkspaceRepository {
+            workspace_id: workspace_id.into(),
+            directory: directory.into(),
+            source: Some(AgentWorkspaceSource::default()),
+        };
+        let workspaces = WorkspaceSet::new(
+            project.join("run"),
+            "run",
+            app,
+            &[repository(app, "app"), repository(lib, "lib")],
+        )?
+        .publish()?;
+        fs::create_dir_all(workspaces.root.join("app/web"))?;
+        fs::create_dir(workspaces.root.join("lib"))?;
+        let setup = |workspace_id: &str, directory: &str, commands: &[&str]| AgentRepositorySetup {
+            workspace_id: workspace_id.into(),
+            directory: directory.into(),
+            commands: commands.iter().map(|command| (*command).into()).collect(),
+        };
+        let given = AgentWorkspaceSetup {
+            repositories: vec![
+                setup(app, "web", &["bun install", "bun run build"]),
+                setup(lib, "", &["uv sync"]),
+            ],
+            ..Default::default()
+        };
+        let plan = SetupPlan::from_wire(&workspaces, &given)?;
+        let mut args = plan.guardian_args();
+        let root = workspaces.root.as_os_str();
+        let folder = |path: &str| Path::new(root).join(path).into_os_string();
+        assert_eq!(
+            args,
+            [
+                "--agent-unit-with-repository-setup".into(),
+                "2".into(),
+                app.into(),
+                folder("app/web"),
+                "2".into(),
+                "bun install".into(),
+                "bun run build".into(),
+                lib.into(),
+                folder("lib"),
+                "1".into(),
+                "uv sync".into(),
+            ]
+        );
+        args.extend(["claude".into(), "--print".into()]);
+        let (read, executable, rest) = SetupPlan::repository_args(&workspaces.root, &args[1..])?;
+        assert_eq!(read.guardian_args(), plan.guardian_args());
+        assert_eq!(executable, "claude");
+        assert_eq!(rest, ["--print"]);
+        // Arguments cut short or miscounted, as nothing the worker writes is.
+        for cut in [1, 2, 3, 4, 5, args.len() - 2] {
+            assert!(
+                SetupPlan::repository_args(&workspaces.root, &args[1..cut]).is_err(),
+                "{cut}"
+            );
+        }
+        let mut miscounted = args.clone();
+        miscounted[1] = "9".into();
+        assert!(SetupPlan::repository_args(&workspaces.root, &miscounted[1..]).is_err());
+        miscounted[1] = "2".into();
+        miscounted[2] = "ws_x".into();
+        assert!(SetupPlan::repository_args(&workspaces.root, &miscounted[1..]).is_err());
+        // A repository the run hasn't, one twice, or a project's own setup beside the repositories', is refused.
+        for repositories in [
+            vec![setup("ws_ffffffffffffffffffffffffffffffff", "", &["true"])],
+            vec![setup(app, "", &["true"]), setup(app, "web", &["true"])],
+        ] {
+            let given = AgentWorkspaceSetup {
+                repositories,
+                ..Default::default()
+            };
+            assert!(SetupPlan::from_wire(&workspaces, &given).is_err());
+        }
+        let beside = AgentWorkspaceSetup {
+            commands: vec!["true".into()],
+            ..given
+        };
+        assert!(SetupPlan::from_wire(&workspaces, &beside).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn a_run_finds_the_sandbox_the_worker_ships_then_the_persons_programs_then_the_systems() {
         let path = worker_path();
         let folders: Vec<_> = env::split_paths(&path).collect();

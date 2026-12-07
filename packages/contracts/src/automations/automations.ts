@@ -1,13 +1,15 @@
 import { Schema } from 'effect'
 import { FeedPosition } from '../homes/identities'
 
-import { Schedule } from './schedules'
+import { HeardSchedule, Schedule } from './schedules'
 
 /*
  * Automations as the window and the coordinator see them
  * (docs/plans/automations.md): a kept request and a schedule, the runs it
  * made, and where it stands. Each run is an ordinary task; the automation
- * only says when one starts.
+ * only says when one starts. Each is as a home makes it, on a schedule it
+ * knows; what a client reads of it (`Heard…`) may be on a schedule a newer
+ * home has, which the client says in its own words and can't change.
  */
 
 /** Who does a run's work, as a plan's step names them: an agent, its model (null for its own) and how hard it thinks. */
@@ -47,7 +49,7 @@ export const AutomationMinutes = Schema.Int.check(Schema.isBetween({ minimum: 5,
 export const AutomationLate = Schema.Literals(['once', 'skip'])
 export type AutomationLate = typeof AutomationLate.Type
 
-/** What an automation is: everything a change to it changes. */
+/** What an automation is: everything a change to it changes. A home takes one on a schedule it knows, and keeps it. */
 export const AutomationDefinition = Schema.Struct({
   /** A few words: "Morning review". */
   name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(60)),
@@ -64,6 +66,13 @@ export const AutomationDefinition = Schema.Struct({
   late: AutomationLate,
 })
 export type AutomationDefinition = typeof AutomationDefinition.Type
+
+/**
+ * A definition as a client reads it: on a schedule a newer home has, `unknown`. A change sends the whole definition
+ * again, so a client changes none of one on a schedule it doesn't know, which would put another in its place.
+ */
+export const HeardAutomationDefinition = Schema.Struct({ ...AutomationDefinition.fields, schedule: HeardSchedule })
+export type HeardAutomationDefinition = typeof HeardAutomationDefinition.Type
 
 /** The limits a new automation starts with. */
 export const AUTOMATION_DEFAULTS = { allowEverything: true, minutes: 45, late: 'once' } as const
@@ -120,11 +129,15 @@ export const AutomationSummary = Schema.Struct({
 })
 export type AutomationSummary = typeof AutomationSummary.Type
 
+/** Its card as a client reads it: on a schedule a newer home has, `unknown`. */
+export const HeardAutomationSummary = Schema.Struct({ ...AutomationSummary.fields, schedule: HeardSchedule })
+export type HeardAutomationSummary = typeof HeardAutomationSummary.Type
+
 /** A project's automations, for the Automations tab. */
 export const AutomationsSnapshot = Schema.Struct({
   cursor: Schema.Int,
   position: Schema.optional(FeedPosition),
-  automations: Schema.Array(AutomationSummary),
+  automations: Schema.Array(HeardAutomationSummary),
   /** The person paused every automation: none starts until they resume them. */
   allPaused: Schema.Boolean,
 })
@@ -142,7 +155,19 @@ export const AutomationView = Schema.Struct({
 })
 export type AutomationView = typeof AutomationView.Type
 
-export const AutomationSnapshot = Schema.Struct({ cursor: Schema.Int, position: Schema.optional(FeedPosition), automation: AutomationView })
+/** Its page as a client reads it: on a schedule a newer home has, `unknown`. */
+export const HeardAutomationView = Schema.Struct({
+  ...AutomationView.fields,
+  schedule: HeardSchedule,
+  definition: HeardAutomationDefinition,
+})
+export type HeardAutomationView = typeof HeardAutomationView.Type
+
+export const AutomationSnapshot = Schema.Struct({
+  cursor: Schema.Int,
+  position: Schema.optional(FeedPosition),
+  automation: HeardAutomationView,
+})
 export type AutomationSnapshot = typeof AutomationSnapshot.Type
 
 /**
@@ -164,6 +189,14 @@ export const AutomationCard = Schema.Struct({
   revision: Schema.optional(Schema.Int),
 })
 export type AutomationCard = typeof AutomationCard.Type
+
+/** The card as a client reads it, in a thread: what it is and what it was, on a schedule a newer home has, `unknown`. */
+export const HeardAutomationCard = Schema.Struct({
+  ...AutomationCard.fields,
+  definition: HeardAutomationDefinition,
+  was: Schema.NullOr(HeardAutomationDefinition),
+})
+export type HeardAutomationCard = typeof HeardAutomationCard.Type
 
 /** The automation a task's run came from, as its card says it. */
 export const FromAutomation = Schema.Struct({ id: Schema.String, name: Schema.String })

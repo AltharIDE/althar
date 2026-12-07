@@ -84,6 +84,8 @@ export type FakeCheck = Pick<Check, 'name' | 'state' | 'startedAt' | 'completedA
 export interface FakeServiceOptions {
   readonly product?: Product
   readonly account?: Account
+  /** Where its repositories' pages are, as a connection to a host of the company's own says: github.com's or gitlab.com's unless said. */
+  readonly webUrl?: string
   /** Where a push to a repository goes. Without it, a push target that fails. */
   readonly pushUrl?: (path: ReadonlyArray<string>) => string
   /** The header that signs a push or a fetch there in, as a host's sign-in does; none unless said. */
@@ -305,6 +307,11 @@ export interface FakeControls {
   branchHeadOf(branch: string, path?: ReadonlyArray<string>): string
   /** Someone pushes to a change's branch: its new head. */
   pushTo(number: number): string
+  /**
+   * Who made a commit, as the host reads its author (`madeBy`): an account by its login, a bot where `bot` says. A commit
+   * none was said for is the account's, as Althar pushes as the account.
+   */
+  madeAs(sha: string, author: string, options?: { readonly bot?: boolean }): void
   /** Every merge Althar asked for, in order: plain, auto-merge turned on, or into the queue or train, in the way asked and at the head it named. */
   readonly merged: ReadonlyArray<{
     readonly number: number
@@ -459,6 +466,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const logs = new Map<string, string | ConnectorFailed | null>()
   const reran: Array<string> = []
   const starting = new Set<string>()
+  /** Who made each commit a test said, by the commit. */
+  const makers = new Map<string, Person>()
   /** Checks that don't run again when asked, by id: false, or the host's refusal. */
   const fixed = new Map<string, false | ConnectorFailed>()
   const issues = new Map<string, Issue>()
@@ -572,6 +581,15 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     return Effect.fail(new ConnectorFailed({ product, reason: 'unreachable', message: `The fake ${method}'s answer was lost` }))
   }
   const missing = (what: string) => new ConnectorFailed({ product, reason: 'not_found', message: `No ${what}` })
+  /** The open changes from a branch into a repository: from the fork `from` says, or from its own. */
+  const openFrom = (repository: Repository, source: string, from?: Repository) =>
+    changes.filter(
+      (change) =>
+        repositoryOf.get(change.number) === repository.id &&
+        change.source === source &&
+        forks.get(change.number) === from?.path.join('/') &&
+        change.state === 'open',
+    )
   const changeNumbered = (number: number) => {
     const change = changes.find((candidate) => candidate.number === number)
     if (change === undefined) throw new Error(`No change ${number}`)
@@ -718,16 +736,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         return found === undefined ? Effect.fail(missing(`repository ${path.join('/')}`)) : Effect.succeed(found)
       }),
     findChange: (repository, source, from) =>
-      Effect.andThen(called('findChange'), () => {
-        const found = changes.find(
-          (change) =>
-            repositoryOf.get(change.number) === repository.id &&
-            change.source === source &&
-            forks.get(change.number) === from?.path.join('/') &&
-            change.state === 'open',
-        )
-        return Effect.succeed(found ?? null)
-      }),
+      Effect.andThen(called('findChange'), () => Effect.succeed(openFrom(repository, source, from)[0] ?? null)),
+    findChanges: (repository, source, from) =>
+      Effect.andThen(called('findChanges'), () => Effect.succeed(openFrom(repository, source, from))),
     openChange: (repository, change) =>
       Effect.andThen(called('openChange'), () => {
         const open = changes.find(
@@ -948,6 +959,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       }),
     branchHead: (repository, branch) =>
       Effect.andThen(called('branchHead'), () => Effect.succeed(historyOf(repository.id, branch).at(-1) ?? `${branch}-0`)),
+    madeBy: (_repository, sha) => Effect.andThen(called('madeBy'), () => Effect.succeed(makers.get(sha) ?? me)),
     contains: (repository, change, sha) =>
       Effect.andThen(called('contains'), () => {
         const history = historyOf(repository.id, change.target)
@@ -1361,7 +1373,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         id: `repo-${repositories.size + 1}`,
         path: [...path],
         defaultBranch,
-        webUrl: `https://${product === 'gitlab' ? 'gitlab.com' : 'github.com'}/${path.join('/')}`,
+        webUrl: `${options.webUrl ?? `https://${product === 'gitlab' ? 'gitlab.com' : 'github.com'}`}/${path.join('/')}`,
         canPush: true,
         merges: ['squash', 'merge'],
       }
@@ -1501,6 +1513,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       update(number, { headSha: head })
       return head
     },
+    madeAs: (sha, author, made = {}) => void makers.set(sha, person(author, made.bot === true)),
     get merged() {
       return [...mergesAsked]
     },

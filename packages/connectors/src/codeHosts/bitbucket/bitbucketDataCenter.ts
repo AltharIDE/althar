@@ -8,6 +8,7 @@ import { DataCenterMerge, dataCenterRulesOf } from './bitbucketRules'
 import { type Http, makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeBitbucketDataCenterReleases } from './bitbucketDataCenterReleases'
 import { postHostReview } from '../hostReviews'
+import { authorAsCommitted, botName, mentioned, mentionedQuoted } from '../mentions'
 import type {
   Account,
   Activity,
@@ -60,6 +61,20 @@ const UserAnswer = Schema.Struct({
   type: Schema.optional(Schema.String),
 })
 type UserAnswer = typeof UserAnswer.Type
+
+/**
+ * A commit as Data Center reads one: its author as git names them, with the user it links them to beside, where it does
+ * (`id`, `type`).
+ */
+const CommitAnswer = Schema.Struct({
+  author: Schema.Struct({
+    name: Schema.String,
+    emailAddress: Schema.optional(Schema.NullOr(Schema.String)),
+    id: Schema.optional(Schema.Number),
+    displayName: Schema.optional(Schema.NullOr(Schema.String)),
+    type: Schema.optional(Schema.String),
+  }),
+})
 
 const RepositoryAnswer = Schema.Struct({
   id: Schema.Number,
@@ -344,6 +359,10 @@ export const BITBUCKET_DC_HOSTING: Hosting = {
   mergesAtHead: true,
   autoMergesAtHead: false,
   rerunsWhole: false,
+  // A user is mentioned by their name, quoted where it has more than a handle's letters: `@jane` or `@"jane.doe"`.
+  mentions: (body, login) => mentioned(body, login) || mentionedQuoted(body, login),
+  // None it knows: a bot that pushed to the pull request is one all the same.
+  codingAgents: [],
   says: { queueButton: 'Add to merge queue', notRerun: null, tokenWrites: null },
   calls: {
     change: (repository, number) =>
@@ -584,7 +603,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
   const within = (repository: Repository, ref: typeof RefAnswer.Type) =>
     ref.repository.project.key.toLowerCase() === (repository.path[0] ?? '').toLowerCase() && ref.repository.slug === repository.path[1]
 
-  const findChange = (repository: Repository, source: string, from?: Repository) =>
+  const findChanges = (repository: Repository, source: string, from?: Repository) =>
     Effect.map(
       http.json(
         Page(PullAnswer),
@@ -592,12 +611,15 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
         // Outgoing from the repository the branch is on: a fork's, for one into the repository it was forked from.
         `${base(from ?? repository)}/pull-requests?at=${encodeURIComponent(`refs/heads/${source}`)}&direction=OUTGOING&state=OPEN`,
       ),
-      (pulls) => {
+      (pulls) =>
         // Outgoing includes one from this branch to a fork's parent; only one into this repository counts.
-        const found = pulls.values.find((answer) => answer.fromRef.id === `refs/heads/${source}` && within(repository, answer.toRef))
-        return found === undefined ? null : changeOf(repository, found)
-      },
+        pulls.values
+          .filter((answer) => answer.fromRef.id === `refs/heads/${source}` && within(repository, answer.toRef))
+          .map((answer) => changeOf(repository, answer)),
     )
+
+  const findChange = (repository: Repository, source: string, from?: Repository) =>
+    Effect.map(findChanges(repository, source, from), (found) => found[0] ?? null)
 
   /** Whether someone can write to the repository, as Data Center's search of its users by permission says. */
   const memberOf = (repository: Repository, user: UserAnswer) =>
@@ -687,6 +709,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
         }
       }),
     findChange,
+    findChanges,
     openChange: (repository, change) =>
       Effect.gen(function* () {
         // One already open from the branch is the one: adopted, not duplicated.
@@ -825,6 +848,13 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
         if (found === undefined) return yield* new ConnectorFailed({ product, reason: 'not_found', message: `No branch ${branch}` })
         return found.latestCommit
       }),
+    // By the user Data Center links its author to, a service account a bot; else as git names them.
+    madeBy: (repository, sha) =>
+      Effect.map(http.json(CommitAnswer, 'GET', `${base(repository)}/commits/${encodeURIComponent(sha)}`), ({ author }) =>
+        author.id === undefined
+          ? authorAsCommitted({ name: author.name, email: author.emailAddress ?? '' }, botName(author.name))
+          : personOf({ id: author.id, name: author.name, displayName: author.displayName, type: author.type }),
+      ),
     // No commit of `sha` that the branch lacks: it is in the branch already.
     contains: (repository, change, sha) =>
       change.headSha === null
