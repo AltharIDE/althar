@@ -584,7 +584,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
   const within = (repository: Repository, ref: typeof RefAnswer.Type) =>
     ref.repository.project.key.toLowerCase() === (repository.path[0] ?? '').toLowerCase() && ref.repository.slug === repository.path[1]
 
-  const findChange = (repository: Repository, source: string, from?: Repository) =>
+  const findChanges = (repository: Repository, source: string, from?: Repository) =>
     Effect.map(
       http.json(
         Page(PullAnswer),
@@ -592,12 +592,15 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
         // Outgoing from the repository the branch is on: a fork's, for one into the repository it was forked from.
         `${base(from ?? repository)}/pull-requests?at=${encodeURIComponent(`refs/heads/${source}`)}&direction=OUTGOING&state=OPEN`,
       ),
-      (pulls) => {
+      (pulls) =>
         // Outgoing includes one from this branch to a fork's parent; only one into this repository counts.
-        const found = pulls.values.find((answer) => answer.fromRef.id === `refs/heads/${source}` && within(repository, answer.toRef))
-        return found === undefined ? null : changeOf(repository, found)
-      },
+        pulls.values
+          .filter((answer) => answer.fromRef.id === `refs/heads/${source}` && within(repository, answer.toRef))
+          .map((answer) => changeOf(repository, answer)),
     )
+
+  const findChange = (repository: Repository, source: string, from?: Repository) =>
+    Effect.map(findChanges(repository, source, from), (found) => found[0] ?? null)
 
   /** Whether someone can write to the repository, as Data Center's search of its users by permission says. */
   const memberOf = (repository: Repository, user: UserAnswer) =>
@@ -687,6 +690,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
         }
       }),
     findChange,
+    findChanges,
     openChange: (repository, change) =>
       Effect.gen(function* () {
         // One already open from the branch is the one: adopted, not duplicated.
