@@ -303,6 +303,8 @@ export interface RemotePlace {
   readonly url: string | null
   /** The connection to it there: one signed in, else one that needs signing in again; null where there is none. */
   readonly connection: ConnectionInfo | null
+  /** A company's own server no one connected, found by asking it: its address, as connecting it keeps it. */
+  readonly server?: string
 }
 
 /**
@@ -407,8 +409,18 @@ export class Connections extends Context.Service<
      * Where a remote is: the host, the repository's path there, the code host
      * Althar knows there, and the connection that reaches it, signed in or
      * needing it again; null for a remote that names no host, such as a folder.
+     * A company's own server no one connected is known once it was asked
+     * what it is (`learnServers`), or connecting it was.
      */
     placeOf(remote: string): Effect.Effect<RemotePlace | null, unknown>
+    /**
+     * Asks each host these remotes name that Althar knows no code host on
+     * which of the code hosts answers there, as connecting does, without
+     * signing in: a company's own GitLab no one connected yet, say. Each
+     * host is asked once a launch. True where one answered that wasn't
+     * known before, so where a remote is reads otherwise now.
+     */
+    learnServers(remotes: ReadonlyArray<string>): Effect.Effect<boolean, unknown>
     /**
      * A remote with its host as Althar knows it, to look it up or match a
      * link with: `github.com` for an SSH alias such as `github.com-work`
@@ -1318,6 +1330,15 @@ export class Connections extends Context.Service<
           return known
         })
 
+      /** The code host that answered on a host, of those asked; null where none did, or none was asked yet. */
+      const serverFoundAt = (host: string) =>
+        [...servers.values()].find(
+          (found) => found !== null && hostnameOf(found.webUrl) === host && infoOf(found.product)?.host === true,
+        ) ?? null
+
+      /** The services whose code runs on a company's own servers too: each asked in turn of a host no one knows. */
+      const ownCodeServices = [...new Set(connectors.products.filter((info) => info.host && info.selfHosted).map((info) => info.service))]
+
       /** An instance's own path on its host: `gitlab` for a server at tools.example.org/gitlab. */
       const basePathOf = (webUrl: string): ReadonlyArray<string> => {
         try {
@@ -1886,7 +1907,10 @@ export class Connections extends Context.Service<
           if (ref === null) return null
           const here = (yield* rows).filter((row) => hostnameOf(row.webUrl) === ref.host && infoOf(row.product)?.host === true)
           const row = here.find((candidate) => candidate.state === 'ready') ?? here[0]
-          const product = row?.product ?? hostedOf(connectors.products).get(ref.host)
+          const hostedThere = hostedOf(connectors.products).get(ref.host)
+          // No one connected there, and no hosted service: a company's own server, where asking it found one.
+          const found = row === undefined && hostedThere === undefined ? serverFoundAt(ref.host) : null
+          const product = row?.product ?? hostedThere ?? found?.product
           const info = product === undefined ? undefined : infoOf(product)
           const connection = row === undefined ? null : toInfo(row)
           if (info === undefined || !info.host)
@@ -1894,7 +1918,7 @@ export class Connections extends Context.Service<
           const hosted = info.hosted !== null && hostnameOf(info.hosted.webUrl) === ref.host
           const page = pageOf(
             info.product,
-            connection?.webUrl ?? (hosted ? info.hosted?.webUrl : undefined) ?? `https://${ref.host}`,
+            connection?.webUrl ?? (hosted ? info.hosted?.webUrl : undefined) ?? found?.webUrl ?? `https://${ref.host}`,
             ref.path,
           )
           return {
@@ -1903,7 +1927,27 @@ export class Connections extends Context.Service<
             code: { product: info.product, name: info.name, hosted },
             url: page.url,
             connection,
+            ...(found === null ? {} : { server: found.webUrl }),
           } satisfies RemotePlace
+        })
+
+      const learnServers = (remotes: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const known = yield* knownHosts
+          let learned = false
+          for (const remote of remotes) {
+            const ref = parseRemote(yield* reached(remote))
+            // A folder, a name with no domain (a host in ssh's config), or one Althar knows a code host on already.
+            if (ref === null || !ref.host.includes('.') || known.has(ref.host) || serverFoundAt(ref.host) !== null) continue
+            for (const service of ownCodeServices) {
+              const asked = servers.has(`${service} ${ref.host}`)
+              const found = yield* serverAt(service, ref.host)
+              if (found === null || infoOf(found.product)?.host !== true) continue
+              learned ||= !asked
+              break
+            }
+          }
+          return learned
         })
 
       const resolve = (link: string) =>
@@ -2000,6 +2044,7 @@ export class Connections extends Context.Service<
         adapters: (connectionId) => provide(Effect.map(rowOf(connectionId), (row) => ({ ...adaptersOf(row), info: toInfo(row) }))),
         hostOf: (remotes, options) => provide(hostOf(remotes, options)),
         placeOf: (remote) => provide(placeOf(remote)),
+        learnServers: (remotes) => provide(learnServers(remotes)),
         reached: (remote) => provide(reached(remote)),
         resolve: (link) => provide(resolve(link)),
         trackers: provide(

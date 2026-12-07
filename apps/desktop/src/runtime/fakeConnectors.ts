@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 import {
   type Access,
@@ -84,6 +84,36 @@ github.addIssue({ ref: 'kestrel/api#12', title: 'Checkout gives up after one try
 for (const pull of JSON.parse(process.env.ALTHAR_FAKE_PULLS ?? '[]') as ReadonlyArray<{ title: string; author: string; headSha: string }>)
   github.addPullRequest({ path: ['kestrel', 'api'], ...pull })
 
+/*
+ * A company's own GitLab no one connected, for a test that names its address (ALTHAR_FAKE_GITLAB): it says what it is
+ * without a sign-in, as a real one does at /api/v4/version, and a pasted token connects it. Its repository is fnt/engine,
+ * pushed to ALTHAR_FAKE_REMOTE. A merge request someone opened on its own page is the one the file ALTHAR_FAKE_GITLAB_OPENED
+ * names, as JSON (its source branch, title and head), from when the test writes it.
+ */
+const gitlabServer = process.env.ALTHAR_FAKE_GITLAB
+const gitlab = makeFakeService({ product: 'gitlab', pushUrl: () => process.env.ALTHAR_FAKE_REMOTE ?? '' })
+gitlab.addRepository(['fnt', 'engine'])
+const openedOnPage = process.env.ALTHAR_FAKE_GITLAB_OPENED
+let tookOpened = false
+/** The merge request opened on GitLab's page, once the test has written it: taken once. */
+const fromPage = () => {
+  if (tookOpened || openedOnPage === undefined || !existsSync(openedOnPage)) return
+  tookOpened = true
+  const opened = JSON.parse(readFileSync(openedOnPage, 'utf8')) as { title: string; source: string; headSha: string }
+  gitlab.addPullRequest({ path: ['fnt', 'engine'], author: 'you', target: 'main', ...opened })
+}
+const gitlabHost: typeof gitlab = {
+  ...gitlab,
+  findChange: (repository, source, from) => Effect.suspend(() => (fromPage(), gitlab.findChange(repository, source, from))),
+  findChanges: (repository, source, from) => Effect.suspend(() => (fromPage(), gitlab.findChanges(repository, source, from))),
+}
+
+/** What answers at the company's GitLab without a sign-in: its version. Nothing else is reached. */
+const answerWithout = (url: string): Promise<Response> =>
+  gitlabServer !== undefined && url === `${gitlabServer}/api/v4/version`
+    ? Promise.resolve(new Response(JSON.stringify({ version: '17.4.0', revision: 'e2e' }), { headers: { 'x-gitlab-meta': '{}' } }))
+    : Promise.reject(new Error('The end-to-end tests reach no network'))
+
 /**
  * Where a test pushes over HTTP to a server of its own on loopback (ALTHAR_FAKE_REMOTE), GitHub's check asks it git's first
  * question of a push, as the real check does, and says the repository it refuses: the only address these tests reach.
@@ -118,8 +148,11 @@ export const fakeConnectors = Layer.succeed(
         make: () => ({ host: github, tracker: github }),
         access: checkedPush,
       },
+      ...(gitlabServer === undefined
+        ? []
+        : [{ ...products.gitlab, make: () => ({ host: gitlabHost, tracker: gitlabHost }), access: gitlab.access } satisfies ProductInfo]),
     ],
-    fetch: () => Promise.reject(new Error('The end-to-end tests reach no network')),
+    fetch: answerWithout,
     clientIds: {},
     callbackPort: 0,
     // gh, signed in to the fake GitHub alone.

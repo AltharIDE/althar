@@ -11,7 +11,7 @@ import { useRunOutput } from '../../shared/cards/RunOf'
 import { addressOf } from '../../shared/tasks/running'
 import type { RunContent } from '../../shared/thread/thread'
 import { runOpenedOf, usePageOpener } from '../browser/opener'
-import { footShown, useFootShown } from './shown'
+import { footShown, setFootShown, useFootShown } from './shown'
 import { type FootStore, type FootTerminal, footStoreOf } from './store'
 import s from './Foot.module.css'
 
@@ -225,6 +225,18 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
       />
     </div>
   )
+}
+
+/**
+ * Opens a new terminal in a project's own checkout, named by `where`, raised in its foot, the bar shown again where it was
+ * hidden: for a screen whose problem is in that checkout, as a merge here the person's own changes there hold back.
+ */
+export const useCheckoutTerminal = (): ((projectId: string, where: string) => void) => {
+  const { client, feed, host } = useServices()
+  return (projectId, where) => {
+    setFootShown(true)
+    footStoreOf(client, feed, host, projectId).openTerminal({ taskId: null, where })
+  }
 }
 
 /**

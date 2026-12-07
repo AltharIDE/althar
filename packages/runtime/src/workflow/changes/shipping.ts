@@ -1625,6 +1625,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     })
 
   return {
+    adoptOpen,
     followTurns,
     heldOf,
     holdAfterRestart,

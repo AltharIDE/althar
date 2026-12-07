@@ -15,6 +15,7 @@ import { CliElsewhere, CliSignedOut, Connections, OtherAccount } from '../../src
 import { CliUnanswered } from '../../src/kit/errors/errors'
 import { Instance } from '../../src/store/instance/instance'
 import { Projects } from '../../src/workspace/projects/projects'
+import { Changes } from '../../src/workflow/changes/changes'
 import * as Runtime from '../../src/runtime'
 import { Secrets } from '../../src/connections/secrets'
 import { fakeConnectors, HOST, hosted, repository, runtime } from '../support/support'
@@ -397,6 +398,58 @@ describe('connecting', () => {
         reason: 'other',
         tokenPage: null,
       })
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('names a company’s own server no one connected once it was asked what it is, as where a remote is and the project’s host', () => {
+    const gitlab = makeFakeService({ product: 'gitlab' })
+    const halyard = 'https://git.halyard.test'
+    const asked: Array<string> = []
+    const fetch: Fetch = async (url) => {
+      asked.push(url)
+      if (url === `${halyard}/api/v4/version`) return new Response(JSON.stringify({ version: '17.4.0', revision: 'abc' }))
+      throw new Error('No network in tests')
+    }
+    const layer = runtime(
+      ':memory:',
+      {},
+      { connectors: connectorsOf([{ ...products.gitlab, make: () => ({ host: gitlab, tracker: gitlab }) }], { fetch }) },
+    )
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const projects = yield* Projects
+      const working = repository()
+      execFileSync('git', ['remote', 'add', 'origin', `${halyard}/team/api.git`], { cwd: working })
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const remote = `git@git.halyard.test:team/api.git`
+      // Not asked yet: a host Althar knows nothing on.
+      assert.isNull((yield* connections.placeOf(remote))?.code ?? null)
+      assert.isNull(yield* (yield* Changes).hostFor(project.projectId))
+      // Asked, it answers as a GitLab: where the remote is, by its server's address, and the project's host to connect.
+      assert.isTrue(yield* connections.learnServers([remote, '/a/local/path', 'https://github.com/team/api.git']))
+      assert.deepStrictEqual(yield* connections.placeOf(remote), {
+        host: 'git.halyard.test',
+        path: ['team', 'api'],
+        code: { product: 'gitlab', name: 'GitLab', hosted: false },
+        url: `${halyard}/team/api`,
+        connection: null,
+        server: halyard,
+      })
+      assert.deepStrictEqual(yield* (yield* Changes).hostFor(project.projectId), {
+        product: 'gitlab',
+        name: 'GitLab',
+        webUrl: halyard,
+        connected: false,
+      })
+      // Once a launch: asked again, it learns nothing new, and asks nothing; a host that answers as nothing is asked once too.
+      const before = asked.length
+      assert.isFalse(yield* connections.learnServers([remote]))
+      assert.strictEqual(asked.length, before)
+      assert.isFalse(yield* connections.learnServers(['https://nowhere.test/team/api.git']))
+      const after = asked.length
+      assert.isFalse(yield* connections.learnServers(['https://nowhere.test/team/api.git']))
+      assert.strictEqual(asked.length, after)
+      assert.isNull((yield* connections.placeOf('https://nowhere.test/team/api.git'))?.code ?? null)
     }).pipe(Effect.provide(layer))
   })
 

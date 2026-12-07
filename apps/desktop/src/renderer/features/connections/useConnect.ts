@@ -14,7 +14,7 @@ import {
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { type StepKind, tokenWay, type Way, waysOf } from './ways'
+import { hostOf, type StepKind, tokenWay, type Way, waysOf } from './ways'
 
 /*
  * Connecting a service, a step at a time (docs/architecture/06, "Signing
@@ -40,6 +40,11 @@ export interface ConnectOptions {
   readonly again?: string | null
   /** Straight to a company's own server. */
   readonly server?: boolean
+  /**
+   * The instance it is for, by its address, as a task's remote names it: a company's own server's way opens at once, its
+   * address filled in, rather than the ways. The ways, for the hosted service's.
+   */
+  readonly instanceUrl?: string
   /** It ended: connected, or stepped back from its start. */
   readonly onClose: () => void
 }
@@ -131,7 +136,7 @@ export interface ConnectModel {
 
 const emptyAddress = { typed: null, found: null, finding: false } as const
 
-export const useConnect = ({ service, again: againId = null, server = false, onClose }: ConnectOptions): ConnectModel => {
+export const useConnect = ({ service, again: againId = null, server = false, instanceUrl, onClose }: ConnectOptions): ConnectModel => {
   const { client, cache, host } = useServices()
   const listRead = useQuery(reads(client).connections())
   const list = listRead.data ?? null
@@ -170,6 +175,16 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
 
   /* ---- where the walk is ---- */
   const [chosen, setChosen] = useState<string | null>(server ? 'server' : null)
+  /* Opened for an instance (`instanceUrl`): its server's way, a remote's where one names it, until the person picks or steps back to the ways. */
+  const [aimed, setAimed] = useState(instanceUrl !== undefined)
+  const aimedWay =
+    !aimed ||
+    reading ||
+    instanceUrl === undefined ||
+    products.some((option) => option.hostedUrl !== null && hostOf(option.hostedUrl) === hostOf(instanceUrl))
+      ? null
+      : (found.ways.find((one) => one.kind === 'server' && one.webUrl !== null && hostOf(one.webUrl) === hostOf(instanceUrl)) ??
+        found.server)
   /* A token's way to the instance a way without one (gh's sign-in, the browser's) connected, taken to put right what that sign-in can't do. */
   const [detour, setDetour] = useState<Way | null>(null)
   const [at, setAt] = useState(0)
@@ -181,9 +196,11 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
           (found.server ?? found.ways.find((candidate) => candidate.kind === 'site') ?? null)
         : chosen !== null
           ? (found.ways.find((candidate) => candidate.id === chosen) ?? null)
-          : !reading && found.ways.length === 1
-            ? (found.ways[0] ?? null)
-            : null
+          : aimedWay !== null
+            ? aimedWay
+            : !reading && found.ways.length === 1
+              ? (found.ways[0] ?? null)
+              : null
   const step = way?.steps[at] ?? null
 
   /* ---- what each step holds ---- */
@@ -280,21 +297,24 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
   const choose = useCallback(
     (id: string) => {
       reset()
+      setAimed(false)
       setChosen(id)
     },
     [reset],
   )
   const chooseServer = useCallback(() => {
     reset()
+    setAimed(false)
     setChosen('server')
   }, [reset])
   const anotherWay = useCallback(() => {
     reset()
+    setAimed(false)
     setChosen(null)
   }, [reset])
 
-  // A server a remote names fills the address in, and is asked about as the step opens.
-  const typed = address.typed ?? (way?.kind === 'server' ? (way.webUrl ?? '') : '')
+  // A server a remote names, or the one the walk was opened for, fills the address in, and is asked about as the step opens.
+  const typed = address.typed ?? (way?.kind === 'server' ? (way.webUrl ?? (way === aimedWay ? (instanceUrl ?? '') : '')) : '')
 
   /* ---- a server's address ---- */
   const find = useCallback(
@@ -629,11 +649,12 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
       reset()
       return true
     }
-    const choosing = chosen !== null && (found.ways.length > 1 || chosen === 'server') && !server
+    const choosing =
+      ((chosen !== null && (found.ways.length > 1 || chosen === 'server')) || (chosen === null && aimedWay !== null)) && !server
     if (!choosing) return false
     anotherWay()
     return true
-  }, [anotherWay, at, chosen, detour, found.ways.length, reset, server, step, way])
+  }, [aimedWay, anotherWay, at, chosen, detour, found.ways.length, reset, server, step, way])
 
   const done = useCallback(() => {
     void cache.refetchQueries({ queryKey: keys.connections })

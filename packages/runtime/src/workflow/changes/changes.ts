@@ -785,7 +785,12 @@ export class Changes extends Context.Service<
               return { product: place.code.product, name: place.code.name, webUrl: place.connection.webUrl, connected: true }
           for (const place of places)
             if (place?.code != null)
-              return { product: place.code.product, name: place.code.name, webUrl: `https://${place.host}`, connected: false }
+              return {
+                product: place.code.product,
+                name: place.code.name,
+                webUrl: place.server ?? `https://${place.host}`,
+                connected: false,
+              }
           return null
         }).pipe(Effect.orElseSucceed(() => null))
 
@@ -908,6 +913,9 @@ export class Changes extends Context.Service<
         waitingOn,
         worktreeOf,
       } = makeChangeHost({
+        get adoptOpen(): ChangeHostDependencies['adoptOpen'] {
+          return adoptOpen
+        },
         agentNames,
         get arrive(): ChangeHostDependencies['arrive'] {
           return arrive
@@ -1037,6 +1045,7 @@ export class Changes extends Context.Service<
         worktreeOf,
       })
       const {
+        adoptOpen,
         followTurns,
         heldOf,
         holdAfterRestart,

@@ -969,9 +969,12 @@ describe('a task', () => {
     const view = withServices(<Task />, client)
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect(outputs.getByRole('button', { name: 'Merge into main on this Mac' })).toBeTruthy()
-    expect(outputs.getByText('Althar opens its pull request once GitHub is connected.')).toBeTruthy()
+    expect(outputs.getByText('Althar opens and follows its pull request once GitHub is connected.')).toBeTruthy()
     expect(outputs.getByRole('button', { name: 'Connect GitHub' })).toBeTruthy()
     expect(outputs.queryByText(/Not on origin/)).toBeNull()
+    // GitHub's own page, quietly: GitHub lacks two of its commits, so it is a press that pushes them first, not a link.
+    expect(outputs.queryByRole('link', { name: /Open on GitHub/ })).toBeNull()
+    expect(outputs.getByRole('button', { name: 'Push and open on GitHub' })).toBeTruthy()
     await userEvent.click(outputs.getByRole('button', { name: 'Push to origin' }))
     await waitFor(() =>
       expect(client.pushBranch).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'kestrel', head: 'abc111' }] }),
@@ -983,7 +986,7 @@ describe('a task', () => {
     withServices(<Task />, client)
     const pushed = within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect(pushed.queryByText(/not pushed|origin/)).toBeNull()
-    expect(pushed.getByRole('link', { name: /Open a pull request on GitHub/ }).getAttribute('href')).toBe(page)
+    expect(pushed.getByRole('link', { name: /Open on GitHub/ }).getAttribute('href')).toBe(page)
     expect(pushed.queryByRole('button', { name: 'Push to origin' })).toBeNull()
     // Connecting it opens GitHub's own walk in, beside the outputs.
     await userEvent.click(pushed.getByRole('button', { name: 'Connect GitHub' }))
@@ -1246,10 +1249,14 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
-    // Its remote is behind by what each repository has that it doesn't.
+    // Its remote is behind by what each repository has that it doesn't, and each says its own.
     expect(outputs.getByText('3 commits not pushed')).toBeTruthy()
-    expect(outputs.getByRole('link', { name: 'Open a pull request on GitLab' })).toBeTruthy()
-    expect(outputs.getByRole('link', { name: 'Open a pull request on Codeberg' })).toBeTruthy()
+    expect(outputs.getByText('1 commit not pushed')).toBeTruthy()
+    expect(outputs.getByText('2 commits not pushed')).toBeTruthy()
+    expect(outputs.getByText('Only on this computer')).toBeTruthy()
+    // Each one's page by its host: pushed first where its remote lacks some of it, a link where it has all of it.
+    expect(outputs.getByRole('button', { name: 'Push and open on GitLab' })).toBeTruthy()
+    expect(outputs.getByRole('button', { name: 'Push and open on Codeberg' })).toBeTruthy()
     expect(outputs.getByRole('link', { name: 'Open a pull request' })).toBeTruthy()
     // With no host Althar knows, nothing to connect.
     expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull()
@@ -1266,7 +1273,7 @@ describe('a task', () => {
     )
   })
 
-  it('keeps the pull request page of a repository its remote has, while another still waits for a push', async () => {
+  it('offers each repository’s pull request page, pushing its branch first where its remote lacks it, and opens it once pushed', async () => {
     const base = thread({ session: null })
     const repo = (name: string, page: string, pushed: boolean) => ({
       repository: name,
@@ -1290,12 +1297,65 @@ describe('a task', () => {
         },
       })),
     })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     withServices(<Task />, client)
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect(outputs.getByText('2 commits not pushed')).toBeTruthy()
-    expect(outputs.getByRole('link', { name: 'Open a pull request on GitLab' })).toBeTruthy()
-    expect(outputs.queryByRole('link', { name: 'Open a pull request on Codeberg' })).toBeNull()
+    expect(outputs.getByText('Not pushed yet')).toBeTruthy()
     expect(outputs.getByRole('button', { name: 'Push to origin' })).toBeTruthy()
+    // The repository not on its remote yet: its page, once its branch went up, never before.
+    await userEvent.click(outputs.getByRole('button', { name: 'Push and open on Codeberg' }))
+    await waitFor(() => expect(open).toHaveBeenCalledWith('https://codeberg.org/me/web/compare/main...x', '_blank'))
+    expect(client.pushBranch).toHaveBeenCalledWith({
+      taskId: 't1',
+      heads: [
+        { repository: 'api', head: 'api-head' },
+        { repository: 'web', head: 'web-head' },
+      ],
+    })
+    expect(vi.mocked(client.pushBranch).mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0] ?? 0)
+    open.mockRestore()
+  })
+
+  it('opens no page of its host’s where its branch didn’t go up', async () => {
+    const base = thread({ session: null })
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => ({
+        ...base,
+        host: { product: 'gitlab' as const, name: 'GitLab', webUrl: 'https://gitlab.fnt.dev', connected: false },
+        task: {
+          ...base.task,
+          phase: 'ready' as const,
+          commits: 1,
+          here: [
+            {
+              repository: 'engine',
+              name: 'engine',
+              branch: 'main',
+              head: 'engine-head',
+              remote: {
+                name: 'origin',
+                branch: 'althar/x',
+                newPullRequest: 'https://gitlab.fnt.dev/fnt/engine/-/merge_requests/new',
+                pushed: true,
+                ahead: 1,
+              },
+            },
+          ],
+        },
+      })),
+      pushBranch: vi.fn(async () =>
+        Promise.reject(new ApiError({ reason: 'PushRefused', message: 'origin/althar/x refused the push: protected branch.' })),
+      ),
+    })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    withServices(<Task />, client)
+    const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
+    expect(outputs.getByText('Althar opens and follows its merge request once GitLab is connected.')).toBeTruthy()
+    await userEvent.click(outputs.getByRole('button', { name: 'Push and open on GitLab' }))
+    expect(await outputs.findByText('origin/althar/x refused the push: protected branch.')).toBeTruthy()
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
   })
 
   it('opens on its outputs once ready, switches faces by c and o, and goes back on Escape', async () => {
