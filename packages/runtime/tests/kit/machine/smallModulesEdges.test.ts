@@ -227,7 +227,7 @@ describe('machine readings', () => {
       assert.isNull(win.pressure)
       const other = yield* readPressure('freebsd')
       assert.isNumber(other.contention)
-      assert.isAbove(other.memory.total, 0)
+      assert.isAbove(other.memory?.total ?? 0, 0)
       assert.isNull(yield* listProcesses('win32'))
       const lean = yield* readMachine('win32', true)
       assert.deepStrictEqual(lean.memory, { used: 0, total: 0 })
@@ -243,8 +243,12 @@ describe('machine readings', () => {
       for (const platform of ['darwin', 'linux'] as const) {
         const pressure = yield* readPressure(platform)
         assert.isAbove(pressure.cores.count, 0)
-        assert.isAbove(pressure.memory.total, 0)
-        assert.isAtMost(pressure.memory.used, pressure.memory.total)
+        // A Mac's memory is read from vm_stat alone: where it doesn't answer, as off a Mac, it is unread, never free pages.
+        if (platform === 'darwin' && process.platform !== 'darwin') assert.isNull(pressure.memory)
+        else {
+          assert.isAbove(pressure.memory?.total ?? 0, 0)
+          assert.isAtMost(pressure.memory?.used ?? 0, pressure.memory?.total ?? 0)
+        }
         const lean = yield* readMachine(platform, true)
         assert.deepStrictEqual(lean.memory, { used: 0, total: 0 })
         assert.isNull(lean.pressure)
