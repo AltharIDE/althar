@@ -550,6 +550,14 @@ export const ChangeSummary = Schema.Struct({
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
   /**
+   * How its checks went, where they pass on its head now (DEV-200), as Althar heard them from the push that opened it:
+   * `pushes`, its heads whose checks finished, passed or failed; `fixes`, those of them whose checks failed and never
+   * passed, so another push followed. A head pushed over while its checks ran, or whose only failures were cancelled
+   * checks, is no push here; a failure that passed when run again is no fix. Absent where its checks don't pass on its
+   * head, none finished, or it was attached to the task, so Althar didn't see its first push.
+   */
+  checksWent: Schema.optional(Schema.Struct({ pushes: Schema.Number, fixes: Schema.Number })),
+  /**
    * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
    * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
    * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.

@@ -127,6 +127,43 @@ export const PathsInANarrowCard: Story = {
     ],
   },
 }
+/** Its checks passed on the push that opened it: said after them, quieter, on its one checks' line (DEV-200). */
+export const PassedOnTheFirstPush: Story = {
+  args: { ...ONE_REPO, went: { pushes: 1, fixes: 0 } },
+  play: async ({ canvasElement }) => {
+    const line = within(canvasElement).getByRole('button', { name: 'Its checks: 2 checks passed, on the first push' })
+    await expect(line).toBeVisible()
+  },
+}
+/** They passed after two fixes, said on the line of what merging needs on its host. */
+export const PassedAfterFixes: Story = {
+  args: {
+    ...ONE_REPO,
+    went: { pushes: 3, fixes: 2 },
+    needs: [
+      { kind: 'checks', state: 'met', have: 2, need: 2 },
+      { kind: 'approvals', state: 'met', have: 1, need: 1, who: ['ana'] },
+      { kind: 'conflicts', state: 'met' },
+      { kind: 'draft', state: 'met' },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('after 2 fixes')).toBeVisible()
+  },
+}
+/** Merged, having passed on every push: how it went stays said. */
+export const MergedPassedEveryPush: Story = {
+  args: { ...ONE_REPO, state: ChangeState.Merged, actions: undefined, went: { pushes: 2, fixes: 0 } },
+}
+/** No checks have run: nothing to say of how they went. */
+export const NoChecksToSayOf: Story = {
+  args: { ...ONE_REPO, checks: [] },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('No checks have run yet')).toBeVisible()
+    await expect(c.queryByText(/push|fix/)).not.toBeInTheDocument()
+  },
+}
 /** A draft: its checks still running, said in a line. */
 export const Draft: Story = { args: { ...CHANGE_DRAFT, actions: <Button>Mark ready for review</Button> } }
 /** Just opened: its checks haven't started, and it says so rather than counting none. */

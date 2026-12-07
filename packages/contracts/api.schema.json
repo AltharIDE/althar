@@ -5619,6 +5619,42 @@
             }
           ]
         },
+        "checksWent": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "fixes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "pushes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["pushes", "fixes"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "conflicts": {
           "anyOf": [
             {

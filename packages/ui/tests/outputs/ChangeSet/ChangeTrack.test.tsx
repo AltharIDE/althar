@@ -55,6 +55,12 @@ describe('the order they merge in', () => {
     expect(screen.getByText('bundle-size')).toBeInTheDocument()
   })
 
+  it('says how each repository’s checks went where they passed, and nothing where they failed', () => {
+    render(<ChangeTrack stops={TRACK_FAILING.map((stop) => ({ ...stop, went: { pushes: 2, fixes: 1 } }))} />)
+    expect(screen.getByRole('button', { name: 'engine’s checks: 8 checks passed, after 1 fix' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'frontend’s checks: e2e:chat failed' })).toBeInTheDocument()
+  })
+
   it('counts checks on their way, and says where none have run yet', () => {
     render(<ChangeTrack stops={TRACK_FOUR} />)
     expect(screen.getByRole('button', { name: 'kestrel-web’s checks: 2 of 4 checks passed' })).toBeInTheDocument()

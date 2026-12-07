@@ -13,6 +13,7 @@ import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { type ChangeReview, ChangeFiles, ChangeReviewLine, type ChangeSetText, ChecksLine, changeSetText } from './ChangeSet'
+import type { ChecksWent } from './MergeNeeds'
 import s from './ChangeSet.module.css'
 import t from './ChangeTrack.module.css'
 
@@ -50,6 +51,8 @@ export interface TrackStop {
   target?: string
   /** Its host's checks; without them, no line for them. */
   checks?: readonly ChangeCheck[]
+  /** How its checks went, said on their line once it says they passed. */
+  went?: ChecksWent
   /** Its host says it conflicts with its target, so it can't merge until its branch is brought up to date. */
   conflicts?: boolean
   /** Why its host refused to merge it, where it did. */
@@ -68,6 +71,7 @@ export interface ChangeTrackText extends Pick<
   | 'checksFailed'
   | 'checksRunning'
   | 'checksHeld'
+  | 'went'
   | 'reviewed'
   | 'files'
   | 'diff'
@@ -104,6 +108,7 @@ export const changeTrackText: ChangeTrackText = {
   checksFailed: changeSetText.checksFailed,
   checksRunning: (passed, total) => `${passed} of ${total} checks passed`,
   checksHeld: changeSetText.checksHeld,
+  went: changeSetText.went,
   reviewed: changeSetText.reviewed,
   files: changeSetText.files,
   diff: changeSetText.diff,
@@ -330,7 +335,7 @@ function Line({ stop, before, target, w }: { stop: TrackStop; before: TrackStop 
     default:
       if (stop.conflicts === true) return said(s.bad, <Icon name="close" size={12} />, w.conflicts(target))
       if (stop.checks === undefined) return null
-      return <ChecksLine checks={stop.checks} t={{ ...w, checks: w.checksOf(stop.name) }} />
+      return <ChecksLine checks={stop.checks} went={stop.went} t={{ ...w, checks: w.checksOf(stop.name) }} />
   }
 }
 

@@ -1,5 +1,6 @@
 import {
   type AfterMergeRule,
+  type ChangeSummary,
   checkFailuresOf,
   type CoordinatorSnapshot,
   PAGE,
@@ -27,9 +28,10 @@ import { beforeShipReviewStep, changedWords, smallChangeOf, smallChangeSkips } f
 import { afterMergeNow } from '../../workflow/reviews/afterMergeReview'
 import { reportsAndGallery } from '../../workflow/runs/evidenceGallery'
 import { graphOf, type RunRows, type StepRow } from './graph'
+import { checksWentOf, heardOf } from './checksWent'
 import { picturesOf } from '../../store/artifacts/handed'
 import { shipUnderWayOf, taskShipRoute } from '../../workflow/runs/shipRoute'
-import { changeOf, field, parse } from '../../connections/codeHosts/changeSnapshot'
+import { changeOf, field, parse, text } from '../../connections/codeHosts/changeSnapshot'
 import { NotFound } from '../../kit/errors/errors'
 import { folderOf } from '../../workspace/worktrees/bringBack'
 import { reviewBriefOf } from '../../workflow/reviews/reviews'
@@ -640,6 +642,39 @@ export const threadReads = (
       })
     })
 
+  /**
+   * A task's pull requests, each with how its checks went (`read/queries/checksWent.ts`, DEV-200): what was heard of them
+   * finishing, in order, for each one Althar opened; one attached to the task it says nothing of.
+   */
+  const withChecksWent = <Change extends ChangeSummary>(taskId: string, changes: ReadonlyArray<Change>) =>
+    Effect.gen(function* () {
+      if (changes.length === 0) return changes
+      const sql = yield* SqlClient.SqlClient
+      const opened = (yield* sql<{ id: string; snapshot: string }>`
+        SELECT id, snapshot FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`).flatMap((link) => {
+        const kept = parse(link.snapshot)
+        return field(kept, 'attached') === true ? [] : [{ id: link.id, url: text(kept, 'url') }]
+      })
+      if (opened.length === 0) return changes
+      const heard = yield* sql<{ subjectId: string; payload: string }>`
+        SELECT subject_id, payload FROM observations
+        WHERE subject_type = 'external_link' AND kind = 'checks' AND ${sql.in(
+          'subject_id',
+          opened.map((link) => link.id),
+        )}
+        ORDER BY observed_at, rowid`
+      return changes.map((change) => {
+        const link = opened.find((one) => one.url === change.url)
+        if (link === undefined) return change
+        const its = heard.flatMap((row) => {
+          const one = row.subjectId === link.id ? heardOf(row.payload) : undefined
+          return one === undefined ? [] : [one]
+        })
+        const went = checksWentOf(its, change.head)
+        return went === undefined ? change : { ...change, checksWent: went }
+      })
+    })
+
   /** A task's thread: its head, and a page of its items; `fresh` reads the files it changed from git, whatever is kept. */
   const thread = (threadId: string, page: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean } = {}) =>
     Effect.gen(function* () {
@@ -917,6 +952,8 @@ export const threadReads = (
           stepAt: onStep?.admittedAt ?? null,
           settledAt: head.settledAt,
           ...links,
+          // Its pull requests, each saying how its checks went: its Change card says it, nothing else does.
+          changes: yield* withChecksWent(head.taskId, links.changes),
           unshipped: card?.unshipped ?? null,
           ...(card?.held === undefined ? {} : { held: card.held }),
           ...(card?.replied === undefined ? {} : { replied: card.replied }),

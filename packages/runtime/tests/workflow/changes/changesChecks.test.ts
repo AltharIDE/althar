@@ -71,6 +71,15 @@ const failsOnMain = () =>
     ],
   })
 
+/** How its pull request's checks went, as its Change card reads it, once that is heard (DEV-200). */
+const checksWent = (threadId: string) =>
+  until(
+    Effect.flatMap(Queries, (queries) => queries.thread(threadId, { limit: 0 })).pipe(
+      Effect.map(({ task }) => task.changes[0]?.checksWent),
+    ),
+    (went) => went !== undefined,
+  )
+
 describe('a change whose checks Althar sees through', () => {
   /** Checks for each commit, in the order the host first saw them. */
   const byCommit = (
@@ -255,6 +264,8 @@ describe('a change whose checks Althar sees through', () => {
       // The fix went up without the person: nothing asked of them, and their card comes once the checks pass.
       assert.lengthOf(yield* pushRequests(ready?.threadId ?? ''), 0)
       assert.strictEqual(ready?.change?.unpushed ?? 0, 0)
+      // Its Change card says they passed after the one fix.
+      assert.deepStrictEqual(yield* checksWent(ready?.threadId ?? ''), { pushes: 2, fixes: 1 })
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -737,6 +748,8 @@ describe('what failed, in full', () => {
       assert.lengthOf(fixesOn(bare), 0)
       assert.include(yield* notices(ready?.threadId ?? ''), AGAIN)
       toldNothing(agent)
+      // Passed on its first push: a check that passed when run again was no fix.
+      assert.deepStrictEqual(yield* checksWent(ready?.threadId ?? ''), { pushes: 1, fixes: 0 })
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
