@@ -100,6 +100,27 @@ describe('the history, in the order things happened', () => {
     expect(c.now()).toEqual({ list: ['a', 'b', 'c'], words: 'Look' })
   })
 
+  it('leaves what could be redone where a composition is given up, and forgets it once one writes something', () => {
+    const history = createComposerHistory()
+    history.wrote(at('Look'), at('Look'))
+    const redo = vi.fn()
+    history.push({ undo: () => {}, redo })
+    expect(history.undo(() => {})).toBe(true)
+    // A composition started and given up: the field is as it was.
+    history.composing()
+    history.wrote(at('Look'), at('Lookk'), 'compose')
+    history.wrote(at('Lookk'), at('Lookか'), 'compose')
+    history.wrote(at('Lookか'), at('Look'), 'compose')
+    expect(history.redo(() => {})).toBe(true)
+    expect(redo).toHaveBeenCalledTimes(1)
+    // One that writes something is an edit, after which nothing is left to redo.
+    expect(history.undo(() => {})).toBe(true)
+    history.composing()
+    history.wrote(at('Look'), at('Lookか'), 'compose')
+    history.wrote(at('Lookか'), at('Look漢'), 'compose')
+    expect(history.redo(() => {})).toBe(false)
+  })
+
   it('starts a new step where the caret moved before the next letter, though within the second', () => {
     const history = createComposerHistory(() => 0)
     history.wrote(at(''), at('hello'))

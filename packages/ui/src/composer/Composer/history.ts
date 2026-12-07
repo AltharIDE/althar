@@ -64,7 +64,15 @@ const PAUSE = 1000
 
 type Entry =
   | { readonly kind: 'attachment'; readonly step: ComposerStep }
-  | { readonly kind: 'words'; readonly before: ComposerWords; after: ComposerWords; readonly typing: ComposerTyping; at: number }
+  | {
+      readonly kind: 'words'
+      readonly before: ComposerWords
+      after: ComposerWords
+      readonly typing: ComposerTyping
+      at: number
+      /* What could be redone as its run began: back where the run comes to nothing, as a composition given up; let go once it ends. */
+      redone: Entry[]
+    }
 
 export const createComposerHistory = (now: () => number = Date.now): ComposerHistory => {
   const undoing: Entry[] = []
@@ -76,8 +84,14 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
     stack.push(entry)
     if (stack.length > KEPT) stack.shift()
   }
+  /* The last run of typing is over: what could be redone before it is let go. */
+  const ended = () => {
+    const top = undoing.at(-1)
+    if (top?.kind === 'words') top.redone = []
+  }
   /* Takes the top of one stack onto the other: an attachment's step, or the words as they were on its side, where they can be put. */
   const move = (from: Entry[], to: Entry[], back: boolean, put?: (words: ComposerWords) => void): boolean => {
+    ended()
     for (let entry = from.at(-1); entry !== undefined; entry = from.at(-1)) {
       if (entry.kind === 'words') {
         // Words that can't be put now stay as they are, and so does all that came before them.
@@ -100,6 +114,7 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
   }
   return {
     push: (step) => {
+      ended()
       keep(undoing, { kind: 'attachment', step })
       redoing.length = 0
       joinable = false
@@ -107,7 +122,6 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
     wrote: (before, after, typing = null) => {
       words = after
       if (before.text === after.text) return
-      redoing.length = 0
       const top = undoing.at(-1)
       const at = now()
       // Typing on, in the same run: one step, as the field has it. A pause, a new line or the caret moved elsewhere starts another; a composition goes on until it ends.
@@ -126,16 +140,19 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
       if (joins) {
         top.after = after
         top.at = at
-        // A run that ends where it began, as a composition given up, is no step: what it writes next starts one.
+        // A run that ends where it began, as a composition given up, is no step: what it writes next starts one, and what could be redone before it can be again.
         if (after.text === top.before.text) {
           undoing.pop()
+          redoing.push(...top.redone)
           joinable = false
         }
         return
       }
-      keep(undoing, { kind: 'words', before, after, typing, at })
+      ended()
+      keep(undoing, { kind: 'words', before, after, typing, at, redone: redoing.splice(0) })
     },
     composing: () => {
+      ended()
       joinable = false
     },
     known: () => words,
