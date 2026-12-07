@@ -472,10 +472,11 @@ message AgentRunReconcile {
   repeated AgentReconcileCheckout checkouts = 4;
   // Where set, after the checkouts and before it says how the run ended, the
   // worker lists the files beneath the run's folder's .althar/canvases (an
-  // AgentFileListing with this ref, unavailable where there is no such
-  // folder), then sends each it listed, in order (an AgentFileResult and its
-  // chunks, with this ref): a repository set's canvases, above its
-  // repositories, which no checkout carries.
+  // AgentFileListing with this ref: unavailable with no problem where there is
+  // no such folder, with its problem where it couldn't list one that is), then
+  // sends each it listed, in order (an AgentFileResult and its chunks, with
+  // this ref): a repository set's canvases, above its repositories, which no
+  // checkout carries.
   AgentFileRef canvases = 5;
 }
 
@@ -548,6 +549,10 @@ message AgentFileListing {
   AgentFileRef file = 1;
   bool unavailable = 2;
   repeated AgentListedFile files = 3;
+  // Unavailable for the canvases a reconcile asks for: why the worker couldn't
+  // list a folder that is there, as one holding too many files; empty where
+  // there is no such folder.
+  string problem = 4;
 }
 
 message AgentListedFile {

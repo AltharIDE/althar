@@ -82,6 +82,10 @@ interface Receiving {
 
 type Finished = WorkerCheckoutBrought | { readonly failed: string }
 
+/** A worker's own words, as the home shows them: a line, no longer than a few sentences. */
+// eslint-disable-next-line no-control-regex -- Refuse control characters in what a peer says.
+const SHOWN = /^[^\x00-\x1f\x7f]{1,600}$/u
+
 /**
  * Receives, on a stream reconciling a run, what it asked for, in order: each checkout's `snapshot` frame and the `patch`
  * and `commits` frames that follow, as a snapshot answers; then, where asked, the canvases' listing and each file listed.
@@ -99,6 +103,8 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
   const finishing: Array<Promise<Finished>> = []
   /** The canvases listed, each by its path beneath the canvases' folder, as they come. */
   let listed: ReadonlyArray<{ readonly path: string; readonly size: number }> | undefined
+  /** No canvases' folder there: the home's stay as they are, as a checkpoint leaves them. */
+  let absent = false
   const files = new Map<string, Uint8Array>()
   let file:
     | { readonly path: string; readonly size: number; readonly sha256: Uint8Array; readonly chunks: Array<Uint8Array>; got: number }
@@ -134,10 +140,12 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
     if (!sameRef(payload.value.file) || next < bringing.asked.length || current !== undefined) return 'invalid'
     if (payload.case === 'fileListing') {
       if (listed !== undefined) return 'invalid'
-      const { unavailable, files: names } = payload.value
-      // None there: a set with no canvases.
+      const { unavailable, files: names, problem } = payload.value
       if (unavailable) {
         listed = []
+        // None there: the home's stay as they are. One there it couldn't list whole stays on the worker, with the folder.
+        if (problem === '') absent = true
+        else short.push(SHOWN.test(problem) ? problem : 'The worker couldn’t list the task’s canvases there.')
         return undefined
       }
       if (
@@ -262,7 +270,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
     const why = [...short, ...failed, ...(missing ? ['The worker didn’t send all of the task’s last changes there.'] : [])]
     if (why.length > 0) return shortOf(why.join(' '))
     const checkouts = came.flatMap((one) => ('failed' in one ? [] : [one]))
-    return bringing.take({ kind: 'whole', checkouts, ...(canvases === undefined ? {} : { canvases: files }) }).catch(() => false)
+    return bringing.take({ kind: 'whole', checkouts, ...(canvases === undefined || absent ? {} : { canvases: files }) }).catch(() => false)
   }
   const checkouts: Array<AgentReconcileCheckout> = bringing.asked.map((one) => create(AgentReconcileCheckoutSchema, one))
   return { checkouts, canvases, frame, end }

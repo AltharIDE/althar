@@ -559,6 +559,21 @@ it.live('brings a repository set’s canvases home with its repositories’ chan
     assert.isTrue(home)
     assert.strictEqual(readFileSync(join(web, 'README.md'), 'utf8'), '# Meridian\nThe web, edited.\n')
     assert.strictEqual(readFileSync(join(root, '.althar/canvases/login-flow/index.html'), 'utf8'), '<h1>Login, drawn on the worker</h1>')
+    // All of it home, its record goes. Another run of the set, whose worker has no canvases' folder: the home's stay.
+    const next = 'war_' + '7'.repeat(32)
+    folders.set(
+      next,
+      recordOf([
+        { worktree: api, directory: 'api', workspaceId: apiId, base: { head: apiChange.base.head, tree: apiChange.tree } },
+        { worktree: web, directory: 'web', workspaceId: webId, base: { head: webChange.base.head, tree: webChange.tree } },
+      ]),
+    )
+    const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, next)))
+    const more = changeOf(web, '# Meridian\nThe web, edited again.\n', webChange.tree)
+    const still = changeOf(api, '# Meridian\nThe API, edited.\n', apiChange.tree)
+    assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(still, apiId), broughtOf(more, webId)] })))
+    assert.strictEqual(readFileSync(join(web, 'README.md'), 'utf8'), '# Meridian\nThe web, edited again.\n')
+    assert.isTrue(existsSync(join(root, '.althar/canvases/login-flow/index.html')))
   }),
 )
 

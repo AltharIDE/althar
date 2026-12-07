@@ -44,7 +44,12 @@ import {
   type AgentPreviewRequest,
   type AgentWorkerFrame,
 } from '../src/index.ts'
-import { AgentToolsRequestSchema, AgentToolsResponseSchema, type AgentToolsRequest } from '../src/gen/althar/worker/v1/control_pb.ts'
+import {
+  AgentToolsRequestSchema,
+  AgentToolsResponseSchema,
+  type AgentFileRef,
+  type AgentToolsRequest,
+} from '../src/gen/althar/worker/v1/control_pb.ts'
 import { workerCertificates } from './workerCertificates.ts'
 
 const homeId = 'home_' + '1'.repeat(32)
@@ -2373,7 +2378,7 @@ void test(
 )
 
 void test(
-  'a reconciled run whose changes come unavailable, damaged or not at all keeps its folder on the worker, its end not recorded',
+  'a reconciled run whose changes or canvases come unavailable, damaged or not at all keeps its folder on the worker, its end not recorded',
   { timeout: 15_000 },
   async (t) => {
     const { pool, connect, runs } = await fixture(t, homeId, { many: true })
@@ -2385,8 +2390,15 @@ void test(
       lost: () => undefined,
       bringHome: () => ({
         asked: [{ workspaceId: '', directory: '', baseTree: base, baseHead: base }],
+        canvases: true,
         take: async (brought) => {
-          taken.push(brought.kind === 'short' ? brought.why : brought.kind)
+          taken.push(
+            brought.kind === 'short'
+              ? brought.why
+              : brought.kind === 'whole'
+                ? `whole, ${brought.canvases === undefined ? 'its canvases left as they are' : 'with canvases'}`
+                : brought.kind,
+          )
           return brought.kind === 'whole'
         },
       }),
@@ -2405,16 +2417,35 @@ void test(
     const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest()
     const patch = Buffer.from('diff --git a/notes.md b/notes.md\n')
     const empty = digestOf(Buffer.alloc(0))
-    const answers: ReadonlyArray<ReadonlyArray<AgentWorkerFrame['payload']>> = [
+    const whole: ReadonlyArray<AgentWorkerFrame['payload']> = [
+      {
+        case: 'snapshot',
+        value: create(AgentSnapshotResultSchema, {
+          runId,
+          tree: 'c'.repeat(40),
+          head: base,
+          size: patch.byteLength,
+          sha256: digestOf(patch),
+          commitsSize: 0,
+          commitsSha256: empty,
+        }),
+      },
+      { case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch }) },
+    ]
+    const listing = (file: AgentFileRef | undefined, problem: string): AgentWorkerFrame['payload'] => ({
+      case: 'fileListing',
+      value: create(AgentFileListingSchema, { file, unavailable: true, problem }),
+    })
+    const answers: ReadonlyArray<(file: AgentFileRef | undefined) => ReadonlyArray<AgentWorkerFrame['payload']>> = [
       // Unreadable there.
-      [
+      () => [
         {
           case: 'snapshot',
           value: create(AgentSnapshotResultSchema, { runId, unavailable: true, problem: 'The worker’s checkout is gone.' }),
         },
       ],
       // Damaged on the way.
-      [
+      () => [
         {
           case: 'snapshot',
           value: create(AgentSnapshotResultSchema, {
@@ -2430,7 +2461,7 @@ void test(
         { case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch }) },
       ],
       // Its end said before all of it came.
-      [
+      () => [
         {
           case: 'snapshot',
           value: create(AgentSnapshotResultSchema, {
@@ -2444,22 +2475,37 @@ void test(
           }),
         },
       ],
+      // Its canvases there, but too many to list whole: not taken for none, which would remove the home's.
+      (file) => [...whole, listing(file, 'The task’s canvases there hold too many files to send at once.')],
     ]
-    for (const frames of answers) {
+    const reconciled = async () => {
       const again = connect()
       again.send(hello(workerId, journalId, true, false, false, false, false, newer))
       equal((await again.read())?.case, 'hello')
-      ok((await again.read())?.case === 'reconcile')
-      for (const frame of frames) again.send(frame)
+      const reconcile = await again.read()
+      ok(reconcile?.case === 'reconcile')
+      return { again, file: reconcile.value.canvases }
+    }
+    for (const answer of answers) {
+      const { again, file } = await reconciled()
+      for (const frame of answer(file)) again.send(frame)
       again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
       // The stream ends without recording it: the worker keeps the folder, and is asked again as it comes back.
       await rejects(again.read(), { code: status.UNAVAILABLE })
       ok(runs.has(runId))
     }
-    equal(taken.length, 3)
+    equal(taken.length, 4)
     match(taken[0]!, /checkout is gone/)
     match(taken[1]!, /damaged/)
     match(taken[2]!, /didn’t send all/)
+    match(taken[3]!, /too many files/)
+    // No canvases' folder there at all: whole, the home's canvases left as they are, and its end recorded.
+    const { again, file } = await reconciled()
+    for (const frame of [...whole, listing(file, '')]) again.send(frame)
+    again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
+    equal(await again.read(), undefined)
+    equal(taken[4], 'whole, its canvases left as they are')
+    ok(!runs.has(runId))
   },
 )
 
@@ -2551,6 +2597,7 @@ void test('lists a folder of the run, and says where it has none to list', { tim
       $typeName: 'althar.worker.v1.AgentFileListing',
       file: asked.value.file,
       unavailable: false,
+      problem: '',
       files: [
         { $typeName: 'althar.worker.v1.AgentListedFile', path: 'index.html', size: 9 },
         { $typeName: 'althar.worker.v1.AgentListedFile', path: 'parts/style.css', size: 3 },
@@ -2566,7 +2613,7 @@ void test('lists a folder of the run, and says where it has none to list', { tim
   ok(second?.case === 'fileList')
   worker.send({
     case: 'fileListing',
-    value: { $typeName: 'althar.worker.v1.AgentFileListing', file: second.value.file, unavailable: true, files: [] },
+    value: { $typeName: 'althar.worker.v1.AgentFileListing', file: second.value.file, unavailable: true, problem: '', files: [] },
   })
   await rejects(refused, /isn’t there on the worker/)
   worker.call.end()

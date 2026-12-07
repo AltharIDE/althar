@@ -330,11 +330,13 @@ pub(crate) async fn send_listing(
                 file,
                 unavailable: false,
                 files,
+                problem: String::new(),
             },
             Err(_) => AgentFileListing {
                 file,
                 unavailable: true,
                 files: Vec::new(),
+                problem: String::new(),
             },
         }),
     )
@@ -396,8 +398,9 @@ pub(crate) async fn send_file(
 /// Where a run's canvases are kept, beneath its folder: a repository set's, above its repositories.
 const CANVASES: &str = ".althar/canvases";
 
-/// Sends a run's canvases home as its home reconciles it (`AgentRunReconcile.canvases`): their listing, unavailable where
-/// there is no such folder, then each file it listed, in order, all with the one reference the home gave.
+/// Sends a run's canvases home as its home reconciles it (`AgentRunReconcile.canvases`): their listing, then each file it
+/// listed, in order, all with the one reference the home gave. Unavailable where there is no such folder; where there is
+/// and it can't be listed whole (too many files, too deep, unreadable), unavailable with why, so its home keeps the run.
 pub(crate) async fn send_canvases(
     outgoing: Sender,
     root: Option<PathBuf>,
@@ -411,13 +414,21 @@ pub(crate) async fn send_canvases(
     };
     let files = match listed {
         Ok(files) => files,
-        Err(_) => {
+        Err(error) => {
+            let problem = match error.kind() {
+                io::ErrorKind::NotFound => String::new(),
+                io::ErrorKind::FileTooLarge => {
+                    "The task’s canvases there hold too many files to send at once.".to_owned()
+                }
+                _ => "The worker couldn’t list the task’s canvases there.".to_owned(),
+            };
             return send(
                 &outgoing,
                 WorkerMessage::FileListing(AgentFileListing {
                     file: Some(file),
                     unavailable: true,
                     files: Vec::new(),
+                    problem,
                 }),
             )
             .await;
@@ -429,6 +440,7 @@ pub(crate) async fn send_canvases(
             file: Some(file.clone()),
             unavailable: false,
             files: files.clone(),
+            problem: String::new(),
         }),
     )
     .await?;
@@ -576,6 +588,7 @@ mod tests {
             file: Some(file()),
             unavailable: true,
             files: Vec::new(),
+            problem: String::new(),
         });
         assert_eq!(
             said(frames),
@@ -597,6 +610,7 @@ mod tests {
                         path: "a.txt".into(),
                         size: 1,
                     }],
+                    problem: String::new(),
                 }),
                 no_listing.clone(),
                 no_listing,
@@ -607,6 +621,44 @@ mod tests {
         drop(frames);
         let gone = send_file(outgoing, Some(root), request("work.bin")).await;
         assert!(gone.is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_a_runs_canvases_or_says_why_it_couldnt_list_them() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let listing = |frames: Vec<WorkerMessage>| match frames.into_iter().next() {
+            Some(WorkerMessage::FileListing(listing)) => listing,
+            _ => panic!("No listing came first"),
+        };
+        // No canvases' folder: unavailable, with no problem, so its home keeps its own.
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let none = listing(said(frames));
+        assert!(none.unavailable && none.problem.is_empty());
+        // One it lists whole: its listing, then each file.
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>drawn</p>")?;
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let frames = said(frames);
+        assert_eq!(frames.len(), 3);
+        let listed = listing(frames);
+        assert!(!listed.unavailable);
+        assert_eq!(listed.files[0].path, "flow/index.html");
+        // One too large to list whole: unavailable, saying why, so its home keeps the run rather than lose them.
+        for at in 0..=MAX_LISTED {
+            write_file(
+                &root,
+                &format!(".althar/canvases/many/{at}.html"),
+                b"<p></p>",
+            )?;
+        }
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root), file()).await?;
+        let refused = listing(said(frames));
+        assert!(refused.unavailable);
+        assert!(refused.problem.contains("too many files"));
         Ok(())
     }
 
