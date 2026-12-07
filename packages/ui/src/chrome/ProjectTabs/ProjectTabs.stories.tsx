@@ -344,6 +344,30 @@ export const NewProjectAtOnce: Story = {
 /* The bar needs a window's width, not a thread's: each cell takes the whole row. */
 const WINDOW_WIDE = { '--measure': '100vw' } as CSSProperties
 
+/* Every kind of tab with a × and a dot: the home's and a project's with calls waiting, and Althar's with its news. */
+const DOTTED = <Window withAlthar onCloseHome={fn()} />
+
+/**
+ * A tab's dot and its × share one place at its end: the dot at rest, turning into the × when the tab is pointed at or
+ * the × is reached by keyboard, the name where it was. Here every tab is forced into each state at once.
+ */
+export const DotIntoClose: Story = {
+  render: () => (
+    <div style={WINDOW_WIDE}>
+      <States
+        size="thread"
+        cells={[
+          { state: 'at rest', node: DOTTED },
+          { state: 'hover', node: DOTTED },
+          { state: 'focus', node: DOTTED },
+        ]}
+      />
+    </div>
+  ),
+  parameters: statesOn({ hover: 'nav li', focus: 'nav li > button:last-child', pressed: 'nav li' }),
+}
+export const DotIntoCloseDark: Story = { ...DotIntoClose, globals: { theme: 'dark' } }
+
 export const AllStates: Story = {
   render: () => (
     <div style={WINDOW_WIDE}>
