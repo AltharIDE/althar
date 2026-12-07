@@ -3,7 +3,8 @@ import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
   test: {
-    ...testing('small'),
+    // The relay's and a tool stream's tests listen on localhost.
+    ...testing('medium'),
     include: ['tests/**/*.test.ts'],
     environment: 'node',
     coverage: {
