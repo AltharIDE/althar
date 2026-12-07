@@ -1,5 +1,5 @@
 import { type System, systemOf, type RuleContext, kept } from './ruleContext'
-import { lineReadings, readings, REDIRECTS, type Parsed, NO_SCOPE } from './shellCommands'
+import { lineReadings, readings, REDIRECTS, type Parsed } from './shellCommands'
 import { PATH_KEYS, commandIn, field } from '../../store/tools/toolCalls'
 import { SECRET_PLACES, type PermissionRequest } from '@althar/provider-adapters'
 import { realpathSync, statSync, readdirSync } from 'node:fs'
@@ -541,7 +541,7 @@ export const walkFolders = (
   let called: ReadonlyArray<Folder> = []
   const started: Array<ReadonlyArray<Folder>> = []
   commands.forEach((written, index) => {
-    const scope = scopes?.[index] ?? NO_SCOPE
+    const scope = scopes[index]!
     const all = distinct([...ok, ...failed, ...called])
     for (let opened = 0; opened < scope.opens; opened += 1) started.push(all)
     const picked = distinct([...(scope.joined === '&&' ? ok : scope.joined === '||' ? failed : all), ...called])
