@@ -5,7 +5,7 @@ import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { expect, test } from '@playwright/test'
-import { launch, openFirstProject, say, startTask, still } from './support'
+import { launch, openFirstProject, say, shownWindows, startTask, still, windowIdOf } from './support'
 import { repository } from '../tests/repository'
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -116,6 +116,8 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     await page.getByRole('button', { name: 'Connect', exact: true }).click()
     const remote = await opened
     await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true })).toBeVisible()
+    // The home took this window's place: one window shows, where this computer's was, and this computer's is parked behind it.
+    await expect.poll(() => shownWindows(electronApp)).toEqual([await windowIdOf(electronApp, remote)])
     await remote
       .getByRole('complementary', { name: 'Projects' })
       .getByRole('button', { name: /^kestrel/ })
@@ -168,12 +170,17 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     await manage.getByLabel('Name', { exact: true }).press('Enter')
     await manage.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true })).toBeVisible()
-    await remote.close()
+    // Back to this computer from the home's menu: its window takes the place back, as it was, its task still running.
+    await remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true }).click()
+    await remote.getByRole('menuitem', { name: /^This (Mac|PC|computer)/ }).click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([await windowIdOf(electronApp, page)])
     await expect(
       page.getByRole('region', { name: 'Running', exact: true }).getByRole('button', { name: 'Work over SSH', exact: true }),
     ).toBeVisible()
     await expect(page.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
     expect(await page.evaluate(() => window.althar.homes!.list())).toHaveLength(1)
+    // The home's window parked behind it is still on its home, connected.
+    expect(await remote.evaluate(async () => (await window.althar.homes!.state()).connection)).toBe('connected')
   } finally {
     await electronApp.close()
     daemon.kill('SIGTERM')

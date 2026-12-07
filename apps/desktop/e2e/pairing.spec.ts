@@ -286,8 +286,10 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
     progress('Native pairing: desktop closed for relaunch')
     ;({ electronApp, page, child: desktopChild } = await launch(clientRoot, clientEnvironment))
     progress('Native pairing: desktop relaunched')
-    await expect(page.getByRole('button', { name: 'Computers', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Computers', exact: true }).click()
+    // A home saved: this computer leads the bar.
+    const thisComputer = page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
+    await expect(thisComputer).toBeVisible()
+    await thisComputer.click()
     await page.getByRole('menuitem', { name: 'Manage homes…', exact: true }).click()
     const manage = page.getByRole('dialog', { name: 'Homes', exact: true })
     await expect(manage.getByText('My VPS', { exact: true })).toBeVisible()

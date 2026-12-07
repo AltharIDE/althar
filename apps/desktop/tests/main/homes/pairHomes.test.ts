@@ -189,4 +189,20 @@ describe('paired home routing', () => {
     expect(() => controller.connected(2, generation, { ...identity, deviceId: `dev_${'0'.repeat(32)}` })).toThrow('unexpected identity')
     expect(controller.connected(2, generation, identity)).toBe(true)
   })
+
+  it('takes the place of the window that paired a home, with the home it paired', async () => {
+    const opened: Array<{ home: WindowHome; from: number; apart: boolean }> = []
+    const controller = homeController({
+      store: homeStore(temporary()),
+      inspect: async () => {
+        throw new Error('unused')
+      },
+      open: (home, _projectId, _fresh, from, apart) => void opened.push({ home, from, apart }),
+      changed: () => {},
+      pair: async () => secureHome(),
+    })
+    controller.register(4, { kind: 'local' })
+    await controller.pair(4, 'opaque-code', 'My VPS')
+    expect(opened).toEqual([{ home: { kind: 'https', home: secureHome() }, from: 4, apart: false }])
+  })
 })

@@ -39,7 +39,8 @@ import { type Dragging, useReorder } from '../../lib/motion/useReorder'
  * at, closed by its × until the next. On macOS the system draws the traffic
  * lights over its start, so it keeps their space; where the system draws
  * none, the same three dots are the window's own buttons (close, minimize,
- * maximize), and the app behind them does what they ask.
+ * maximize), and the app behind them does what they ask. Before the tabs,
+ * the window may put what they belong to: the home it's on (`start`).
  */
 
 /** A project as its tab shows it. */
@@ -170,6 +171,8 @@ export type ProjectTabsProps = RootProps<
     onOpen?: (id: string) => void
     /** Starts a new project, in a tab of its own. Without it or any others to open, there is no +. */
     onNewProject?: () => void
+    /** Before the tabs, after the window's buttons: what they belong to, such as the home the window is on. */
+    start?: ReactNode
     /** At the far end: what the screen under the tabs puts in the bar. */
     end?: ReactNode
     /** space: leave room for the system's lights. drawn: draw the window's own buttons. none: no room. */
@@ -228,6 +231,7 @@ export function ProjectTabs({
   pages,
   onOpen,
   onNewProject,
+  start,
   end,
   lights = 'space',
   onCloseWindow,
@@ -318,6 +322,7 @@ export function ProjectTabs({
               <i />
             </span>
           )}
+      {start !== undefined && <div className={s.start}>{start}</div>}
       <nav className={s.nav} aria-label={t.label}>
         <ul className={s.pinned}>
           {home && (

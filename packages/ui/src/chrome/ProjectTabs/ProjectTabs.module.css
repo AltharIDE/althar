@@ -35,6 +35,16 @@
   border-radius: 99px;
   visibility: hidden;
 }
+/* before the tabs: what they belong to, the home the window is on, with the bar's gap after it */
+.start {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  margin-right: -4px;
+}
 .nav {
   flex: 1;
   min-width: 0;

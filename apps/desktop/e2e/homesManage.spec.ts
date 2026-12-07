@@ -19,7 +19,7 @@ import { launch, openFirstProject, still } from './support'
 const homeId = `home_${'a1'.repeat(16)}`
 const saved = { id: `remote_${'b2'.repeat(16)}`, name: 'hetzner-01', homeId, ssh: { target: 'me@hetzner-01.invalid' } }
 
-test('draws the chip once a home is saved, and Manage homes by each home’s projects', async () => {
+test('leads the bar with this computer once a home is saved, and Manage homes by each home’s projects', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -43,7 +43,8 @@ test('draws the chip once a home is saved, and Manage homes by each home’s pro
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    const chip = page.getByRole('button', { name: 'Computers', exact: true })
+    // With a home saved, this computer leads the bar, named as the system names it.
+    const chip = page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
     await expect(chip).toBeVisible()
     await chip.click()
     const menu = page.getByRole('menu', { name: 'Computers' })

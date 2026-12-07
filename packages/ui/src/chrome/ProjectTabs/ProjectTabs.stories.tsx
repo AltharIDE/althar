@@ -7,6 +7,7 @@ import { MARKED } from '../../fixtures/world/marks'
 import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../fixtures/home/plan'
 import { States, statesOn } from '../../storybook/States'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { ChromeButton } from '../ChromeButton/ChromeButton'
 import { LoadMeter } from '../LoadMeter/LoadMeter'
 import { Offline } from '../Offline/Offline'
 import { PlanGauge } from '../PlanGauge/PlanGauge'
@@ -318,6 +319,21 @@ export const WithAPage: Story = {
   },
 }
 export const WithAPageDark: Story = { ...WithAPage, globals: { theme: 'dark' } }
+
+/** The window on one of several homes: the home leads the bar, before its tabs, as the desktop puts it there (`start`). */
+export const OnAHome: Story = {
+  args: {
+    start: <ChromeButton icon="home" label="studio" kbd="⌘⇧H" />,
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement)
+    const home = bar.getByRole('button', { name: 'studio' })
+    const nav = bar.getByRole('navigation', { name: 'Projects' })
+    // Before the tabs, in reading order.
+    await expect(home.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  },
+}
+export const OnAHomeDark: Story = { ...OnAHome, globals: { theme: 'dark' } }
 
 /** With another project to open, New project is the + menu's last item; with none, the + starts one at once. */
 export const StartingANewProject: Story = {
