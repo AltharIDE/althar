@@ -241,7 +241,11 @@ const windows = startWindows({
   hidePages: (window) => browser.hideIn(window),
   // Off a Mac, closing Althar's last window leaves it in the system tray where there is one, and otherwise quits, as it did
   // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
-  lastClosed: () => quit.lastClosed(),
+  // Computer use stops with it: the tray's hidden sheet keeps window-all-closed from coming.
+  lastClosed: () => {
+    if (process.platform !== 'darwin') computers.stop('The Althar window closed.')
+    quit.lastClosed()
+  },
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
 })

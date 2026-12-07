@@ -113,7 +113,7 @@ test('Quit asks even when the runtime has not said what is at work, and says it 
 test('Keep working in the background closes the windows and leaves the lead working', async () => {
   test.skip(
     process.platform !== 'darwin',
-    'closing the last window quits elsewhere unless it is chosen; run on the Mac, where the menu bar or the island is always there',
+    'off a Mac the specs’ desktop has no tray (support.ts), where it isn’t offered; run on the Mac, where the menu bar or the island is always there, and inTray.spec.ts has a tray',
   )
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page, child } = await launch(home, ASKS)
@@ -151,7 +151,7 @@ test('Keep working in the background closes the windows and leaves the lead work
 })
 
 test('Closing the last window with work running asks once, and quits only when the person says so', async () => {
-  test.skip(process.platform === 'darwin', 'closing the last window quits only off a Mac')
+  test.skip(process.platform === 'darwin', 'on a Mac closing the last window never quits; off one, only where there is no tray, as here')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page, child } = await launch(home, ASKS)
   try {
@@ -163,6 +163,9 @@ test('Closing the last window with work running asks once, and quits only when t
     const asked = await mainWindow(electronApp)
     const dialog = asked.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting stops 1 lead at work.')
+    // The specs' desktop has no tray (support.ts): with nothing to keep Althar in reach, keeping it working isn't offered.
+    await expect(dialog.getByRole('button', { name: 'Quit anyway' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Keep working in the background' })).toHaveCount(0)
     // The window closing asks to quit twice over (it closing, and none being left), both before the runtime answers what is at
     // work: had either counted as the person's yes, Althar would be gone, not asking.
     expect(child.exitCode).toBeNull()

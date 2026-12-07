@@ -62,8 +62,12 @@ export interface EdgeHost {
   readonly headless?: boolean
 }
 
-/** The end-to-end tests' stand-in for a desktop's tray (ALTHAR_FAKE_TRAY=1): CI's virtual display has none. Packaged builds leave this out. */
-const fakeTray = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_FAKE_TRAY === '1'
+/**
+ * The end-to-end tests' stand-in for a desktop's tray, so a spec doesn't hang on the computer it runs on: ALTHAR_FAKE_TRAY=1 for
+ * one, 0 for none (e2e/support.ts); unset, the system is asked. Packaged builds leave this out.
+ */
+const trayHook = __ALTHAR_TEST_HOOKS__ ? process.env.ALTHAR_FAKE_TRAY : undefined
+const fakeTray = trayHook === '1' ? true : trayHook === '0' ? false : undefined
 
 /** The island's window: room for it open, and for a call said beside the notch. Clicks go through what it doesn't draw. */
 const ISLAND = { width: 600, height: 640 }
@@ -404,7 +408,7 @@ export const startEdge = (host: EdgeHost): Edge => {
     state: async () => {
       await first
       // Asked each time: a desktop's panel may come, or go, after Althar starts.
-      const shows = fakeTray || (await findTray(process.platform))
+      const shows = fakeTray ?? (await findTray(process.platform))
       return { place: chosen, notch: notch !== null, platform: process.platform, tray: !trayless && shows }
     },
     // Kept first, so a choice that can't be kept changes nothing, and Settings, going back, says what is so.

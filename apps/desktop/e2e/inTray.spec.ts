@@ -6,7 +6,18 @@ import { DatabaseSync } from 'node:sqlite'
 import { type ElectronApplication, expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, mainWindow, openFirstProject, pastTheTour, quitAnyway, still, workingLead } from './support'
+import {
+  launch,
+  mainWindow,
+  openFirstProject,
+  pastTheTour,
+  quitAnyway,
+  say,
+  startTask,
+  still,
+  toConversation,
+  workingLead,
+} from './support'
 
 /*
  * Off a Mac, where Althar is in the system tray (DEV-122), closing its last
@@ -26,6 +37,8 @@ const IN_TRAY = { ALTHAR_FAKE_TRAY: '1', ALTHAR_QUIT_WITHOUT_ASKING: '0' }
 declare global {
   // The notifications caught in the main process.
   var inTraySaid: Array<{ title: string; body: string; silent: boolean }> | undefined
+  // The window Quit asked in, by its id.
+  var asking: number | undefined
 }
 
 /** Catches the main process's notifications rather than showing them: not every desktop shows them. */
@@ -97,7 +110,7 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
     await expect.poll(() => JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8'))).toMatchObject({ inTraySaid: true })
 
     // Quit Althar, as the tray's menu says it: with the lead at work it asks in a window, offering to keep working in the
-    // tray, and Quit anyway quits.
+    // tray. The window that asks closed is a Cancel, and Althar stays in the tray with no window brought back.
     await electronApp.evaluate(({ app }) => app.quit())
     const asking = await mainWindow(electronApp)
     const dialog = asking.getByRole('dialog', { name: 'Quit Althar?' })
@@ -105,8 +118,24 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
     await expect(dialog.getByRole('button', { name: 'Keep working in the background' })).toBeVisible()
     await still(asking)
     await dialog.screenshot({ path: 'test-results/in-tray-quit.png', scale: 'css' })
+    await electronApp.evaluate(({ BrowserWindow }) => {
+      globalThis.asking = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('/renderer/index.html'))?.id
+    })
+    await asking.close()
+    await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(globalThis.asking ?? -1) === null)).toBe(true)
+    // Gone, and what its Cancel does is done: no window of Althar's own is open again, only the tray's sheet.
+    expect(
+      await electronApp.evaluate(
+        ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((window) => !window.webContents.getURL().includes('place=')).length,
+      ),
+    ).toBe(0)
+    expect(child.exitCode).toBeNull()
+
+    // Asked again, Quit anyway quits.
+    await electronApp.evaluate(({ app }) => app.quit())
+    const final = await mainWindow(electronApp)
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-    await dialog.getByRole('button', { name: 'Quit anyway' }).click()
+    await final.getByRole('dialog', { name: 'Quit Althar?' }).getByRole('button', { name: 'Quit anyway' }).click()
     await exited
     expect(turns(home)).toContainEqual({ state: 'interrupted', n: 1 })
   } finally {
@@ -129,6 +158,39 @@ test('Quit from the app menu, as Ctrl+Q is, still quits where Althar has a tray'
       quit.click()
     })
     await exited
+  } finally {
+    await quitAnyway(electronApp, child)
+  }
+})
+
+test('Closing the last window into the tray stops computer use, as it does where the window closing quits', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const { electronApp, page, child } = await launch(home, { ...IN_TRAY, ALTHAR_TEST_COMPUTER: '1' })
+  try {
+    await openFirstProject(electronApp, page, repository(home))
+    await startTask(page, 'Read my planner')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    await say(page, '[lead:computer-launch] What’s on my Planner today?')
+    // The lead asks to use the computer, and the window closes before the person answers.
+    await expect(page.getByRole('region', { name: 'Computer use' }).getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
+    await page.close()
+    await expect
+      .poll(() =>
+        electronApp.evaluate(
+          ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((window) => !window.webContents.getURL().includes('place=')).length,
+        ),
+      )
+      .toBe(0)
+    expect(child.exitCode).toBeNull()
+
+    // Its ask ended as the window went: opened again from the tray, nothing is asking for the computer or using it, where
+    // left alone the ask would wait minutes for an answer no one could see to give.
+    const sheet = await traySheet(electronApp)
+    await sheet.getByRole('button', { name: 'Open Althar' }).click()
+    const again = await mainWindow(electronApp)
+    await expect.poll(() => again.evaluate(() => window.althar.computer!.states())).toEqual([])
   } finally {
     await quitAnyway(electronApp, child)
   }

@@ -187,6 +187,9 @@ export const launch = async (
       ALTHAR_CODE_HOME: home,
       // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
       ALTHAR_QUIT_WITHOUT_ASKING: '1',
+      // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
+      // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
+      ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
       // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
       // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
       ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
