@@ -954,8 +954,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         }
         // The whole answer, its code and all its data (failures.ts' rawOf), is the log's and the record's; the person reads words.
         const answer = answerOf(started.cause)
-        yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again', started.cause).pipe(
+        // An error's words may quote a command or a worker: no credential in them reaches the log or the record.
+        const why = redact(Cause.pretty(started.cause))
+        yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again').pipe(
           Effect.annotateLogs({
+            cause: why,
             agent: definition.id,
             session: sessionId,
             thread: thread.threadId,
@@ -963,7 +966,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ...(answer === undefined ? {} : { answer }),
           }),
         )
-        const reason = answer === undefined ? Cause.pretty(started.cause) : `${Cause.pretty(started.cause)}\nIt answered: ${answer}`
+        const reason = answer === undefined ? why : `${why}\nIt answered: ${answer}`
         // A folder gone from under it fails its start as a missing command would (ENOENT): said as the folder, never
         // that an agent that is there isn't installed.
         const folder = cwdOf(thread)
@@ -1150,7 +1153,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           }
           const { every, within } = runtimeConfig.programWait ?? PROGRAM_WAIT
           yield* Effect.logInfo('Waiting for the agent’s own program, which isn’t there yet').pipe(
-            Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: check() ?? '' }),
+            Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: redact(check() ?? '') }),
           )
           // Looked for again every so often, for a bounded while; then started either way, and said as it stands.
           const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))

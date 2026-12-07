@@ -151,6 +151,39 @@ describe('the log of a start that failed', () => {
     }),
   )
 
+  it.live('says how an agent that exited as it started went, and what it wrote, with no credential in it', () => {
+    const exiting = changed((entry) => ({
+      ...entry,
+      transport: (cwd) => ({
+        _tag: 'Process',
+        spec: { command: '/bin/sh', args: ['-c', 'echo "fatal: no config for OPENAI_API_KEY=sk-test1234567890" >&2; exit 3'] },
+        cwd,
+      }),
+    }))
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const { lines } = yield* logging(Effect.exit(sessions.start({ threadId: created.threadId, agentId: 'codex' })))
+      const line = lines.find((one) => one.includes('message="Agent could not start"')) ?? ''
+      assert.include(line, 'AgentExited: The agent exited with code 3.')
+      assert.include(line, 'fatal: no config for OPENAI_API_KEY=[REDACTED]')
+      assert.notInclude(lines.join('\n'), 'sk-test1234567890')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agents: exiting })))
+  })
+
+  it.live('takes a credential out of a start’s own reason, in the log and the record', () => {
+    const missing = withProgram('spawn failed: OPENAI_API_KEY=sk-test1234567890 codex')
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const { value, lines } = yield* logging(Effect.exit(sessions.start({ threadId: created.threadId, agentId: 'codex' })))
+      const line = lines.find((one) => one.includes('message="Agent could not start')) ?? ''
+      assert.include(line, 'spawn failed: OPENAI_API_KEY=[REDACTED]')
+      assert.notInclude(lines.join('\n'), 'sk-test1234567890')
+      assert.notInclude(JSON.stringify(value), 'sk-test1234567890')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agents: missing })))
+  })
+
   it('says why for each error a start fails with', () => {
     const said = (error: Error) => Cause.pretty(Cause.fail(error))
     assert.include(said(new AgentStartFailed({ command: 'codex', reason: 'spawn EAGAIN' })), 'AgentStartFailed: spawn EAGAIN')

@@ -1633,6 +1633,16 @@ impl std::fmt::Display for WorkerBusy {
 
 impl std::error::Error for WorkerBusy {}
 
+/// Why a start failed: in the worker's log, and in one bounded line for its home's, as `problem` takes it.
+fn failure(what: &str, error: &dyn std::fmt::Display) -> String {
+    let said = format!("{what}: {error}");
+    eprintln!("{said}");
+    said.chars()
+        .map(|one| if one.is_control() { ' ' } else { one })
+        .take(300)
+        .collect()
+}
+
 async fn execute(
     slot: &mut Slot,
     config: &AgentConfig,
@@ -1643,14 +1653,14 @@ async fn execute(
     let (provider, path) = match config.resolve(run) {
         Ok(placement) => placement,
         Err(error) => {
-            eprintln!("Could not prepare the worker workspace: {error}");
+            slot.problem = Some(failure("Could not prepare the worker workspace", &error));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
     let reservation = match reserve(&run.run_id) {
         Ok(reserved) => reserved,
         Err(error) => {
-            eprintln!("Could not reserve this worker: {error}");
+            slot.problem = Some(failure("Could not reserve this worker", &error));
             if error.kind() == io::ErrorKind::ResourceBusy {
                 return Err(Box::new(WorkerBusy));
             }
@@ -1681,7 +1691,7 @@ async fn execute(
             Ok(Some(setup)) => Some(setup),
             Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
             Err(error) => {
-                eprintln!("Could not receive the worker setup: {error}");
+                slot.problem = Some(failure("Could not receive the worker setup", &error));
                 return Ok((AgentRunOutcome::StartFailed, None));
             }
         }
@@ -1701,7 +1711,10 @@ async fn execute(
                 Ok(Some(files)) => Some(files),
                 Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
                 Err(error) => {
-                    eprintln!("Could not receive the selected worker skills: {error}");
+                    slot.problem = Some(failure(
+                        "Could not receive the selected worker skills",
+                        &error,
+                    ));
                     return Ok((AgentRunOutcome::StartFailed, None));
                 }
             }
@@ -1712,7 +1725,7 @@ async fn execute(
         Ok(Some(path)) => path,
         Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
         Err(error) => {
-            eprintln!("Could not stage the agent checkout: {error}");
+            let said = failure("Could not stage the agent checkout", &error);
             // What the home shows: a disk without room, or a send too large, in words that say what to do.
             slot.problem = error
                 .downcast_ref::<io::Error>()
@@ -1722,7 +1735,8 @@ async fn execute(
                         io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
                     )
                 })
-                .map(ToString::to_string);
+                .map(ToString::to_string)
+                .or(Some(said));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1733,7 +1747,7 @@ async fn execute(
     {
         Ok(setup) => setup,
         Err(error) => {
-            eprintln!("Could not prepare the worker setup: {error}");
+            slot.problem = Some(failure("Could not prepare the worker setup", &error));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1743,7 +1757,10 @@ async fn execute(
     {
         Ok(directory) => directory,
         Err(error) => {
-            eprintln!("Could not prepare the selected worker skills: {error}");
+            slot.problem = Some(failure(
+                "Could not prepare the selected worker skills",
+                &error,
+            ));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1766,7 +1783,7 @@ async fn execute(
     {
         Ok(unit) => unit,
         Err(error) => {
-            eprintln!("Could not prepare the agent unit: {error}");
+            slot.problem = Some(failure("Could not prepare the agent unit", &error));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -2275,5 +2292,16 @@ mod config_tests {
         assert_eq!(loaded.signed_in(), vec!["codex".to_owned()]);
         assert_eq!(loaded.release, "0.11.0");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod start_failure_tests {
+    #[test]
+    fn says_why_in_one_bounded_line() {
+        let said = super::failure("Could not prepare the agent unit", &"no\nbus");
+        assert_eq!(said, "Could not prepare the agent unit: no bus");
+        let long = super::failure("Could not reserve this worker", &"x".repeat(900));
+        assert_eq!(long.chars().count(), 300);
     }
 }
