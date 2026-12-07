@@ -5,6 +5,7 @@ import { BUILT, BUILT_FIXED, DESCRIBED, played, type Script, script, type Turn }
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { readyText, readyWordOf, waitingOn } from '@althar/contracts'
 
@@ -15,7 +16,7 @@ import { FIX_ROUNDS } from '../../../src/workflow/changes/changeRecords'
 import { Queries } from '../../../src/read/queries/queries'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, onTestClock, runtime, until } from '../../support/support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, pushByHand } from '../../support/changesSupport'
 
@@ -772,7 +773,7 @@ describe('what failed, in full', () => {
    * A merge queue's gate that waits on `harness`, whose job was cancelled: it fails, and fails again when Althar runs it again at
    * once, `harness` still cancelled. Its lead runs `harness` again, which passes, at `harnessFrom`; nothing runs the gate again but
    * Althar. With `late`, a job never in trouble passes after the gate failed; with `unrelated`, `lint` fails beside it and passes
-   * once run again, `harness` still cancelled; with `runs`, how long `harness`'s and the gate's runs again last.
+   * once run again, `harness` still cancelled; with `held`, `harness`'s and the gate's runs again run for as long as it names them.
    */
   const gated = (
     bare: string,
@@ -780,14 +781,10 @@ describe('what failed, in full', () => {
       readonly harnessFrom?: string
       readonly late?: boolean
       readonly unrelated?: boolean
-      readonly runs?: { readonly harness: number; readonly gate: number }
+      readonly held?: ReadonlySet<'harness' | 'gate'>
     } = {},
   ) => {
-    const began = new Map<number, number>()
-    const running = (index: number, which: 'harness' | 'gate') => {
-      if (!began.has(index)) began.set(index, Date.now())
-      return how.runs !== undefined && Date.now() - (began.get(index) ?? 0) < how.runs[which]
-    }
+    const running = (which: 'harness' | 'gate') => how.held?.has(which) === true
     const github: FakeService = makeFakeService({
       pushUrl: () => bare,
       headOf: tipOf(bare),
@@ -798,7 +795,7 @@ describe('what failed, in full', () => {
         const harness =
           harnessAgain < 0
             ? { name: 'harness', state: 'cancelled' as const, startedAt: '2026-11-30T08:30:00Z', completedAt: '2026-11-30T08:45:00Z' }
-            : running(harnessAgain, 'harness')
+            : running('harness')
               ? { name: 'harness', state: 'running' as const, startedAt: how.harnessFrom ?? '2026-11-30T09:05:00Z' }
               : {
                   name: 'harness',
@@ -808,7 +805,7 @@ describe('what failed, in full', () => {
                 }
         const gate =
           harnessAgain >= 0 && gateAgain > harnessAgain
-            ? running(gateAgain, 'gate')
+            ? running('gate')
               ? { name: 'merge queue', state: 'running' as const, startedAt: '2026-11-30T09:30:00Z' }
               : { name: 'merge queue', state: 'passed' as const, startedAt: '2026-11-30T09:30:00Z', completedAt: '2026-11-30T09:31:00Z' }
             : {
@@ -859,79 +856,83 @@ describe('what failed, in full', () => {
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
-  it.live('runs the gate again long after its head’s checks first ran, under way and not stuck, as long as that attempt is', () => {
-    const { working, bare } = hosted()
-    // Each run again takes most of how long checks may run: the gate's last is past that from when its head's checks first ran.
-    const github = gated(bare, { runs: { harness: 1_500, gate: 1_500 } })
-    const agent = script({ lead: [did, [{ call: 'rerun_check', input: { check: 'harness' } }]] })
-    return Effect.gen(function* () {
-      yield* connect('github', HOST)
-      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
-      const [retrying] = yield* until(
-        cards(projectId),
-        (all) => rerunsOf(github).length === 3 && all[0]?.change?.checks?.outcome === 'running' && all[0].step === 'checks_running',
-      )
-      assert.strictEqual(retrying?.phase, 'running')
-      const [cleared] = yield* until(cards(projectId), (all) => all[0]?.change?.checks?.outcome === 'passed')
-      const said = yield* notices(cleared?.threadId ?? '')
-      assert.include(said, GATE_AGAIN)
-      assert.isFalse(said.some((title) => title.includes('still running')))
-      played(agent)
-    }).pipe(
-      Effect.provide(
-        Queries.layer.pipe(
-          Layer.provideMerge(
-            runtime(
-              ':memory:',
-              { script: agent },
-              { connectors: fakeConnectors({ github }), listenEvery: Duration.millis(100), checksStuck: Duration.seconds(2) },
-            ),
-          ),
+  /** How long checks may run, on the test's clock, before Althar gives them up as stuck: only ever reached as the test moves it. */
+  const STUCK = Duration.minutes(1)
+  /** The runtime, with checks given up on as stuck after `STUCK`. */
+  const stuckAfter = (github: FakeService, agent: Script) =>
+    Queries.layer.pipe(
+      Layer.provideMerge(
+        runtime(
+          ':memory:',
+          { script: agent },
+          { connectors: fakeConnectors({ github }), listenEvery: Duration.millis(100), checksStuck: STUCK },
         ),
       ),
     )
+  /** Its thread, once its lead has run `harness` again, as Althar hears it: from then, that attempt is timed. */
+  const harnessAgain = (projectId: string) =>
+    Effect.gen(function* () {
+      const [card] = yield* until(cards(projectId), (all) => all[0] !== undefined)
+      const threadId = card?.threadId ?? ''
+      yield* until(notices(threadId), (said) => said.includes('Running a check on PR #1 again.'))
+      return threadId
+    })
+
+  it.effect('runs the gate again long after its head’s checks first ran, under way and not stuck, as long as that attempt is', () => {
+    const { working, bare } = hosted()
+    // `harness` run again, then the gate, each run until the test says: just over half of how long checks may, on its clock.
+    const held = new Set(['harness', 'gate'] as const)
+    const github = gated(bare, { held })
+    const agent = script({ lead: [did, [{ call: 'rerun_check', input: { check: 'harness' } }]] })
+    const half = Duration.seconds(31)
+    return onTestClock(
+      Effect.gen(function* () {
+        yield* connect('github', HOST)
+        const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+        const threadId = yield* harnessAgain(projectId)
+        yield* TestClock.adjust(half)
+        held.delete('harness')
+        yield* until(notices(threadId), (said) => said.includes(GATE_AGAIN))
+        // The gate's attempt is past how long checks may run from when its head's first did: under way all the same.
+        yield* TestClock.adjust(half)
+        const [retrying] = yield* cards(projectId)
+        assert.deepStrictEqual([retrying?.phase, retrying?.step], ['running', 'checks_running'])
+        held.delete('gate')
+        yield* until(cards(projectId), (all) => all[0]?.change?.checks?.outcome === 'passed')
+        assert.isFalse((yield* notices(threadId)).some((title) => title.includes('still running')))
+        played(agent)
+      }).pipe(Effect.provide(stuckAfter(github, agent))),
+    )
   })
 
-  it.live('runs the gate again after an earlier attempt was given up on as stuck, under way and timed afresh', () => {
+  it.effect('runs the gate again after an earlier attempt was given up on as stuck, under way and timed afresh', () => {
     const { working, bare } = hosted()
     // `harness` run again runs longer than checks may: Althar gives them up as stuck. It passes then, and the gate runs again.
-    const github = gated(bare, { runs: { harness: 2_600, gate: 1_000 } })
+    const held = new Set(['harness', 'gate'] as const)
+    const github = gated(bare, { held })
     const agent = script({ lead: [did, [{ call: 'rerun_check', input: { check: 'harness' } }]] })
-    return Effect.gen(function* () {
-      yield* connect('github', HOST)
-      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
-      const [stuck] = yield* until(
-        Effect.flatMap(cards(projectId), (all) => Effect.map(notices(all[0]?.threadId ?? ''), (said) => [all[0], said] as const)),
-        ([, said]) => said.some((title) => title.includes('still running')),
-      )
-      assert.isDefined(stuck)
-      const [retrying] = yield* until(
-        cards(projectId),
-        (all) => rerunsOf(github).length === 3 && all[0]?.change?.checks?.outcome === 'running',
-      )
-      assert.strictEqual(retrying?.phase, 'running')
-      assert.strictEqual(retrying?.step, 'checks_running')
-      const [cleared] = yield* until(cards(projectId), (all) => all[0]?.change?.checks?.outcome === 'passed')
-      const said = yield* notices(cleared?.threadId ?? '')
-      assert.include(said, GATE_AGAIN)
-      // Given up on once, the attempt before: never the gate's run again.
-      assert.lengthOf(
-        said.filter((title) => title.includes('still running')),
-        1,
-      )
-      played(agent)
-    }).pipe(
-      Effect.provide(
-        Queries.layer.pipe(
-          Layer.provideMerge(
-            runtime(
-              ':memory:',
-              { script: agent },
-              { connectors: fakeConnectors({ github }), listenEvery: Duration.millis(100), checksStuck: Duration.seconds(2) },
-            ),
-          ),
-        ),
-      ),
+    return onTestClock(
+      Effect.gen(function* () {
+        yield* connect('github', HOST)
+        const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+        const threadId = yield* harnessAgain(projectId)
+        yield* TestClock.adjust(STUCK)
+        yield* until(notices(threadId), (said) => said.some((title) => title.includes('still running')))
+        held.delete('harness')
+        // Read once Althar has said it runs the gate again: under way, that attempt timed from then, not from its head's first.
+        yield* until(notices(threadId), (said) => said.includes(GATE_AGAIN))
+        const [retrying] = yield* cards(projectId)
+        assert.deepStrictEqual([retrying?.phase, retrying?.step], ['running', 'checks_running'])
+        assert.deepStrictEqual(rerunsOf(github), ['gate', 'harness', 'gate'])
+        held.delete('gate')
+        yield* until(cards(projectId), (all) => all[0]?.change?.checks?.outcome === 'passed')
+        // Given up on once, the attempt before: never the gate's run again.
+        assert.lengthOf(
+          (yield* notices(threadId)).filter((title) => title.includes('still running')),
+          1,
+        )
+        played(agent)
+      }).pipe(Effect.provide(stuckAfter(github, agent))),
     )
   })
 
@@ -1127,8 +1128,12 @@ describe('what failed, in full', () => {
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      // Given up on as running too long, and nothing asked: the person's, asked to look at them, never told they run. Read once
+      // the thread says so: as its pull request opens, before Althar reads its checks, it is ready too, as in a repository that
+      // has never had any.
+      const [opened] = yield* until(cards(projectId), (all) => all[0]?.change != null)
+      yield* until(notices(opened?.threadId ?? ''), (said) => said.some((title) => title.includes('still running after')))
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
-      // Given up on as running too long, and nothing asked: the person's, asked to look at them, never told they run.
       assert.strictEqual(readyWordOf({ ...ready!, change: ready!.change }), readyText.checksStuck)
       assert.lengthOf(waitingOn([ready!], []).ready, 1)
       yield* (yield* Errands).keepPressed(projectId, ready!.threadId, 'merge-when-green', 'Merge when checks pass', [

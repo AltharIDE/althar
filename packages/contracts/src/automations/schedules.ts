@@ -1,11 +1,15 @@
 import { Schema } from 'effect'
 
+import { OpenUnion } from '../versions/open'
+
 /*
  * When an automation runs (docs/plans/automations.md, "Schedules"): on some
  * days of the week at a time, on a day of the month or the nth weekday of it
  * at a time, or every hour at a minute. Never more often than once an hour. The runtime works out its slots in the computer's zone of the
  * moment; the window says it in words. Both read the same shape, so the card,
- * the page and the coordinator say it the same way.
+ * the page and the coordinator say it the same way. A home sends and takes
+ * only the kinds it knows; a client reads one a newer home has as `unknown`
+ * (`HeardSchedule`), so a kind can be added.
  */
 
 /** A day of the week, as ISO numbers it: 1 is Monday, 7 is Sunday. */
@@ -39,6 +43,17 @@ export const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.Literal('hour'), minute: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 })) }),
 ])
 export type Schedule = typeof Schedule.Type
+
+/**
+ * A schedule as a client reads it from its home: one of a kind a newer home
+ * has and this client doesn't know is `unknown`, which it says in words of its
+ * own and never sends back. A home sends a `Schedule`, never `unknown`.
+ */
+export const HeardSchedule = OpenUnion('every', Schedule.members, 'unknown')
+export type HeardSchedule = typeof HeardSchedule.Type
+
+/** Whether a client knows the schedule it read. */
+export const isKnownSchedule = (schedule: HeardSchedule): schedule is Schedule => schedule.every !== 'unknown'
 
 const DAYS: Readonly<Record<Weekday, string>> = {
   1: 'Monday',

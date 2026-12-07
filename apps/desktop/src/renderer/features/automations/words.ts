@@ -2,8 +2,11 @@ import {
   type AutomationDefinition,
   type AutomationRun,
   type AutomationStep,
-  type AutomationSummary,
   type AutomationWork,
+  type HeardAutomationDefinition,
+  type HeardAutomationSummary,
+  type HeardSchedule,
+  isKnownSchedule,
   type Nth,
   type Schedule,
   scheduleWords,
@@ -20,7 +23,9 @@ import { device } from '../../shared/words/device'
  * What every part says about an automation, the same wherever it shows: when
  * it can run and what it can end in, as the card's menus offer them; when it
  * runs next and when each run was, as the person reads a clock; what came of
- * each run; where it stands; and its limits, in words.
+ * each run; where it stands; and its limits, in words. A schedule of a kind a
+ * newer home has, which this window doesn't know, is said as a newer kind,
+ * and nothing of its automation is changed here.
  */
 
 export const text = {
@@ -66,6 +71,9 @@ export const text = {
   pullRequests: 'Open pull requests',
   pullRequestsWords: 'Five at most',
   minutes: (n: number) => (n % 60 === 0 ? (n === 60 ? '1 hour' : `${n / 60} hours`) : n === 90 ? '1½ hours' : `${n} minutes`),
+  /* A schedule of a kind a newer Althar has, and why nothing of its automation changes here. */
+  unknownSchedule: 'A newer kind of schedule',
+  unknownScheduleNote: 'Update this Althar to change it.',
 }
 
 /* ---- when it runs ------------------------------------------------------------------- */
@@ -86,8 +94,12 @@ export const PRESETS: ReadonlyArray<{ readonly value: string; readonly label: st
 /** A schedule a new automation starts on: every weekday at 9:00. */
 export const FIRST_SCHEDULE: Schedule = { every: 'week', days: WEEKDAYS, at: '09:00' }
 
-/** One schedule is the other: the same days, in any order, at the same time, the same day of every month, or the same minute of every hour. */
-export const sameSchedule = (a: Schedule, b: Schedule): boolean => {
+/**
+ * One schedule is the other: the same days, in any order, at the same time, the same day of every month, or the same
+ * minute of every hour. Two this window doesn't know it can't tell apart, so it takes them as the same.
+ */
+export const sameSchedule = (a: HeardSchedule, b: HeardSchedule): boolean => {
+  if (a.every === 'unknown' || b.every === 'unknown') return a.every === b.every
   if (a.every === 'hour') return b.every === 'hour' && a.minute === b.minute
   if (b.every === 'hour') return false
   if (a.every === 'month') return b.every === 'month' && a.at === b.at && JSON.stringify(a.on) === JSON.stringify(b.on)
@@ -97,17 +109,26 @@ export const sameSchedule = (a: Schedule, b: Schedule): boolean => {
 }
 
 /** The value of the menu's choice a schedule is: a preset's, or its own. */
-export const whenValueOf = (schedule: Schedule): string => PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.value ?? 'own'
+export const whenValueOf = (schedule: HeardSchedule): string =>
+  PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.value ?? 'own'
 
-/** When it runs, in words: as the menu says a preset (Every night at 2:00), or else as the coordinator says it. */
-export const whenWords = (schedule: Schedule): string =>
-  PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.label ?? scheduleWords(schedule)
+/** When it runs, in words: as the menu says a preset (Every night at 2:00), or else as the coordinator says it; one it doesn't know, as a newer kind. */
+export const whenWords = (schedule: HeardSchedule): string =>
+  isKnownSchedule(schedule)
+    ? (PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.label ?? scheduleWords(schedule))
+    : text.unknownSchedule
 
 /** The When menu's choices: the presets, and the one it is on where it is none of them. */
-export const whenChoices = (schedule: Schedule): ReadonlyArray<{ readonly value: string; readonly label: string }> => [
+export const whenChoices = (schedule: HeardSchedule): ReadonlyArray<{ readonly value: string; readonly label: string }> => [
   ...PRESETS.map(({ value, label }) => ({ value, label })),
-  ...(whenValueOf(schedule) === 'own' ? [{ value: 'own', label: scheduleWords(schedule) }] : []),
+  ...(whenValueOf(schedule) === 'own' ? [{ value: 'own', label: whenWords(schedule) }] : []),
 ]
+
+/** Its definition as the window sends it back, whole: none on a schedule it doesn't know, which a change would put another in place of. */
+export const knownDefinition = (definition: HeardAutomationDefinition): AutomationDefinition | null => {
+  const { schedule } = definition
+  return isKnownSchedule(schedule) ? { ...definition, schedule } : null
+}
 
 /** The schedule a choice of the menu is: a preset's, or the one it is on. */
 export const scheduleOf = (value: string, current: Schedule): Schedule =>
@@ -138,8 +159,8 @@ export const monthlyOf = (month: AutomationMonth, current: Schedule): Schedule =
 }
 
 /** What a monthly day some months lack says where the schedule is set: "A month without a 31st runs on its last day." */
-export const whenNoteOf = (schedule: Schedule): string | undefined =>
-  shortMonthsApply(schedule) && schedule.every === 'month' && 'day' in schedule.on
+export const whenNoteOf = (schedule: HeardSchedule): string | undefined =>
+  isKnownSchedule(schedule) && shortMonthsApply(schedule) && schedule.every === 'month' && 'day' in schedule.on
     ? automationCardText.shortMonth(schedule.on.day)
     : undefined
 
@@ -202,8 +223,8 @@ export const nextSlot = (schedule: Schedule, now: Date = new Date()): Date => {
  * date the new schedule gives, where the old one gave a date and the schedule
  * is another. Where nothing was due (paused), nothing is.
  */
-export const nextAtAfter = (nextAt: string | null, before: Schedule, after: Schedule, now: Date = new Date()): string | null =>
-  nextAt === null || sameSchedule(before, after) ? nextAt : nextSlot(after, now).toISOString()
+export const nextAtAfter = (nextAt: string | null, before: HeardSchedule, after: HeardSchedule, now: Date = new Date()): string | null =>
+  nextAt === null || sameSchedule(before, after) || !isKnownSchedule(after) ? nextAt : nextSlot(after, now).toISOString()
 
 /* ---- times, as a clock says them --------------------------------------------------------- */
 
@@ -337,7 +358,7 @@ export interface Standing {
 }
 
 /** Where an automation stands: proposed, paused by itself or the person, all paused, running, or when it runs next. */
-export const standingOf = (one: AutomationSummary, allPaused: boolean, now: Date = new Date()): Standing => {
+export const standingOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date = new Date()): Standing => {
   if (one.state === 'proposed') return { tone: 'quiet', paused: false, words: text.proposed, status: text.proposed, dot: 'off' }
   if (one.state === 'paused' && one.pausedBy === 'itself')
     return { tone: 'yours', paused: true, words: text.pausedItself, status: text.pausedItself, dot: 'yours' }
@@ -355,13 +376,13 @@ export const standingOf = (one: AutomationSummary, allPaused: boolean, now: Date
 }
 
 /** The one that paused itself first; the rest as the runtime lists them. */
-export const inOrder = (all: ReadonlyArray<AutomationSummary>): ReadonlyArray<AutomationSummary> =>
+export const inOrder = (all: ReadonlyArray<HeardAutomationSummary>): ReadonlyArray<HeardAutomationSummary> =>
   all
     .filter((one) => one.state !== 'deleted')
     .toSorted((a, b) => Number(b.pausedBy === 'itself' && b.state === 'paused') - Number(a.pausedBy === 'itself' && a.state === 'paused'))
 
 /** Some automation paused itself, and waits on the person to say what to do. */
-export const needsYou = (all: ReadonlyArray<AutomationSummary>): boolean =>
+export const needsYou = (all: ReadonlyArray<HeardAutomationSummary>): boolean =>
   all.some((one) => (one.state === 'paused' && one.pausedBy === 'itself') || activeRun(one.latest)?.task?.needsYou === true)
 
 /* ---- what each run does and ends in -------------------------------------------------------- */
@@ -416,7 +437,7 @@ export const REVIEW_SCOPE = [
 export const endsInPullRequest = (work: AutomationWork) => work.kind === 'task' && work.end !== null
 
 /** Its limits, each named, then said, as the card's "Its limits" folds them out. */
-export const limitWords = (definition: AutomationDefinition): ReadonlyArray<readonly [string, string]> => [
+export const limitWords = (definition: HeardAutomationDefinition): ReadonlyArray<readonly [string, string]> => [
   ...(definition.work.kind === 'review' ? [[text.reviewScope, REVIEW_SCOPE[definition.work.reviewRequested ? 1 : 0].label] as const] : []),
   [text.allowEverything, definition.allowEverything ? `On. ${text.allowEverythingNote}` : text.allowEverythingOff],
   [text.stopsAfter, text.minutes(definition.minutes)],

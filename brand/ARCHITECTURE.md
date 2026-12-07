@@ -33,8 +33,8 @@ Althar's brand assets as files, and the code that draws them. The repository's [
 ## Checks
 
 - `bun run check`: format, type-aware lint and type checks.
-- `bun run test`: a few tests, each guarding something that would otherwise go wrong silently: the mark's copies elsewhere in the repository, the colours, the app icons and `export/` against the code; the wallpapers against the launch's light and dots; the mark's bounds, which the lockups and avatars are placed by; the wordmark against the browser's metrics; the avatars' circle-safe margin; the `.ico` header.
-- **No coverage gate.** The repository asks for 90% of production code. This package ships none: it draws files, and its scripts drive a browser and the disk. A test for each line would mostly restate the code, so the tests above guard the invariants and the scripts are exercised by running them.
+- `bun run test`: a few tests, each guarding something that would otherwise go wrong silently: the mark's copies elsewhere in the repository, the colours, the app icons and `export/` against the code; the wallpapers against the launch's light and dots; what a browser draws, in `export/` at the size it is drawn and in the README's tables at that size; the catalog's names and the PNGs it makes, written into a folder of the test's own; the mark's bounds, which the lockups and avatars are placed by; the wordmark against the browser's metrics; the avatars' circle-safe margin; the `.ico` header.
+- `bun run test:coverage`: the same with the repository's gate, 90% of lines and branches, on `src/`. The scripts drive a browser and the disk, and are exercised by running them.
 
 ## Gaps
 

@@ -222,6 +222,35 @@ mod tests {
     }
 
     #[test]
+    fn keeps_one_overlap_a_task_and_repository_its_strongest_where_it_was_first_found() {
+        let mine = outline("vat", "ana", &[("api", &["src/cart/schema.sql"])]);
+        // Carts says the repository once with no paths, then the file: the file is what counts.
+        let others = [
+            outline("first", "pam", &[("api", &["src/cart/view.ts"])]),
+            outline(
+                "carts",
+                "ben",
+                &[
+                    ("api", &[]),
+                    ("api", &["src/cart/schema.sql"]),
+                    ("api", &[]),
+                ],
+            ),
+        ];
+        let found: Vec<_> = overlaps(&mine, &others, FOLDER_DEPTH)
+            .into_iter()
+            .map(|o| (o.task, o.strength))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("carts".into(), Strength::SameFiles),
+                ("first".into(), Strength::SameFolder),
+            ]
+        );
+    }
+
+    #[test]
     fn cleans_only_a_leading_dot_slash_or_slashes() {
         assert_eq!(clean("./a"), "a");
         assert_eq!(clean("//a"), "a");

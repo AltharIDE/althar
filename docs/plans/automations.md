@@ -269,6 +269,13 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   flight skips is missed, as any (call 14).
 - **Daylight saving:** a 2:30 that doesn't exist runs at 3:30 (Temporal's
   `compatible`); a 1:30 that happens twice runs once, the first time.
+- **A kind of schedule a newer Althar has:** a home sends and takes only the
+  kinds it knows, and a window of an older release reads a newer home's as
+  one it doesn't know (`HeardSchedule`), so a kind can be added. It says "A
+  newer kind of schedule", and to update it to change it, and changes
+  nothing of that automation, since each change sends the whole definition,
+  its schedule with it. Turning it on or off, running it,
+  deleting it and posting its reviews still work.
 - **The next slot comes from the last slot, not from now** (Superset
   advances from the previous `next_run_at`), so a late run doesn't drift the
   schedule.

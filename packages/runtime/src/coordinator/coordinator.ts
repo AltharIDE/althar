@@ -101,6 +101,7 @@ import { fact } from '../store/records/records'
 import { declinedOf, offerable, reviewOfferOf } from '../workflow/reviews/offer'
 import { Runs } from '../workflow/runs/runs'
 import type { StuckInfo } from '../workflow/runs/runRecords'
+import { checkoutWaitWords } from './checkoutWaits'
 import { PlanParameters, type PlanStep } from '../store/plans/parameters'
 import { smallChangeSteps } from '../workflow/reviews/smallChange'
 import { afterMergeNow } from '../workflow/reviews/afterMergeReview'
@@ -850,6 +851,7 @@ export class Coordinator extends Context.Service<
                   )
                   .join('\n'),
             yield* stuckWords(task.id),
+            yield* checkoutWaitWords(task.id),
             ...results.map((row) => {
               const result = JSON.parse(row.content) as { step?: string; verdict?: string; summary?: string }
               return `${result.step ?? 'step'}${result.verdict === undefined ? '' : ` (${result.verdict})`}: ${result.summary ?? ''}`
@@ -1219,6 +1221,11 @@ export class Coordinator extends Context.Service<
        * the draft_task handler and the calls' events, on fibers of their own, never undo each other's.
        */
       const draftsBy = new Map<string, Drafts>()
+      /**
+       * The task each draft of a thread's last turn became, by its key, kept once the turn is over and its drafts go: a
+       * window hears they went a moment later, and Hold pressed on one meanwhile still holds the task's plan (`holdDraft`).
+       */
+      const draftedBy = new Map<string, ReadonlyMap<string, string>>()
       const coordinatorProjects = new Map<string, string | null>()
       const coordinatorProject = (threadId: string) =>
         Effect.gen(function* () {
@@ -1250,6 +1257,8 @@ export class Coordinator extends Context.Service<
             if (projectId !== null)
               for (const draft of drafts.drafts)
                 if (draft.taskId !== null && !draft.planned) yield* postCard(projectId as ProjectId, draft.taskId)
+            const ended = draftsBy.get(event.threadId)?.drafts ?? []
+            draftedBy.set(event.threadId, new Map(ended.flatMap((draft) => (draft.taskId === null ? [] : [[draft.key, draft.taskId]]))))
             yield* redraft(event.threadId, turnEnded)
             return
           }
@@ -1398,8 +1407,10 @@ export class Coordinator extends Context.Service<
       const holdDraft = (threadId: string, key: string, actorId: ActorId) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
+          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds.
+          const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
           const taskId =
-            draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)?.taskId ?? (key.startsWith('task:') ? key.slice(5) : null)
+            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ?? (key.startsWith('task:') ? key.slice(5) : null)
           if (taskId === null) return
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
@@ -2916,7 +2927,7 @@ export class Coordinator extends Context.Service<
         name: 'read_task',
         roles: ['coordinator', 'lead', 'reviewer'],
         description:
-          "A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; what its review found; and, while it waits in Up next, where it stands there, what it waits for and what holds that place. It only reads.",
+          "A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what it waits for before it starts, as the person's answer about their checkout for a task that works Local; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; what its review found; and, while it waits in Up next, where it stands there, what it waits for and what holds that place. It only reads.",
         input: named,
         decode: Named,
         call: (asked, access) => readTask(access, asked),

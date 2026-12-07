@@ -7,7 +7,7 @@ import type {
   AutomationSnapshot,
   AutomationsSnapshot,
   AutomationStep,
-  AutomationView,
+  HeardAutomationView,
 } from '@althar/contracts'
 import { AUTOMATION_DEFAULTS } from '@althar/contracts'
 
@@ -102,7 +102,7 @@ export const useAutomations = (projectId: string): AutomationsModel => {
 
 export interface AutomationModel {
   /** Null until it is read. */
-  readonly view: AutomationView | null
+  readonly view: HeardAutomationView | null
   readonly error: string | null
   /** Something asked of it is on its way. */
   readonly pending: boolean
@@ -123,7 +123,7 @@ const canonical = (value: unknown): string =>
   )
 
 /** An automation as a change to its definition leaves it: its words, and its next run with its schedule, so the label and the date never disagree. */
-const editedBy = (was: AutomationView, definition: AutomationDefinition): AutomationView => ({
+const editedBy = (was: HeardAutomationView, definition: AutomationDefinition): HeardAutomationView => ({
   ...was,
   definition,
   name: definition.name,
@@ -164,7 +164,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
 
   /** Shows a change at once, as the window keeps the automation. */
   const shown = useCallback(
-    (change: (view: AutomationView) => AutomationView) => {
+    (change: (view: HeardAutomationView) => HeardAutomationView) => {
       cache.setQueryData<AutomationSnapshot>(keys.automation(automationId), (was) =>
         was === undefined ? was : { ...was, automation: change(was.automation) },
       )

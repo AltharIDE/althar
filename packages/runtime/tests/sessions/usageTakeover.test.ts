@@ -117,6 +117,8 @@ const withAgents = (
             },
           },
           perUse,
+          // An automation's run is looked at a moment after its task ends, not at the next of its every 30 seconds.
+          automations: { tick: Duration.millis(100) },
           ...(workers === undefined ? {} : { workers }),
           each: options,
           ...(trouble.signedOut === undefined ? {} : { signedOut: trouble.signedOut }),

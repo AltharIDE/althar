@@ -72,3 +72,57 @@ pub async fn probe_home(
     })
     .await?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: &str = "home_0123456789abcdef0123456789abcdef";
+    const WORKER: &str = "wrk_0123456789abcdef0123456789abcdef";
+
+    #[tokio::test]
+    async fn reaches_only_a_home_it_trusts_over_https_and_gives_up_on_one_that_isnt_there() {
+        let Ok(certified) = rcgen::generate_simple_self_signed(vec!["home.althar.invalid".into()])
+        else {
+            panic!("a certificate");
+        };
+        let (certificate, key) = (certified.cert.pem(), certified.signing_key.serialize_pem());
+        let enrollment = |home_id, home_ca_pem| WorkerEnrollment {
+            home_id,
+            worker_id: WORKER,
+            home_ca_pem,
+            worker_certificate_pem: certificate.as_bytes(),
+            worker_private_key_pem: key.as_bytes(),
+            server_name: Some("home.althar.invalid"),
+        };
+        let trusted = enrollment(HOME, certificate.as_bytes());
+        assert!(endpoint("https://127.0.0.1:7443", &trusted).is_ok());
+        for (address, enrolled) in [
+            ("http://127.0.0.1:7443", &trusted),
+            ("not an address", &trusted),
+            ("https://127.0.0.1:7443", &enrollment(HOME, b"")),
+            (
+                "https://127.0.0.1:7443",
+                &enrollment("home_1", certificate.as_bytes()),
+            ),
+        ] {
+            assert!(endpoint(address, enrolled).is_err(), "{address}");
+        }
+        // Nothing listens where it was a moment ago.
+        let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else {
+            panic!("a port");
+        };
+        let Ok(address) = listener.local_addr() else {
+            panic!("an address");
+        };
+        drop(listener);
+        let probed = probe_home(&format!("https://{address}"), trusted).await;
+        assert!(probed.is_err());
+        let unnamed = WorkerEnrollment {
+            worker_id: "wrk_1",
+            ..enrollment(HOME, certificate.as_bytes())
+        };
+        let probed = probe_home(&format!("https://{address}"), unnamed).await;
+        assert!(probed.is_err_and(|error| error.to_string() == "Invalid worker or home identity"));
+    }
+}

@@ -10,6 +10,7 @@ import {
   endsValueOf,
   endsWords,
   inOrder,
+  knownDefinition,
   limitWords,
   markOf,
   minuteChoices,
@@ -134,6 +135,19 @@ describe('when an automation runs, in words', () => {
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, { every: 'hour', minute: 0 })).toBe(false)
     expect(sameSchedule({ every: 'week', days: [2, 1], at: '09:00' }, { every: 'week', days: [1, 2], at: '09:00' })).toBe(true)
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, { every: 'week', days: [1], at: '10:00' })).toBe(false)
+  })
+
+  it('says a schedule of a kind a newer home has as a newer kind, and sends back no definition on it', () => {
+    const unknown = { every: 'unknown' } as const
+    expect(whenWords(unknown)).toBe('A newer kind of schedule')
+    expect(whenValueOf(unknown)).toBe('own')
+    expect(whenChoices(unknown).at(-1)).toEqual({ value: 'own', label: 'A newer kind of schedule' })
+    // Two it doesn't know it can't tell apart; one it knows is another.
+    expect(sameSchedule(unknown, unknown)).toBe(true)
+    expect(sameSchedule(unknown, { every: 'hour', minute: 0 })).toBe(false)
+    expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, unknown)).toBe(false)
+    expect(knownDefinition({ ...definition(), schedule: unknown })).toBeNull()
+    expect(knownDefinition(definition())).toEqual(definition())
   })
 
   it('starts Another time from the schedule’s days and time, or every weekday at 9:00 for one every hour, and makes a weekly one', () => {
