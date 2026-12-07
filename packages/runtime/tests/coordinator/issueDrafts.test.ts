@@ -473,7 +473,15 @@ describe('issue drafts', () => {
         yield* stateAfter(400, { errors: [{ message: 'Title is too long', extensions: { code: 'INVALID_INPUT' } }] }),
         'failed',
       )
-    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors })))))
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(runtime(':memory:', {}, { connectors })),
+          // Filed one after another, unpaced as in the tests above, not a second apart.
+          Layer.provide(Layer.succeed(IssuePacing, unpaced)),
+        ),
+      ),
+    )
   })
 
   it.live('fail to file while the tracker wants signing in again, or once its connection is gone', () => {
