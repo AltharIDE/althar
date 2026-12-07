@@ -867,7 +867,11 @@ CREATE TABLE helpers (
   copy_path TEXT,
   snapshot TEXT,
   writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0, 1)),
-  kept_ref TEXT
+  kept_ref TEXT,
+  asks INTEGER NOT NULL DEFAULT 0 CHECK (asks >= 0),
+  asked_at TEXT CHECK (asked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  let_go_at TEXT CHECK (let_go_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  unanswered TEXT
 ) STRICT;
 
 CREATE INDEX helpers_by_task ON helpers (task_id);

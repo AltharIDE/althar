@@ -15,8 +15,8 @@ import m from './MergeNeeds.module.css'
  * (DEV-204), as a card's lines: what is crossed first, each saying what to
  * do, then what waits on someone, then what the host doesn't say, never
  * ticked; its checks always, opening to them, the required ones first and
- * the optional ones apart; and what is met, folded to one line that opens to
- * it.
+ * the optional ones apart, and, passed, how they went; and what is met,
+ * folded to one line that opens to it.
  */
 
 export type MergeNeedState = 'met' | 'unmet' | 'waiting' | 'unknown'
@@ -58,6 +58,15 @@ export interface MergeNeed {
   apart?: { readonly passed: number; readonly failed: readonly string[]; readonly running: number }
 }
 
+/**
+ * How it went, as Althar saw it (DEV-200): `pushes`, its heads; `fixes`, the pushes after a head was sent back, as its
+ * checks failed there, a reviewer asked for changes there, or its lead was asked for changes while it stood.
+ */
+export interface ChecksWent {
+  readonly pushes: number
+  readonly fixes: number
+}
+
 /** A list of names: a, a and b, a, b and c. */
 const listOf = (names: readonly string[]) =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`
@@ -75,6 +84,8 @@ export interface MergeNeedsText {
   todo: (need: MergeNeed, host: string) => string | null
   /** Its optional checks, apart, where any failed or still run. */
   apart: (apart: NonNullable<MergeNeed['apart']>) => string | null
+  /** How its checks went, after the line that says they passed. */
+  went: (went: ChecksWent) => string
   /** The met lines, folded: how many more; or, with nothing left, that the host has all it needs. */
   more: (n: number) => string
   all: (host: string) => string
@@ -213,6 +224,8 @@ export const mergeNeedsText: MergeNeedsText = {
       : apart.running > 0
         ? `${apart.running} optional running`
         : null,
+  went: ({ pushes, fixes }) =>
+    fixes === 0 ? (pushes <= 1 ? 'on the first push' : 'on every push') : fixes === 1 ? 'after 1 fix' : `after ${fixes} fixes`,
   more: (n) => (n === 1 ? '1 more met' : `${n} more met`),
   all: (host) => `Everything ${host} needs is met`,
   optional: 'Optional',
@@ -226,6 +239,8 @@ export interface MergeNeedsProps {
   target?: string
   /** Its checks, which its checks' line opens to; without them, the line doesn't open. */
   checks?: readonly ChangeCheck[]
+  /** How its checks went, said on their line once it is met; without it, nothing. */
+  went?: ChecksWent
   className?: string
   text?: Partial<MergeNeedsText>
 }
@@ -233,7 +248,7 @@ export interface MergeNeedsProps {
 /** Crossed first, then waiting, then not known; in the order the host's list has them within each. */
 const URGENCY: Readonly<Record<MergeNeedState, number>> = { unmet: 0, waiting: 1, unknown: 2, met: 3 }
 
-export function MergeNeeds({ needs, host, target = 'main', checks, className, text }: MergeNeedsProps) {
+export function MergeNeeds({ needs, host, target = 'main', checks, went, className, text }: MergeNeedsProps) {
   const t = { ...mergeNeedsText, ...text, state: { ...mergeNeedsText.state, ...text?.state } }
   const open = needs
     .map((need, at) => ({ need, at }))
@@ -241,13 +256,15 @@ export function MergeNeeds({ needs, host, target = 'main', checks, className, te
     .sort((a, b) => URGENCY[a.need.state] - URGENCY[b.need.state] || a.at - b.at)
     .map(({ need }) => need)
   const met = needs.filter((need) => need.state === 'met' && need.kind !== 'checks')
+  // How its checks went, on their line once it says they passed: never beside a failure, nor where none are required.
+  const wentOn = (need: MergeNeed) => (need.kind === 'checks' && need.state === 'met' && (need.need ?? 1) > 0 ? went : undefined)
   // Keyed by kind and place: two of a kind (a host's other rules) may say the same.
   const line = (need: MergeNeed, at: number) =>
     need.kind === 'checks' && checks !== undefined && checks.length > 0 ? (
-      <ChecksNeed key={need.kind} need={need} checks={checks} host={host} target={target} t={t} />
+      <ChecksNeed key={need.kind} need={need} checks={checks} host={host} target={target} went={wentOn(need)} t={t} />
     ) : (
       <li key={`${need.kind}-${at}`}>
-        <Said need={need} host={host} target={target} t={t} />
+        <Said need={need} host={host} target={target} went={wentOn(need)} t={t} />
       </li>
     )
   const everything = open.every((need) => need.state === 'met')
@@ -313,10 +330,14 @@ function Said({
   need,
   host,
   target,
+  went,
   t,
   opens,
   ...button
-}: { need: MergeNeed; host: string; target: string; t: Text; opens?: ReactNode } & Omit<ComponentPropsWithRef<'button'>, 'children'>) {
+}: { need: MergeNeed; host: string; target: string; went?: ChecksWent | undefined; t: Text; opens?: ReactNode } & Omit<
+  ComponentPropsWithRef<'button'>,
+  'children'
+>) {
   const said = t.said(need, host, target)
   const todo = t.todo(need, host)
   const apart = need.apart === undefined ? null : t.apart(need.apart)
@@ -328,6 +349,7 @@ function Said({
       <span className={m.words}>
         <VisuallyHidden>{t.state[need.state]}: </VisuallyHidden>
         <span className={m.said}>{said}</span>
+        {went !== undefined && <span className={m.todo}>{t.went(went)}</span>}
         {apart !== null && <span className={m.todo}>{apart}</span>}
         {todo !== null && <span className={m.todo}>{todo}</span>}
       </span>
@@ -349,12 +371,14 @@ function ChecksNeed({
   checks,
   host,
   target,
+  went,
   t,
 }: {
   need: MergeNeed
   checks: readonly ChangeCheck[]
   host: string
   target: string
+  went: ChecksWent | undefined
   t: Text
 }) {
   const required = need.required
@@ -368,7 +392,7 @@ function ChecksNeed({
     <li>
       <Disclosure>
         <DisclosureTrigger>
-          <Said need={need} host={host} target={target} t={t} opens={<Caret />} />
+          <Said need={need} host={host} target={target} went={went} t={t} opens={<Caret />} />
         </DisclosureTrigger>
         <Fold bleed={false}>
           <div className={s.list}>

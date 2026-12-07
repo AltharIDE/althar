@@ -52,7 +52,7 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     daemon.once('close', () => resolve())
     daemon.once('error', () => resolve())
   })
-  const { electronApp, page } = await launch(root, { ALTHAR_API_SOCKET: '1' }).catch(async (error: unknown) => {
+  const { electronApp, page } = await launch(root).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     throw error
