@@ -24,6 +24,7 @@ import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
+import { tearDown } from '../../workspace/launches/teardowns'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
 import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
@@ -52,13 +53,15 @@ import { addItem } from '../../store/threads/threads'
  * What holds a folder is asked again just before it goes, while nothing can
  * start on its thread, bring it back, open it or start running from it
  * (`withFolder`); by hand, it stays where more would be lost with it than the
- * person was told. A folder goes only once its last commit is kept, so its
- * changes still read and it comes back from there
- * (`workspace/worktrees/bringBack.ts`), and counts as gone only once nothing
- * of it is left; its branch stays. An idle lead still held on it stops first.
- * Its thread says it went, as a line. The task's own folder, around its
- * repositories' worktrees, goes once nothing is left in it but what agents'
- * tools keep there (`LEFT_BY_TOOLS`), as do those left so from before.
+ * person was told. Just before a worktree goes, its repository's teardown
+ * runs in it (`workspace/launches/teardowns.ts`), and never holds it up. A
+ * folder goes only once its last commit is kept, so its changes still read
+ * and it comes back from there (`workspace/worktrees/bringBack.ts`), and
+ * counts as gone only once nothing of it is left; its branch stays. An idle
+ * lead still held on it stops first. Its thread says it went, as a line.
+ * The task's own folder, around its repositories' worktrees, goes once
+ * nothing is left in it but what agents' tools keep there (`LEFT_BY_TOOLS`),
+ * as do those left so from before.
  *
  * What each folder takes on the disk, and what holds it, is measured in
  * the background as Settings asks, and kept a while. A sweep runs a while
@@ -573,6 +576,8 @@ export class FolderCleanup extends Context.Service<
           for (const workspace of candidate.workspaces) {
             if (workspace.access === 'write') {
               if (existsSync(workspace.path)) {
+                // What its setup started outside it is undone first, in it, as its repository's teardown says; it goes all the same.
+                yield* tearDown(workspace.id)
                 // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
                 yield* kept(workspace.path, `${KEPT}${workspace.id}`)
                 const copy = reviewCopyOf(workspace.path)

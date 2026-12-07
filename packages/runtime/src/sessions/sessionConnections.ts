@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, posix, relative, sep } from 'node:path'
+import { dirname, join, posix, relative, sep } from 'node:path'
 import { type StartServers, type StartStepName, startFailedWords, workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -32,7 +32,7 @@ import type { InstanceInfo } from '../store/instance/instance'
 import { type LeftRunning, stillBusy } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
 import type { Live } from '../store/instance/live'
-import { WORK, workOf } from '../kit/machine/machine'
+import { composeEnvOf, WORK, workOf } from '../kit/machine/machine'
 import { type Permissions, type RequestContext, moveSession } from '../policy/permissions/permissions'
 import type { Policies } from '../policy/policies'
 import { processes, treeOf } from '../kit/machine/ports'
@@ -586,9 +586,21 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
       }
+      // A task's own folder names its Compose stack, as its setup, its runs and its teardown have it, a review's that runs the
+      // pull request's code too; the person's checkout, Local, keeps Compose's own name.
+      const stack =
+        selectedWorker === null && thread.role === 'task'
+          ? thread.repositories.find((repository) => repository.local === 0)?.worktree
+          : undefined
       const transport = entry.transport(
         cwdOf(thread),
-        { ...accounts.env(account), [WORK]: work, ...guarded, ALTHAR_WORKER: sessionId },
+        {
+          ...accounts.env(account),
+          [WORK]: work,
+          ...(stack === undefined ? {} : composeEnvOf(dirname(stack))),
+          ...guarded,
+          ALTHAR_WORKER: sessionId,
+        },
         transportOptions,
       )
       const processId = selectedWorker === null && transport._tag === 'Process' ? yield* newId(Ids.process) : undefined

@@ -1,6 +1,7 @@
 import { plainTitle, startStepWords, toolWordsOf } from '@althar/contracts'
 import type {
   AllowedBy,
+  AnsweredFrom,
   AttachedFile,
   CheckLogShown,
   FileMention,
@@ -92,6 +93,8 @@ export type Part =
       readonly server?: NonNullable<ToolContent['server']>
       /** The project's rule that let it through without asking (ADR-018), where one did. */
       readonly allowedBy?: AllowedBy
+      /** For a call that asked the person: where they answered it, where Althar kept it. */
+      readonly answeredFrom?: AnsweredFrom
       /** For a command: its output so far, or how much it printed once it ended (renderer/shared/items/handed.ts). */
       readonly ran: Ran | null
       /** How a command ended, where it says. */
@@ -542,6 +545,7 @@ const partOf = (
           state,
           command: null,
           ...(state === ToolState.Declined && why !== undefined ? { why } : {}),
+          ...(item.content.answeredFrom === undefined ? {} : { answeredFrom: item.content.answeredFrom }),
           ran: null,
           exit: null,
           touches: [],
@@ -611,6 +615,7 @@ const partOf = (
         command: item.content.command,
         ...(item.content.label === undefined ? {} : { label: item.content.label }),
         ...(item.content.allowedBy === undefined ? {} : { allowedBy: item.content.allowedBy }),
+        ...(item.content.answeredFrom === undefined ? {} : { answeredFrom: item.content.answeredFrom }),
         ...(state === ToolState.Declined && why !== undefined ? { why } : {}),
         ...(state === ToolState.Declined && refused !== undefined ? { refused } : {}),
         ...(state === ToolState.Failed && item.content.server !== undefined ? { server: item.content.server } : {}),

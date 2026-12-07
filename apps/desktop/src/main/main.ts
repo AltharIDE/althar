@@ -29,6 +29,7 @@ import { startReports } from './report/reports'
 import { runtimeProcess } from './runtimeProcess/runtimeProcess'
 import { answerSeals } from './system/sealing'
 import { answerSystem } from './system/system'
+import { holdLinks } from './windows/appLinks'
 import { holdUpdates } from './updates/updater'
 import type { UpdateGlance } from './updates/updates'
 import { startUsage } from './diagnostics/usage'
@@ -147,6 +148,19 @@ if (!primary) app.quit()
 const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 
 /*
+ * Links that open Althar (windows/appLinks.ts), heard before the app is
+ * ready, as macOS hands one over as Althar starts, and held until the first
+ * window is open; a second launch, on a link or not, brings the window
+ * forward through them.
+ */
+const links = holdLinks(
+  app,
+  { argv: primary ? process.argv : [], platform: process.platform },
+  (link) => windows.openDraft(link),
+  () => void windows.bringForward(),
+)
+
+/*
  * The app's logs (diagnostics/logs.ts, DEV-61): where the system keeps an app's logs, or
  * in a profile of its own where one was given, so a test's stay with it.
  */
@@ -190,6 +204,7 @@ const preferences = holdPreferences({
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
     if (key === 'showLoad') runtime.meter()
+    if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
   },
 })
@@ -388,6 +403,8 @@ void ready.then(() => {
     .then(() => Promise.all([appearance.first(), look.first(FIRST_CHROME_WAIT)]))
     .then(() => {
       if (!background && windows.count() === 0) windows.open()
+      // A link Althar was started on, and any that came as it started, go to the window now it is open.
+      links.windowsOpen()
     })
   startReports({
     profile: () => locations().profile,
@@ -415,9 +432,6 @@ void ready.then(() => {
     if (windows.available().size === 0) windows.open()
   })
 })
-
-// A second launch of Althar on this profile: the first one comes forward.
-app.on('second-instance', () => void ready.then(windows.bringForward))
 
 // Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {

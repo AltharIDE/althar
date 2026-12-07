@@ -3,6 +3,7 @@ import { isAbsolute, sep } from 'node:path'
 
 import {
   AllowedBy,
+  AnsweredFrom,
   AttachedFile,
   AutomationCard,
   CheckLogShown,
@@ -28,7 +29,7 @@ import { builtIn, descriptionsIn, evidenceOf, keptViewsIn, shownOf, unverifiedIn
 import { keptIn, sentOf } from '../../connections/codeHosts/lineComments'
 import { filesOf, outputOf, picturesOf } from '../../store/artifacts/handed'
 import { changeOf, field, parse, PRODUCTS, text } from '../../connections/codeHosts/changeSnapshot'
-import { documentKept, documentText, outputText } from '../../sessions/reading'
+import { documentKept, documentText, outputText, tablePage, tablePageKept, tableRows, tableRowsKept } from '../../sessions/reading'
 import { NotFound } from '../../kit/errors/errors'
 import { KEPT } from '../../workspace/worktrees/bringBack'
 import { commitsOf } from '../../kit/git/git'
@@ -147,6 +148,8 @@ export interface ItemRow {
   /** For a refused tool call: why it was, and who decided: Althar's rules, the lead or the person. */
   readonly reason?: string | null
   readonly decidedBy?: 'rules' | 'coordinator' | 'person' | null
+  /** For a tool call that asked, or a question: where the person answered it, as JSON; null where Althar did, or it wasn't kept. */
+  readonly answeredFrom?: string | null
   /** For a question: its call's state and payload, where its answer is. */
   readonly questionState?: string | null
   readonly questionPayload?: string | null
@@ -159,6 +162,15 @@ export interface ItemRow {
 
 const decodeAnswers = Schema.decodeUnknownOption(Schema.Record(Schema.String, FieldAnswer))
 const decodeAllowedBy = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(AllowedBy)))
+
+const decodeAnsweredFrom = Schema.decodeUnknownOption(Schema.fromJsonString(AnsweredFrom))
+
+/** Where the person answered a call or a question, where their decision kept it. */
+const answeredFromOf = (row: ItemRow) =>
+  Option.match(row.answeredFrom == null ? Option.none() : decodeAnsweredFrom(row.answeredFrom), {
+    onNone: () => ({}),
+    onSome: (answeredFrom) => ({ answeredFrom }),
+  })
 
 /** The first of the allow rules a decision keeps, or none where it keeps none. */
 const allowedByOf = (rule: string | null | undefined) =>
@@ -262,6 +274,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           declined: row.decision === 'reject',
           ...(row.decision === 'reject' && row.decidedBy ? { declinedBy: row.decidedBy } : {}),
           ...(row.decision === 'reject' && row.reason ? { declinedWhy: row.reason } : {}),
+          ...answeredFromOf(row),
           ...(row.asks === 1 ? { asks: true } : {}),
           ...(allowedBy === undefined ? {} : { allowedBy }),
           ...skillOf(content.skill),
@@ -427,6 +440,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           toolCallId: toolCallId === '' ? null : toolCallId,
           state,
           answers: state === 'answered' ? Option.getOrNull(decodeAnswers(field(payload, 'answers'))) : null,
+          ...(state === 'answered' ? answeredFromOf(row) : {}),
           withdrawn: state === 'withdrawn' ? (text(payload, 'withdrawn') === 'turn' ? 'turn' : 'task') : null,
         },
       }
@@ -574,7 +588,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
   }
 }
 
-/** A thread's items one by one, as a window reads each it hears changed; what a command printed; a document an agent wrote. */
+/** A thread's items one by one, as a window reads each it hears changed; what a command printed; a document or a table an agent handed back. */
 export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit, { cardOf }: Cards) => {
   /**
    * One item, read by id, as a window does each one it hears changed: null for one the thread keeps for Althar and never
@@ -586,6 +600,29 @@ export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit,
       const row = items[0]
       if (row === undefined) return yield* new NotFound({ kind: 'thread item', id: itemId })
       return (row.kind === 'task' ? yield* cardOf(row) : itemOf(row)) ?? null
+    })
+
+  /**
+   * Where a file a thread's agent handed back is read from: its task's worktrees as they are here, or, its folder removed
+   * once it finished, the commit kept as it went (ADR-056), where one it committed still reads. Whose it is: the worktree
+   * an absolute path is in, else the first. The coordinator hands back none.
+   */
+  const placeOf = (threadId: string, path: string, kind: 'document' | 'file') =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
+      if (thread?.taskId == null) return yield* new NotFound({ kind, id: path })
+      const worktrees = yield* worktreesOf(thread.taskId)
+      const owner = isAbsolute(path)
+        ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
+        : worktrees[0]
+      if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
+        const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.workspaceId}`, `refs/heads/${owner.branch}`])
+        const head = kept ?? branch
+        if (head === null) return yield* new NotFound({ kind, id: path })
+        return { kept: { root: owner.root, head, worktree: owner.path } }
+      }
+      return { worktrees: worktrees.map((worktree) => worktree.path) }
     })
 
   /** One item a page shows, by id; not found where the thread has none, or keeps it for Althar alone. */
@@ -610,31 +647,25 @@ export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit,
     document: (threadId, path) =>
       run(
         onReaders(
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient
-            // A task's documents are in its worktrees here; the coordinator writes none.
-            const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
-            if (thread?.taskId == null) return yield* new NotFound({ kind: 'document', id: path })
-            const worktrees = yield* worktreesOf(thread.taskId)
-            // Whose it is: the worktree an absolute path is in, else the first.
-            const owner = isAbsolute(path)
-              ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
-              : worktrees[0]
-            // Its folder removed once it finished, a document it committed reads from the commit kept as it went (ADR-056).
-            if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
-              const [kept = null, branch = null] = yield* commitsOf(owner.root, [
-                `${KEPT}${owner.workspaceId}`,
-                `refs/heads/${owner.branch}`,
-              ])
-              const head = kept ?? branch
-              if (head === null) return yield* new NotFound({ kind: 'document', id: path })
-              return yield* documentKept(path, { root: owner.root, head, worktree: owner.path })
-            }
-            return yield* documentText(
-              path,
-              worktrees.map((worktree) => worktree.path),
-            )
-          }),
+          Effect.flatMap(placeOf(threadId, path, 'document'), (place) =>
+            'kept' in place ? documentKept(path, place.kept) : documentText(path, place.worktrees),
+          ),
+        ),
+      ),
+    table: (threadId, path, after) =>
+      run(
+        onReaders(
+          Effect.flatMap(placeOf(threadId, path, 'file'), (place) =>
+            'kept' in place ? tablePageKept(path, place.kept, after) : tablePage(path, place.worktrees, after),
+          ),
+        ),
+      ),
+    tableRows: (threadId, path) =>
+      run(
+        onReaders(
+          Effect.flatMap(placeOf(threadId, path, 'file'), (place) =>
+            'kept' in place ? tableRowsKept(path, place.kept) : tableRows(path, place.worktrees),
+          ),
         ),
       ),
   } satisfies Partial<Queries['Service']>

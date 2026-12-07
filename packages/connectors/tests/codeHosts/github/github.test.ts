@@ -290,6 +290,35 @@ describe('GitHub as a code host', () => {
     }),
   )
 
+  it.effect('says who made a commit: the account GitHub links its author to, else an app by its address, else a person', () =>
+    Effect.gen(function* () {
+      const author = (name: string, email: string) => ({ author: { name, email, date: '2026-12-07T09:00:00Z' } })
+      const { host } = github([
+        [
+          'GET',
+          `${REPO}/commits/fixed`,
+          {
+            json: {
+              author: { id: 209825114, login: 'claude[bot]', type: 'Bot' },
+              commit: author('claude[bot]', '209825114+claude[bot]@users.noreply.github.com'),
+            },
+          },
+        ],
+        ['GET', `${REPO}/commits/mine`, { json: { author: { id: 5, login: 'you', type: 'User' }, commit: author('You', 'you@x') } }],
+        [
+          'GET',
+          `${REPO}/commits/unlinked`,
+          { json: { author: null, commit: author('autofix', '114827586+autofix-ci[bot]@users.noreply.github.com') } },
+        ],
+        ['GET', `${REPO}/commits/stranger`, { json: { author: null, commit: author('Dana', 'dana@x') } }],
+      ])
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'fixed'), { id: '209825114', login: 'claude[bot]', name: null, bot: true })
+      assert.isFalse((yield* host.madeBy(repository, 'mine'))?.bot)
+      assert.deepInclude(yield* host.madeBy(repository, 'unlinked'), { login: 'autofix', bot: true })
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'stranger'), { id: 'dana@x', login: 'Dana', name: 'Dana', bot: false })
+    }),
+  )
+
   it.effect('merges without the queue only on the explicit action and fresh bypass permission, at the head shown', () =>
     Effect.gen(function* () {
       let allowed = true

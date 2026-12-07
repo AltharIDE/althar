@@ -292,6 +292,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn writes_straight_to_the_stream_whatever_it_replays() {
+        let (mut far, near) = tokio::io::duplex(64);
+        let mut stream = Prefixed::new(b"client hello".to_vec(), near);
+        assert!(stream.write_all(b"server hello").await.is_ok());
+        assert!(stream.shutdown().await.is_ok());
+        let mut read = String::new();
+        assert!(far.read_to_string(&mut read).await.is_ok());
+        assert_eq!(read, "server hello");
+    }
+
+    #[tokio::test]
     async fn passes_vectored_writes_through_so_queued_records_go_together() {
         let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
             panic!("a port");
@@ -352,5 +363,36 @@ mod tests {
         assert!(matches!(wrong, Err(TlsError::Name { .. })));
         assert!(load_roots(&chain).is_ok());
         assert!(https_client(None).is_ok());
+        // A file whose PEM is broken, and a key that isn't the certificate's.
+        let broken = folder.path().join("broken.pem");
+        let _ = std::fs::write(
+            &broken,
+            "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n",
+        );
+        assert!(matches!(load_chain(&broken), Err(TlsError::Pem { .. })));
+        let Ok(other) = rcgen::KeyPair::generate() else {
+            panic!("a key");
+        };
+        let other_key = folder.path().join("other.key");
+        let _ = std::fs::write(&other_key, other.serialize_pem());
+        let mismatched = link_server(&chain, &other_key, "link.eu.althar-relay.net");
+        assert!(matches!(mismatched, Err(TlsError::Rustls { .. })));
+    }
+
+    #[test]
+    fn says_a_certificate_is_for_no_name_it_cant_read() {
+        let Ok(certified) =
+            rcgen::generate_simple_self_signed(vec!["link.eu.althar-relay.net".to_owned()])
+        else {
+            panic!("a certificate");
+        };
+        let certificate = certified.cert.der();
+        assert!(certificate_names(certificate, "link.eu.althar-relay.net"));
+        assert!(!certificate_names(certificate, "link.na.althar-relay.net"));
+        assert!(!certificate_names(certificate, "not a name"));
+        assert!(!certificate_names(
+            &CertificateDer::from(b"not a certificate".to_vec()),
+            "link.eu.althar-relay.net"
+        ));
     }
 }

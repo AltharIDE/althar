@@ -1227,6 +1227,11 @@ export class Coordinator extends Context.Service<
        * the draft_task handler and the calls' events, on fibers of their own, never undo each other's.
        */
       const draftsBy = new Map<string, Drafts>()
+      /**
+       * The task each draft of a thread's last turn became, by its key, kept once the turn is over and its drafts go: a
+       * window hears they went a moment later, and Hold pressed on one meanwhile still holds the task's plan (`holdDraft`).
+       */
+      const draftedBy = new Map<string, ReadonlyMap<string, string>>()
       const coordinatorProjects = new Map<string, string | null>()
       const coordinatorProject = (threadId: string) =>
         Effect.gen(function* () {
@@ -1258,6 +1263,8 @@ export class Coordinator extends Context.Service<
             if (projectId !== null)
               for (const draft of drafts.drafts)
                 if (draft.taskId !== null && !draft.planned) yield* postCard(projectId as ProjectId, draft.taskId)
+            const ended = draftsBy.get(event.threadId)?.drafts ?? []
+            draftedBy.set(event.threadId, new Map(ended.flatMap((draft) => (draft.taskId === null ? [] : [[draft.key, draft.taskId]]))))
             yield* redraft(event.threadId, turnEnded)
             return
           }
@@ -1406,8 +1413,10 @@ export class Coordinator extends Context.Service<
       const holdDraft = (threadId: string, key: string, actorId: ActorId) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
+          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds.
+          const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
           const taskId =
-            draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)?.taskId ?? (key.startsWith('task:') ? key.slice(5) : null)
+            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ?? (key.startsWith('task:') ? key.slice(5) : null)
           if (taskId === null) return
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
@@ -3932,7 +3941,8 @@ export class Coordinator extends Context.Service<
           defineTool({
             name: 'stop_helper',
             roles: 'lead',
-            description: 'Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again.',
+            description:
+              'Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again. One that ended, kept to be asked more, is let go: its agent and its copy go, and it can’t be asked any more.',
             input: { type: 'object', properties: { helper: { type: 'string' } }, required: ['helper'] },
             decode: StopAsked,
             call: (asked, access) => stopHelper(access, asked),

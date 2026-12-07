@@ -177,7 +177,12 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   modelGone: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
   modelRefused: Schema.optional(Schema.String),
-}) {}
+}) {
+  /** The step it stopped on, then the cause, as a person reads them. */
+  get said() {
+    return [this.stoppedOn, this.summary].filter((part) => part !== undefined && part !== '').join(' ')
+  }
+}
 
 /** The agent didn't take the effort it was asked for, or offers none; it carries on as it was. */
 export class EffortUnchanged extends Schema.TaggedError<EffortUnchanged>()('EffortUnchanged', {
@@ -429,6 +434,17 @@ export class DraftChanged extends Schema.TaggedError<DraftChanged>()('DraftChang
 export class DocumentRefused extends Schema.TaggedError<DocumentRefused>()('DocumentRefused', {
   path: Schema.String,
   reason: Schema.Literals(['not_markdown', 'outside', 'too_large']),
+}) {}
+
+/**
+ * A table the window asked for that Althar won't read: a file that isn't a
+ * CSV or TSV, one outside the task's worktrees, one too large to show, or one
+ * that doesn't read as a table, from the line its row starts on.
+ */
+export class TableRefused extends Schema.TaggedError<TableRefused>()('TableRefused', {
+  path: Schema.String,
+  reason: Schema.Literals(['not_table', 'outside', 'too_large', 'broken']),
+  line: Schema.optional(Schema.Int),
 }) {}
 
 /**

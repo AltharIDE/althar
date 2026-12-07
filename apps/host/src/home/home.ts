@@ -163,7 +163,8 @@ export const serveHome = (
         }).pipe(Effect.ensuring(Effect.sync(() => files.key.fill(0))))
         networkFingerprint = files.networkFingerprint
       }
-      const endpoint = yield* host.listenLocal(options.profile, networkFingerprint)
+      // Its operator and a window over SSH pair devices and add workers through it, as a home's service lets them (`admin`).
+      const endpoint = yield* host.listenLocal(options.profile, networkFingerprint === undefined ? {} : { networkFingerprint })
       yield* ready({
         homeId: endpoint.homeId,
         hostDeviceId: host.deviceId,

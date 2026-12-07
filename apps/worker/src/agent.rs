@@ -2116,6 +2116,135 @@ mod config_tests {
     }
 
     #[test]
+    fn a_run_resolves_to_its_projects_agent_and_a_folder_a_new_attempt_never_shares()
+    -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("workspaces");
+        crate::agent_workspace::private_directory(&root)?;
+        let binary = std::env::current_exe()?.canonicalize()?;
+        let project = format!("proj_{}", "1".repeat(32));
+        let config = temp.path().join("agents.conf");
+        let agent = |provider: &str| format!("{project}\t{provider}\t{}\n", binary.display());
+        fs::write(&config, format!("{}\n{}", root.display(), agent("codex")))?;
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+        let loaded = AgentConfig::read(&config)?;
+        let root = root.canonicalize()?;
+        assert_eq!(loaded.workspaces(), root);
+        let run = AgentRunStart {
+            run_id: format!("war_{}", "a".repeat(32)),
+            workspace_id: format!("ws_{}", "b".repeat(32)),
+            project_id: project.clone(),
+            provider_id: "codex".into(),
+            ..Default::default()
+        };
+        let (provider, folder) = loaded.resolve(&run)?;
+        assert_eq!(provider.map(|one| &one.executable), Some(&binary));
+        assert_eq!(folder, root.join(&project).join(&run.workspace_id));
+        // A run that brings its checkout has a folder of its own, beside any an interrupted agent left.
+        let sent = AgentRunStart {
+            source: Some(crate::wire::AgentWorkspaceSource::default()),
+            ..run.clone()
+        };
+        assert_eq!(
+            loaded.resolve(&sent)?.1,
+            root.join(&project)
+                .join(format!("{}-{}", run.workspace_id, run.run_id))
+        );
+        // A folder with no agent of its own opens for any agent of its project, and may be kept.
+        let folder_alone = AgentRunStart {
+            provider_id: String::new(),
+            keep: true,
+            ..run.clone()
+        };
+        assert!(loaded.resolve(&folder_alone)?.0.is_none());
+        for refused in [
+            AgentRunStart {
+                run_id: "war_1".into(),
+                ..run.clone()
+            },
+            AgentRunStart {
+                workspace_id: "ws_1".into(),
+                ..run.clone()
+            },
+            AgentRunStart {
+                keep: true,
+                ..run.clone()
+            },
+            AgentRunStart {
+                provider_id: "claude".into(),
+                ..run.clone()
+            },
+            AgentRunStart {
+                project_id: format!("proj_{}", "2".repeat(32)),
+                ..folder_alone.clone()
+            },
+        ] {
+            assert!(loaded.resolve(&refused).is_err(), "{refused:?}");
+        }
+        // Not set up by its home: nothing is said of who is signed in or ready, and it has no MCP servers.
+        assert!(loaded.signed_in().is_empty());
+        assert!(loaded.readiness().is_none());
+        assert!(loaded.mcp_for(&project).is_empty());
+        // No agent, a root that isn't a path, an agent twice or with no name, or one inside the workspaces.
+        let inside = root.join("agent");
+        fs::copy(&binary, &inside)?;
+        for text in [
+            format!("{}\n", root.display()),
+            format!("workspaces\n{}", agent("codex")),
+            format!("{}\n{}{}", root.display(), agent("codex"), agent("codex")),
+            format!("{}\n{}", root.display(), agent("")),
+            format!(
+                "{}\n{project}\tcodex\t{}\n",
+                root.display(),
+                inside.display()
+            ),
+            format!("{}\n{}\0", root.display(), agent("codex")),
+        ] {
+            fs::write(&config, &text)?;
+            assert!(AgentConfig::read(&config).is_err(), "{text}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_unit_passes_its_agent_input_on_and_takes_a_later_lease_until_a_frame_it_cant_read()
+    -> io::Result<()> {
+        let later = monotonic_ms() + 120_000;
+        let (mut control, mut permit) = tokio::net::unix::pipe::pipe()?;
+        let (deadline, lease) = watch::channel(monotonic_ms() + 60_000);
+        let (mut stdin, mut agent) = duplex(64);
+        unit_write(&mut control, b"hello, ").await?;
+        control.write_u8(UNIT_LEASE).await?;
+        control.write_u64_le(later).await?;
+        unit_write(&mut control, b"again").await?;
+        control.write_u8(9).await?;
+        let ended = control_input(&mut permit, &mut stdin, deadline).await;
+        assert!(ended.is_err_and(|error| error.to_string() == "Invalid agent unit control frame"));
+        assert_eq!(*lease.borrow(), later);
+        drop(stdin);
+        let mut written = String::new();
+        agent.read_to_string(&mut written).await?;
+        assert_eq!(written, "hello, again");
+        // A lease that has run out, or input of nothing, ends it.
+        for (kind, rest) in [
+            (UNIT_LEASE, monotonic_ms().to_le_bytes().to_vec()),
+            (UNIT_INPUT, vec![0, 0]),
+        ] {
+            let (mut control, mut permit) = tokio::net::unix::pipe::pipe()?;
+            control.write_u8(kind).await?;
+            control.write_all(&rest).await?;
+            let deadline = watch::channel(monotonic_ms() + 60_000).0;
+            let (mut stdin, _agent) = duplex(64);
+            assert!(
+                control_input(&mut permit, &mut stdin, deadline)
+                    .await
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn an_agent_for_any_project_runs_for_each_the_home_sends_and_says_who_is_signed_in()
     -> io::Result<()> {
         let temp = tempfile::tempdir()?;

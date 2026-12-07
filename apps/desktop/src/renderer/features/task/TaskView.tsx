@@ -147,6 +147,7 @@ import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { composerComment, isDiffDraft, takeComments, takeOff, toLineComment, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
+import { QuoteSelected } from '../../shared/conversation/QuoteSelected'
 import { useLead } from '../../shared/conversation/useLead'
 import { REQUEST, taskGraphOf } from './graph/graph'
 import { GraphFace } from './graph/GraphFace'
@@ -642,6 +643,8 @@ export function TaskView({
   // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(model.snapshot?.session ?? null, model.choose)
   const composing = useComposer(kept, images, who, model)
+  // Its thread, where words its lead said, selected, can be quoted into the composer.
+  const said = useRef<HTMLElement>(null)
   // Where its code host is connected, opened beside its outputs once its branch is pushed.
   const [connecting, setConnecting] = useState(false)
   // Tasks the person just stopped this one waiting for: gone from its list at once, until its head is read again.
@@ -2051,7 +2054,7 @@ export function TaskView({
                       )
                     }
                   >
-                    <Thread label={text.thread} busy={busy}>
+                    <Thread ref={said} label={text.thread} busy={busy}>
                       {opening}
                       <ThreadShellProvider value={shell}>
                         <ThreadWaysContext.Provider value={ways}>
@@ -2186,6 +2189,7 @@ export function TaskView({
           )}
           {host.lightbox}
           {turnUndo.dialog}
+          <QuoteSelected within={said} composer={composing} dictation={voice.dictation} />
           {changingTeam && (
             <ChangeTeam projectId={snapshot.project.id} task={teamed} agents={model.agents} onClose={() => setChangingTeam(false)} />
           )}

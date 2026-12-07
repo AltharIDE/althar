@@ -377,6 +377,8 @@ export const runtime = (
     /** How long a change's checks may run before it is the person's; 45 minutes unless a test says. */
     readonly checksStuck?: Duration.Duration
     readonly checksTold?: Duration.Duration
+    /** How long a lead holds back from failed checks while another agent is at work on its pull request; 20 minutes unless a test says. */
+    readonly othersWait?: Duration.Duration
     /** How long a publish step that may pass waits before it is tried again; none at all unless a test says. */
     readonly publishAgain?: Duration.Duration
     /** How long a task is under way after its agent went or its lead's turn ended; none at all unless a test says. */
@@ -411,6 +413,8 @@ export const runtime = (
     readonly setups?: SetupOptions
     /** How this computer's load is read. */
     readonly load?: LoadOptions
+    /** How often the search index looks for what changed, once it has caught up: every 300 milliseconds unless a test says. */
+    readonly finderEvery?: Duration.Duration
     /** How plan usage is read from each agent. */
     readonly usage?: PlanUsageOptions
     /** When a lead that ended its turn counts as done, and how long a round waits for one that isn't. */
@@ -476,6 +480,7 @@ export const runtime = (
     checksAppear: more.checksAppear ?? Duration.zero,
     ...(more.checksStuck === undefined ? {} : { checksStuck: more.checksStuck }),
     ...(more.checksTold === undefined ? {} : { checksTold: more.checksTold }),
+    ...(more.othersWait === undefined ? {} : { othersWait: more.othersWait }),
     publishAgain: more.publishAgain ?? Duration.zero,
     ...(more.agentConfigs === undefined ? {} : { agentConfigs: more.agentConfigs }),
     betweenAgents: more.betweenAgents ?? Duration.zero,
@@ -493,6 +498,7 @@ export const runtime = (
     ...(more.editors === undefined ? {} : { editors: more.editors }),
     setups: { shell: '/bin/sh', ...more.setups },
     ...(more.load === undefined ? {} : { load: more.load }),
+    ...(more.finderEvery === undefined ? {} : { finderEvery: more.finderEvery }),
     // No test reads a real sign-in: a provider's usage endpoint answers that there is none, unless a test says.
     usage: { readEndpoint: () => Promise.resolve({ kind: 'none' as const }), ...more.usage },
     // A round waits a moment, not two seconds, for its lead to report what it left running after its turn: the fake

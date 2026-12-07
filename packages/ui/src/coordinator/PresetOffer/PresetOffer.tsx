@@ -181,8 +181,8 @@ export function PresetOffer({ name, near, kept, onKeep, onDecline, onUndo, text 
           </span>
         }
       >
-        {/* Its hover card says what it is: no tooltip over it. */}
-        <IconButton icon="info" label={t.aboutLabel} size="small" tooltipShut className={s.info} />
+        {/* Its hover card says what it is: no tooltip of its own, which would close the card as it tried to open. */}
+        <IconButton icon="info" label={t.aboutLabel} size="small" tooltip={false} className={s.info} />
       </HoverCard>
     </span>
   )

@@ -478,6 +478,175 @@ mod tests {
         );
     }
 
+    fn on(result: &Resolution) -> Vec<(&str, &str, &Source)> {
+        result
+            .on
+            .iter()
+            .map(|r| (r.name.as_str(), r.version.as_str(), &r.from))
+            .collect()
+    }
+
+    #[test]
+    fn what_a_team_gives_its_people_goes_with_them_as_a_recommendation() {
+        let index = Index::new(decode_list(&northbank(), "").unwrap());
+        let org = json!({ "kind": "organization" });
+        let studio = json!({ "kind": "team", "team": id("team", 4) });
+        let fx = json!({ "kind": "team", "team": id("team", 2) });
+        let items = [
+            item("lint", org, json!({ "version": "org" })),
+            item(
+                "lint",
+                studio,
+                json!({ "version": "studio", "standing": "required", "reach": "people" }),
+            ),
+            item(
+                "fmt",
+                fx,
+                json!({ "version": "fx", "standing": "required", "reach": "people" }),
+            ),
+        ];
+        // Sofia, of Design Studio, on FX Manager's project: her team's item beats the organization's, as a
+        // recommendation only; FX Manager's people's item isn't hers.
+        let sofia = resolve_setup(
+            &index,
+            &id("act", 4),
+            &id("proj", 1),
+            &items,
+            &Own::default(),
+        );
+        let recommended = Source::Level {
+            level: Level::Team {
+                team: id("team", 4),
+            },
+            standing: Standing::Recommended,
+        };
+        assert_eq!(on(&sofia), [("lint", "studio", &recommended)]);
+        assert!(sofia.off.is_empty() && sofia.to_settle.is_empty());
+        // On their own team's project, what FX Manager gives its people doesn't come again by them.
+        let ana = resolve_setup(
+            &index,
+            &id("act", 2),
+            &id("proj", 1),
+            &items,
+            &Own::default(),
+        );
+        assert_eq!(
+            on(&ana).iter().map(|(name, ..)| *name).collect::<Vec<_>>(),
+            ["lint"]
+        );
+    }
+
+    #[test]
+    fn the_persons_own_wins_unless_a_level_requires_another_version() {
+        let index = Index::new(decode_list(&northbank(), "").unwrap());
+        let org = json!({ "kind": "organization" });
+        let items = [
+            item(
+                "lint",
+                org.clone(),
+                json!({ "standing": "required", "version": "org" }),
+            ),
+            item("style", org, json!({ "version": "org" })),
+        ];
+        let added = |name: &str| Added {
+            kind: SetupKind::Skill,
+            name: name.into(),
+            version: "own".into(),
+        };
+        let own = Own {
+            added: vec![added("lint"), added("style"), added("mine")],
+            choices: HashMap::new(),
+        };
+        let result = resolve_setup(&index, &id("act", 2), &id("proj", 1), &items, &own);
+        let required = Source::Level {
+            level: Level::Organization,
+            standing: Standing::Required,
+        };
+        assert_eq!(
+            on(&result),
+            [
+                ("lint", "org", &required),
+                ("mine", "own", &Source::Own),
+                ("style", "own", &Source::Own)
+            ]
+        );
+        // What the organization requires is used, and the person's other version is theirs to take up with it.
+        assert_eq!(result.to_settle.len(), 1);
+        assert_eq!(
+            result.to_settle[0]
+                .offers
+                .iter()
+                .map(|r| r.version.as_str())
+                .collect::<Vec<_>>(),
+            ["org", "own"]
+        );
+    }
+
+    #[test]
+    fn two_versions_offered_at_the_same_level_are_for_someone_to_settle() {
+        let index = Index::new(decode_list(&northbank(), "").unwrap());
+        let org = json!({ "kind": "organization" });
+        let items = [
+            item("zed", org.clone(), json!({ "version": "x" })),
+            item("zed", org.clone(), json!({ "version": "y" })),
+            item("fmt", org.clone(), json!({ "version": "a" })),
+            item("fmt", org, json!({ "version": "b" })),
+        ];
+        let result = resolve_setup(
+            &index,
+            &id("act", 2),
+            &id("proj", 1),
+            &items,
+            &Own::default(),
+        );
+        // The first offered goes on meanwhile; what's to settle is in key order, as the TypeScript sorted it.
+        assert_eq!(
+            on(&result)
+                .iter()
+                .map(|(name, version, _)| (*name, *version))
+                .collect::<Vec<_>>(),
+            [("fmt", "a"), ("zed", "x")]
+        );
+        assert_eq!(
+            result
+                .to_settle
+                .iter()
+                .map(|u| (u.name.as_str(), u.offers.len()))
+                .collect::<Vec<_>>(),
+            [("fmt", 2), ("zed", 2)]
+        );
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_an_item() {
+        let base = json!({ "kind": "skill", "name": "lint", "version": "v1", "level": { "kind": "organization" },
+                           "standing": "recommended", "function": null, "reach": "projects" });
+        for (key, value, said) in [
+            (
+                "level",
+                json!({ "kind": "team", "team": "markets" }),
+                "level.team: not a team id",
+            ),
+            (
+                "level",
+                json!({ "kind": "project", "project": id("team", 1) }),
+                "level.project: not a proj id",
+            ),
+            (
+                "level",
+                json!({ "kind": "home" }),
+                "level.kind: not the organization, a team or a project",
+            ),
+            ("standing", json!("mandatory"), "standing: not one it knows"),
+            ("function", json!("Frontend"), "function: not a fn id"),
+            ("reach", json!("everyone"), "reach: not one it knows"),
+        ] {
+            let mut item = base.clone();
+            item[key] = value;
+            assert_eq!(decode_item(&item, "").unwrap_err().0, said);
+        }
+    }
+
     #[test]
     fn reads_the_persons_own_choices_as_a_maps_entries() {
         let own = decode_own(

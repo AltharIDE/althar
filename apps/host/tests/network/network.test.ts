@@ -159,6 +159,11 @@ describe('opt-in HTTPS home configuration', () => {
         yield* runCommand({ ...options, command: 'disable-network' }, io)
         assert.isUndefined(yield* readNetworkConfiguration(options.profile))
         yield* Fiber.interrupt(host)
+        // Stopped, the home's operator is told to start its service, not the desktop's switch.
+        assert.strictEqual(
+          (yield* Effect.flip(runCommand({ ...options, command: 'devices' }, io))).message,
+          `The home isn’t running on this profile. Start it with systemctl --user start ${options.serviceName}.service, then try again.`,
+        )
       }),
     ),
   )

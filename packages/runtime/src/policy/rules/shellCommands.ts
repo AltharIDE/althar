@@ -8,7 +8,7 @@ export interface Parsed {
   /** The text has parts the shell works out only when it runs: `$(…)`, backticks, `eval`. */
   readonly opaque: boolean
   /** For each command, the subshells it starts before it and ends after it, where a `cd` holds only inside. */
-  readonly scopes?: ReadonlyArray<Scope>
+  readonly scopes: ReadonlyArray<Scope>
 }
 
 /**
@@ -31,20 +31,20 @@ interface Scope {
   readonly called?: boolean
 }
 
-export const NO_SCOPE: Scope = { opens: 0, closes: 0 }
+const NO_SCOPE: Scope = { opens: 0, closes: 0 }
 
 /** The subshells a command as written starts and ends with its parentheses: `( cd x`, `then (rm`, `ls )`, `(ls)`. */
 const scopeOf = (words: ReadonlyArray<string>): Scope => {
   let opens = 0
   for (const word of words) {
     if (SHELL_KEYWORDS.includes(word)) continue
-    const leading = /^\(*/.exec(word)?.[0].length ?? 0
+    const leading = word.length - word.replace(/^\(+/, '').length
     opens += leading
     if (leading === 0 || leading < word.length) break
   }
   let closes = 0
   for (const word of [...words].reverse()) {
-    const trailing = /\)*$/.exec(word)?.[0].length ?? 0
+    const trailing = word.length - word.replace(/\)+$/, '').length
     // `"$(pwd))"`: a parenthesis the word opens itself takes one of its own.
     const own =
       word
@@ -102,7 +102,7 @@ const blocksOf = (commands: ReadonlyArray<ReadonlyArray<string>>, ends: Readonly
     // After a function's name, its `{` is its body's.
     let named = false
     while (index < words.length) {
-      const word = (words[index] ?? '').replace(/^\(+/, '')
+      const word = words[index]!.replace(/^\(+/, '')
       if (atPattern && open.at(-1) === 'case' && word.replace(/\)+$/, '') !== 'esac') {
         atPattern = false
         const taken = word.endsWith(')') ? 1 : words[index + 1] === ')' ? 2 : 0
@@ -181,30 +181,30 @@ export const parseCommandLine = (text: string): Parsed => {
   const blocks = blocksOf(written, ends)
   // Without a function's name or a `case`'s pattern, keeping the parentheses before them: `(case x in a) rm …`.
   const commands = written.map((words, index) => {
-    const start = blocks[index]?.start ?? 0
-    if (start === 0 || start >= words.length) return { words, operators: operating[index] ?? new Set<number>() }
+    const { start } = blocks[index]!
+    const operators = operating[index]!
+    if (start === 0 || start >= words.length) return { words, operators }
     const parens = scopeOf(words.slice(0, start)).opens
     const shift = (parens > 0 ? 1 : 0) - start
     return {
       words: [...(parens > 0 ? ['('.repeat(parens)] : []), ...words.slice(start)],
-      operators: new Set([...(operating[index] ?? [])].filter((at) => at >= start).map((at) => at + shift)),
+      operators: new Set([...operators].filter((at) => at >= start).map((at) => at + shift)),
     }
   })
   const scopes = commands.map(({ words }, index): Scope => {
-    const block = blocks[index]
+    const block = blocks[index]!
     const before = ends[index - 1]
     const how: Scope = {
       // A line of only a `case`'s head or a pattern (`b)`) closes no subshell.
-      ...(words === written[index] && (block?.start ?? 0) > 0 ? { opens: scopeOf(words).opens, closes: 0 } : scopeOf(words)),
+      ...(words === written[index] && block.start > 0 ? { opens: scopeOf(words).opens, closes: 0 } : scopeOf(words)),
       ...(before === '&&' || before === '||' ? { joined: before } : {}),
-      ...(block?.maybe === true ? { maybe: true } : {}),
-      ...(block?.repeats === true ? { repeats: true } : {}),
-      ...(block?.called === true ? { called: true } : {}),
+      ...(block.maybe ? { maybe: true } : {}),
+      ...(block.repeats ? { repeats: true } : {}),
+      ...(block.called ? { called: true } : {}),
     }
     // Every side of a pipe but the last, and what runs in the background, runs in a subshell; zsh runs a pipe's last side in its own shell.
-    if ((ends[index] === '|' && block?.pattern !== true) || ends[index] === '&')
-      return { ...how, opens: how.opens + 1, closes: how.closes + 1 }
-    if (before === '|' && blocks[index - 1]?.pattern !== true) return { ...how, opens: how.opens + 1, closes: how.closes + 1, keeps: true }
+    if ((ends[index] === '|' && !block.pattern) || ends[index] === '&') return { ...how, opens: how.opens + 1, closes: how.closes + 1 }
+    if (before === '|' && !blocks[index - 1]!.pattern) return { ...how, opens: how.opens + 1, closes: how.closes + 1, keeps: true }
     return how
   })
   return expandShells(
@@ -224,20 +224,20 @@ export const redirectsLast = (words: ReadonlyArray<string>, operators: ReadonlyS
   const rest: Array<number> = []
   const moved: Array<number> = []
   for (let index = 0; index < words.length; index += 1) {
-    if (!operators.has(index) || !REDIRECTS.includes(words[index] ?? '')) {
+    if (!operators.has(index) || !REDIRECTS.includes(words[index]!)) {
       rest.push(index)
       continue
     }
     moved.push(index)
     // What it reads or writes: a stream it names (`&1`), else the next word, unless that is a redirect of its own (`<<`).
     const next = index + 1
-    if (next < words.length && (!operators.has(next) || (words[next] ?? '').startsWith('&'))) {
+    if (next < words.length && (!operators.has(next) || words[next]!.startsWith('&'))) {
       moved.push(next)
       index = next
     }
   }
   const order = [...rest, ...moved]
-  return { words: order.map((from) => words[from] ?? ''), at: new Map(order.map((from, to) => [from, to])) }
+  return { words: order.map((from) => words[from]!), at: new Map(order.map((from, to) => [from, to])) }
 }
 
 /**
@@ -268,8 +268,8 @@ const textSubcommands: Readonly<Record<string, ReadonlySet<string>>> = {
   glab: new Set(['mr', 'issue', 'release', 'api']),
 }
 
-/** Variables that change which program, or which configuration, a later command runs with. */
-const changesWhatRuns = /^(?:PATH|IFS|ENV|BASH_ENV|BASH_FUNC_.*|SHELL|LD_.*|DYLD_.*|GIT_.*|GH_.*|GLAB_.*|XDG_CONFIG_HOME|HOME)$/
+/** An assignment to a variable that changes which program, or which configuration, a later command runs with. */
+const changesWhatRuns = /^(?:PATH|IFS|ENV|BASH_ENV|BASH_FUNC_.*|SHELL|LD_.*|DYLD_.*|GIT_.*|GH_.*|GLAB_.*|XDG_CONFIG_HOME|HOME)\+?=/
 
 /** Builtins that redefine, or may redefine, what a name runs for the commands after them. */
 const redefinesNames = new Set([
@@ -296,8 +296,8 @@ export const assignment = /^([A-Za-z_][A-Za-z0-9_]*)\+?=/
 const changesNames = (words: ReadonlyArray<string>): boolean => {
   const at = words.findIndex((word) => !assignment.test(word))
   return (
-    words.slice(0, at === -1 ? words.length : at).some((word) => changesWhatRuns.test(assignment.exec(word)?.[1] ?? '')) ||
-    (at !== -1 && redefinesNames.has(words[at] ?? ''))
+    words.slice(0, at === -1 ? words.length : at).some((word) => changesWhatRuns.test(word)) ||
+    (at !== -1 && redefinesNames.has(words[at]!))
   )
 }
 
@@ -306,7 +306,7 @@ const takesText = (words: ReadonlyArray<string>): boolean => {
   if (changesNames(words)) return false
   const at = words.findIndex((word) => !assignment.test(word))
   if (at === -1) return true
-  const name = words[at] ?? ''
+  const name = words[at]!
   const subcommands = textSubcommands[name]
   return subcommands === undefined ? readsTextOnly.has(name) : subcommands.has(words[at + 1] ?? '')
 }
@@ -378,7 +378,7 @@ export const withoutQuotedHeredocs = (text: string, reads: (words: ReadonlyArray
   let quote = ''
   let index = 0
   while (index < text.length) {
-    const char = text[index] ?? ''
+    const char = text[index]!
     const before = text[index - 1] ?? ''
     if (quote !== '') {
       out += char
@@ -424,7 +424,7 @@ export const withoutQuotedHeredocs = (text: string, reads: (words: ReadonlyArray
       const opener = /^<<(-?)[ \t]*((?:[^\s;&|<>()'"\\]|'[^']*'|"[^"]*"|\\.)+)/.exec(text.slice(index))
       if (opener !== null) {
         endWord()
-        const written = opener[2] ?? ''
+        const written = opener[2]!
         pending.push({
           end: written.replace(/'([^']*)'|"([^"]*)"|\\(.)/g, '$1$2$3'),
           tabs: opener[1] === '-',
@@ -605,7 +605,7 @@ export const splitCommandLine = (source: string) => {
     expanding = new Set()
   }
   for (let index = 0; index < text.length; index += 1) {
-    const char = text[index] ?? ''
+    const char = text[index]!
     const rest = text.slice(index)
     if (char === "'") {
       const close = text.indexOf("'", index + 1)
@@ -620,8 +620,8 @@ export const splitCommandLine = (source: string) => {
       inWord = true
       literal = true
       for (index += 1; index < text.length && text[index] !== '"'; index += 1) {
-        const inner = text[index] ?? ''
-        if (inner === '\\' && index + 1 < text.length && '"\\$`'.includes(text[index + 1] ?? '')) {
+        const inner = text[index]!
+        if (inner === '\\' && index + 1 < text.length && '"\\$`'.includes(text[index + 1]!)) {
           word += text[index + 1]
           index += 1
         } else {
@@ -701,33 +701,30 @@ export const splitCommandLine = (source: string) => {
 }
 
 /** Commands as the shell runs them: a script handed to a shell is read as commands of its own. */
-const expandShells = (
-  commands: ReadonlyArray<ReadonlyArray<string>>,
-  opaqueBefore: boolean,
-  scopesOf: ReadonlyArray<Scope> = [],
-): Parsed => {
+const expandShells = (commands: ReadonlyArray<ReadonlyArray<string>>, opaqueBefore: boolean, scopesOf: ReadonlyArray<Scope>): Parsed => {
   let opaque = opaqueBefore
   const scopes: Array<Scope> = []
   const expanded = commands.flatMap((command, at): Array<ReadonlyArray<string>> => {
-    const own = scopesOf[at] ?? NO_SCOPE
+    const own = scopesOf[at]!
     const inner = unwrap(command)
     const [program, ...args] = inner
     const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg))
     const windows = windowsScript(inner)
     if (windows === null) opaque = true
     const posixScript =
-      program !== undefined && /^(ba|z|da|k)?sh$/.test(program.split('/').at(-1) ?? '') && flag !== -1 ? args[flag + 1] : undefined
-    if (posixScript !== undefined || typeof windows === 'string') {
-      // cmd's and PowerShell's backslashes separate folders: read as POSIX, they would escape the next letter.
-      const script = parseCommandLine(posixScript ?? (windows ?? '').replaceAll('\\', '/'))
+      program !== undefined && /^(ba|z|da|k)?sh$/.test(program.slice(program.lastIndexOf('/') + 1)) && flag !== -1
+        ? args[flag + 1]
+        : undefined
+    // cmd's and PowerShell's backslashes separate folders: read as POSIX, they would escape the next letter.
+    const handed = posixScript ?? (typeof windows === 'string' ? windows.replaceAll('\\', '/') : undefined)
+    if (handed !== undefined) {
+      const script = parseCommandLine(handed)
       if (script.opaque) opaque = true
       // Where the shell's own output goes stays a command of its own, made of its redirects alone: `sh -c '…' > ~/.zshrc`.
-      const redirected = inner.flatMap((word, index) =>
-        REDIRECTS.includes(word) ? [word, ...(inner[index + 1] === undefined ? [] : [inner[index + 1] ?? ''])] : [],
-      )
+      const redirected = inner.flatMap((word, index) => (REDIRECTS.includes(word) ? inner.slice(index, index + 2) : []))
       const ran = [...script.commands, ...(redirected.length === 0 ? [] : [redirected])]
       // The script runs in a shell of its own: a `cd` in it doesn't hold after.
-      const inside = wrapped(script.scopes ?? script.commands.map(() => NO_SCOPE), NO_SCOPE, 1)
+      const inside = wrapped(script.scopes, NO_SCOPE, 1)
       scopes.push(...wrapped([...inside, ...(redirected.length === 0 ? [] : [NO_SCOPE])], own, 0))
       return ran
     }
@@ -736,7 +733,7 @@ const expandShells = (
     // It runs in the shell itself, so its `cd` holds.
     if (program === 'eval') {
       const ran = parseCommandLine(args.join(' '))
-      scopes.push(...wrapped([NO_SCOPE, ...(ran.scopes ?? ran.commands.map(() => NO_SCOPE))], own, 0))
+      scopes.push(...wrapped([NO_SCOPE, ...ran.scopes], own, 0))
       return [inner, ...ran.commands]
     }
     scopes.push(own)
@@ -748,8 +745,12 @@ const expandShells = (
 /** The words a shell reads before a command it runs: `then rm …`. */
 export const SHELL_KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']
 
-/** A command without the words that only run it: shell keywords, a subshell's parentheses, variable assignments, `sudo`, `env`, `command`, `time`… */
-export const unwrap = (written: ReadonlyArray<string>): ReadonlyArray<string> => {
+/**
+ * A command without the words that only run it: shell keywords, a subshell's parentheses, variable assignments, `sudo`,
+ * `env`, `command`, `time`… `from` says where what it runs starts among the words as written: a `)` alone taken from
+ * the end (`ls )`) moves none of them.
+ */
+export const unwrapped = (written: ReadonlyArray<string>): { readonly words: ReadonlyArray<string>; readonly from: number } => {
   // A subshell's or a group's command, and one a shell keyword starts: `(rm …)`, `{ rm …; }`, `do rm …`, `then rm …`, `! rm …`.
   let command = written
   // A parenthesis may stand as a word of its own: `( rm … )`, `( ( rm … ) )`.
@@ -757,12 +758,13 @@ export const unwrap = (written: ReadonlyArray<string>): ReadonlyArray<string> =>
     const [first = '', ...rest] = command
     command = SHELL_KEYWORDS.includes(first) || /^\(+$/.test(first) ? rest : [first.replace(/^\(+/, ''), ...rest]
   }
-  while (command.length > 1 && /^\)+$/.test(command.at(-1) ?? '')) command = command.slice(0, -1)
+  const before = written.length - command.length
+  while (command.length > 1 && /^\)+$/.test(command.at(-1)!)) command = command.slice(0, -1)
   if (/[^)]\)+$/.test(command.at(-1) ?? '') && written[0]?.startsWith('(') === true)
-    command = [...command.slice(0, -1), (command.at(-1) ?? '').replace(/\)+$/, '')]
+    command = [...command.slice(0, -1), command.at(-1)!.replace(/\)+$/, '')]
   let index = 0
   while (index < command.length) {
-    const word = command[index] ?? ''
+    const word = command[index]!
     // The Flatpak bridge is an ordinary wrapper; the visible command still meets the irreversible rules.
     if (word.split('/').at(-1) === 'flatpak-spawn') {
       index += 1
@@ -771,15 +773,14 @@ export const unwrap = (written: ReadonlyArray<string>): ReadonlyArray<string> =>
           index += 1
           break
         }
-        index += ['--env', '--unset-env', '--directory', '--sandbox-expose', '--sandbox-expose-ro'].includes(command[index] ?? '') ? 2 : 1
+        index += ['--env', '--unset-env', '--directory', '--sandbox-expose', '--sandbox-expose-ro'].includes(command[index]!) ? 2 : 1
       }
       continue
     }
     // `timeout [options] 60 cmd`: its options, then how long, then the command.
     if (word === 'timeout') {
       index += 1
-      while ((command[index] ?? '').startsWith('-'))
-        index += ['-s', '-k', '--signal', '--kill-after'].includes(command[index] ?? '') ? 2 : 1
+      while ((command[index] ?? '').startsWith('-')) index += ['-s', '-k', '--signal', '--kill-after'].includes(command[index]!) ? 2 : 1
       index += 1
       continue
     }
@@ -789,13 +790,15 @@ export const unwrap = (written: ReadonlyArray<string>): ReadonlyArray<string> =>
     ) {
       index += 1
       // `sudo -u x`, `env -i`, `nice -n 5`: their options too.
-      while ((command[index] ?? '').startsWith('-')) index += ['-u', '-n', '-g'].includes(command[index] ?? '') ? 2 : 1
+      while ((command[index] ?? '').startsWith('-')) index += ['-u', '-n', '-g'].includes(command[index]!) ? 2 : 1
       continue
     }
     break
   }
-  return command.slice(index)
+  return { words: command.slice(index), from: before + index }
 }
+
+export const unwrap = (written: ReadonlyArray<string>): ReadonlyArray<string> => unwrapped(written).words
 
 /**
  * What a command line runs, by name: its first program and, when the next
@@ -852,13 +855,13 @@ const plainer = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
   const runner = FETCHERS.find((one) => one.every((word, at) => rest[at] === word))
   if (runner !== undefined && rest.length > runner.length) {
     rest = rest.slice(runner.length)
-    while (FETCHER_FLAGS.includes(rest[0] ?? '') && rest.length > 1) rest = rest.slice(1)
+    while (rest.length > 1 && FETCHER_FLAGS.includes(rest[0]!)) rest = rest.slice(1)
   }
   const bin = BIN_FOLDER.exec(rest[0] ?? '')?.[1]
   if (bin !== undefined) rest = [bin, ...rest.slice(1)]
   const kept: Array<string> = []
   for (let at = 0; at < rest.length; at += 1) {
-    const word = rest[at] ?? ''
+    const word = rest[at]!
     if (at > 0 && word.startsWith('-')) {
       const [flag = '', ...joined] = word.split('=')
       if (PLACE_FLAGS.test(flag)) {
@@ -888,24 +891,22 @@ export const shortCommand = (text: string): string => {
   const whole = text.trim()
   const { commands, ends, operators, opaque } = splitCommandLine(whole)
   if (opaque || whole.includes('<<')) return whole
-  const parts = commands.map((words, index) => ({ words, end: ends[index] ?? '', operators: operators[index] ?? new Set<number>() }))
+  const parts = commands.map((words, index) => ({ words, end: ends[index]!, operators: operators[index]! }))
   // Leading `cd dir &&`, however many.
   let first = 0
   while (first < parts.length - 1) {
-    const part = parts[first]
-    if (part === undefined || !['cd', 'pushd'].includes(part.words[0] ?? '') || !['&&', ';', '\n'].includes(part.end)) break
+    const part = parts[first]!
+    if (!['cd', 'pushd'].includes(part.words[0]!) || !['&&', ';', '\n'].includes(part.end)) break
     first += 1
   }
   let kept = parts.slice(first)
   // Trailing `| tail -20`, `| grep x`, only where something comes before the pipe.
-  while (kept.length > 1 && kept.at(-2)?.end === '|' && PLUMBING.includes(unwrap(kept.at(-1)?.words ?? [])[0] ?? ''))
-    kept = kept.slice(0, -1)
+  while (kept.length > 1 && kept.at(-2)!.end === '|' && PLUMBING.includes(unwrap(kept.at(-1)!.words)[0] ?? '')) kept = kept.slice(0, -1)
   const said = kept
     .map(({ words, end, operators }, index) => {
       // Words dropped from the front by unwrap shift where the operators are.
-      const unwrapped = unwrap(words)
-      const dropped = words.length - unwrapped.length
-      const shown = plainer(withoutRedirects(unwrapped, new Set([...operators].map((at) => at - dropped))))
+      const inner = unwrapped(words)
+      const shown = plainer(withoutRedirects(inner.words, new Set([...operators].map((at) => at - inner.from))))
       return shown.length === 0 ? '' : `${shown.map(sayWord).join(' ')}${index === kept.length - 1 ? '' : (KEPT_BETWEEN[end] ?? '; ')}`
     })
     .join('')
@@ -928,7 +929,11 @@ export const shortCommand = (text: string): string => {
  */
 
 /** A program's name as Windows finds it: without its folder or `.exe`, in any case. */
-const windowsName = (word: string) => (word.split(/[/\\]/).at(-1) ?? '').replace(/\.(exe|cmd|bat|com)$/i, '').toLowerCase()
+const windowsName = (word: string) =>
+  word
+    .replace(/^.*[/\\]/s, '')
+    .replace(/\.(exe|cmd|bat|com)$/i, '')
+    .toLowerCase()
 
 /** One of cmd's switches: `/s`, `/Q`, `/a:h`, `/-y`. */
 const CMD_SWITCH = /^\/-?[A-Za-z?](:\S*)?$/
@@ -948,7 +953,7 @@ const powershellArgs = (args: ReadonlyArray<string>, valued: ReadonlyArray<strin
   const named = new Map<string, Array<string>>()
   const positional: Array<string> = []
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
+    const arg = args[index]!
     if (REDIRECTS.includes(arg)) {
       index += 1
       continue
@@ -959,7 +964,7 @@ const powershellArgs = (args: ReadonlyArray<string>, valued: ReadonlyArray<strin
       positional.push(...arg.split(','))
       continue
     }
-    const name = valued.find((each) => each.startsWith((parameter[1] ?? '').toLowerCase()))
+    const name = valued.find((each) => each.startsWith(parameter[1]!.toLowerCase()))
     if (name === undefined) continue
     const value = parameter[2] ?? args[(index += 1)]
     if (value !== undefined) named.set(name, [...(named.get(name) ?? []), ...value.split(',')])
@@ -1110,7 +1115,7 @@ const windowsScript = (words: ReadonlyArray<string>): string | null | undefined 
   }
   if (name !== 'powershell' && name !== 'pwsh') return undefined
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
+    const arg = args[index]!
     const option = arg.startsWith('-') ? arg.slice(1).toLowerCase() : undefined
     if (option !== undefined && (option === 'e' || option === 'ec' || (option.length >= 2 && 'encodedcommand'.startsWith(option))))
       return null
@@ -1145,7 +1150,8 @@ const runnerRuns = (words: ReadonlyArray<string>): ReadonlyArray<string> | undef
       : undefined
   if (start === undefined) return undefined
   let index = start
-  while ((words[index] ?? '').startsWith('-')) index += ['-p', '--package', '-c', '--call', '--from'].includes(words[index] ?? '') ? 2 : 1
+  while ((words[index] ?? '').startsWith('-') && words[index] !== '--')
+    index += ['-p', '--package', '-c', '--call', '--from'].includes(words[index]!) ? 2 : 1
   if (words[index] === '--') index += 1
   return words.slice(index)
 }
@@ -1186,7 +1192,7 @@ const XARGS_VALUED = [
 export const xargsRuns = (words: ReadonlyArray<string>): ReadonlyArray<string> | undefined => {
   if ((words[0] ?? '').split('/').at(-1) !== 'xargs') return undefined
   let index = 1
-  while ((words[index] ?? '').startsWith('-') && words[index] !== '--') index += XARGS_VALUED.includes(words[index] ?? '') ? 2 : 1
+  while ((words[index] ?? '').startsWith('-') && words[index] !== '--') index += XARGS_VALUED.includes(words[index]!) ? 2 : 1
   if (words[index] === '--') index += 1
   return words.slice(index)
 }
@@ -1225,11 +1231,12 @@ const TARGET_FOLDER: Readonly<Record<string, string>> = { cp: 'S', mv: 'S', ln: 
  * `--target-directory=dir`), every operand is something it takes.
  */
 export const copied = (words: ReadonlyArray<string>): { readonly sources: ReadonlyArray<string>; readonly target: string | undefined } => {
-  const values = TARGET_FOLDER[(words[0] ?? '').split('/').at(-1) ?? '']
+  const program = words[0] ?? ''
+  const values = TARGET_FOLDER[program.slice(program.lastIndexOf('/') + 1)]
   const operands: Array<string> = []
   let folder: string | undefined
   for (let index = 1; index < words.length; index += 1) {
-    const word = words[index] ?? ''
+    const word = words[index]!
     if (REDIRECTS.includes(word)) index += 1
     else if (!word.startsWith('-')) operands.push(word)
     else if (values === undefined || word === '-' || word === '--') continue
@@ -1256,7 +1263,8 @@ export const writes = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
   words.forEach((word) => {
     if (word.startsWith('of=')) targets.push(word.slice(3))
   })
-  const program = (words[0] ?? '').split('/').at(-1) ?? ''
+  const first = words[0] ?? ''
+  const program = first.slice(first.lastIndexOf('/') + 1)
   const operands = operandsOf(words)
   if (WRITES_ALL.includes(program)) targets.push(...operands)
   const { target } = copied(words)
@@ -1274,7 +1282,7 @@ export const operandsOf = (words: ReadonlyArray<string>) =>
   words
     .slice(1)
     .filter((word, index, all) => !word.startsWith('-') && !REDIRECTS.includes(word) && !REDIRECTS.includes(all[index - 1] ?? ''))
-    .filter((word) => !(/^\/[sq]$/i.test(word) && (words[0] ?? '').split('/').at(-1) === 'rmdir'))
+    .filter((word) => !(/^\/[sq]$/i.test(word) && words[0]!.split('/').at(-1) === 'rmdir'))
 
 /**
  * A plain HTTP read to stdout, with no config, upload, output file, extra
@@ -1285,7 +1293,7 @@ export const operandsOf = (words: ReadonlyArray<string>) =>
 export const readsWeb = (command: string): boolean => {
   const parsed = parseCommandLine(command)
   if (parsed.opaque || parsed.commands.length !== 1) return false
-  const words = parsed.commands[0] ?? []
+  const words = parsed.commands[0]!
   const [program = '', ...args] = words
   const name = program.slice(program.lastIndexOf('/') + 1)
   if (program.includes('/') && !INSTALLED.test(program)) return false

@@ -551,6 +551,8 @@ CREATE TABLE decisions (
   decided_at TEXT NOT NULL CHECK (decided_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   consumed_at TEXT CHECK (consumed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   kind TEXT,
+  sender_kind TEXT CHECK (sender_kind IN ('window', 'paired_device', 'socket', 'command_line', 'internal')),
+  sender_device_id TEXT REFERENCES devices (id),
   CHECK ((permission_request_id IS NOT NULL) + (attention_request_id IS NOT NULL) + (finding_id IS NOT NULL) = 1),
   CHECK ((outcome IN ('allow', 'reject')) = (scope IS NOT NULL)),
   CHECK (agent_option_id IS NULL OR permission_request_id IS NOT NULL),
@@ -865,7 +867,11 @@ CREATE TABLE helpers (
   copy_path TEXT,
   snapshot TEXT,
   writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0, 1)),
-  kept_ref TEXT
+  kept_ref TEXT,
+  asks INTEGER NOT NULL DEFAULT 0 CHECK (asks >= 0),
+  asked_at TEXT CHECK (asked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  let_go_at TEXT CHECK (let_go_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  unanswered TEXT
 ) STRICT;
 
 CREATE INDEX helpers_by_task ON helpers (task_id);

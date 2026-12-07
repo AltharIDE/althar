@@ -141,6 +141,9 @@ const connected = (
         disk: () => Effect.succeed(ROOMY_DISK),
         // A pull request with no checks has none: no test waits for a host to show them.
         checksAppear: Duration.zero,
+        // What waits for a checkout is looked at again every tenth of a second, not every five, as in the runtime the other tests
+        // use (support.ts): a task that works Local goes back to its branch as soon as what held the checkout has stopped.
+        local: { every: Duration.millis(100) },
       }),
     )
     let boundSender: MessageSender = options.sender ?? { kind: 'window' }
@@ -540,7 +543,7 @@ describe('the API', () => {
     ),
   )
 
-  it.live('streams a command’s output, then reads what it printed and the document the agent wrote', () =>
+  it.live('streams a command’s output, then reads what it printed, the document the agent wrote and a table beside it', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
@@ -584,6 +587,32 @@ describe('the API', () => {
         const document = yield* client.ReadDocument({ threadId: task.threadId, path })
         assert.deepStrictEqual([document.lines, document.body.startsWith('# Notes')], [8, true])
         assert.deepStrictEqual((yield* client.ReadDocument({ threadId: task.threadId, path: 'docs/notes.md' })).body, document.body)
+        // A table beside it reads a page at a time, and is counted; one that breaks says where, in the window's words.
+        const folder = join(path, '..', '..')
+        writeFileSync(join(folder, 'report.csv'), 'day,refunds\n2026-11-02,14\n2026-11-03,"9"\n')
+        writeFileSync(join(folder, 'broken.csv'), 'day,refunds\n2026-11-02,"14\n')
+        assert.deepStrictEqual(yield* client.ReadTable({ threadId: task.threadId, path: 'report.csv' }), {
+          path: 'report.csv',
+          bytes: 41,
+          head: ['day', 'refunds'],
+          rows: [
+            ['2026-11-02', '14'],
+            ['2026-11-03', '9'],
+          ],
+          next: null,
+        })
+        assert.deepStrictEqual(yield* client.CountTableRows({ threadId: task.threadId, path: join(folder, 'report.csv') }), { rows: 2 })
+        const broken = yield* Effect.flip(client.CountTableRows({ threadId: task.threadId, path: 'broken.csv' }))
+        assert.instanceOf(broken, ApiError)
+        if (broken instanceof ApiError)
+          assert.deepStrictEqual(
+            [broken.message, broken.code],
+            ['This file stops reading as a table at line 2.', { _tag: 'TableRefused', why: 'broken', line: 2 }],
+          )
+        assert.strictEqual(
+          (yield* Effect.flip(client.ReadTable({ threadId: task.threadId, path: 'docs/notes.md' }))).message,
+          'Only CSV and TSV files show as a table. Open the file in your editor.',
+        )
         // What the message handed back: a file it points at, and a picture.
         const said = thread.items.findLast((item) => item.kind === 'agent_message')
         assert.deepStrictEqual(
@@ -2527,18 +2556,95 @@ describe('a project’s menu, through the API', () => {
         // The folders are exactly as they were; the task's worktree stays where it was made.
         assert.strictEqual(asLeft(folder), before)
         assert.isTrue(existsSync(thread.task.worktree ?? ''))
-        // Gone from Althar, it can't be changed, and opening its folder again makes a new project.
+        // Gone from Althar, it can't be changed; opening its folder again brings it back.
         assert.strictEqual(
           (yield* Effect.flip(client.RenameProject({ commandId: commandId(), projectId: project.id, name: 'Back' }))).message,
           "That project isn't there any more.",
         )
-        assert.notStrictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        // Its task, stopped by the removal, carries on once the person tells its lead to, as Carry on does.
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Carry on.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* until(client.GetThread({ threadId: task.threadId }), (thread) => thread.session?.turnRunning === true)
+      }),
+    ),
+  )
+
+  it.live('brings a removed project back as its folder is added again, made on purpose or not: as it was, and says so once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant } = yield* connected()
+        const folder = repository()
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })
+        yield* client.RenameProject({ commandId: commandId(), projectId: project.id, name: 'Refunds' })
+        yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: 'rose' })
+        yield* client.SetProjectRules({ commandId: commandId(), projectId: project.id, resolveConflicts: false })
+        const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Retry' })
+        const worktree = (yield* client.GetThread({ threadId: task.threadId })).task.worktree
+        const worktrees = Effect.map(client.ListProjects(), ({ projects }) => projects.find((one) => one.id === project.id)?.worktrees)
+        const before = yield* worktrees
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+
+        // Made on purpose, as a new project's tab makes one, under another name and ink: the project removed there comes back
+        // instead, under its own id, as it was.
+        const back = yield* client.OpenProject({
+          commandId: commandId(),
+          grant: yield* grant(folder),
+          name: 'Refunds again',
+          projectId: `proj_${'3'.repeat(32)}`,
+          bringBack: true,
+          ink: 'umber',
+        })
+        assert.deepStrictEqual([back.id, back.name, back.ink], [project.id, 'Refunds', 'rose'])
+        assert.deepStrictEqual(
+          (yield* client.ListProjects()).projects.map((summary) => summary.id),
+          [project.id],
+        )
+        assert.isFalse((yield* client.GetProjectRules({ projectId: project.id })).resolveConflicts)
+        // Its task, with its thread and its worktree where they were; a new one's goes beside it, in the same folder.
+        assert.deepStrictEqual(
+          (yield* client.ListTasks({ projectId: project.id })).tasks.map((one) => one.id),
+          [task.id],
+        )
+        assert.strictEqual((yield* client.GetThread({ threadId: task.threadId })).task.worktree, worktree)
+        assert.strictEqual(yield* worktrees, before)
+        // Its conversation says it is back, once: opened again, it is found as it is, and nothing more is said.
+        const said = Effect.map(
+          client.GetCoordinator({ projectId: project.id, limit: 50 }),
+          (snapshot) =>
+            snapshot.items.filter((item) => item.kind === 'notice' && item.content.title === 'Back in Althar: you added its folder again.')
+              .length,
+        )
+        assert.strictEqual(yield* said, 1)
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual(yield* said, 1)
+        // Work starts in it again.
+        const more = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'One more' })
+        assert.strictEqual(more.projectId, project.id)
+        const coordinator = yield* client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({ commandId: commandId(), threadId: coordinator.threadId, body: 'Hello again', disposition: 'after_current' })
+
+        // Removed again and its folder opened, it comes back again, with nothing made beside it.
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual(yield* said, 2)
+        assert.lengthOf((yield* client.ListProjects()).projects, 1)
+
+        // An older window, which doesn't follow a project that comes back, gets the project it made on purpose, under its id.
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+        const made = `proj_${'4'.repeat(32)}`
+        const older = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder), name: 'Payments', projectId: made })
+        assert.deepStrictEqual([older.id, older.name], [made, 'Payments'])
+        assert.deepStrictEqual(
+          (yield* client.ListProjects()).projects.map((summary) => summary.id),
+          [made],
+        )
       }),
     ),
   )
 
   it.live.skipIf(process.platform === 'win32')(
-    'removes a project whose task works Local: its checkout goes back to its branch once its lead, and the server it left, have stopped',
+    'removes a project whose task works Local: its checkout goes back once its lead and its server have stopped, and brought back, the task carries on in a worktree',
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -2593,10 +2699,20 @@ describe('a project’s menu, through the API', () => {
           yield* until(branchOf, (on) => on === 'main', 'the checkout goes back to main')
           // Not before the server has stopped.
           assert.deepStrictEqual(yield* marked, [])
-          // The task's branch stays, with what was on it; the same folder, added again, is free to work in.
+          // The task's branch stays, with what was on it; the same folder, added again, brings the project back, free to work in.
           assert.strictEqual(execFileSync('git', ['-C', root, 'branch', '--list', taken], { encoding: 'utf8' }).trim(), taken)
           const again = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(root) })
-          assert.notStrictEqual(again.id, project.id)
+          assert.strictEqual(again.id, project.id)
+          assert.strictEqual(yield* branchOf, 'main')
+          // Told to carry on, its lead starts in a worktree of its own, on its branch: never in the checkout, which stays on main.
+          yield* client.Send({ commandId: commandId(), threadId, body: 'Carry on.', disposition: 'after_current' })
+          yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          const carried = yield* until(client.GetThread({ threadId }), (thread) => thread.session?.turnRunning === true)
+          const worktree = carried.task.worktree ?? ''
+          assert.notStrictEqual(worktree, root)
+          assert.isNotTrue(carried.task.local)
+          assert.strictEqual(execFileSync('git', ['-C', worktree, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), taken)
+          assert.strictEqual(yield* branchOf, 'main')
         }),
       ),
   )

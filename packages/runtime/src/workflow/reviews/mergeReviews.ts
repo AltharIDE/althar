@@ -233,6 +233,7 @@ export class MergeReviews extends Context.Service<
       const instance = yield* Instance
       const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const background = yield* Background
+      /* A task's reviews after its merges, owed, decided and started one at a time. */
       const decisions = makeKeyedLock()
 
       const rowsOf = (taskId: string) =>
@@ -626,11 +627,23 @@ export class MergeReviews extends Context.Service<
       /** How long a review that couldn't start waits before it is tried again: half a minute, doubling, up to ten minutes. */
       const backoff = (attempts: number) => Math.min(10 * 60_000, 30_000 * 2 ** Math.min(attempts, 10))
 
-      /** Starts a review owed, or one a restart cut short, where no other of the task's runs: one at a time, in its thread. */
+      /**
+       * Starts a review owed, or one a restart cut short, where no other of the task's runs: one at a time, in its thread. Its
+       * caller holds the task's lock (`decisions`): the merge's own start and a listening turn's come together, and the one
+       * after reads what the first did.
+       */
       const start = (url: string) =>
         Effect.gen(function* () {
           const kept = yield* rowOf(url)
           if (kept === undefined || (kept.state !== 'owed' && kept.state !== 'running')) return
+          // One running whose reviewer is still at work here is left to it; one a restart cut short is owed again.
+          if (kept.state === 'running') {
+            const sql = yield* SqlClient.SqlClient
+            const [thread] = yield* sql<{ id: string }>`
+              SELECT id FROM threads WHERE task_id = ${kept.taskId} AND kind = 'step' AND node_key = ${MERGE_REVIEW} LIMIT 1`
+            if (thread !== undefined && Option.isSome(yield* sessions.running(thread.id))) return
+            yield* setState(url, { state: 'owed' })
+          }
           // Owed before it merged, it waits for the merge.
           const { row, merged: landed } = yield* headOf(kept)
           if (!landed) return
@@ -691,26 +704,23 @@ export class MergeReviews extends Context.Service<
 
       const retry = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const waiting = yield* sql<{ url: string }>`
-          SELECT r.url FROM merge_reviews r JOIN tasks k ON k.id = r.task_id JOIN projects p ON p.id = k.project_id
+        const waiting = yield* sql<{ url: string; taskId: string }>`
+          SELECT r.url, r.task_id FROM merge_reviews r JOIN tasks k ON k.id = r.task_id JOIN projects p ON p.id = k.project_id
           WHERE r.state IN ('owed', 'running') AND k.state <> 'abandoned' AND p.archived_at IS NULL
           ORDER BY r.created_at, r.rowid`
-        for (const one of waiting) {
-          const row = yield* rowOf(one.url)
-          // One running whose reviewer is still at work here is left to it.
-          if (row?.state === 'running') {
-            const [thread] = yield* sql<{ id: string }>`
-              SELECT id FROM threads WHERE task_id = ${row.taskId} AND kind = 'step' AND node_key = ${MERGE_REVIEW} LIMIT 1`
-            if (thread !== undefined && Option.isSome(yield* sessions.running(thread.id))) continue
-            yield* setState(row.url, { state: 'owed' })
-          }
-          // One that couldn't start waits longer each time, not a try for every listening turn: each try is a session starting on the task.
-          if (row?.state === 'owed' && row.attempts > 0) {
-            const [last] = yield* sql<{ at: string }>`SELECT updated_at AS at FROM merge_reviews WHERE url = ${one.url}`
-            if (last !== undefined && Date.parse(last.at) + backoff(row.attempts) > (yield* Clock.currentTimeMillis)) continue
-          }
-          yield* start(one.url)
-        }
+        for (const one of waiting)
+          yield* decisions.withLock(
+            one.taskId,
+            Effect.gen(function* () {
+              const row = yield* rowOf(one.url)
+              // One that couldn't start waits longer each time, not a try for every listening turn: each try is a session starting on the task.
+              if (row?.state === 'owed' && row.attempts > 0) {
+                const [last] = yield* sql<{ at: string }>`SELECT updated_at AS at FROM merge_reviews WHERE url = ${one.url}`
+                if (last !== undefined && Date.parse(last.at) + backoff(row.attempts) > (yield* Clock.currentTimeMillis)) return
+              }
+              yield* start(one.url)
+            }),
+          )
       })
 
       const owns = (threadId: string) =>
@@ -741,9 +751,14 @@ export class MergeReviews extends Context.Service<
           if (place !== undefined && dir !== null)
             yield* Effect.ignore(git(dir, 'worktree', 'remove', '--force', mergeCopyOf(place.path, row.number)))
           const sql = yield* SqlClient.SqlClient
-          const next = yield* sql<{ url: string }>`
-            SELECT url FROM merge_reviews WHERE task_id = ${row.taskId} AND state = 'owed' ORDER BY created_at, rowid LIMIT 1`
-          for (const one of next) yield* start(one.url)
+          yield* decisions.withLock(
+            row.taskId,
+            Effect.gen(function* () {
+              const next = yield* sql<{ url: string }>`
+                SELECT url FROM merge_reviews WHERE task_id = ${row.taskId} AND state = 'owed' ORDER BY created_at, rowid LIMIT 1`
+              for (const one of next) yield* start(one.url)
+            }),
+          )
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not let a reviewer after a merge go', cause)))
 
       const reported = (
