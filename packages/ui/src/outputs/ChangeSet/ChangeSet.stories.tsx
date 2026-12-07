@@ -412,6 +412,7 @@ export const SeveralNeeds: Story = {
   args: {
     ...CHANGE_BRANCH,
     branch: 'althar/fnt-231-prompt-debugging',
+    checks: undefined,
     review: undefined,
     prs: [
       {
@@ -534,14 +535,20 @@ export const RefusedHere: Story = {
 /** The same alone on the page: every path whole. */
 export const RefusedHereAlone: Story = { args: RefusedHere.args, parameters: { width: ALONE } }
 
-/** Merging it here refused for what the person has in their checkout: why, and the ways on, each a quiet press. */
+/** Merging it here refused for what the person has in their checkout: why, and a terminal there; connecting, which goes by a merge request instead, leads the card. */
 export const BlockedHere: Story = {
   args: {
     ...RefusedHere.args,
+    note: 'Althar opens and follows its merge request once GitLab is connected.',
+    actions: (
+      <>
+        <Button variant="signal">Connect GitLab</Button>
+        <Button>Merge into main on this computer</Button>
+      </>
+    ),
     error: (
       <>
-        Your main checkout has uncommitted changes to baseline.ts. <Button size="small">Open a terminal there</Button>{' '}
-        <Button size="small">Connect GitLab instead</Button>
+        Your main checkout has uncommitted changes to baseline.ts. <Button size="small">Open a terminal there</Button>
       </>
     ),
   },
