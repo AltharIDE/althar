@@ -164,6 +164,8 @@ describe('a Vitest run in quarantine', () => {
       provider: 'custom',
       customProviderModule: join(import.meta.dirname, '../fixtures/coverage.ts'),
       reportOnFailure: true,
+      // Not this package's own gate, which its config gives every run of its tests: each run here says its own.
+      thresholds: undefined,
     }
     expect((await run(['fails.fixture.ts'], quarantining(FAILS), { coverage })).exitCode).toBe(0)
     expect((await run(['fails.fixture.ts'], quarantining(FAILS), { coverage: { ...coverage, thresholds: { lines: 90 } } })).exitCode).toBe(

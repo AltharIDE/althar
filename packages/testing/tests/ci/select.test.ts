@@ -244,6 +244,11 @@ describe('the selection', () => {
         scripts: { 'test:coverage': 'vp test run --coverage' },
         dependencies: { '@althar/domain': 'workspace:*', '@althar/provider-adapters': 'workspace:*' },
       }),
+      'packages/testing/package.json': json({
+        name: '@althar/testing',
+        exports: { '.': './src/index.ts' },
+        scripts: { test: 'vp test run', 'test:coverage': 'vp test run --coverage' },
+      }),
     }
     const at = { files: Object.keys(files), read: (path: string) => files[path as keyof typeof files] ?? '' }
     const changed = ['packages/domain/src/ids.ts']
@@ -260,6 +265,9 @@ describe('the selection', () => {
     expect(gated(plan(['packages/runtime/src/words.ts'], at, 'harness').jobs, at, ['packages/runtime/src/words.ts'])).toEqual([])
     // A package the change only reaches, here through its lockfile, keeps its coverage: its own code and tests are as they were.
     expect(gated(plan(['bun.lock'], at, 'harness').jobs, at, ['bun.lock'])).toEqual([])
+    // A change to how tests run runs everything, and gates the coverage of @althar/testing alone.
+    const harness = ['packages/testing/src/setup/files.ts']
+    expect(gated(plan(harness, at, 'harness').jobs, at, harness)).toEqual(['packages/testing'])
   })
   it('runs a UI copy change in the tests that reach it and the app’s end-to-end run, but not Windows’ smoke test', () => {
     const changed = ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx']

@@ -351,6 +351,7 @@
       "devDependencies": {
         "@playwright/test": "^1.65.1",
         "@types/node": "^24.0.0",
+        "@vitest/coverage-v8": "5.1.0",
         "oxc-parser": "0.158.0",
         "typescript": "^7.0.2",
         "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
