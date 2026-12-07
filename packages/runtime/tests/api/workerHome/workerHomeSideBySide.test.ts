@@ -163,6 +163,7 @@ const newerWorker = () => {
     connectPreview: () => assert.fail('No transport fixture needed'),
     wantAgents: () => {},
     relayNames: () => {},
+    homeAddresses: () => {},
     keepRuns: (handlers) => {
       kept = handlers
     },
@@ -651,6 +652,51 @@ it.live('says a folder its worker keeps is ahead of the home’s copy before it 
       () => ledger,
     )
     assert.include(after.behind!(worktree), 'stopped keeping the task’s folder')
+  }),
+)
+
+it.live('stops a folder let go while its worker was away once it is back, rather than taking up what was done after', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const outstanding: Array<{ runId: string; workspaceId: string }> = []
+    const { ledger, folders } = ledgerOf(outstanding)
+    const worktree = repository()
+    const workspaceId = 'ws_' + 'e'.repeat(32)
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    service.homeTools!(3200)
+    let runId = ''
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '5'.repeat(32)))
+        runId = [...folders.keys()][0] ?? ''
+        outstanding.push({ runId, workspaceId })
+        // The worker drops out: it keeps the run going, and what was done there since its last checkpoint with it.
+        worker.away.add(runId)
+        worker.failing.patches = true
+      }),
+    )
+    // Stopped here as asked, and its folder let go: the stop can't reach the worker, so it is owed, and said.
+    yield* waitFor(() => (JSON.parse(folders.get(runId) ?? '{}') as { letGo?: boolean }).letGo === true)
+    assert.include(service.behind!(worktree), 'stops once it’s back')
+    const assignment: AgentRunAssignment = { runId, projectId, workspaceId, providerId: '' }
+    // As the worker comes back, its run is reconciled, so stopped there, not taken up; by a home started afresh too, before
+    // it knows its tools.
+    assert.isUndefined(service.kept!.wants(workerId, assignment))
+    const after = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    assert.isUndefined(after.kept!.wants(workerId, assignment))
+    assert.include(after.behind!(worktree), 'stops once it’s back')
+    // Stopped there: what was done after didn't come home, which is said.
+    outstanding.length = 0
+    folders.delete(runId)
+    assert.include(service.behind!(worktree), 'didn’t come home')
   }),
 )
 

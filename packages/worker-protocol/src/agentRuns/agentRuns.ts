@@ -141,6 +141,11 @@ const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
 const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 /** One for each region a home's pass names, at most. */
 const MAX_RELAY_NAMES = 8
+/** Where a worker may reach its home (`host:port`), as its enrollment keeps it, and at most how many it keeps. */
+const HOME_ADDRESS = /^[A-Za-z0-9.:[\]_-]{1,270}$/u
+const MAX_HOME_ADDRESSES = 16
+/** How long the home's addresses are taken as they were last read: its heartbeats' replies say them each second. */
+const ADDRESSES_READ_FOR_MS = 30_000
 // eslint-disable-next-line no-control-regex -- Why a worker couldn't send its changes is shown, on one line.
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
@@ -629,6 +634,21 @@ export const makeAgentWorkerPool = (
   let wantedAgents: ReadonlyArray<string> = []
   /** The home's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
   let namesAtRelay: ReadonlyArray<string> = []
+  /** Where its workers may reach the home now, best first, which each heartbeat's reply tells them too; read at most twice a minute. */
+  let addressesNow: () => ReadonlyArray<string> = () => []
+  let addressesRead: { readonly at: number; readonly addresses: ReadonlyArray<string> } | undefined
+  const homeAddresses = (): ReadonlyArray<string> => {
+    if (addressesRead === undefined || performance.now() - addressesRead.at > ADDRESSES_READ_FOR_MS) {
+      let addresses: ReadonlyArray<string> = []
+      try {
+        addresses = [...new Set(addressesNow().filter((one) => HOME_ADDRESS.test(one)))].slice(0, MAX_HOME_ADDRESSES)
+      } catch {
+        // Its networks unread this time: none said, and a worker keeps those it has.
+      }
+      addressesRead = { at: performance.now(), addresses }
+    }
+    return addressesRead.addresses
+  }
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
   /** The stream that said last what its worker is: each says the same, the latest most recently. */
   const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
@@ -1508,6 +1528,8 @@ export const makeAgentWorkerPool = (
               takesLargeCheckpoints: true,
               // A kept run's helpers are taken up again with it (reattach): its worker keeps them through the stream ending.
               keepsHelpers: true,
+              // Its own, where it serves a worker a version behind: the worker's updater takes no release past it.
+              homeVersion: protocol,
             }),
           })
           // What its worker may still be at, and no stream of it holds: taken up, or reconciled, on this stream.
@@ -1587,6 +1609,9 @@ export const makeAgentWorkerPool = (
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
               // On every stream, at work or not: one that loses the home's own addresses tries these next.
               relayNames: [...namesAtRelay],
+              // And its addresses as they are now: a worker connected at one keeps those the home took since (a new
+              // network, Tailscale) for when it no longer answers there.
+              homeAddresses: [...homeAddresses()],
             }),
           })
           return
@@ -1817,6 +1842,15 @@ export const makeAgentWorkerPool = (
         }
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
         const exit = payload.value
+        // A folder kept through its stream ending, the home's process of it given: an end its worker can't confirm is
+        // that stream lost, not the run's end. An older worker says one where its lease ran out while the home slept, and
+        // keeps the run going all the same: it is held here as for any stream lost, for the worker's next stream to name
+        // kept, or come back without.
+        if (exit.outcome === AgentRunOutcome.UNCONFIRMED && current.kept?.given !== undefined && current.phase !== 'stopping') {
+          lost()
+          call.end()
+          return
+        }
         if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
@@ -1915,6 +1949,14 @@ export const makeAgentWorkerPool = (
      */
     relayNames: (names: ReadonlyArray<string>): void => {
       namesAtRelay = [...new Set(names.filter((name) => name.length <= 253 && RELAY_WORKER_NAME.test(name)))].slice(0, MAX_RELAY_NAMES)
+    },
+    /**
+     * Where its workers may reach the home now (`host:port`), best first, read as each heartbeat's reply says them: a
+     * worker keeps them for when the address it is connected at no longer answers, without being set up again.
+     */
+    homeAddresses: (read: () => ReadonlyArray<string>): void => {
+      addressesNow = read
+      addressesRead = undefined
     },
     /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
     keepRuns: (handlers: AgentKeptRuns): void => {

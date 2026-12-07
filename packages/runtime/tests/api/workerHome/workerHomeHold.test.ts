@@ -65,6 +65,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     connectPreview: () => assert.fail('No transport fixture needed'),
     wantAgents: () => {},
     relayNames: () => {},
+    homeAddresses: () => {},
     connected: () => [],
     openTools: () => undefined,
     history: () => undefined,
