@@ -240,6 +240,17 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         readonly movingTo?: MovingTo
       }
       const from: PlaceTo = parameters.workerId ?? 'home'
+      // Tried again as it was read before this move had the task: called off or asked elsewhere since, it is that one's now.
+      const waiting = parameters.movingTo
+      if (
+        input.retry === true &&
+        (waiting === undefined ||
+          waiting.to !== input.to ||
+          waiting.fromLastTurn !== input.fromLastTurn ||
+          waiting.lead?.model !== input.lead?.model ||
+          waiting.lead?.effort !== input.lead?.effort)
+      )
+        return { kind: 'same' } as TaskPlaced
       const workers = config.workers?.list(task.projectId) ?? []
       const nameOf = (place: PlaceTo) =>
         place === 'home'
@@ -383,7 +394,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               config.workers?.closeFolder?.({
                 workerId: from,
                 worktree: folder.path,
-                ...(input.fromLastTurn === true ? { fromLastCheckpoint: true } : {}),
+                // Only off a worker that isn't connected: one that is closes with all of its work home, or not at all.
+                ...(input.fromLastTurn === true && !connected ? { fromLastCheckpoint: true } : {}),
               }) ?? Effect.succeed({ stopped: 0 }),
             )
             if (closed._tag === 'Failure') {

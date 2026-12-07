@@ -202,6 +202,38 @@ it.live('lands a rename that changes only a name’s case, as a merge on the wor
   ),
 )
 
+// A Linux worker can hold two files whose names differ only by case; a Mac's disk can't keep them apart.
+it.live('refuses, before writing anything, two files whose names differ only by case where the home’s disk folds case', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = repository()
+      const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
+      const worker = mkdtempSync(join(tmpdir(), 'althar-worker-fold-'))
+      execFileSync('git', ['clone', '-q', home, worker])
+      // Made as a worker on a disk that tells cases apart has it: by Git alone, so it reads the same on any disk.
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: worker, input: 'one\n' }).toString().trim()
+      for (const name of ['notes.md', 'NOTES.md'])
+        execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${name}`], { cwd: worker })
+      const tree = execFileSync('git', ['write-tree'], { cwd: worker }).toString().trim()
+      const patch = execFileSync('git', ['diff', '--binary', source.tree, tree], { cwd: worker })
+      const folds = (() => {
+        try {
+          return execFileSync('git', ['config', '--bool', 'core.ignorecase'], { cwd: home }).toString().trim() === 'true'
+        } catch {
+          return false
+        }
+      })()
+      const landing = yield* Effect.exit(acceptWorkerPatch(home, source, { head: source.head, tree, patch, commits: Buffer.alloc(0) }))
+      if (folds) {
+        assert.isTrue(Exit.isFailure(landing))
+        const refused = yield* Effect.flip(acceptWorkerPatch(home, source, { head: source.head, tree, patch, commits: Buffer.alloc(0) }))
+        assert.include(refused.reason, 'differ only by case, NOTES.md and notes.md')
+        assert.strictEqual(yield* treeOf(home), source.tree)
+      } else assert.isTrue(Exit.isSuccess(landing))
+    }),
+  ),
+)
+
 it.live('lands nothing where the home changed a file it lands on in the moment between, and says what changed', () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -501,6 +501,21 @@ export const acceptWorkerPatch = (
           )
       }
       if (patch !== undefined) {
+        // Two of its names that differ only by case can't both be files on a disk that doesn't tell cases apart, as a Mac's:
+        // refused before anything is written, saying which, so the worker's work stays whole there until one is renamed.
+        const foldsCase = (yield* git(worktree, 'config', '--bool', 'core.ignorecase').pipe(Effect.orElseSucceed(() => 'false'))) === 'true'
+        if (foldsCase) {
+          const seen = new Map<string, string>()
+          for (const path of (yield* gitExactly(worktree, 'ls-tree', '-r', '--name-only', '-z', incoming.tree)).split('\0')) {
+            if (path === '') continue
+            const other = seen.get(path.toLowerCase())
+            if (other !== undefined)
+              return yield* refuse(
+                `The worker’s work has two files whose names differ only by case, ${other} and ${path}, and this computer’s disk can’t keep them apart. Rename one of them on the worker: its work comes home once it has.`,
+              )
+            seen.set(path.toLowerCase(), path)
+          }
+        }
         // The worker's files, written as Git checks out a tree: from the base to the worker's tree, which the patch was proven
         // to make above, in a private index, so the home's own staging stays as it was. Git checks every file first, against
         // an edit made on the home since the base was read, and then writes: all of them or none. Never the patch on the

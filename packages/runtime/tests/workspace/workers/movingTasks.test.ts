@@ -202,6 +202,19 @@ describe('a task moving between the home and its workers', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
+  it.live('never closes a connected worker’s folder from its last checkpoint, though asked, once its first sync came', () => {
+    const { workers, asked } = fleet()
+    return Effect.gen(function* () {
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      yield* placedOn(task.taskId, RUNNER_1)
+      // Its first sync comes; its folder then closes with all of its last work home, or not at all.
+      assert.strictEqual((yield* move(task.taskId, 'home', { fromLastTurn: true })).kind, 'placed')
+      assert.include(asked, 'close runner-1')
+      assert.notInclude(asked, 'close runner-1 from its last checkpoint')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
   it.live('holds what the person says while the task moves, and takes it up where the task is once it has', () => {
     const { workers, asked, holdCheckpoint } = fleet()
     return Effect.gen(function* () {

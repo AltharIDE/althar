@@ -803,7 +803,14 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         // Preparation, the place's begun hook and the listening baseline can all yield. Ownership is checked at dispatch,
         // so a stop or takeover during any of them never sends a prompt to the outgoing agent, nor a move that began meanwhile
         // to the folder it is closing: what it would have read goes back to wait.
-        if (running.stopping || running.handover === 'under_way' || running.moving === true || threads.get(thread.threadId) !== running) {
+        if (
+          running.stopping ||
+          running.handover === 'under_way' ||
+          running.moving === true ||
+          // Moved while it was readied: its prompt goes where the task is now, never to the connection it moved off.
+          running.moved ||
+          threads.get(thread.threadId) !== running
+        ) {
           prevented = true
           return Effect.void
         }

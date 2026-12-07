@@ -335,6 +335,17 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
       actorId: ActorId,
       consent?: MoveConsent,
     ): Effect.Effect<Moved, unknown, Store> =>
+      // One move of the task at a time, whichever: to Local and to a worker each read where it runs inside it, so they never
+      // both pass on one reading and leave it Local and on a worker at once.
+      places.alone(taskId, movingNow(taskId, to, change, actorId, consent))
+
+    const movingNow = (
+      taskId: string,
+      to: 'worktree' | 'checkout',
+      change: string | null,
+      actorId: ActorId,
+      consent?: MoveConsent,
+    ): Effect.Effect<Moved, unknown, Store> =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`
