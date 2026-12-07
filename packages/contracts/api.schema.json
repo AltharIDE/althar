@@ -1584,6 +1584,19 @@
           },
           "type": "array"
         },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SetupPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "skillSync": {
           "$ref": "#/$defs/SyncView"
         },
@@ -22989,6 +23002,56 @@
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
     },
+    "SetupPart": {
+      "additionalProperties": true,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/SyncedAgent"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncedAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "loads": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": ["agent", "kind", "name", "where", "why", "loads", "by"],
+      "type": "object"
+    },
     "ShipFar": {
       "enum": ["push", "ready", "merge"],
       "type": "string"
@@ -28465,6 +28528,16 @@
         "at": {
           "type": "string"
         },
+        "loads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "why": {
           "type": "string"
         }
@@ -30906,6 +30979,28 @@
       }
     },
     "CheckServers": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "CheckSetup": {
       "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
