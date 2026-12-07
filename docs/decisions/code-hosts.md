@@ -354,6 +354,10 @@ on the repository a fork sends its pull requests to.
   already has its head, the task follows it as if attached, and its thread
   says so in a line ("Following PR #12 on meridian/api, from the same
   branch"). None, or several, and nothing changes: the person attaches one.
+  The look is owed with the close, in the transaction that saves it, so a
+  restart looks again; where the host couldn't answer, it looks again a few
+  times, waiting longer each time. One the task follows already is left as
+  it is, and one another task follows stays that task's, with no line.
 - From the task's menu (Attach a pull request…), or with
   `attach_pull_request`. `draft_task` takes a pull request, so a task
   drafted to answer a review starts on its head. `find_pull_requests` lists

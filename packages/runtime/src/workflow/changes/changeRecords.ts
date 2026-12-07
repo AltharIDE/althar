@@ -197,6 +197,14 @@ export interface AttachInput {
 }
 
 /**
+ * A look its host couldn't answer now (`followUpstream`), to make again:
+ * once the host says it may be asked, where it said when.
+ */
+export interface LookAgain {
+  readonly retryAt?: string | undefined
+}
+
+/**
  * What attaching did: the task follows it now, its branch started from its
  * head or not, with how many of its own commits are on that head; or, where
  * the task's branch isn't based on its head, what starting from it would
@@ -324,6 +332,9 @@ export const RULES_EVERY = Duration.minutes(5)
 
 /** How many turns running a pull request whose host hasn't worked out whether it conflicts is asked again each turn. */
 export const UNKNOWN_TURNS = 5
+
+/** How many times Althar looks for the pull request a fork's branch went to, where its host can't say (`followUpstream`). */
+export const UPSTREAM_LOOKS = 5
 
 /** Why a round an earlier launch left under way ended, where it couldn't be asked again. */
 export const STOPPED_MIDWAY = 'Althar stopped while the lead was resolving it.'

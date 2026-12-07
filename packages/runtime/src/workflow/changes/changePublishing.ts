@@ -16,6 +16,7 @@ import {
   type Host,
   type IssueLinkRow,
   type LinkRow,
+  type LookAgain,
   type PublishInput,
   type PublishRow,
   type Published,
@@ -35,6 +36,7 @@ import { type Committer, committerIdentity } from '../../kit/git/commitIdentity'
 import { withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import { type Carried, saidOf } from '../../kit/errors/errorCodes'
+import { type ChangeClosed, FollowUps, type Owed } from '../../store/records/followUps'
 import {
   AttachRefused,
   BranchNotFound,
@@ -1469,30 +1471,65 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
    * there from that branch is followed as if attached, which says so in the
    * thread. None, or several, and nothing changes: the person attaches one.
    * Nor where the task's branch has moved off its head: attaching it starts
-   * from that head only on the person's word. Never fails the look that
-   * heard it close.
+   * from that head only on the person's word. What follows from listening
+   * hearing it close (`saveClosed`), so given again after a restart: one the
+   * task follows already is left as it is. Where its host couldn't say, it
+   * is to look again (`LookAgain`).
    */
-  const followUpstream = (link: LinkRow, closed: Snapshot, host: CodeHost, on: Repository) =>
+  const followUpstream = (closed: ChangeClosed): Effect.Effect<LookAgain | undefined, unknown, Store> =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      // A task done, or abandoned, follows nothing more: its host isn't asked.
+      const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${closed.taskId}`
+      if (task?.state !== 'open' && task?.state !== 'draft') return undefined
+      const link = (yield* linksOf(closed.taskId)).find((one) => one.id === closed.linkId)
+      if (link?.connectionId == null) return undefined
+      const seen = yield* decodeSnapshot(link.snapshot)
+      // Reopened since, and followed again.
+      if (seen.state !== 'closed') return undefined
       const [worktree] = yield* sql<{ path: string; branch: string }>`
             SELECT w.path, w.branch FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
-            WHERE c.pull_request_url = ${closed.url} AND w.task_id = ${link.taskId} AND w.device_id = ${instance.deviceId}
+            WHERE c.pull_request_url = ${seen.url} AND w.task_id = ${closed.taskId} AND w.device_id = ${instance.deviceId}
             ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
-      if (worktree === undefined || !existsSync(worktree.path)) return
+      if (worktree === undefined || !existsSync(worktree.path)) return undefined
       const fork = forkOf(yield* namedRemotes(worktree.path).pipe(Effect.orElseSucceed(() => [])))
       // On the fork, from a branch of the fork's own: one into the repository it came from already went where it goes.
-      if (fork === null || !samePath(closed.repository, fork.fork.path)) return
-      if (closed.head != null && !samePath(closed.head, fork.fork.path)) return
+      if (fork === null || !samePath(seen.repository, fork.fork.path)) return undefined
+      if (seen.head != null && !samePath(seen.head, fork.fork.path)) return undefined
+      const { host } = yield* connections.adapters(link.connectionId)
+      if (host === undefined) return undefined
       const upstream = yield* host.repository(fork.upstream.path)
-      const open = yield* host.findChanges(upstream, sourceOf(closed, worktree.branch), on)
+      const open = yield* host.findChanges(upstream, sourceOf(seen, worktree.branch), yield* host.repository(seen.repository))
       const [only] = open
-      if (only === undefined || open.length > 1) return
-      yield* attach({ taskId: link.taskId, pullRequest: only.url, actorId: instance.systemId, upstream: true })
+      if (only === undefined || open.length > 1) return undefined
+      // Followed already: by the person, or by a look given before a restart that stopped before it was done.
+      const [followed] = yield* sql<{ id: string }>`
+            SELECT id FROM external_links WHERE task_id = ${closed.taskId} AND kind = 'change' AND url = ${only.url} LIMIT 1`
+      if (followed !== undefined) return undefined
+      yield* attach({ taskId: closed.taskId, pullRequest: only.url, actorId: instance.systemId, upstream: true })
+      return undefined
     }).pipe(
-      // Refused, as one another task follows is, it is left as it is, as with none.
-      Effect.catch((error) => (error instanceof AttachRefused ? Effect.void : Effect.fail(error))),
-      Effect.catchCause((cause) => Effect.logWarning('Could not follow the pull request a fork’s branch went to', cause)),
+      Effect.catch((error) => {
+        if (error instanceof ConnectorFailed && (error.reason === 'unreachable' || error.reason === 'rate_limited'))
+          return Effect.as(
+            Effect.logInfo('Could not look for the pull request a fork’s branch went to: it is looked for again').pipe(
+              Effect.annotateLogs({ task: closed.taskId, reason: error.reason }),
+            ),
+            { retryAt: error.retryAt },
+          )
+        if (!(error instanceof AttachRefused)) return Effect.fail(error)
+        const { why } = error.code
+        // Another task's, or this one over: nothing is said in the thread, and the log says why. The rest are said as a
+        // warning, as something to look into; what the host or git couldn't do now is tried again.
+        const theirs = why === 'followed' || why === 'sent_to' || why === 'task_closed'
+        const again = why === 'unfetched' || why === 'host_said' || why === 'not_there'
+        return Effect.as(
+          (theirs ? Effect.logInfo : Effect.logWarning)(`Not following the pull request a fork’s branch went to: ${error.message}`).pipe(
+            Effect.annotateLogs({ task: closed.taskId, refused: why }),
+          ),
+          again ? {} : undefined,
+        )
+      }),
     )
 
   const stopListening = (taskId: string, url: string) =>
@@ -1520,28 +1557,60 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       for (const one of under) yield* dependencies.unfollowed(one.id)
     })
 
+  /** A pull request as its host has it now, kept, in the caller's transaction. */
+  const keepSeen = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const at = yield* timestamp
+      const revision = yield* keepSnapshot(link.id, { snapshot, set: { updatedAt: at, ...set }, by })
+      yield* fact({
+        projectId: link.projectId,
+        aggregateType: 'external_link',
+        aggregateId: link.id,
+        revision,
+        type: 'external_link.seen',
+        payload: { state: snapshot.state, draft: snapshot.draft, checks: snapshot.checks?.outcome ?? null },
+        actorId: instance.systemId,
+      })
+      const pullRequestState = snapshot.state === 'open' ? (snapshot.draft ? 'draft' : 'ready') : snapshot.state
+      yield* sql`UPDATE repository_changes SET pull_request_state = ${pullRequestState}, updated_at = ${at}, revision = revision + 1
+            WHERE pull_request_url = ${snapshot.url} AND project_id = ${link.projectId}`
+    })
+
   /** Saves what was seen of a change, and tells the card. */
   const saveSnapshot = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const at = yield* timestamp
-          const revision = yield* keepSnapshot(link.id, { snapshot, set: { updatedAt: at, ...set }, by })
-          yield* fact({
-            projectId: link.projectId,
-            aggregateType: 'external_link',
-            aggregateId: link.id,
-            revision,
-            type: 'external_link.seen',
-            payload: { state: snapshot.state, draft: snapshot.draft, checks: snapshot.checks?.outcome ?? null },
-            actorId: instance.systemId,
-          })
-          const pullRequestState = snapshot.state === 'open' ? (snapshot.draft ? 'draft' : 'ready') : snapshot.state
-          yield* sql`UPDATE repository_changes SET pull_request_state = ${pullRequestState}, updated_at = ${at}, revision = revision + 1
-                WHERE pull_request_url = ${snapshot.url} AND project_id = ${link.projectId}`
-        }),
-      )
+      yield* sql.withTransaction(keepSeen(link, snapshot, by, set))
+      yield* touchCard(link.taskId)
+    })
+
+  /**
+   * As `saveSnapshot`, for a pull request listening heard close on its host:
+   * what follows is owed in the same transaction (`followUpstream`), so a
+   * restart, or a look its host couldn't answer, doesn't lose it.
+   */
+  const saveClosed = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const followUps = yield* FollowUps
+      let owed: Owed | undefined
+      yield* Effect.gen(function* () {
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* keepSeen(link, snapshot, by, set)
+            const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${link.taskId} AND kind = 'task'`
+            if (thread !== undefined)
+              owed = yield* followUps.owe(link.projectId, {
+                _tag: 'ChangeClosed',
+                threadId: thread.id,
+                taskId: link.taskId,
+                linkId: link.id,
+              })
+          }),
+        )
+        if (owed !== undefined) yield* followUps.release(owed)
+      }).pipe(Effect.ensuring(Effect.suspend(() => (owed === undefined ? Effect.void : followUps.drop(owed)))))
       yield* touchCard(link.taskId)
     })
 
@@ -2018,6 +2087,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     lineIn,
     publish,
     retarget,
+    saveClosed,
     saveSnapshot,
     stopListening,
   }

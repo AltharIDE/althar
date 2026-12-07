@@ -11,13 +11,14 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
+import { FollowUps } from '../../../src/store/records/followUps'
 import { Instance } from '../../../src/store/instance/instance'
 import type { ChangeTarget, ProjectId } from '@althar/domain'
 import { baseBranch, forgetTold, forkOf, tell, workRemotes } from '../../../src/kit/git/forks'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { ask, cards, connect, git, pushByHand, runtimeWith } from '../../support/changesSupport'
-import { HOST, hosted, notices, pushLog, until } from '../../support/support'
+import { HOST, hosted, late, notices, pushLog, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -32,6 +33,8 @@ import { identify } from '@althar/testing'
 const BRANCH = 'althar/add-a-retry'
 const FORK = ['you', 'api']
 const UPSTREAM = ['meridian', 'api']
+/** A contributor's fork of the same repository. */
+const THEIRS = ['dana', 'api']
 
 /** Whether a bare repository has a branch. */
 const hasBranch = (bare: string, branch = BRANCH) => {
@@ -56,6 +59,10 @@ const forkClone = (
     readonly saysParent?: boolean
     /** Where the host's pages are: github.com's unless said, which no link to the connected host resolves to. */
     readonly webUrl?: string
+    /** What each call to the host waits for: nothing unless said. */
+    readonly waitsFor?: (method: string) => Effect.Effect<void>
+    /** A contributor's fork (`THEIRS`), as a bare repository of its own. */
+    readonly theirs?: string
   } = {},
 ) => {
   const { working, bare: fork } = hosted(FORK)
@@ -71,8 +78,14 @@ const forkClone = (
   const github = makeFakeService({
     ...(options.saysHead === undefined ? {} : { saysHead: options.saysHead }),
     ...(options.webUrl === undefined ? {} : { webUrl: options.webUrl }),
+    ...(options.waitsFor === undefined ? {} : { waitsFor: options.waitsFor }),
     headOf: () => options.headOf?.() ?? (hasBranch(fork) ? git(fork, 'rev-parse', BRANCH) : null),
-    pushUrl: (path) => (path.join('/') === UPSTREAM.join('/') ? upstream : fork),
+    pushUrl: (path) =>
+      path.join('/') === UPSTREAM.join('/')
+        ? upstream
+        : path.join('/') === THEIRS.join('/') && options.theirs !== undefined
+          ? options.theirs
+          : fork,
   })
   github.addRepository(FORK)
   github.addRepository(UPSTREAM, options.upstreamDefault)
@@ -288,9 +301,21 @@ describe('a task whose pull request on the fork closed', () => {
   const following = (threadId: string) =>
     Effect.map(notices(threadId), (all) => all.flatMap((notice) => (notice.title?.startsWith('Following') === true ? [notice.title] : [])))
 
+  /** What follows from each close is done: the look for where its branch went upstream, with each it made again. */
+  const lookedUpstream = until(
+    Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ state: string }>`SELECT state FROM work_items WHERE kind = 'change_closed'`),
+    (all) => all.length > 0 && all.every((one) => one.state === 'done'),
+  )
+
+  /** How many times the host was asked what is open from a branch. */
+  const looks = (github: FakeService) => github.calls.filter((call) => call === 'findChanges').length
+
+  const LINE = 'Following PR #2 on meridian/api, from the same branch: Add a retry'
+
   it.live('follows the one open from its branch into the repository the fork came from, as if attached, and says so', () => {
     const { working, fork, github } = forkClone({ webUrl: HOST })
     return Effect.gen(function* () {
+      yield* late()
       const { projectId, taskId, here, threadId } = yield* onTheFork(working)
       const upstream = upstreamFrom(github)
       github.close(1)
@@ -308,12 +333,73 @@ describe('a task whose pull request on the fork closed', () => {
           [upstream.url, 'open', true],
         ],
       )
-      assert.deepStrictEqual(yield* following(threadId), ['Following PR #2 on meridian/api, from the same branch: Add a retry'])
+      assert.deepStrictEqual(yield* following(threadId), [LINE])
       // Its next commit goes to that pull request's branch, the fork's, as one attached does.
       yield* pushOneMore(projectId, taskId, here, 'One more')
       assert.strictEqual(git(fork, 'log', '-1', '--format=%s', BRANCH), 'One more')
       assert.lengthOf(github.changes, 2)
+
+      // Given again, as after a restart that stopped once it had followed it: it is followed once, and said once.
+      const sql = yield* SqlClient.SqlClient
+      const [closed] = yield* sql<{
+        id: string
+      }>`SELECT id FROM external_links WHERE task_id = ${taskId} AND url = ${`${HOST}/you/api/pull/1`}`
+      const followUps = yield* FollowUps
+      const end = { _tag: 'ChangeClosed', threadId, taskId, linkId: closed?.id ?? '' } as const
+      yield* followUps.release(yield* sql.withTransaction(followUps.owe(projectId as ProjectId, end)))
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 2)
+      assert.deepStrictEqual(yield* following(threadId), [LINE])
     }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('looks again where its host couldn’t say at first, and follows it once', () => {
+    const { working, github } = forkClone({ webUrl: HOST })
+    return Effect.gen(function* () {
+      yield* late()
+      const { threadId } = yield* onTheFork(working)
+      upstreamFrom(github)
+      github.failNext('findChanges', 'unreachable')
+      github.close(1)
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 2)
+      assert.deepStrictEqual(yield* following(threadId), [LINE])
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('looks at the next launch where Althar stopped as it looked', () => {
+    let holding = true
+    // The host takes its time, and Althar stops meanwhile.
+    const { working, github } = forkClone({
+      webUrl: HOST,
+      waitsFor: (method) => (method === 'findChanges' && holding ? Effect.never : Effect.void),
+    })
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-upstream-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const { threadId } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const task = yield* onTheFork(working)
+          upstreamFrom(github)
+          github.close(1)
+          yield* until(
+            Effect.sync(() => looks(github)),
+            (asked) => asked === 1,
+          )
+          return task
+        }).pipe(Effect.provide(runtimeWith({ github }, database))),
+      )
+      holding = false
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* lookedUpstream
+          assert.strictEqual(looks(github), 2)
+          assert.deepStrictEqual(yield* following(threadId), [LINE])
+          // What the first launch owed, given again: the same look, its second attempt.
+          const sql = yield* SqlClient.SqlClient
+          assert.deepStrictEqual(yield* sql`SELECT attempts FROM work_items WHERE kind = 'change_closed'`, [{ attempts: 2 }])
+        }).pipe(Effect.provide(runtimeWith({ github }, database))),
+      )
+    })
   })
 
   it.live('follows none where none is open from its branch there, and the person can still attach one', () => {
@@ -321,10 +407,8 @@ describe('a task whose pull request on the fork closed', () => {
     return Effect.gen(function* () {
       const { taskId, threadId } = yield* onTheFork(working)
       github.close(1)
-      yield* until(
-        Effect.sync(() => github.calls),
-        (calls) => calls.includes('findChanges'),
-      )
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 1)
       const changes = yield* Changes
       // Opened there since, by hand: attaching waits for the look that heard the first close, and is the person's.
       const upstream = upstreamFrom(github)
@@ -341,10 +425,9 @@ describe('a task whose pull request on the fork closed', () => {
       const intoMain = upstreamFrom(github)
       upstreamFrom(github, 'release/0.8')
       github.close(1)
-      yield* until(
-        Effect.sync(() => github.calls),
-        (calls) => calls.includes('findChanges'),
-      )
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 1)
+      assert.deepStrictEqual(yield* following(threadId), [])
       const changes = yield* Changes
       // Waits for the look that heard it close, which took neither.
       const attached = yield* changes.attach({ taskId, pullRequest: intoMain.url, actorId: (yield* Instance).personId })
@@ -354,6 +437,113 @@ describe('a task whose pull request on the fork closed', () => {
         (yield* changes.ofTask(taskId)).flatMap((one) => (one.listening ? [one.url] : [])),
         [intoMain.url],
       )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('leaves it to another task that follows it already, saying nothing', () => {
+    const { working, github } = forkClone({ webUrl: HOST })
+    return Effect.gen(function* () {
+      const { projectId, threadId } = yield* onTheFork(working)
+      const upstream = upstreamFrom(github)
+      // Another task, made by hand, follows it from its head.
+      const projects = yield* Projects
+      const other = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Take it upstream' }),
+        projectId,
+        title: 'Take it upstream',
+      })
+      const changes = yield* Changes
+      const personId = (yield* Instance).personId
+      const attached = yield* changes.attach({ taskId: other.taskId, pullRequest: upstream.url, start: true, actorId: personId })
+      assert.strictEqual(attached.kind, 'attached')
+
+      github.close(1)
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 1)
+      assert.deepStrictEqual(yield* following(threadId), [])
+      assert.deepStrictEqual(
+        (yield* changes.ofTask(other.taskId)).flatMap((one) => (one.listening ? [one.url] : [])),
+        [upstream.url],
+      )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('asks its host nothing where it was from someone else’s fork, though a branch of yours has that name', () => {
+    const theirs = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+    git(theirs, 'init', '-q', '--bare', '-b', 'main')
+    const { working, github } = forkClone({ webUrl: HOST, theirs })
+    git(working, 'checkout', '-q', '-b', 'patch-1')
+    git(working, 'commit', '-q', '--allow-empty', '-m', 'Retry on timeouts')
+    const head = git(working, 'rev-parse', 'HEAD')
+    git(working, 'push', '-q', theirs, 'patch-1')
+    git(working, 'checkout', '-q', 'main')
+    git(working, 'branch', '-q', '-D', 'patch-1')
+    github.addRepository(THEIRS)
+    github.letPush(THEIRS, false)
+    // Dana's, into the fork, which lets the fork's maintainers push to it.
+    const pull = github.addPullRequest({
+      path: FORK,
+      title: 'Retry on timeouts',
+      author: 'dana',
+      source: 'patch-1',
+      headSha: head,
+      fork: THEIRS,
+    })
+    github.allowForkPush(pull.number)
+    // Yours, from a branch of yours of that name, into the repository the fork came from: nothing to do with Dana's.
+    github.addPullRequest({ path: UPSTREAM, title: 'Bump the client', author: 'you', source: 'patch-1', fork: FORK })
+    return Effect.gen(function* () {
+      const { projectId } = yield* opened(working, 'fork')
+      const projects = yield* Projects
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Answer Dana' }),
+        projectId,
+        title: 'Answer Dana',
+      })
+      const changes = yield* Changes
+      const personId = (yield* Instance).personId
+      const attached = yield* changes.attach({ taskId: task.taskId, pullRequest: pull.url, start: true, actorId: personId })
+      assert.strictEqual(attached.kind, 'attached')
+
+      github.close(pull.number)
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 0)
+      assert.deepStrictEqual(yield* following(task.threadId), ['Following PR #1: Retry on timeouts'])
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('asks its host nothing where its pull request was upstream already', () => {
+    const { working, github } = forkClone({ webUrl: HOST })
+    return Effect.gen(function* () {
+      yield* opened(working, 'upstream')
+      const { taskId, url } = yield* taskToPullRequest(working)
+      assert.strictEqual(url, `${HOST}/meridian/api/pull/1`)
+      upstreamFrom(github)
+      github.close(1)
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 0)
+      assert.deepStrictEqual(
+        (yield* (yield* Changes).ofTask(taskId)).map((one) => [one.url, one.listening]),
+        [[url, false]],
+      )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('asks its host nothing where the project isn’t a fork', () => {
+    const { working, bare } = hosted(FORK)
+    identify(working, 'Fake', 'fake@althar.test')
+    const github = makeFakeService({
+      webUrl: HOST,
+      headOf: () => (hasBranch(bare) ? git(bare, 'rev-parse', BRANCH) : null),
+      pushUrl: () => bare,
+    })
+    github.addRepository(FORK)
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      yield* taskToPullRequest(working)
+      github.close(1)
+      yield* lookedUpstream
+      assert.strictEqual(looks(github), 0)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 })
