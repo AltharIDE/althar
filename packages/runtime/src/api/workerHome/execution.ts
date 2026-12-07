@@ -901,10 +901,12 @@ export const workerExecution = (
           if (made._tag === 'Failure') return yield* Scope.close(scope, made)
           const hold = made.value
           yield* watch(hold, scope)
-          // Held for a while by its taking up, then let go where nothing else uses it, or at once where its task settles.
+          // Held for a while by its taking up, then let go where nothing else uses it, or at once where its task settles, or
+          // its worker is asked to update, which it does before its next task.
           hold.agents += 1
           hold.lingering = true
           yield* Effect.forkIn(Effect.sync(() => endLinger(hold)).pipe(Effect.delay(takenUpFor)), scope)
+          if (updateAsked(workerId)) endLinger(hold)
           yield* Effect.ignore(hold.checkpoint)
         }),
       ),
@@ -924,6 +926,23 @@ export const workerExecution = (
     })
   /** Refused in a folder moving off its worker: nothing more starts there once the move begins. */
   const moving = (hold: Hold, worktree: string) => barred.has(barKey(hold.workerId, worktree))
+  /** The task folders open on a worker now. */
+  const holdsOn = (workerId: string) =>
+    [...new Set([...workspaces.values()].map(({ hold }) => hold))].filter((one) => one.workerId === workerId && !one.closed)
+  /** Whether a worker was asked to update, and not yet told: it updates before its next task. */
+  const updateAsked = (workerId: string) => {
+    const state = active()?.updateOf(workerId)?.state
+    return state === 'asked' || state === 'waiting'
+  }
+  /**
+   * What an update asked of a worker waits for of this home's, by the task folder's worktree: the work of an agent there
+   * (`work`), a command the person runs there (`commands`), or its last changes there, which haven't come home (`unsent`).
+   */
+  const updateWaitsFor = (workerId: string) =>
+    holdsOn(workerId).map((hold) => ({
+      worktree: taskOf(hold),
+      why: hold.problem !== undefined ? ('unsent' as const) : hold.commands > 0 ? ('commands' as const) : ('work' as const),
+    }))
   /** A folder taken up after a restart stops being held for its lead or a command to join. */
   const endLinger = (hold: Hold) => {
     if (hold.lingering !== true) return
@@ -1291,10 +1310,12 @@ export const workerExecution = (
         const holding = workspaceId === undefined ? {} : { workspaceId }
         const update = active()?.updateOf(workerId)
         const codes = joinedWith(workerId) ?? []
+        const waitsFor = update?.state === 'waiting' ? updateWaitsFor(workerId) : []
         const known = {
           ...(name === undefined ? {} : { name }),
           ...(ssh === undefined ? {} : { ssh }),
           ...(update === undefined ? {} : { update }),
+          ...(waitsFor.length === 0 ? {} : { updateWaitsFor: waitsFor }),
           ...(seen === undefined ? {} : { seen }),
           ...(codes.length === 0 ? {} : { joinedWith: codes }),
         }
@@ -1343,6 +1364,9 @@ export const workerExecution = (
           if (!listing.workers().some((one) => one.workerId === workerId)) throw new Error('This home has no such worker.')
           // Not while the home readies it for a task: told once that's let go, or after the run, between runs.
           if (!pool.update(workerId, undefined, (id) => readying(id).length > 0)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
+          // It updates before its next task: a folder taken up again after a restart, held there only in case its lead or a
+          // command joins it, is let go now, its work brought home first, so the update doesn't wait out that time.
+          for (const hold of holdsOn(workerId)) endLinger(hold)
         },
         catch: (error) => (error instanceof Error ? error.message : 'Could not ask the worker to update.'),
       }),
@@ -1354,7 +1378,7 @@ export const workerExecution = (
         catch: (error) => (error instanceof Error ? error.message : 'Could not take the update back.'),
       }),
     held: (workerId) => {
-      const hold = [...new Set([...workspaces.values()].map(({ hold }) => hold))].find((one) => one.workerId === workerId)
+      const [hold] = holdsOn(workerId)
       return hold === undefined ? undefined : { workspaceId: hold.workspaceId, agents: hold.agents, commands: hold.commands }
     },
     holds: (input) => holdAt(input) !== undefined,
@@ -1405,6 +1429,9 @@ export const workerExecution = (
         const found = workspaces.get(worktree)
         if (found !== undefined) endLinger(found.hold)
       }
+    },
+    bar: (input) => {
+      barred.add(barKey(input.workerId, input.worktree))
     },
     unbar: (input) => {
       barred.delete(barKey(input.workerId, input.worktree))

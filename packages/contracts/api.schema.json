@@ -11363,7 +11363,9 @@
                     "sandbox",
                     "disk",
                     "git",
-                    "model"
+                    "model",
+                    "on_worker",
+                    "kept_there"
                   ],
                   "type": "string"
                 },
@@ -11394,7 +11396,9 @@
                           "sandbox",
                           "disk",
                           "git",
-                          "model"
+                          "model",
+                          "on_worker",
+                          "kept_there"
                         ]
                       }
                     }
@@ -28951,6 +28955,12 @@
         {
           "additionalProperties": true,
           "properties": {
+            "for": {
+              "items": {
+                "$ref": "#/$defs/WorkerUpdateWait"
+              },
+              "type": "array"
+            },
             "state": {
               "enum": ["waiting"],
               "type": "string"
@@ -29002,6 +29012,37 @@
           "type": "object"
         }
       ]
+    },
+    "WorkerUpdateWait": {
+      "additionalProperties": true,
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "enum": ["work", "commands", "unsent"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["work", "commands", "unsent"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["taskId", "title", "why"],
+      "type": "object"
     },
     "WorksIn": {
       "enum": ["worktree", "checkout"],
