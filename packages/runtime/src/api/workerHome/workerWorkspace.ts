@@ -501,9 +501,30 @@ export const acceptWorkerPatch = (
           )
       }
       if (patch !== undefined) {
-        // Git apply checks every file before updating any. Keep its checks
-        // against edits made since the base was read and against escaping paths.
-        yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'apply', '--whitespace=nowarn', '--', patch)
+        // The worker's files, written as Git checks out a tree: from the base to the worker's tree, which the patch was proven
+        // to make above, in a private index, so the home's own staging stays as it was. Git checks every file first, against
+        // an edit made on the home since the base was read, and then writes: all of them or none. Never the patch on the
+        // files themselves: on a disk that doesn't tell cases apart, as a Mac's, it refuses a rename that changes only a
+        // name's case ("already exists"), and a checkout doesn't.
+        const wrote = yield* Effect.exit(
+          untouched(
+            worktree,
+            Effect.gen(function* () {
+              // Kept where it matches, the index's own record of each file spares reading them all again.
+              yield* git(worktree, 'read-tree', '-m', base.tree).pipe(Effect.catch(() => git(worktree, 'read-tree', base.tree)))
+              yield* Effect.ignore(git(worktree, 'update-index', '-q', '--refresh'))
+              yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'read-tree', '-m', '-u', base.tree, incoming.tree)
+            }),
+          ),
+        )
+        if (wrote._tag === 'Failure') {
+          const after = yield* treeOf(worktree)
+          if (after !== homeBase)
+            return yield* refuse(
+              `This task’s checkout changed on the home${yield* filesBetween(worktree, homeBase, after)}. The worker’s changes are still on the worker.`,
+            )
+          return yield* Effect.failCause(wrote.cause)
+        }
       }
       if (incoming.head !== base.head) {
         // Import the worker's original commits, with the worker's author and
