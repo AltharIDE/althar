@@ -202,9 +202,16 @@ leaves its conversation as it was.
 - **Made a task,** it moves to the board: by the person's Make it a task,
   from its menu, or by itself once it takes a worktree or an output (a
   branch of its own, a pull request, a drafted review) after it was put
-  there, said in its thread. Its pill flies to its card on the board, and
-  the coordinator's conversation keeps a line of it ("An aside became a
-  task: …"). Nothing moves back by itself; the person can from its menu.
+  there, said in its thread. The person's press works whatever the aside is
+  doing, waiting on them included, and takes them to the task. One that
+  leaves by itself flies to its card on the board. The coordinator's
+  conversation keeps a line of either ("An aside became a task: …"). A lead
+  that waited only to be made a task (`wait_for_person` with
+  `make_it_a_task`) carries on by itself, owed with the move (`Shelves`); one that asked something else
+  still waits for the answer. However it
+  left Scratch (the press, `change_part`, its own work), a question that
+  asked only that closes; and the person's answer the coordinator passes on
+  (`message_lead` with `answers_question`, in a turn of theirs) closes any. Nothing moves back by itself; the person can from its menu.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
   work, stuck, or waiting on the person, whose question is withdrawn. Those
@@ -218,7 +225,8 @@ leaves its conversation as it was.
   move over the board's reads until they say so, and one the runtime
   refuses, or answers but leaves on Scratch (a read of the board after its
   answer says so), comes back with a line over the composer saying why
-  ([foundations](foundations.md#the-ui-is-instant)). Clear waited
+  ([foundations](foundations.md#the-ui-is-instant)). Refused, a press that
+  took them to the task brings them back to the aside. Clear waited
   on the runtime and then on the board's next read, so the pill went late
   and came back for a moment (12 Nov 2026).
 - A call of its that waits on the person still shows in Needs you, and is
@@ -244,6 +252,11 @@ made, and that is how it answers in seconds. Its copy is never set up while
 it is on Scratch, whatever its agent runs; `install_dependencies` and
 `run_project` tell its agent so, and that work needing a build, tests or the
 project running becomes a task, which the person makes with Make it a task.
+One the coordinator started with `start_task` is work, not a chat of the
+person's: installing in its own copy, or running it, makes it a task there
+and then, and its lead carries on (`becomeTask`). Any other put on Scratch
+stays there. A start_task aside used to be refused as the person's are, and
+could only ask them to press the button (4 Dec 2026).
 The person's own Run of its copy says the same. Made a task, by the person
 or its agent's work, its copy is set up as any task's, behind the press and
 before its next turn. Until 12 Nov 2026 the first command its agent ran
@@ -738,6 +751,24 @@ optionally a model, an agent, an effort and the change.
   kept on its thread and in the lead's scratch folder, then queued to the
   lead as quiet news, never the person's word, which starts a lead that
   stopped.
+- **One done is kept until its task settles, and its lead can ask it more**
+  (`ask_helper`): why it did something, or more of the same. It is at work
+  again, in its own conversation where its agent is still there, where it
+  worked before (its change's worktree, or its copy as it left it), taking
+  a place and an hour as a helper does; its answer comes back as its result
+  did. What it left running stops as it is done, and its agent, idle for
+  30 minutes, as an idle coordinator's, goes; so does it when its task
+  moves to or from a worker. Where its agent went, it starts again from its
+  thread so far, where the task runs now, and the lead is told so. An ask
+  it couldn't answer, as its service failed or it ran past its hour, leaves
+  it done, as it was, and the lead hears why and can ask again. Once the
+  task settles, or its project is removed, it is let go, its session and
+  its copy with it, and can't be asked, even if the task opens again;
+  `stop_helper` lets one go sooner. Nor can one stopped, or that couldn't
+  go on in its first run, be asked. A lead started afresh finds the ones
+  kept in its brief, with where each one's last answer is. The person asks
+  it nothing: the thread shows each ask as a row of the work, as it shows
+  a start.
 - **What goes wrong is its lead's to hear:** a turn that fails on its
   service is tried again after each of a step's pauses (15 s, 1 min, 4 min),
   said on its thread, then the lead hears it couldn't go on, with the models
@@ -784,3 +815,4 @@ optionally a model, an agent, an effort and the change.
 - 26 Nov 2026: a home's pictures reach a window paired with it, and a phone, through the home's own connection (`ReadPicture`), for every picture a thread shows.
 - 1 Dec 2026: a goal is set from a window on another computer too; a socket's is kept as the socket's and drives its lead as the socket's messages do, never as the person's word ([Goals](#goals)).
 - 2 Dec 2026: a goal a socket set says so on its line above the composer, Set from another connection ([Goals](#goals)).
+- 7 Dec 2026: a lead asks a helper that has ended more (`ask_helper`, DEV-225): one done is kept, its copy and its idle agent for up to 30 minutes, until its task settles or its lead lets it go, then let go ([Helpers](#helpers)).

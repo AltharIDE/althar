@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
 import { AgentRequestFailed } from '@althar/provider-adapters'
-import { Cause, Duration, Effect, Exit } from 'effect'
+import { Cause, Duration, Effect, Exit, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
@@ -652,6 +652,46 @@ describe('moving a task to and from workers', () => {
       assert.include((home as { said: string }).said, 'Its work came along as its last turn on runner-1 brought it home, as asked.')
       assert.include((home as { said: string }).said, 'What it ran on runner-1 stopped with the move')
       assert.deepStrictEqual(wandering.placedOn.at(-1), null)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
+  )
+
+  it.live('ends the session of a helper kept to be asked more, which starts again where it runs now', () =>
+    Effect.gen(function* () {
+      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: false, closing: 'stops' })
+      const sessions = yield* Sessions
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const places = makeTaskPlaces({ sessions })
+      const { project, task: made } = yield* task('Helped')
+      yield* accepted(made.taskId, { steps: STEPS })
+      // A helper's agent kept to be asked more, between its turns, on a thread of its own.
+      const other = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Kept' }),
+        projectId: project.projectId,
+        title: 'Kept',
+      })
+      yield* sessions.start({ threadId: other.threadId, agentId: 'claude-code' })
+      yield* until(sessions.running(other.threadId), (running) => Option.isSome(running) && !running.value.turnRunning)
+      const at = new Date().toISOString()
+      yield* sql`INSERT INTO helpers ${sql.insert({
+        id: 'hlp_kept',
+        taskId: made.taskId,
+        projectId: project.projectId,
+        threadId: other.threadId,
+        name: 'Kept',
+        brief: 'Look.',
+        agentId: 'claude-code',
+        state: 'done',
+        startedAt: at,
+        endedAt: at,
+      })}`
+      const out = yield* places.place({ taskId: made.taskId, to: RUNNER_1, actorId: instance.personId })
+      assert.strictEqual(out.kind, 'placed')
+      // Its agent here goes with the move: asked next, it starts again where the task runs now.
+      yield* until(sessions.running(other.threadId), Option.isNone)
+      const [still] = yield* sql<{ state: string; letGoAt: string | null }>`SELECT state, let_go_at FROM helpers WHERE id = 'hlp_kept'`
+      assert.deepStrictEqual([still?.state, still?.letGoAt], ['done', null])
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 })

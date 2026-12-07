@@ -717,6 +717,11 @@ export class Busy extends Context.Service<
 
       /** The agents at work now, each once (`at`), and who holds each place (`holders`): a task kept only by what its agents left running holds one. */
       const atWork = Effect.gen(function* () {
+        // What is on its way, read before anything else. A hold is let go only once what holds the place next is so: a turn
+        // let go of its hold as it begins is running already, a step's start has been admitted in the store. Read first, a
+        // hold let go meanwhile is found again in what is read after it. Read after the sessions, a turn that began between
+        // the two was in neither, and the next in line started beside it in a place that wasn't free (#1112).
+        const onItsWay = [...starting.keys()]
         const scratch = yield* asides
         // What the store says is under way, on the thread it is on: a step of a running run on an agent, a round its lead was
         // asked about, an agent starting.
@@ -760,7 +765,7 @@ export class Busy extends Context.Service<
         // Ended tasks cannot retain places through stale step records or background commands.
         // Their live turns still count, including a helper working after its lead finishes.
         const taskSessions = yield* sessions.onTasks
-        const candidateIds = [...starting.keys()]
+        const candidateIds = onItsWay
           .map((key) => agentOf(key).taskId)
           .concat(
             under.map((row) => row.taskId),
@@ -826,7 +831,7 @@ export class Busy extends Context.Service<
             session.threadId,
           ]),
         )
-        for (const key of starting.keys()) {
+        for (const key of onItsWay) {
           const agent = agentOf(key)
           take(agent.taskId, agent.review === true, liveThreads.get(key) ?? null, 'starting', agent.helper)
         }

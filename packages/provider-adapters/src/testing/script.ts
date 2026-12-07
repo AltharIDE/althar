@@ -38,6 +38,8 @@ export type Act =
       readonly refused?: true
       readonly asks?: 'codex'
     }
+  /** Leaves `bun dev` running in the background, as Claude Code reports a command it sends there, saying where it serves: stopping it ends it. */
+  | { readonly serve: true }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
   /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */

@@ -593,6 +593,21 @@ describe('Bitbucket Cloud as a code host', () => {
     }),
   )
 
+  it.effect('says who made a commit: the account Bitbucket links its author to, an app’s user a bot, else as git names them', () =>
+    Effect.gen(function* () {
+      const { host } = cloud([
+        ['GET', `${ACE}/commit/fixed`, { json: { author: { raw: 'Rovo Dev <rovo@bitbucket.test>', user: rovo } } }],
+        ['GET', `${ACE}/commit/mine`, { json: { author: { raw: 'Mitch <mitch@x>', user: mitch } } }],
+        ['GET', `${ACE}/commit/unlinked`, { json: { author: { raw: 'fixer[bot] <fixer@x>' } } }],
+        ['GET', `${ACE}/commit/stranger`, { json: { author: { raw: 'Dana <dana@x>', user: null } } }],
+      ])
+      assert.deepInclude(yield* host.madeBy(ace, 'fixed'), { login: 'Rovo Dev', bot: true })
+      assert.deepInclude(yield* host.madeBy(ace, 'mine'), { login: 'Mitch McCue', bot: false })
+      assert.deepStrictEqual(yield* host.madeBy(ace, 'unlinked'), { id: 'fixer@x', login: 'fixer[bot]', name: 'fixer[bot]', bot: true })
+      assert.deepStrictEqual(yield* host.madeBy(ace, 'stranger'), { id: 'dana@x', login: 'Dana', name: 'Dana', bot: false })
+    }),
+  )
+
   it.effect('reads the merge queue on a branch and whether a pull request is in it, puts it in by its merge, and takes it out', () =>
     Effect.gen(function* () {
       let queued = false
@@ -1710,6 +1725,23 @@ describe('Bitbucket Data Center as a code host', () => {
       assert.isTrue(yield* host.contains(prj, seen, 'beef'))
       assert.isFalse(yield* host.contains(prj, seen, 'newer'))
       assert.strictEqual((yield* Effect.flip(host.branchHead(prj, 'gone'))).reason, 'not_found')
+    }),
+  )
+
+  it.effect('says who made a commit: the user Data Center links its author to, a service account a bot, else as git names them', () =>
+    Effect.gen(function* () {
+      const { host } = center([
+        [
+          'GET',
+          `${MY}/commits/fixed`,
+          { json: { id: 'fixed', author: { name: 'ci-fixer', emailAddress: 'ci@x', id: 7, displayName: 'CI fixer', type: 'SERVICE' } } },
+        ],
+        ['GET', `${MY}/commits/mine`, { json: { id: 'mine', author: { name: 'jdoe', emailAddress: 'j@x', id: 3, type: 'NORMAL' } } }],
+        ['GET', `${MY}/commits/stranger`, { json: { id: 'stranger', author: { name: 'Dana', emailAddress: 'dana@x' } } }],
+      ])
+      assert.deepStrictEqual(yield* host.madeBy(prj, 'fixed'), { id: '7', login: 'ci-fixer', name: 'CI fixer', bot: true })
+      assert.isFalse((yield* host.madeBy(prj, 'mine'))?.bot)
+      assert.deepStrictEqual(yield* host.madeBy(prj, 'stranger'), { id: 'dana@x', login: 'Dana', name: 'Dana', bot: false })
     }),
   )
 

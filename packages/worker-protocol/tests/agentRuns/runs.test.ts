@@ -125,6 +125,15 @@ describe('a run', () => {
     expect(await run.exit).toMatchObject({ outcome: AgentRunOutcome.STOPPED })
   })
 
+  it('keeps the worker’s words of a launch that failed once the run was ready', async () => {
+    const made = await starting()
+    send(made.call, { case: 'ready', value: { runId: made.runId, workspacePath } })
+    const run = await made.process
+    const problem = 'Could not start the configured agent: permission denied.'
+    exit(made.call, made.runId, AgentRunOutcome.START_FAILED, { problem })
+    expect(await run.exit).toMatchObject({ outcome: AgentRunOutcome.START_FAILED, problem })
+  })
+
   it('fails to start in the worker’s own words, or as busy where another run holds its account', async () => {
     const plain = await starting()
     exit(plain.call, plain.runId, AgentRunOutcome.START_FAILED, { problem: 'The disk has 2 GB free; the checkout needs 3 GB.' })

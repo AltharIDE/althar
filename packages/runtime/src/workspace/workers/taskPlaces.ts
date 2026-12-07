@@ -393,6 +393,11 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         )
       // Its lead's next turn starts afresh where it runs now, on the model picked for there.
       yield* sessions.moved(task.threadId, input.lead)
+      // So does each of its helpers kept to be asked more (coordinator/helpers.ts): its session where it ran ends, so none of
+      // it works on where the task was, and an ask starts it again from its thread.
+      const kept = yield* sql<{ threadId: string }>`
+        SELECT thread_id FROM helpers WHERE task_id = ${input.taskId} AND state = 'done' AND let_go_at IS NULL`
+      for (const helper of kept) yield* sessions.stop(helper.threadId).pipe(Effect.ignore)
       const said =
         `Moved to ${nameOf(input.to)}: its lead carries on there.` +
         (behind ? ` Its work came along as its last turn on ${nameOf(from)} brought it home, as asked.` : '') +

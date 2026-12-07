@@ -48,6 +48,8 @@ export const text = {
   lookFailed: (home: string) => `Couldn’t look on ${home} just now.`,
   lookAgain: 'Look again',
   open: (name: string) => `Open ${name}`,
+  /** Create, where the folders chosen were a project removed from Althar: it comes back, whatever the tab named it. */
+  bringBack: (name: string) => `Bring back ${name}`,
   signIn: 'Sign in',
 }
 
@@ -138,6 +140,8 @@ export function NewProjectView({
     )
   if (draft === null || setup === null) return null
   const go = elsewhere.go
+  // Create, where it brings back a project removed from Althar: said before it is pressed.
+  const back = setup.back === null ? null : text.bringBack(setup.back.name)
   // On another computer's home there's no picker and nothing dropped is there: its folders are those it found.
   const chooseFolder = () => void (home.remote ? undefined : model.choose())
   const pickedOnHome = draft.folders.flatMap((folder) => (folder.came === undefined && folder.found != null ? [folder.found] : []))
@@ -253,7 +257,7 @@ export function NewProjectView({
                 <ErrorLine error={draft.error} onAccess={() => void host.openFolderAccess()} onChoose={chooseFolder} onOpen={onOpen} />
               ),
             })}
-        text={text.page(home.name)}
+        text={back === null ? text.page(home.name) : { ...text.page(home.name), create: () => back, createUnnamed: back }}
       />
       {opening !== null && connections !== undefined && (
         <ConnectDialog model={connections} opening={opening} onClose={() => setOpening(null)} />

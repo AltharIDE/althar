@@ -867,12 +867,26 @@ CREATE TABLE helpers (
   copy_path TEXT,
   snapshot TEXT,
   writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0, 1)),
-  kept_ref TEXT
+  kept_ref TEXT,
+  asks INTEGER NOT NULL DEFAULT 0 CHECK (asks >= 0),
+  asked_at TEXT CHECK (asked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  let_go_at TEXT CHECK (let_go_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  unanswered TEXT
 ) STRICT;
 
 CREATE INDEX helpers_by_task ON helpers (task_id);
 
 CREATE UNIQUE INDEX helpers_by_thread ON helpers (thread_id);
+
+CREATE TABLE instructions (
+  scope TEXT NOT NULL CHECK (length(scope) > 0),
+  scope_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  changed_by_actor_id TEXT NOT NULL REFERENCES actors (id),
+  changed_at TEXT NOT NULL CHECK (changed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  PRIMARY KEY (scope, scope_id)
+) STRICT;
 
 CREATE TABLE issue_changes (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'ich_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),

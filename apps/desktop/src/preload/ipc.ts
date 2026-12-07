@@ -1,6 +1,6 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
 
-import type { AnswerOf, Asks, CarriedBy, Says, Tells } from '../channels/channels'
+import type { AnswerOf, Asks, CarriedBy, Reads, Says, Tells } from '../channels/channels'
 
 /*
  * The preload's end of the channels to the main process (../channels/channels.ts):
@@ -11,6 +11,9 @@ import type { AnswerOf, Asks, CarriedBy, Says, Tells } from '../channels/channel
 /** Asks the main process on `channel`, for its answer. */
 export const ask = <C extends keyof Asks>(channel: C, ...args: CarriedBy<Asks[C]>): Promise<Awaited<AnswerOf<Asks[C]>>> =>
   ipcRenderer.invoke(channel, ...args)
+
+/** Reads what the main process holds on `channel`, at once, as the page loads: unchecked, as main answered it. */
+export const askNow = <C extends keyof Reads>(channel: C, ...args: CarriedBy<Reads[C]>): unknown => ipcRenderer.sendSync(channel, ...args)
 
 /** Tells the main process on `channel`, which answers nothing. */
 export const say = <C extends keyof Says>(channel: C, ...args: CarriedBy<Says[C]>): void => ipcRenderer.send(channel, ...args)

@@ -15,6 +15,17 @@
 .title {
   margin: 0;
 }
+/* what waits in the person's other homes: over the column's top, in its width, scrolling with the page and moving nothing */
+.elsewhere {
+  position: absolute;
+  z-index: 1;
+  top: 18px;
+  right: 0;
+  left: 0;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 44px;
+}
 .column {
   display: flex;
   flex-direction: column;
