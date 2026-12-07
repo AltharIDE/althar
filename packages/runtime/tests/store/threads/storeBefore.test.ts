@@ -32,7 +32,7 @@ import { repository, runtime, tick } from '../../support/support'
 const BEFORE_0110 = [
   'ALTER TABLE decisions DROP COLUMN sender_device_id',
   'ALTER TABLE decisions DROP COLUMN sender_kind',
-  'DELETE FROM schema_migrations WHERE migration_id = 119',
+  'DELETE FROM schema_migrations WHERE migration_id = 117',
   'DROP INDEX thread_items_merge_lines',
   'DELETE FROM schema_migrations WHERE migration_id = 116',
   'DROP TABLE agent_blocks',
