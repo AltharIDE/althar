@@ -3,8 +3,14 @@ import { userEvent } from 'storybook/test'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { Composer, historyKey } from '../../../src/composer/Composer/Composer'
-import { createComposerHistory, putBack, type ComposerHistory, type ComposerWords } from '../../../src/composer/Composer/history'
+import { Composer, type Dictation, historyKey } from '../../../src/composer/Composer/Composer'
+import {
+  createComposerHistory,
+  putBack,
+  type ComposerHistory,
+  type ComposerTyping,
+  type ComposerWords,
+} from '../../../src/composer/Composer/history'
 
 /*
  * Undo and Redo in a composer: one history of its words and of what is taken
@@ -23,9 +29,17 @@ const composer = (history: ComposerHistory) => {
     words = now.text
   }
   return {
-    type: (next: string, typing: 'insert' | 'delete' | null = 'insert') => {
+    type: (next: string, typing: ComposerTyping = 'insert') => {
       history.wrote(at(words), at(next), typing)
       words = next
+    },
+    /** A composition, as an input method writes it: each update in turn, the last what was chosen. */
+    compose: (...updates: ReadonlyArray<string>) => {
+      history.composing()
+      for (const next of updates) {
+        history.wrote(at(words), at(next), 'compose')
+        words = next
+      }
     },
     off: (one: string) => {
       const before = list.slice(0, list.indexOf(one))
@@ -105,6 +119,52 @@ describe('the history, in the order things happened', () => {
     expect(c.now().words).toBe('')
   })
 
+  it('makes one step of what a composition writes, whatever its pauses, apart from what came before it', () => {
+    let clock = 0
+    const c = composer(createComposerHistory(() => (clock += 2000)))
+    c.type('Look ')
+    // かんじ, written letter by letter, then 漢字 chosen: one step, as the field had it.
+    c.compose('Look k', 'Look か', 'Look かn', 'Look かん', 'Look かんj', 'Look かんじ', 'Look 漢字')
+    c.compose('Look 漢字d', 'Look 漢字で')
+    // An accent's dead key, then its letter.
+    c.compose('Look 漢字で´', 'Look 漢字でé')
+    expect(c.undo()).toBe(true)
+    expect(c.now().words).toBe('Look 漢字で')
+    expect(c.undo()).toBe(true)
+    expect(c.now().words).toBe('Look 漢字')
+    expect(c.undo()).toBe(true)
+    expect(c.now().words).toBe('Look ')
+    expect(c.redo()).toBe(true)
+    expect(c.now().words).toBe('Look 漢字')
+  })
+
+  it('makes no step of a composition given up, where it ends as it began', () => {
+    const c = composer(createComposerHistory())
+    c.type('Look', null)
+    c.compose('Lookk', 'Lookか', 'Look')
+    c.off('b')
+    expect(c.undo()).toBe(true)
+    expect(c.now()).toEqual({ list: ['a', 'b', 'c'], words: 'Look' })
+    expect(c.undo()).toBe(true)
+    expect(c.now().words).toBe('')
+  })
+
+  it('takes back no words without anywhere to put them, as while they are dictated, and stops there', () => {
+    const history = createComposerHistory()
+    const c = composer(history)
+    c.off('a')
+    c.type('Look', null)
+    c.off('b')
+    expect(history.undo()).toBe(true)
+    expect(c.now()).toEqual({ list: ['b', 'c'], words: 'Look' })
+    expect(history.undo()).toBe(false)
+    expect(c.now()).toEqual({ list: ['b', 'c'], words: 'Look' })
+    expect(c.undo()).toBe(true)
+    expect(c.now()).toEqual({ list: ['b', 'c'], words: '' })
+    expect(c.undo()).toBe(true)
+    expect(c.now()).toEqual({ list: ['a', 'b', 'c'], words: '' })
+  })
+
   it('forgets what could be redone once the words change, or something else is taken off', () => {
     const c = composer(createComposerHistory())
     c.off('a')
@@ -169,9 +229,24 @@ describe('the keys', () => {
   })
 })
 
-/** A composer with two images, as a host keeps them, and its history. */
-function Host({ history, onFocusField }: { readonly history: ComposerHistory; readonly onFocusField?: () => void }) {
-  const [value, setValue] = useState('Look')
+/** A composer with two images, as a host keeps them, and its history; `words` put in from outside its field, as dictation writes them. */
+function Host({
+  history,
+  onFocusField,
+  words = 'Look',
+  dictation,
+}: {
+  readonly history: ComposerHistory
+  readonly onFocusField?: () => void
+  readonly words?: string
+  readonly dictation?: Dictation
+}) {
+  const [value, setValue] = useState(words)
+  const [given, setGiven] = useState(words)
+  if (given !== words) {
+    setGiven(words)
+    setValue(words)
+  }
   const [images, setImages] = useState([
     { id: 'one', name: 'one.png', src: 'data:,' },
     { id: 'two', name: 'two.png', src: 'data:,' },
@@ -190,6 +265,7 @@ function Host({ history, onFocusField }: { readonly history: ComposerHistory; re
         images={images}
         onAddFiles={() => {}}
         history={history}
+        {...(dictation === undefined ? {} : { dictation })}
         onRemoveImage={(id) => {
           const at = images.findIndex((one) => one.id === id)
           const one = images[at]
@@ -255,5 +331,50 @@ describe('the composer', () => {
     expect(field()).toHaveValue('Look')
     fireEvent.keyDown(field(), { ...undoKey, shiftKey: true })
     expect(field()).toHaveValue('Look, pasted')
+  })
+
+  it('takes back one composition at once, as the field did, not each of its updates', () => {
+    render(<Host history={createComposerHistory()} />)
+    fireEvent.compositionStart(field())
+    for (const value of ['Look k', 'Look か', 'Look かn', 'Look かん', 'Look かんj', 'Look かんじ', 'Look 漢字'])
+      fireEvent.input(field(), { target: { value }, inputType: 'insertCompositionText' })
+    fireEvent.compositionEnd(field())
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('Look')
+    fireEvent.keyDown(field(), { ...undoKey, shiftKey: true })
+    expect(field()).toHaveValue('Look 漢字')
+  })
+
+  it('takes back words put in from outside the field, as dictation writes them or a message given back, a step of their own among attachments', () => {
+    const history = createComposerHistory()
+    const { rerender } = render(<Host history={history} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove one.png' }))
+    rerender(<Host history={history} words="Look, as dictated" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove two.png' }))
+    expect(shown()).toEqual([])
+    fireEvent.keyDown(field(), undoKey)
+    expect(shown()).toEqual(['two.png'])
+    expect(field()).toHaveValue('Look, as dictated')
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('Look')
+    expect(shown()).toEqual(['two.png'])
+    fireEvent.keyDown(field(), undoKey)
+    expect(shown()).toEqual(['one.png', 'two.png'])
+  })
+
+  it('leaves the words as they are while dictation writes into them, and still puts back an attachment', () => {
+    const history = createComposerHistory()
+    const listening: Dictation = { elapsed: '0:02', onStart: () => {}, onStop: () => {} }
+    const { rerender } = render(<Host history={history} />)
+    fireEvent.input(field(), { target: { value: 'Look, pasted' }, inputType: 'insertFromPaste' })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove one.png' }))
+    rerender(<Host history={history} dictation={listening} />)
+    fireEvent.keyDown(field(), undoKey)
+    expect(shown()).toEqual(['one.png', 'two.png'])
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('Look, pasted')
+    rerender(<Host history={history} dictation={{ ...listening, elapsed: null }} />)
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('Look')
   })
 })

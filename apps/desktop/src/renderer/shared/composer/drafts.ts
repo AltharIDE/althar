@@ -226,13 +226,23 @@ export const useDraftAttached = <Image, File = unknown>(key: string): Pick<Draft
 
 const histories = new Map<string, ComposerHistory>()
 
-/** What Undo puts back in a thread's composer: the attachments taken off it, each a step beside its words' own. */
+/** What Undo puts back in a thread's composer: the attachments taken off it, each a step beside its words' own; forgotten as they are sent. */
 export const draftHistory = (key: string): ComposerHistory => {
   const known = histories.get(key)
   if (known !== undefined) return known
   const made = createComposerHistory()
   histories.set(key, made)
   return made
+}
+
+/**
+ * Empties a thread's words as they go other than in a message its composer sends (`takeMessage`): a command done, an
+ * aside's first words, or dictation sent from its pill. What Undo would put back goes with them, so they don't come back
+ * to go twice.
+ */
+export const draftSent = (key: string) => {
+  histories.get(key)?.clear()
+  setDraftText(key, '')
 }
 
 /* Each image's id, unique in the window, so ones kept in a draft from before never share one with ones added since. */

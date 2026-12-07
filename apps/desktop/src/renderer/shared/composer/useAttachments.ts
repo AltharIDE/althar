@@ -163,18 +163,15 @@ const readyOf = (attached: Extract<Attached, { ok: true }>): NonNullable<Waiting
 })
 
 /*
- * What was taken off each draft and may come back with Undo, by id, as it is now: one still being read when it went
- * is read on, and comes back as read; null where its reading failed since, so there is nothing to bring back.
+ * What each image or file added came to as its reading ended: read, or null where it failed. One taken off while it was
+ * read comes back with Undo as its reading came to (`takeOff`). Held by the one it was for, it goes with it.
  */
-const away = new Map<string, Map<string, Waiting | WaitingFile | null>>()
+const readAs = new WeakMap<Waiting | WaitingFile, Waiting | WaitingFile | null>()
 
-/** One whose reading ended: as read, or null where it failed. Taken off meanwhile, it comes back so with Undo. */
-const settleAway = (key: string, id: string, one: Waiting | WaitingFile | null) => {
-  const taken = away.get(key)
-  if (taken?.has(id) === true) taken.set(id, one)
-}
-
-/** Takes one off a draft's list, as a step Undo puts back where it was, as it was (`draftHistory`). */
+/**
+ * Takes one off a draft's list, as a step Undo puts back where it was, as it was (`draftHistory`). The step holds it, so
+ * it goes once the history does: as its message is sent, or the step falls past those kept.
+ */
 const takeOff = <T extends Waiting | WaitingFile>(
   key: string,
   list: () => ReadonlyArray<T>,
@@ -187,21 +184,20 @@ const takeOff = <T extends Waiting | WaitingFile>(
   if (one === undefined) return
   // Those before it, for it to come back after, whatever else comes and goes meanwhile.
   const before = now.slice(0, at).map((x) => x.id)
-  const taken = away.get(key) ?? new Map<string, Waiting | WaitingFile | null>()
-  away.set(key, taken)
+  let gone: T = one
   const off = () => {
     const there = list().find((x) => x.id === id)
     if (there === undefined) return false
-    taken.set(id, there)
+    gone = there
     set((all) => all.filter((x) => x.id !== id))
     return true
   }
   off()
   draftHistory(key).push({
     undo: () => {
-      const back = taken.get(id) as T | null | undefined
-      taken.delete(id)
-      if (back === null || back === undefined) return false
+      // Still read as it went: it comes back as read, or not at all where its reading failed since.
+      const back = gone.ready === null && readAs.has(gone) ? (readAs.get(gone) as T | null) : gone
+      if (back === null) return false
       set((all) => putBack(all, back, before))
       return true
     },
@@ -221,16 +217,17 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
     // Clipboard reads can finish after another paste or drop has added attachments.
     const room = Math.max(0, MESSAGE_IMAGES.count - draftOf(key).images.length)
     if (files.length > room) setNote(text.tooMany)
-    const reading = files.slice(0, room).map((file) => ({ file, id: next() }))
-    setWaiting((now) => [
-      ...now,
-      ...reading.map(({ file, id }) => ({ id, name: file.name.trim() === '' ? text.pasted : file.name, ready: null })),
-    ])
-    for (const { file, id } of reading)
+    const reading = files.slice(0, room).map((file) => {
+      const waiting: Waiting = { id: next(), name: file.name.trim() === '' ? text.pasted : file.name, ready: null }
+      return { file, waiting }
+    })
+    setWaiting((now) => [...now, ...reading.map(({ waiting }) => waiting)])
+    for (const { file, waiting } of reading)
       void readImage(file, shrink).then((read) => {
+        const { id } = waiting
         if (!read.ok) {
           setNote(read.note)
-          settleAway(key, id, null)
+          readAs.set(waiting, null)
           return setWaiting((now) => now.filter((one) => one.id !== id))
         }
         const { image } = read
@@ -239,7 +236,7 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
           name: image.name,
           ready: { data: image.data, picture: { ...pictureOf(image), digest: image.digest }, src: image.src },
         }
-        settleAway(key, id, ready)
+        readAs.set(waiting, ready)
         setWaiting((now) => now.map((one) => (one.id === id ? ready : one)))
       })
   }
@@ -250,19 +247,23 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
   ) => {
     const room = Math.max(0, MESSAGE_FILES.count - draftOf(key).files.length)
     if (asked.length > room) setNote(filesText.tooMany)
-    const reading = asked.slice(0, room).map((one) => ({ ...one, id: next() }))
-    setFiles((now) => [...now, ...reading.map(({ id, name }) => ({ id, name, ready: null }))])
-    for (const { id, name, read, unread } of reading)
+    const reading = asked.slice(0, room).map((one) => {
+      const waiting: WaitingFile = { id: next(), name: one.name, ready: null }
+      return { ...one, waiting }
+    })
+    setFiles((now) => [...now, ...reading.map(({ waiting }) => waiting)])
+    for (const { waiting, name, read, unread } of reading)
       void read()
         .catch(() => null)
         .then((attached) => {
+          const { id } = waiting
           if (attached === null || !attached.ok) {
             setNote(attached === null ? (unread ?? filesText.unreadable(name)) : refusedText(attached))
-            settleAway(key, id, null)
+            readAs.set(waiting, null)
             return setFiles((now) => now.filter((one) => one.id !== id))
           }
           const ready: WaitingFile = { id, name: attached.name, ready: readyOf(attached) }
-          settleAway(key, id, ready)
+          readAs.set(waiting, ready)
           setFiles((now) => now.map((one) => (one.id === id ? ready : one)))
         })
   }
@@ -371,7 +372,6 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
       setFiles(() => [])
       // Sent: what was taken off before can't come back into the next message.
       draftHistory(key).clear()
-      away.delete(key)
     },
     giveBack: (outgoing) => {
       const given = outgoing.pictures.flatMap((picture, index): ReadonlyArray<Waiting> => {
