@@ -504,7 +504,7 @@ describe('the brief of a helper', () => {
       assert.include(named, 'Look at the retry.')
       const thrown = yield* helperOf({ name: 'Scout', brief: 'Try it.', change: null, copy: true })
       assert.include(thrown, 'a copy of your own of the task’s change')
-      assert.include(thrown, 'thrown away when you end')
+      assert.include(thrown, 'thrown away, never brought into the lead’s work')
       const shared = yield* helperOf({ name: 'Scout', brief: 'Fix it.', change: 'Part two' })
       assert.include(shared, 'the worktree of its change “Part two”, on althar/retry')
       const whole = yield* helperOf({ name: 'Scout', brief: 'Fix it.', change: null })
