@@ -174,7 +174,7 @@ it.live('lands a rename that changes only a name’s case, as a merge on the wor
       const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
       // The worker's checkout: what the home sent, then main merged in, which renamed the file by its case alone.
       const worker = mkdtempSync(join(tmpdir(), 'althar-worker-case-'))
-      execFileSync('git', ['clone', '-q', home, worker])
+      execFileSync('git', ['clone', '-q', '--', home, worker])
       execFileSync('git', ['mv', 'services.tsx', 'Services.tsx'], { cwd: worker })
       writeFileSync(join(worker, 'Services.tsx'), 'export const services = 2\n')
       commitAll(worker, 'Merge main: Services, in upper case')
@@ -209,7 +209,7 @@ it.live('refuses, before writing anything, two files whose names differ only by 
       const home = repository()
       const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
       const worker = mkdtempSync(join(tmpdir(), 'althar-worker-fold-'))
-      execFileSync('git', ['clone', '-q', home, worker])
+      execFileSync('git', ['clone', '-q', '--', home, worker])
       // Made as a worker on a disk that tells cases apart has it: by Git alone, so it reads the same on any disk.
       const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: worker, input: 'one\n' }).toString().trim()
       for (const name of ['notes.md', 'NOTES.md'])
@@ -242,7 +242,7 @@ it.live('lands nothing where the home changed a file it lands on in the moment b
       commitAll(home, 'A file')
       const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
       const worker = mkdtempSync(join(tmpdir(), 'althar-worker-race-'))
-      execFileSync('git', ['clone', '-q', home, worker])
+      execFileSync('git', ['clone', '-q', '--', home, worker])
       writeFileSync(join(worker, 'a.txt'), 'two\n')
       writeFileSync(join(worker, 'b.txt'), 'new\n')
       const tree = yield* treeOf(worker)
