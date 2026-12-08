@@ -53,6 +53,10 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
+        text: 'Download any picture in a conversation, and computer use’s latest frame, at full size.',
+      },
+      {
+        kind: 'new',
         text: 'Six Christmas app icons in Settings, until 15 January.',
       },
       {
@@ -61,7 +65,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection.',
+        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection or a short sleep of the home.',
       },
       {
         kind: 'new',
@@ -81,7 +85,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Turn an agent off, and no work goes to it; or remove one of its accounts.',
+        text: 'Turn an agent off, and no work goes to it and plan usage leaves it out; or remove one of its accounts.',
       },
       {
         kind: 'new',
@@ -102,6 +106,10 @@ const WRITTEN: readonly Release[] = [
       {
         kind: 'improved',
         text: 'Tasks open, switch and scroll back sooner.',
+      },
+      {
+        kind: 'improved',
+        text: 'Worker lists answer at once, rather than waiting behind the home’s other work.',
       },
       {
         kind: 'improved',
@@ -177,7 +185,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A worker updates once its tasks are done, and a home keeps workers a version behind it.',
+        text: 'A worker updates once its tasks are done, and steps back where a new release doesn’t stay up; a home keeps workers a version behind it.',
       },
       {
         kind: 'improved',
@@ -193,7 +201,15 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
+        text: 'A Stop given while a worker is away is kept, and done as it comes back.',
+      },
+      {
+        kind: 'improved',
         text: 'Agents on a Linux home run with what a terminal there has, so MCP servers started with npx or uvx work.',
+      },
+      {
+        kind: 'improved',
+        text: 'Althar’s log says why an agent didn’t start, on a worker too.',
       },
       {
         kind: 'fixed',
