@@ -8,6 +8,7 @@ say the right. When something new needs a name on screen, add it here first.
 
 | On screen | In the model | What it is |
 |---|---|---|
+| Workspace | a home: `HomeId`, `packages/contracts/src/homes` (renamed in 0.13, [the shape](plans/shape.md#what-013-holds)) | The projects one Althar holds, with their members and their access, which a person switches between and shares, as in Linear: their own on this Mac or their server, an organization's on its server or in Althar Cloud. Each member sees only the projects their teams and grants give them. Screens say home until 0.13 (This home runs a newer Althar…), and workspace from then. The Althar process that holds a workspace is its runtime, a word for the docs only. Not "home" in anything new. |
 | Project | `Project` | A body of work with its own rules, knowledge and history. It may have no repositories. |
 | Repository | `RepositoryBinding` | A repository that the project's tasks may change, with its role. It is shared by everyone on the project. |
 | On this Mac, Map it later | `RepositoryLocation`, or none | Where this device keeps that repository. "Map it later" is a binding with no location here. On the Sources view that state is "needs mapping". |

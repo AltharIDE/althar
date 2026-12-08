@@ -424,7 +424,7 @@ artifact.
 The MVP assigns an entire run to one host. Splitting a graph across machines
 would require:
 
-- cloud-authoritative leases and fencing;
+- leases and fencing held by the project's home;
 - artifact and secret movement policy;
 - cross-host cancellation;
 - partial-connectivity semantics;
