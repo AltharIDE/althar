@@ -287,6 +287,17 @@ export class ShipRefused extends Schema.TaggedError<ShipRefused>()('ShipRefused'
 }) {}
 
 /**
+ * A task's work its worker still has and hasn't sent home: nothing of the home's copy behind it is shipped, merged or
+ * pushed, nor its folder removed, until it has. The worker by its name, and why: its folder open there and its last
+ * changes not sent (`unsent`), or kept there while it isn't connected (`kept`).
+ */
+export class NotHome extends Schema.TaggedError<NotHome>()('NotHome', {
+  taskId: Schema.String,
+  name: Schema.String,
+  why: Schema.Literals(['unsent', 'kept']),
+}) {}
+
+/**
  * A task's branch can't be merged here: it has a pull request to merge
  * instead, it's settled, what the person saw isn't on its branch any more,
  * it conflicts (and, where the project says so, the lead is resolving it),

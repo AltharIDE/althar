@@ -34,6 +34,7 @@ import {
   NoRoom,
   NoChangeToOpen,
   NoSession,
+  NotHome,
   NotFound,
   NothingToClear,
   NothingToWaitFor,
@@ -169,6 +170,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           ...(code.into === undefined ? {} : { into: code.into }),
         }),
       ]
+    case 'NotHome':
+      return [new NotHome({ taskId: 't', why: code.why, name: code.name })]
     case 'NoChangeToOpen':
       return [
         new NoChangeToOpen({

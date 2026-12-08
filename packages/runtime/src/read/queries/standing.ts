@@ -23,6 +23,7 @@ import { Busy } from '../../workflow/busy/busy'
 import { enrolledName } from '../../workspace/workers/homeWorkers'
 import { unstartedIn } from '../../workspace/tasks/waits'
 import { placedOn } from '../../store/plans/placedOn'
+import { type NotHomeYet, notHomeAt } from '../../store/plans/workerExecution'
 import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from '../../workflow/runs/runRecords'
 import { localTakenFor } from '../../workspace/worktrees/local'
 import { planTowardChoices } from '../../workspace/projects/towards'
@@ -65,6 +66,12 @@ const carriedStep = (shown: { readonly queued?: boolean | undefined; readonly ch
   shown?.queued === true ? 'merge_queue' : shown?.checks?.outcome === 'running' ? 'checks_running' : 'merging'
 
 const offering = <A>(presetOffer: A | undefined) => (presetOffer === undefined ? {} : { presetOffer })
+
+/** What a card says of its lead's last work on its worker that hasn't come home, the worker still having it. */
+const notHomeWords = ({ name, why }: NotHomeYet) =>
+  why === 'kept'
+    ? `${name} isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.`
+    : `${name} hasn’t sent the task’s last work home yet. Ship and Merge wait for it.`
 
 /**
  * How a task another waits for stands, from its card (workspace/tasks/waits.ts): before its lead starts, under way (in review once its pull
@@ -791,6 +798,17 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
               return { by: refused === undefined ? ('interrupted' as const) : ('declined' as const), at, ...theirs }
             })
       const parameters = parse(task.parameters)
+      // Its lead's last work on its worker, there still and not come home, as things stand: nothing of it ships or merges.
+      const worker = field(parameters, 'workerId')
+      const notHome =
+        task.planState === 'accepted' && task.state === 'open' && typeof worker === 'string' && worker !== ''
+          ? notHomeAt(
+              config.workers,
+              yield* sql<{ path: string; projectId: string }>`
+                SELECT path, project_id FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`,
+              false,
+            )
+          : null
       const steps = field(parameters, 'steps')
       const planned = (Array.isArray(steps) ? steps : []).map((step) => {
         const model = field(step, 'model')
@@ -1046,6 +1064,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         ...(round?.state === 'unsent' ? { conflictUnsent: round.why } : {}),
         // Not looked at for a conflict, whatever its host says: why, beside Look again.
         ...(round?.state === 'unchecked' ? { conflictUnchecked: round.why } : {}),
+        // Its lead's last work still on its worker: why, on its card, which reads not ready to accept until it comes home.
+        ...(notHome === null ? {} : { notHome: notHomeWords(notHome) }),
         // When the person kept it, whatever it reads as: its kept row says when, and a saved card is checked by it.
         ...(task.keptAt === null ? {} : { keptAt: task.keptAt }),
         ...(task.state === 'abandoned' ? { discarded: true as const } : {}),

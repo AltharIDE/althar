@@ -639,6 +639,7 @@ it.live('says a folder its worker keeps is ahead of the home’s copy before it 
     )
     // Its work there hasn't come home: neither a checkpoint nor a copy takes the home's as current.
     assert.include(service.behind!(worktree), 'keeps the task’s folder there')
+    assert.deepStrictEqual(service.away!(worktree), { workerId, why: 'kept' })
     assert.include((yield* Effect.flip(service.checkpointWorktree!({ workerId, projectId, worktree }))).message, 'keeps the task’s folder')
     // Not taken up before the home's tools are known, nor stopped meanwhile.
     assert.strictEqual(service.kept!.wants(workerId, assignment), 'wait')
@@ -649,6 +650,7 @@ it.live('says a folder its worker keeps is ahead of the home’s copy before it 
       () => ledger,
     )
     assert.include(after.behind!(worktree), 'stopped keeping the task’s folder')
+    assert.deepStrictEqual(after.away!(worktree), { workerId, why: 'lost' })
   }),
 )
 

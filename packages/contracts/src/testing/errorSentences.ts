@@ -1106,6 +1106,14 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'CantMerge', why: 'untracked', into: 'web’s main', files: ['src/new.ts'], detail: '/code/web' },
     said: 'Your web’s main checkout has an untracked file in the way: new.ts.',
   },
+  // New with it: a client released before it reads the same sentence as the home's message.
+  ...byWhy(
+    {
+      unsent: 'hermes-box hasn’t sent the task’s last work home yet. Try again in a moment.',
+      kept: 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Try again once it’s back.',
+    },
+    (why) => ({ _tag: 'NotHome', why, name: 'hermes-box' }),
+  ),
   ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts' })),
   ...byWhy(OPEN_BARE, (why) => ({ _tag: 'NoChangeToOpen', why })),
   // By their paths, which a home of this release sends beside the words it sent before: five named, the rest counted.

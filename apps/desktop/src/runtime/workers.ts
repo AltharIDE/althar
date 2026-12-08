@@ -121,6 +121,7 @@ export const workersForProfile = (
       unbar: (input) => execution?.unbar?.(input),
       placed: (input) => execution?.placed?.(input),
       behind: (worktree) => execution?.behind?.(worktree),
+      away: (worktree) => execution?.away?.(worktree),
       reserve: (workerId, workspaceId) => execution?.reserve?.(workerId, workspaceId),
       settle: (workerId) => execution?.settle?.(workerId) ?? false,
     }

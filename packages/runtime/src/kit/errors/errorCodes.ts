@@ -149,6 +149,8 @@ const made = (error: unknown): unknown => {
         detail: text(error, 'detail'),
       }
     }
+    case 'NotHome':
+      return { _tag: tag, why: fieldOf(error, 'why'), name: text(error, 'name') }
     case 'NoChangeToOpen': {
       // The files by their paths, and in the words a home of the release before sent them in, for its clients.
       const paths = fieldOf(error, 'files')

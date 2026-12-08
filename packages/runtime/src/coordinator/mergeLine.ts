@@ -19,6 +19,7 @@ import { SqlClient } from 'effect/sql'
 import { Background } from '../kit/background/background'
 import { keepUpdate } from '../workflow/conflicts/branchUpdates'
 import { touchTask } from '../store/threads/cards'
+import { homeFirst, workHome } from '../store/plans/workerExecution'
 import { Changes } from '../workflow/changes/changes'
 import { checksAppearing } from '../workflow/changes/checksAppear'
 import { hostName } from '../connections/codeHosts/checkLogs'
@@ -49,8 +50,9 @@ import { checksOf, nameOf } from '../connections/codeHosts/pullRequestWords'
 import { timestamp } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
+import { NotHome } from '../kit/errors/errors'
 import { ActionNotPerformed, ToolRefused } from '../kit/errors/toolErrors'
-import { toolRefusalOf } from '../store/tools/toolRefusal'
+import { refusalWords, toolRefusalOf } from '../store/tools/toolRefusal'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../agents/tools/toolServer'
 
@@ -958,6 +960,10 @@ export class MergeLine extends Context.Service<
                     Effect.gen(function* () {
                       if (yield* changes.waitsForShip(entry.taskId!, entry.target))
                         return yield* new ActionNotPerformed({ message: 'Commits wait for Ship: ship them before merging.' })
+                      // Nor while its lead's last work on its worker hasn't come home: there may be more of it to ship.
+                      const away = yield* provide(workHome(entry.taskId!))
+                      if (away !== null)
+                        return yield* new ActionNotPerformed({ message: refusalWords(new NotHome({ taskId: entry.taskId!, ...away })) })
                       // A press is the person's word only while it stands: Don't merge may have come while this waited on the
                       // task's lock, so it is read again here, the last moment before the host is written to.
                       if (entry.pressed && !(yield* pressStands(entry)))
@@ -1193,6 +1199,8 @@ export class MergeLine extends Context.Service<
             if (change.draft) return yield* refused(`Not merged: ${name} is a draft.`)
             if (change.headSha !== input.head) return yield* refused(sentBack.pushed)
             if (yield* stacked(input.taskId, input.url)) return yield* refused(STACKED)
+            // Its lead's last work on its worker comes home first: what merges is all of it, or the press comes back saying so.
+            yield* provide(homeFirst(input.taskId))
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.
             const joined = (yield* provide(entriesOf(input.projectId))).find(

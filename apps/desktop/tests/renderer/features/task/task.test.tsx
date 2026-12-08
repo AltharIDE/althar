@@ -2530,6 +2530,13 @@ describe('a task', () => {
     await waitFor(() => expect(second.client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
+  it('says over the composer why its Ship and Merge wait, while its lead’s last work is still on its worker', async () => {
+    const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, notHome: why } })) })
+    withServices(<Task />, client)
+    expect(await screen.findByText(why)).toBeTruthy()
+  })
+
   it('offers how its conflicts go, as its project says or otherwise, and nothing on the menu’s button while it goes by the project', async () => {
     const { client } = await taskMenu({ resolveConflicts: { task: null, project: true } })
     const choices = within(screen.getByRole('group', { name: 'Resolve conflicts automatically' }))

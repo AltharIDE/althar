@@ -47,6 +47,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
+import { homeFirst } from '../../store/plans/workerExecution'
 import { moveRun, newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
@@ -793,6 +794,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // What its lead did on its worker comes home first: what waits, its review and its push are all read from the home's
+        // copy, which nothing goes out of while its worker still has work it hasn't sent. A review added after reads only.
+        if (!reviewOnly) yield* provide(homeFirst(taskId))
         // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
         yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
@@ -1106,6 +1110,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const shipped = yield* Effect.exit(
         Effect.gen(function* () {
           if (reviewOnly || stays) return { went: [] as Effect.Success<ReturnType<typeof changes.shipToOpen>>, published: undefined }
+          // What its lead did on its worker since, fixing what the review found, comes home before anything goes up.
+          yield* provide(homeFirst(run.taskId))
           const accepted = yield* acceptedShip(run)
           if (accepted === undefined) return yield* new ToolRefused({ message: 'Ship has no accepted code boundary.' })
           const went = yield* changes.shipToOpen(run.taskId, only, accepted.heads)
@@ -1472,6 +1478,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     readonly url?: string
   }) =>
     Effect.gen(function* () {
+      // What its lead did on its worker comes home first: what waits is read from the home's copy, and goes up and merges.
+      yield* provide(homeFirst(input.taskId))
       const waits = (yield* changes.aheadOfOpen(input.taskId)).length > 0 || (yield* changes.holds(input.taskId)).length > 0
       // Review and merge is a Ship all the way: its review where it has one, then merged once its required checks pass.
       if (input.how === 'review' && waits)
