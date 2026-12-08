@@ -75,6 +75,10 @@ export const lag = () => {
  */
 export const spans = (kept = /card|round/i) => {
   const by = new Map<string, { n: number; total: number; max: number }>()
+  /** The store's commits: transactions that wrote, as each ends, and writes run outside one, each its own commit in SQLite. */
+  const commits = { transactions: 0, alone: 0 }
+  /** Statements begun inside a transaction, which commit with it. */
+  const inTransaction = new WeakSet<Tracer.Span>()
   const times = new Map<string, Array<number>>()
   const children = new Map<string, Array<{ name: string; ms: number }>>()
   const long: Array<{ ms: number; inside: Array<{ name: string; ms: number }> }> = []
@@ -83,6 +87,16 @@ export const spans = (kept = /card|round/i) => {
       const span = new Tracer.NativeSpan(options)
       const end = span.end.bind(span)
       const parent = options.parent._tag === 'Some' ? options.parent.value.spanId : undefined
+      // Whether it is begun inside a transaction: the client gives what a transaction runs its span as their parent.
+      for (let at = options.parent, depth = 0; at._tag === 'Some' && depth < 64; depth += 1) {
+        const one = at.value
+        if (one._tag !== 'Span') break
+        if (one.name === 'sql.transaction') {
+          inTransaction.add(span)
+          break
+        }
+        at = one.parent
+      }
       span.end = (endTime, exit) => {
         end(endTime, exit)
         const text = span.attributes.get('db.query.text')
@@ -95,6 +109,10 @@ export const spans = (kept = /card|round/i) => {
               ? span.name
               : `${span.name}: ${wasKept === true ? 'kept' : `not kept, ${String(span.attributes.get('unsure'))}`}`
         const ms = Number(endTime - span.startTime) / 1e6
+        // A transaction's commit is a span of its own; a write outside one commits as it runs.
+        if (/^COMMIT\b/.test(span.name) && exit._tag === 'Success') commits.transactions += 1
+        else if (typeof text === 'string' && /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text) && !inTransaction.has(span))
+          commits.alone += 1
         const was = by.get(name) ?? { n: 0, total: 0, max: 0 }
         by.set(name, { n: was.n + 1, total: was.total + ms, max: Math.max(was.max, ms) })
         if (typeof text !== 'string' && kept.test(name)) {
@@ -121,7 +139,11 @@ export const spans = (kept = /card|round/i) => {
       by.clear()
       times.clear()
       long.splice(0)
+      commits.transactions = 0
+      commits.alone = 0
     },
+    /** The store's commits since it was last cleared: transactions that committed, and writes each its own. */
+    commits: () => ({ ...commits, all: commits.transactions + commits.alone }),
     long: () => long.toSorted((a, b) => b.ms - a.ms).slice(0, 8),
     /** How many ended, and what they took in all, of those `matching`: statements are `sql: …`. */
     count: (matching?: RegExp) =>

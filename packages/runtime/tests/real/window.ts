@@ -77,6 +77,15 @@ export interface WindowStats {
   readonly changed: Readonly<Record<string, number>>
   /** The connection broke, and why. */
   readonly broke: string | null
+  /** Each change it heard: its cursor, and when, in ms since the epoch (`Date.now`, one clock for every thread). */
+  readonly heard: ReadonlyArray<readonly [number, number]>
+  /**
+   * What its screens showed of the changes they heard, by what read it: the first change the read was for, by its
+   * cursor, and when the read had answered, in ms since the epoch.
+   */
+  readonly shown: Readonly<Record<string, ReadonlyArray<readonly [number, number]>>>
+  /** What its own reads were answered with, by what it read, as JSON, in bytes. */
+  readonly readBytes: Readonly<Record<string, number>>
 }
 
 type Call = (payload?: unknown) => unknown
@@ -115,18 +124,35 @@ export const runWindow = (
   let watched = new Map<string, { n: number; bytes: number }>()
   let changed = new Map<string, number>()
   let broke: string | null = null
+  let heardAt: Array<readonly [number, number]> = []
+  let shown = new Map<string, Array<readonly [number, number]>>()
+  let readBytes = new Map<string, number>()
   const add = (map: Map<string, number>, key: string, by = 1) => map.set(key, (map.get(key) ?? 0) + by)
+  /** At most so many of each, between two reads of its stats, so a long run holds a sample of them rather than all. */
+  const MOST = 50_000
+  const showed = (what: string, since: number | undefined) => {
+    if (since === undefined) return
+    const list = shown.get(what) ?? []
+    if (list.length < MOST) list.push([since, Date.now()])
+    shown.set(what, list)
+  }
 
   const call = async (method: string, payload?: unknown, aside = false): Promise<unknown> => {
     const made = client[method]?.(payload) as Effect.Effect<unknown, unknown> | undefined
     if (made === undefined) throw new Error(`no call ${method}`)
     return Effect.runPromise(aside && behind !== undefined ? behind(made) : made)
   }
-  /** A read the window makes of its own, timed under `what`: behind, where the feed started it and reads go behind. */
-  const timed = async (what: string, method: string, payload?: unknown, aside = false) => {
+  /**
+   * A read the window makes of its own, timed under `what`: behind, where the feed started it and reads go behind. `since`,
+   * the first change it reads for, by its cursor, where a change started it.
+   */
+  const timed = async (what: string, method: string, payload?: unknown, aside = false, since?: number) => {
     const start = performance.now()
     try {
-      return await call(method, payload, aside)
+      const answer = await call(method, payload, aside)
+      add(readBytes, what, JSON.stringify(answer ?? null).length)
+      showed(what, since)
+      return answer
     } catch {
       add(failed, what)
       return undefined
@@ -139,12 +165,16 @@ export const runWindow = (
 
   /* The whole reads (feed.ts `wholeReads`): one at a time each, read once more as it ends where a change came meanwhile. */
   const whole = new Map<string, { running: boolean; again: boolean }>()
+  /** The first change each whole read is due for, by its cursor, until the read starts. */
+  const dueSince = new Map<string, number>()
   const readWhole = (key: string, what: string, method: string, payload?: unknown): void => {
     const state = whole.get(key) ?? { running: false, again: false }
     whole.set(key, state)
     if (state.running && follows.oneAtATime) return void (state.again = true)
     state.running = true
-    void timed(what, method, payload, follows.behind).finally(() => {
+    const since = dueSince.get(key)
+    dueSince.delete(key)
+    void timed(what, method, payload, follows.behind, since).finally(() => {
       state.running = false
       if (state.again) {
         state.again = false
@@ -152,20 +182,25 @@ export const runWindow = (
       }
     })
   }
-  const due = new Map<string, () => void>()
+  const gathered = new Map<string, () => void>()
   let gathering: ReturnType<typeof setTimeout> | undefined
   const gather = (key: string, read: () => void, ms: number) => {
-    due.set(key, read)
+    gathered.set(key, read)
     gathering ??= setTimeout(() => {
       gathering = undefined
-      const now = [...due.values()]
-      due.clear()
+      const now = [...gathered.values()]
+      gathered.clear()
       for (const one of now) one()
     }, ms)
   }
-  /** A whole read a change touched: read again where it shows, or off screen where the feed reads those too; else marked. */
-  const touched = (key: Shown | 'connections', read: () => void, offScreen = follows.offScreen) => {
-    if (key === 'connections' || shows.has(key) || offScreen) gather(key, read, follows.gather)
+  /** A whole read due for a change, by its cursor, gathered with the others. */
+  const due = (key: string, cursor: number, read: () => void) => {
+    if (!dueSince.has(key)) dueSince.set(key, cursor)
+    gather(key, read, follows.gather)
+  }
+  /** A whole read a change touched, by its cursor: read again where it shows, or off screen where the feed reads those too; else marked. */
+  const touched = (key: Shown | 'connections', read: () => void, cursor: number, offScreen = follows.offScreen) => {
+    if (key === 'connections' || shows.has(key) || offScreen) due(key, cursor, read)
     else add(marked, key)
   }
 
@@ -174,7 +209,15 @@ export const runWindow = (
     const held = new Map<string, Item>()
     // A coordinator's thread is named by its first read.
     let threadId = what === 'thread' ? (setup.thread ?? '') : ''
-    let changes = { head: false, cards: false, automations: false, items: new Set<string>(), tasks: new Set<string>() }
+    /** What changed since it last read, and the first change of it, by its cursor. */
+    let changes = {
+      head: false,
+      cards: false,
+      automations: false,
+      items: new Set<string>(),
+      tasks: new Set<string>(),
+      since: undefined as number | undefined,
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     const keep = (value: unknown) => {
       const page = value as { readonly threadId?: string; readonly items?: ReadonlyArray<Item> } | undefined
@@ -218,13 +261,13 @@ export const runWindow = (
     const readChanged = () => {
       timer = undefined
       const now = changes
-      changes = { head: false, cards: false, automations: false, items: new Set(), tasks: new Set() }
+      changes = { head: false, cards: false, automations: false, items: new Set(), tasks: new Set(), since: undefined }
       const read = new Set(now.items)
       // Every task card it holds, as the app does; or, where its source no longer says so, those of the tasks that changed.
       for (const item of held.values())
         if (now.cards && item.kind === 'task' && (follows.everyCard || now.tasks.has(item.content?.taskId ?? ''))) read.add(item.id)
       if (now.automations) for (const item of held.values()) if (item.kind === 'automation') read.add(item.id)
-      void (now.head ? readHead(read) : readItems(read))
+      void (now.head ? readHead(read) : readItems(read)).then(() => showed(`${what}.screen`, now.since))
     }
     const open = async () =>
       keep(
@@ -251,6 +294,7 @@ export const runWindow = (
         if (event.aggregateType === 'card' || event.aggregateType === 'task') changes.tasks.add(event.aggregateId)
       } else if (event.projectId === setup.projectId && follows.automations.includes(event.aggregateType)) changes.automations = true
       else return
+      changes.since ??= event.cursor
       timer ??= setTimeout(readChanged, follows.threadGather)
     }
     return { open, heard }
@@ -261,6 +305,7 @@ export const runWindow = (
   ]
 
   let edgeTimer: ReturnType<typeof setTimeout> | undefined
+  let edgeSince: number | undefined
   const heard = (event: WatchEvent) => {
     const tag = event._tag
     const was = watched.get(tag) ?? { n: 0, bytes: 0 }
@@ -271,34 +316,35 @@ export const runWindow = (
     const change = event as Changed
     const type = change.aggregateType
     add(changed, type)
+    if (heardAt.length < MOST) heardAt.push([change.cursor, Date.now()])
     if (setup.kind === 'edge') {
       // The edge's own read of the home (useEdge.ts `followEdge`): a burst once, never a permission the rules answered;
       // hidden, only marked, where the app's edge reads only while it is seen.
       if (!follows.home.includes(type) || follows.homeShown.includes(type)) return
+      edgeSince ??= change.cursor
       edgeTimer ??= setTimeout(() => {
         edgeTimer = undefined
+        const since = edgeSince
+        edgeSince = undefined
         if (follows.edgeSeen && setup.seen === false) add(marked, 'edge.home')
-        else void timed('edge.home', 'GetHome', {}, follows.behind)
+        else void timed('edge.home', 'GetHome', {}, follows.behind, since)
       }, follows.edgeGather)
       return
     }
     // The window's whole reads: what shows, and, where the feed reads them off screen, what it holds.
-    if (follows.projects.includes(type)) touched('projects', () => readWhole('projects', 'projects', 'ListProjects'))
+    const at = change.cursor
+    if (follows.projects.includes(type)) touched('projects', () => readWhole('projects', 'projects', 'ListProjects'), at)
     if (follows.home.includes(type))
-      touched('home', () => readWhole('home', 'home', 'GetHome', {}), follows.offScreen && !follows.homeShown.includes(type))
+      touched('home', () => readWhole('home', 'home', 'GetHome', {}), at, follows.offScreen && !follows.homeShown.includes(type))
     if (change.projectId === setup.projectId && follows.board.includes(type))
-      touched('board', () => readWhole('board', 'board', 'GetBoard', { projectId: setup.projectId }))
-    if (follows.connections.includes(type)) touched('connections', () => readWhole('connections', 'connections', 'ListConnections'))
+      touched('board', () => readWhole('board', 'board', 'GetBoard', { projectId: setup.projectId }), at)
+    if (follows.connections.includes(type)) touched('connections', () => readWhole('connections', 'connections', 'ListConnections'), at)
     // What only a project's screen shows (reads.ts `projectReads`), read again while it shows.
     if (setup.coordinator === true && change.projectId === setup.projectId) {
       if (follows.rules.includes(type))
-        gather('rules', () => readWhole('rules', 'rules', 'GetProjectRules', { projectId: setup.projectId }), follows.gather)
+        due('rules', at, () => readWhole('rules', 'rules', 'GetProjectRules', { projectId: setup.projectId }))
       if (follows.automations.includes(type))
-        gather(
-          'automations',
-          () => readWhole('automations', 'automations', 'GetAutomations', { projectId: setup.projectId }),
-          follows.gather,
-        )
+        due('automations', at, () => readWhole('automations', 'automations', 'GetAutomations', { projectId: setup.projectId }))
     }
     for (const one of screens) one.heard(change)
   }
@@ -335,6 +381,9 @@ export const runWindow = (
       watched: Object.fromEntries(watched),
       changed: Object.fromEntries(changed),
       broke,
+      heard: heardAt,
+      shown: Object.fromEntries(shown),
+      readBytes: Object.fromEntries(readBytes),
     }
     if (reset) {
       began = performance.now()
@@ -344,6 +393,9 @@ export const runWindow = (
       failed = new Map()
       watched = new Map()
       changed = new Map()
+      heardAt = []
+      shown = new Map()
+      readBytes = new Map()
     }
     return made
   }
@@ -378,6 +430,7 @@ export const runWindow = (
 
 interface Changed {
   readonly _tag: 'Changed'
+  readonly cursor: number
   readonly aggregateType: string
   readonly aggregateId: string
   readonly projectId: string | null

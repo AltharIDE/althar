@@ -25,17 +25,25 @@ export const git = (cwd: string, ...args: Array<string>) => execFileSync('git', 
 
 /**
  * A repository on a fake GitHub whose every call waits as long as `hostMs` says at the time, as GitHub's took on
- * average in the person's log: none while the store is made, so making it takes less long.
+ * average in the person's log: none while the store is made, so making it takes less long. With `repositories`, so many,
+ * each a project's of its own (`checkouts`), the first `working`.
  */
-export const onGitHub = (hostMs: () => number) => {
-  const { working, bare } = hosted()
+export const onGitHub = (hostMs: () => number, repositories = 1) => {
+  const made = Array.from({ length: Math.max(1, repositories) }, (_, at) => {
+    const path = at === 0 ? ['meridian', 'api'] : ['meridian', `api-${at + 1}`]
+    return { path, ...hosted(path) }
+  })
+  const [first] = made
+  if (first === undefined) throw new Error('no repository')
   const github = makeFakeService({
-    pushUrl: () => bare,
+    pushUrl: (path) => made.find((one) => one.path.join('/') === path.join('/'))?.bare ?? first.bare,
     waitsFor: () => (hostMs() > 0 ? Effect.sleep(Duration.millis(hostMs())) : Effect.void),
   })
-  github.addRepository(['meridian', 'api'])
-  identify(working, 'Fake', 'fake@althar.test')
-  return { working, bare, github }
+  for (const one of made) {
+    github.addRepository(one.path)
+    identify(one.working, 'Fake', 'fake@althar.test')
+  }
+  return { working: first.working, bare: first.bare, github, checkouts: made.map((one) => one.working) }
 }
 
 /** The task cards in a project's coordinator thread, as its latest page shows them. */
