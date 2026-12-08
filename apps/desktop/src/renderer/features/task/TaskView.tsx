@@ -1521,6 +1521,7 @@ export function TaskView({
           model.error !== null ||
           goalNote !== null ||
           conflict !== null ||
+          snapshot.task.notHome != null ||
           line !== null ||
           aside?.notice != null ||
           turnUndo.notice !== null ||
@@ -1550,6 +1551,8 @@ export function TaskView({
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
                 </div>
               )}
+              {/* Its lead's last work still on its worker: why Ship and Merge wait, until it comes home. */}
+              {snapshot.task.notHome != null && <div>{snapshot.task.notHome}</div>}
               {line !== null && <div>{line}</div>}
               {pinned.back}
             </>

@@ -574,9 +574,9 @@ it.live('keeps a folder open, the worker’s copy with it, while its last checkp
     // Not stopped: the worker would remove its copy of the work. Still open and read there, and said to be behind.
     yield* until(
       Effect.sync(() => service.behind?.(worktree)),
-      (said) => said !== undefined,
+      (said) => said?.includes('stays open, with the work, until they do') === true,
     )
-    assert.include(service.behind?.(worktree), 'stays open, with the work, until they do')
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'unsent' })
     assert.strictEqual(worker.asked.stopped, 0)
     assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
     // Its work comes home at last: it closes.
@@ -587,6 +587,37 @@ it.live('keeps a folder open, the worker’s copy with it, while its last checkp
     )
     assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
     assert.isUndefined(service.behind?.(worktree))
+    assert.isUndefined(service.away?.(worktree))
+  }),
+)
+
+it.live('says the home’s copy is behind while an open folder’s steady sync can’t land, and not once one does', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const service = workerExecution(() => worker.pool, undefined, undefined, Duration.millis(20))
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    // Open, its work coming home as it goes: nothing said, but that it is there.
+    assert.isUndefined(service.behind?.(worktree))
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'open' })
+    worker.refuse(true)
+    yield* until(
+      Effect.sync(() => service.behind?.(worktree)),
+      (said) => said !== undefined,
+    )
+    assert.include(service.behind?.(worktree), 'couldn’t send the task’s latest changes home just now')
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'unsent' })
+    // Still in use: it stays open, whatever its sync says.
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+    worker.refuse(false)
+    yield* until(
+      Effect.sync(() => [service.behind?.(worktree)]),
+      ([said]) => said === undefined,
+    )
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'open' })
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+    yield* Scope.close(run, Exit.void)
   }),
 )
 
