@@ -52,8 +52,8 @@ const ready: ProjectWorker = {
  */
 const worker = (
   lead: Script,
-  /** Its syncs fail, as where its connection to the home dropped. */
-  syncs: 'land' | 'fail' = 'land',
+  /** Its syncs fail, as where its connection to the home dropped; changed meanwhile, as its connection comes back. */
+  syncs: 'land' | 'fail' | { now: 'land' | 'fail'; looks?: number } = 'land',
 ) => {
   let checkout: string | undefined
   let home: string | undefined
@@ -117,12 +117,14 @@ const worker = (
         yield* bring(input.worktree, checkout, input.refs)
         return 'brought' as const
       }),
-    checkpointWorktree: () =>
-      syncs === 'land'
+    checkpointWorktree: () => {
+      if (typeof syncs !== 'string') syncs.looks = (syncs.looks ?? 0) + 1
+      return (typeof syncs === 'string' ? syncs : syncs.now) === 'land'
         ? bringHome
         : Effect.fail(
             new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'hermes-box isn’t connected.' }),
-          ),
+          )
+    },
   }
   return { platform, took, checkout: () => checkout }
 }
@@ -267,23 +269,51 @@ describe('a task on a worker bringing its branch up to date', () => {
     }).pipe(Effect.provide(onRuntime(platform)))
   })
 
-  it.live('settles nothing on a home copy that passes where the lead’s work on the worker couldn’t come home', () => {
+  // As #1380's did: its lead merged main on the worker, its work couldn't come home, and the lead was asked again and again,
+  // each round failing, for work it had done.
+  it.live('waits for the lead’s work on the worker to come home, said once, never asking it again, and settles once it has', () => {
     const working = repository()
-    const lead = script({ lead: [[{ merge: 'main' }], []] })
-    const { platform } = worker(lead, 'fail')
+    const lead = script({ lead: [[{ merge: 'main' }]] })
+    const syncs = { now: 'fail' as 'land' | 'fail', looks: 0 }
+    const { platform } = worker(lead, syncs)
     return Effect.gen(function* () {
       const { taskId, threadId } = yield* onWorker(working, true)
       moveMainOn(working)
+      const main = git(working, 'rev-parse', 'main')
       assert.deepStrictEqual(cantOf(yield* Effect.flip(mergeHere(taskId))).slice(0, 2), ['CantMerge', 'resolving'])
       // An earlier sync brought a merge of main home: the home's copy passes, but it isn't the branch as the worker has it.
       const { path } = yield* worktreeOf(taskId)
       git(path, 'merge', '-q', '--no-edit', '-X', 'theirs', 'main')
-      yield* titled(threadId, 'The lead couldn’t resolve the conflict with main')
-      const said = (yield* notices(threadId)).find((notice) => notice.title?.startsWith('The lead couldn’t resolve') === true)
-      assert.include(said?.description, "didn't come home to be looked at: hermes-box isn’t connected.")
+      yield* titled(threadId, 'What the lead did on its worker hasn’t come home yet.')
+      const waits = (yield* notices(threadId)).filter((notice) => notice.title === 'What the lead did on its worker hasn’t come home yet.')
+      assert.lengthOf(waits, 1)
+      assert.include(waits[0]?.description, 'hermes-box isn’t connected.')
+      // Nothing settled on the home's copy, and its card says why, not that it is being resolved.
       assert.deepStrictEqual(
         (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
-        [['failed', 2]],
+        [['resolving', 1]],
+      )
+      // Looked at again while it still can't come: nothing more is said, nor asked.
+      const looked = syncs.looks
+      yield* (yield* Changes).resolveNow({ taskId }, true)
+      yield* until(
+        Effect.sync(() => syncs.looks),
+        (looks) => looks > looked,
+      )
+      assert.lengthOf(
+        (yield* notices(threadId)).filter((notice) => notice.title === waits[0]?.title),
+        1,
+      )
+      assert.isFalse((yield* notices(threadId)).some((notice) => notice.title?.includes('trying once more') === true))
+      // Back: its work comes home, and the round is settled on it at the next look.
+      git(path, 'reset', '-q', '--hard', 'HEAD~1')
+      syncs.now = 'land'
+      yield* (yield* Changes).resolveNow({ taskId }, true)
+      yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt')
+      assert.strictEqual(git(path, 'merge-base', '--is-ancestor', main, 'HEAD'), '')
+      assert.deepStrictEqual(
+        (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
+        [['resolved', 1]],
       )
       played(lead)
     }).pipe(Effect.provide(onRuntime(platform)))

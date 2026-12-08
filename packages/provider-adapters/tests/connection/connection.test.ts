@@ -58,6 +58,32 @@ const find = <T extends SessionEvent['_tag']>(events: ReadonlyArray<SessionEvent
   events.filter((event): event is Extract<SessionEvent, { _tag: T }> => event._tag === tag)
 
 describe('AgentConnection', () => {
+  // Its last sync failed as hermes-box's stream timed out: the turn had answered, and failed all the same ("couldn't
+  // answer"), which asked the lead again for work it had done.
+  it.live('ends a turn that answered though its work on its worker couldn’t come home, and says why once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const connection = yield* connect({
+          transport: { _tag: 'InProcess', agent: fakeAgent() },
+          onPermission: reject,
+          permissions: codexLikeMeanings,
+          checkpoint: Effect.fail(
+            new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The agent worker lease expired.' }),
+          ),
+        })
+        const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+        const unsent = (events: ReadonlyArray<SessionEvent>) =>
+          find(events, 'Notice').filter((notice) => notice.title === 'What the agent did on its worker hasn’t come home yet.')
+        const first = yield* Stream.runCollect(session.prompt(scenarios.hello))
+        assert.strictEqual(stopReason(first), 'end_turn')
+        assert.include(unsent(first)[0]?.description, 'The agent worker lease expired.')
+        const second = yield* Stream.runCollect(session.prompt(scenarios.hello))
+        assert.strictEqual(stopReason(second), 'end_turn')
+        assert.lengthOf(unsent(second), 0)
+      }),
+    ),
+  )
+
   it.live('asks for command output, what it leaves running and notices, and keeps asking for structured failures', () => {
     let asked: unknown
     let notices: unknown

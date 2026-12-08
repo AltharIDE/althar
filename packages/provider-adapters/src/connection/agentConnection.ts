@@ -1083,6 +1083,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
 
         /** A refusal kept for the next prompt (`refusals: 'withNext'`). */
         let carried: string | undefined
+        /** Why the agent's work on its worker didn't come home as its last turn ended: said once, until it does. */
+        let unsynced: string | undefined
 
         /** Explain pending refusals before ending the turn. ACP's permission response has no portable reason field. */
         const stopped = (turn: Turn, response: acp.PromptResponse) =>
@@ -1114,12 +1116,19 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               carried = !turn.cancelled && turn.stoppedByRefusal ? turn.resumeWith : undefined
               turn.resumeWith = undefined
             }
-            if (options.checkpoint !== undefined) {
-              const captured = yield* Effect.exit(options.checkpoint)
-              if (Exit.isFailure(captured)) {
-                return yield* endTurn(turn, Effect.asVoid(Queue.failCause(turn.queue, captured.cause)))
-              }
-            }
+            // Its work on its worker brought home before the turn ends. Where it can't come now (a worker that dropped, a
+            // stream that timed out), the turn has answered all the same: its work stays on the worker and comes home as soon
+            // as it can, as the worker's own sync brings it, and the thread says why once, not at each turn.
+            const captured = options.checkpoint === undefined ? undefined : yield* Effect.exit(options.checkpoint)
+            const unsent =
+              captured !== undefined && Exit.isFailure(captured)
+                ? Option.getOrElse(
+                    Option.map(Cause.findErrorOption(captured.cause), (error) => error.message),
+                    () => 'The worker didn’t answer.',
+                  )
+                : undefined
+            const sayUnsent = unsent !== undefined && unsent !== unsynced
+            unsynced = unsent
             const usage = normalizeUsage(response.usage)
             // Claude Code and Codex end a turn that failed as any other, `end_turn`, with the failure on the response itself.
             const reported = structuredFailure(response._meta, yield* DateTime.nowAsDate)
@@ -1133,6 +1142,13 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                     severity: 'warning',
                     title: 'A command was refused and the agent stopped without saying anything.',
                     description: turn.refusedBecause ?? 'Ask it to carry on, and it will go on without what was refused.',
+                  })
+                if (sayUnsent)
+                  yield* Queue.offer(turn.queue, {
+                    _tag: 'Notice',
+                    severity: 'warning',
+                    title: 'What the agent did on its worker hasn’t come home yet.',
+                    description: `${unsent} It stays on the worker, and comes home as soon as it can.`,
                   })
                 yield* Queue.offer(turn.queue, {
                   _tag: 'TurnEnded',
