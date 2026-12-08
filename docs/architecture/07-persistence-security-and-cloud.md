@@ -423,11 +423,12 @@ person's devices or local runners.
   checks every call against the organization's signed access list from
   Althar Cloud's control plane
   ([`@althar/access`](../../packages/access/README.md)).
-- **In Althar Cloud, each project has a home of its own,** the same
-  runtime. Clients reach projects there through Althar Cloud's sync
-  service, which speaks the same protocol as a home and applies the same
-  access rules; they never connect to a hosted home directly. How the cloud
-  runs is its own.
+- **In Althar Cloud, an organization's projects live in its home there,**
+  as a Linear workspace holds its teams: the same runtime, holding many
+  projects, and each member sees only those their access reaches. Clients
+  reach them through Althar Cloud's sync service, which speaks the same
+  protocol as a home and applies the same access rules; they never connect
+  to a hosted home directly. How the cloud runs is its own.
 - **Postgres is only for Althar Cloud's control plane:** accounts,
   organizations, access and billing. It is never a project's authority.
 - **Cloud workers stay.** Any home, the person's own included, may send a

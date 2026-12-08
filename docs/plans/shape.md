@@ -28,7 +28,9 @@ isn't, it says so.
      process, with today's transactions.
    - On a person's own computer or server, one home holds their projects in
      one SQLite file. An organization's own server works the same way.
-   - In Althar Cloud, each project has a home of its own, the same runtime.
+   - In Althar Cloud, an organization's projects live in its home there, as
+     a Linear workspace holds its teams: the same runtime. Each member
+     reaches only the projects their teams and grants give them.
 2. **Each project has its own log.** Positions, catching up and snapshots
    are per project, not per home. That lets a project be served apart,
    copied, and moved between homes.
@@ -42,7 +44,7 @@ isn't, it says so.
 
    A home speaks it to its own clients. In Althar Cloud, the cloud's sync
    service speaks it on the homes' behalf, so a client never connects to a
-   project's home there.
+   home there.
 5. **Every client keeps the sync plan's store.** Reads never wait on the
    network, and writes show at once.
 6. **Postgres is the cloud's control plane's alone:** people,
@@ -60,7 +62,7 @@ flowchart TB
   end
   subgraph Cloud["In Althar Cloud"]
     C1["Desktop, phone, command line, web later<br/>each with one store"] <-->|"the same protocol"| SS["The cloud's sync service"]
-    SS <--> CH["A home per project<br/>the same runtime"]
+    SS <--> CH["A home per organization<br/>the same runtime, a log per project"]
   end
   CP["The cloud's control plane<br/>accounts, organizations, access lists"]
   W1 -.->|"sign in"| CP
@@ -134,22 +136,30 @@ projects there. Its members reach it directly or through the relay, signed
 in to their Althar accounts, and it checks every call against the
 organization's access list, which the cloud's control plane signs.
 
-**In Althar Cloud, a home per project.** Every project has a coordinator, so
-a home's work is one project's agents; one home per project caps that load
-and keeps a fault inside one project. It is the same runtime, and does a
-little more there: it ships each transaction's changes to the sync service
-and acts outside Althar only once the sync service has kept them. That is
-the cloud's plan; the runtime gains it behind a setting when the cloud
-needs it.
+**In Althar Cloud, a home per organization,** as Linear has a workspace. An
+organization is a tree of teams, and each of its projects belongs to one
+team (`@althar/access`). Its home in the cloud holds the projects of the
+whole tree, as its home on its own server would, and some of its members
+can't see some of them: a private project, or another team's that no grant
+opens to them. The home checks every call against the organization's access
+list, and the sync service sends each person only the projects their access
+reaches. A person's own projects in the cloud live in a home of their own.
+
+It is the same runtime, and does a little more there: it ships each
+transaction's changes to the sync service and acts outside Althar only once
+the sync service has kept them. That is the cloud's plan; the runtime gains
+it behind a setting when the cloud needs it.
 
 **What a home does that it doesn't today:**
 - It keeps a log per project (1.1).
 - It writes objects to the log (1.2).
 - It keeps the live lane apart from the log (1.3).
 
-**A home's load is one project's agents, not an organization's.** A hot
-project could still be too much: a monorepo with many people's agents at
-once. 0.7 measures a home at a team's size.
+**A home's load is its projects' agents.** Agents' tasks run on workers,
+and each project keeps its own log, so a busy organization's projects can
+be spread across several homes, a project moving by its log. A hot project
+could still be too much for one home: a monorepo with many people's agents
+at once. 0.7 measures a home at a team's size.
 
 ### A log per project
 
@@ -166,7 +176,7 @@ once. 0.7 measures a home at a team's size.
 usage, settings, connections, devices, model preferences and the finder's
 index genuinely span projects. 0.4 counts every read and write of them.
 - **On a person's own computer,** they stay in the home's profile, as now.
-- **Where a project has a home of its own:**
+- **In Althar Cloud:**
   - a person's things (devices, preferences, sign-ins) live with the person:
     on their devices, or in the cloud's control plane;
   - an organization's things (usage, budgets, limits) live in the control
@@ -175,8 +185,8 @@ index genuinely span projects. 0.4 counts every read and write of them.
 - **The coordinator is per project.** The product says every project has
   one ([The coordinator](../decisions/coordinator.md#always-on)). Under
   multiplayer, it is per person within a project. Its chat stays in the
-  project's home, in a scope only its person reads: the sync plan's
-  "person's own" scope.
+  home that holds the project, in a scope only its person reads: the sync
+  plan's "person's own" scope.
 - **Messages between projects** go through an outbox in one home and an
   inbox in another, keyed so a message given twice arrives once. Locally the
   home routes them itself. This is how FollowUps already work within a home.
@@ -257,7 +267,7 @@ kept safe by the cloud, from the changes its home ships.
   rules written in Rust could reach the phone only through native modules,
   and iOS native builds cost ten times Linux's CI minutes.
 - **A Rust writer comes later, by measurement.** It comes only if a home at
-  a team's size (0.7) can't hold its project's agents within budget. Two
+  a team's size (0.7) can't hold its projects' agents within budget. Two
   cheaper moves come first: put agents' streams on the live lane, and move
   git off the writer. If they aren't enough:
   - It is written straight in Rust, not in TypeScript first, with today's
@@ -273,16 +283,16 @@ kept safe by the cloud, from the changes its home ships.
 
 | Grows with | Lands on | Scales by |
 |---|---|---|
-| Agents at work | A project's home | A home per project in the cloud; for a hot project, streams and git off the writer, then a Rust writer |
+| Agents at work | The home that holds the project | Tasks' agents on workers; streams and git off the writer; in the cloud, a busy organization's projects spread across homes; then a Rust writer |
 | People watching | On a person's or an organization's server, its home; in the cloud, the sync service | Objects instead of reads again; in the cloud, a home has one subscriber |
-| Projects | Homes | Locally, one file; in the cloud, a home each |
+| Projects | Homes | Locally, one file; in the cloud, an organization's home, and more than one when it is busy |
 
 **What decides the limit isn't the commit rate.** SQLite with the home's
 settings took about 12,000 small commits a second on a 4-core container
 (80 µs each, at `synchronous = NORMAL`), and about 3,600 with a sync on
 every commit (270 µs). That is far above what a project's agents write.
 The limits are fan-out to many clients, the memory a project's objects
-take, and one hot project's home. The phases measure each one.
+take, and one busy home. The phases measure each one.
 
 ## Budgets
 
@@ -305,7 +315,7 @@ code, this plan and the sync plan. What it found, and what changed here:
 | "A screen is the log alone" moves the problem: cards read session memory, time, the device, git and other projects | A screen is the log, the live lane, the viewer and the time. The home makes objects. `KEPT_FOR` stays. Objects carry their deadlines |
 | A project is a leaky partition | Owners for what spans projects. The coordinator's chat stays in its project. An outbox and an inbox between projects |
 | Porting to Rust is large, and rule 4 would live in two languages for good | Nothing is ported. A Rust writer comes later, by measurement, written straight in Rust and thin on rules |
-| An orchestrator per team brings back today's bottleneck, twenty times over | A home per project in the cloud |
+| An orchestrator per team brings back today's bottleneck, twenty times over | Tasks' agents on workers and a log per project, so a busy organization's projects spread across homes |
 | Per-project files and a native module make a local user worse off | Locally: one process, one file, no native module |
 | The riskiest refactor came before what people would see | The protocol first, then the store |
 
@@ -321,6 +331,12 @@ code, this plan and the sync plan. What it found, and what changed here:
 - **A file per project locally.** More files to back up and a process to
   open each, for nothing a person on a laptop needs. A sequence per project
   in one file gives the same positions.
+- **A home per project in the cloud** (an earlier draft of this plan). It
+  caps a home's load at one project's agents, but a home in the cloud would
+  then differ from one anywhere else, which holds many projects; work across
+  projects would cross homes; and every project would cost a home of its
+  own. A home per organization, spread across several when it is busy, keeps
+  one shape everywhere.
 
 ## Phases
 
@@ -366,8 +382,9 @@ Smallest first, as the review listed them.
   tables with no project.
 - **0.5 A project in memory.** The responsiveness run's project as objects:
   the memory it takes, and the time to load it.
-- **0.7 A home at a team's size.** 160 scripted agents on one project, with
-  the event loop held to the responsiveness run's budgets.
+- **0.7 A home at a team's size.** 160 scripted agents, on one project and
+  across ten projects in one home, with the event loop held to the
+  responsiveness run's budgets.
 
 ### Phase 1: the protocol (M)
 
@@ -405,7 +422,7 @@ is in 0.13.
 
 ### Then: Althar Cloud
 
-The cloud's sync service and a home per project, on its own plan. What
+The cloud's sync service and an organization's home there, on its own plan. What
 this repository adds for it: the home ships its changes and acts outside
 Althar only on what is kept, behind a setting, and the conformance suite
 runs against the sync service as well.
@@ -442,13 +459,13 @@ service on its plan.
 | Document | Change |
 |---|---|
 | [foundations.md, Remote connections and native workers](../decisions/foundations.md#remote-connections-and-native-workers) | Unchanged: the TypeScript home stays the authority |
-| [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md) | On a person's own computer or server, unchanged: one home and one file for many projects. In Althar Cloud, a home per project, reached through the sync service |
-| [Doc 07, Cloud authority](../architecture/07-persistence-security-and-cloud.md#cloud-authority) | Its Postgres authority for multiplayer, and the cloud's command authority, are replaced by a home per project and the sync service |
+| [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md) | On a person's own computer or server, unchanged: one home and one file for many projects. In Althar Cloud, an organization's home, reached through the sync service |
+| [Doc 07, Cloud authority](../architecture/07-persistence-security-and-cloud.md#cloud-authority) | Its Postgres authority for multiplayer, and the cloud's command authority, are replaced by an organization's home and the sync service |
 | [The sync plan](sync.md) | Its "cloud home on Postgres" is replaced by this shape. Its positions become per project |
 
 ## Left open
 
-- **Agent sign-ins in a project's home in the cloud.** They are never
+- **Agent sign-ins in a home in the cloud.** They are never
   shared. How does a home use a person's sign-in without holding
   everyone's?
 - **The web client** reaching a home on someone's own machine: browsers

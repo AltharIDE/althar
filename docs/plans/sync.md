@@ -47,9 +47,9 @@ Cloud the cloud's sync service speaks this protocol on its homes' behalf.
      where it decides on what was read, an expected revision. It is never
      queued to run later while offline.
 5. **One writer per project stays.** A home on a laptop holds a person's
-   projects. In Althar Cloud, each project has a home of its own, behind the
-   cloud's sync service ([the shape plan](shape.md)). The protocol is the
-   same.
+   projects. In Althar Cloud, an organization's home holds its projects,
+   behind the cloud's sync service ([the shape plan](shape.md)). The
+   protocol is the same.
 6. **It builds on what is there.** That means the change feed's cursor and
    checkpoint, `WatchFrom` and `SnapshotRequired`, command ids and their
    receipts, ids the window makes, held changes, the cards the home already
@@ -725,7 +725,7 @@ flowchart LR
   G --> P3["Phase 3<br/>Many people:<br/>who did it, presence, load"]
   P2 --> P3
   P3 --> P4["Phase 4<br/>Editing together:<br/>field edits, then shared text"]
-  P4 -.-> P5["The shape plan<br/>a home per project<br/>in Althar Cloud"]
+  P4 -.-> P5["The shape plan<br/>an organization's home<br/>in Althar Cloud"]
 ```
 
 ### Phase 0: measure, one rule, the phone resumes
@@ -856,8 +856,8 @@ and nothing either typed is lost without a line saying so.
 
 ### Then: the cloud
 
-A home per project in Althar Cloud, and the cloud's sync service speaking
-the same protocol, with positions per project. That is [the shape
+An organization's home in Althar Cloud, and the cloud's sync service
+speaking the same protocol, with positions per project. That is [the shape
 plan](shape.md)'s, not this one's.
 
 ## Measures

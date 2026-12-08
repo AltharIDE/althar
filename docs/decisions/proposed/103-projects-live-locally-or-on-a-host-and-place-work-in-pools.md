@@ -6,8 +6,9 @@
 - **Date:** 2026-11-07
 - **Updated:** 2026-11-26
 - **Amended, 8 Dec 2026:** by [the shape](../../plans/shape.md). In Althar
-  Cloud each project has a home of its own, which clients reach through
-  Althar Cloud's sync service; Postgres is never a project's authority.
+  Cloud an organization's projects live in its home there, which clients
+  reach through Althar Cloud's sync service; Postgres is never a project's
+  authority.
   Where this proposal says otherwise, the shape holds.
 - **Owner:** Runtime and desktop maintainers
 - **Amends:** [ADR-048](../foundations.md#where-the-runtime-runs-and-who-may-reach-it),
@@ -89,9 +90,9 @@ flowchart TB
 The home is the only writer of its project record. Desktop clients, CLI
 clients and workers never open its SQLite file. On the person's own computer
 or server, and on an organization's, its profile can hold several projects,
-as now, with no database or process per project. In Althar Cloud each
-project has a home of its own, the same runtime, and clients reach it
-through Althar Cloud's sync service, never directly
+as now, with no database or process per project. In Althar Cloud too, an
+organization's home holds its projects, the same runtime, and clients reach
+it through Althar Cloud's sync service, never directly
 ([the shape](../../plans/shape.md)).
 Project ids are resolved with their home, rather than treated as local paths.
 
@@ -513,8 +514,8 @@ IPC. A command reader or bearer token readable by those processes is not
 that boundary.
 
 Managed cloud needs an isolated task environment and a tenant boundary:
-each project's home runs on its own, and agents' tasks run in sandboxes of
-their own. How Althar Cloud provides them is its own choice. Cache prepared
+each organization's home runs on its own, and agents' tasks run in
+sandboxes of their own. How Althar Cloud provides them is its own choice. Cache prepared
 images and dependencies, restore snapshots and add credentials after
 restoration.
 Measure warm/cold allocation to first usable command and first useful agent
@@ -571,10 +572,10 @@ awake to coordinate and respond to asks. If it goes offline, the worker
 follows the bounded lease and reconciliation rules, and the home can pick
 up retained results when it returns.
 
-The proposed second paid product is **hosting a project's home**. In
-Althar Cloud each project has a home of its own, the same runtime, which
-keeps its coordinator and record available when the person's devices are
-offline. Clients reach it through Althar Cloud's sync service, never
+The proposed second paid product is **hosting a home**. In Althar Cloud an
+organization's projects, or a person's own, live in a home there, the same
+runtime, which keeps their coordinators and records available when the
+person's devices are offline. Clients reach it through Althar Cloud's sync service, never
 directly. Moving a project there and back, recovery and export belong to
 that product.
 

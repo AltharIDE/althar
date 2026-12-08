@@ -199,7 +199,7 @@ does. The test: if no agent runs, it is a rule.
 | **2. And open at login, in the background** | Also after a restart, with nobody opening Althar | `app.setLoginItemSettings` (`SMAppService`), a switch in Settings, the "requires approval" state, starting with no window | macOS's "background item added" notice; must start quiet and light |
 | **3. A daemon that outlives Quit** | After Quit too | The runtime as a LaunchAgent, the app a client of it over a local socket (the CLI wants one too, `apps/cli/ARCHITECTURE.md`); the daemon stays the one writer | Install, upgrades in step, two lifecycles, support. Rejected for the MVP ([02](../architecture/02-desktop-runtime.md)); the runtime still leans on Electron's `net` and on main for secrets |
 | **4. Wake the Mac to run** | Asleep too, lid open or on power | A privileged LaunchDaemon, since scheduling a wake needs root (`IOPMSchedulePowerEvent`, `pmset`) | An administrator's approval and a root helper, for a laptop that still won't wake with its lid shut. Not worth it |
-| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose own home keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
+| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose home there keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
 | **6. Hands in the cloud too** | Always | Cloud machines, clones, secrets, pay-per-use agents | A different product (see The cloud) |
 
 **1 now, with 2 offered** the first time a scheduled automation is turned
@@ -362,8 +362,8 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   its own replies; another issue there asks for a guard against "denial of
   wallet").
 - **Webhooks need a relay we run.** A GitHub App has one webhook address,
-  so it takes a server. A project in Althar Cloud has one already: its own
-  home, which takes its webhooks. A home on the person's computer would
+  so it takes a server. A project in Althar Cloud has one already: the home
+  there that holds it, which takes its webhooks. A home on the person's computer would
   have them passed on by Althar Cloud, over a connection the home opens.
   GitHub says `gh webhook forward` and smee.io are not for production.
   GitHub doesn't redeliver a failed delivery (three days, by hand), so the
@@ -611,7 +611,8 @@ Then three steps, each a decision of its own:
    and a service to run: operations, security, and payloads passing through
    Althar's server.
 2. **A clock in the cloud, for projects there.** A project in Althar Cloud
-   has a home of its own, which keeps the clock and takes the webhooks, so
+   lives in a home there that stays up, which keeps the clock and takes the
+   webhooks, so
    it fires on time with every computer off, and runs its tasks in the
    cloud (3). The cloud never leases a run to the person's computers
    ([the shape](shape.md)).
