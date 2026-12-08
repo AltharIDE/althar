@@ -193,7 +193,10 @@ describe('a task moving between the home and its workers', () => {
       connected.delete(RUNNER_1)
       asked.length = 0
       failCheckpoint('runner-1 went offline.')
-      assert.include(yield* refusal(task.taskId, 'home'), 'couldn’t bring its work home just now, so it stays there.')
+      assert.strictEqual(
+        yield* refusal(task.taskId, 'home'),
+        'Linux worker 555555 couldn’t bring its work home, so it stays there: runner-1 went offline. Reconnect it and move it again, or move it from what its last turn brought home.',
+      )
       failCheckpoint('runner-1 went offline.')
       const moved = yield* move(task.taskId, 'home', { fromLastTurn: true })
       assert.strictEqual(moved.kind, 'placed')

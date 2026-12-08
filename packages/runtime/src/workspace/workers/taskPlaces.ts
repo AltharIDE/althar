@@ -417,8 +417,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           if (behind && connected && checkpoint !== undefined)
             return yield* refuse({ why: 'kept_there', name: nameOf(from), problem: reasons.join(' ') })
           if (behind && input.fromLastTurn !== true)
+            // In the home's words, with why: those of `not_brought_home` have no room for it.
             return yield* refuse(
-              { why: 'not_brought_home', name: nameOf(from) },
+              { why: 'close_failed', name: nameOf(from) },
               `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} ${connected ? 'Try the move again' : 'Reconnect it and move it again'}, or move it from what its last turn brought home.`,
             )
           // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone;
