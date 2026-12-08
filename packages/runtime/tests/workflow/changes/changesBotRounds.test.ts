@@ -121,7 +121,7 @@ describe('the rounds a trusted review bot takes', () => {
         run.found(BOTS[0] ?? '', 'New finding 5.', 5)
         yield* run.look
         assert.lengthOf(yield* run.botTurns, 3)
-        assert.strictEqual(yield* run.botsHeld, line)
+        yield* until(run.botsHeld, (held) => held === line)
         // The line is said once in the thread, however much more it finds.
         const sql = yield* SqlClient.SqlClient
         const said = yield* sql<{ n: number }>`
@@ -138,7 +138,7 @@ describe('the rounds a trusted review bot takes', () => {
         // An answer to a hold that isn't the one shown is refused, whatever it would have done.
         const refusedAnswer = yield* Effect.flip(run.changes.answerBotHold(run.taskId, `${hold}x`, 'leave'))
         assert.isDefined(refusedAnswer)
-        assert.strictEqual(yield* run.botsHeld, line)
+        yield* until(run.botsHeld, (held) => held === line)
         yield* run.changes.answerBotHold(run.taskId, hold, 'again')
         const again = yield* until(run.botTurns, (rows) => rows.length === 4)
         const prompt = again[3]?.prompt ?? ''
@@ -304,7 +304,9 @@ describe('the rounds a trusted review bot takes', () => {
         run.found(BOTS[0] ?? '', 'New finding 5.', 5)
         yield* run.look
         assert.lengthOf(yield* run.botTurns, 3)
-        assert.isNotNull(yield* run.botsHeld)
+        assert.strictEqual(yield* run.roundsTaken, 3)
+        // The card is drawn again on each push and is a beat without its line while it is: waited for, not read once.
+        yield* until(run.botsHeld, (held) => held !== null)
       }),
     )
     return run.pipe(Effect.provide(runtimeWith({ github })))
