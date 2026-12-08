@@ -18,7 +18,8 @@ export const structure = {
     },
     {
       path: 'accessList',
-      purpose: 'The access list the cloud compiles for one home, and its signature and the checks a home runs before keeping one',
+      purpose:
+        'The access list the cloud compiles for one home, and its sync service applies to projects in the cloud; its signature, and the checks a home runs before keeping one',
     },
     { path: 'setup', purpose: 'Which presets, skills and MCP servers reach one person on one project' },
     {
