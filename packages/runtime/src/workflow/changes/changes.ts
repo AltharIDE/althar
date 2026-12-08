@@ -43,6 +43,7 @@ import { Connections, NotConnected } from '../../connections/connections'
 import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
 import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors'
+import { homeFirst } from '../../store/plans/workerExecution'
 import { taskShown } from '../../store/artifacts/evidence'
 import { contained } from '../../store/instance/failures'
 import { FastLane } from '../reviews/fastLane'
@@ -1100,6 +1101,7 @@ export class Changes extends Context.Service<
       })
       const {
         askable,
+        lookHomeAgain,
         beginRound,
         busyUpTo,
         checked,
@@ -1513,9 +1515,10 @@ export class Changes extends Context.Service<
         locked(task.taskId)(
           Effect.gen(function* () {
             const first = yield* askable(task.taskId, null, { force })
+            // Under way; one that waits for its lead's work to come home is looked at again.
+            if (first === 'resolving') return yield* lookHomeAgain(task.taskId)
             // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
-            if (first === 'off' || first === 'resolving' || first === 'checking' || (typeof first === 'object' && first.off === true))
-              return
+            if (first === 'off' || first === 'checking' || (typeof first === 'object' && first.off === true)) return
             const found: Array<Conflict> = []
             // Why a branch couldn't be looked at here: no conflict found isn't none there.
             let couldnt: string | null = null
@@ -1788,6 +1791,8 @@ export class Changes extends Context.Service<
                     message:
                       'Nothing pushed: this task ends on its branch now, stepped back from its pull request (as for prototyping), so its pull request stays as it is. Make it a change again (change_part with preset Change, or ending draft or ready) and Ship sends what waits there, after its review.',
                   })
+                // What its lead did on its worker comes home first: what the person saw isn't all of it otherwise.
+                yield* homeFirst(taskId)
                 if ((yield* holdsOf(taskId)).length > 0) return yield* new ShipRefused({ taskId, why: 'held' })
                 yield* taken(taskId, 'pushed')
                 return yield* push(taskId, head, url)
@@ -1803,7 +1808,11 @@ export class Changes extends Context.Service<
         sendBaseOnly: (taskId, wanted) => provide(locked(taskId)(sendBaseOnly(taskId, wanted))),
         releaseHolds: (taskId, why, only, heads) => provide(locked(taskId)(releaseHolds(taskId, why, only, heads))),
         replace: (taskId, head, replaces, url) =>
-          provide(locked(taskId)(Effect.andThen(taken(taskId, 'pushed'), replace(taskId, head, replaces, url)))),
+          provide(
+            locked(taskId)(
+              Effect.andThen(homeFirst(taskId), Effect.andThen(taken(taskId, 'pushed'), replace(taskId, head, replaces, url))),
+            ),
+          ),
         mergeNote: (taskId, url) => provide(locked(taskId)(mergeNote(taskId, url))),
         markReady: (taskId, url) => provide(locked(taskId)(markReady(taskId, url))),
         readSettled,
@@ -1836,6 +1845,8 @@ export class Changes extends Context.Service<
             locked(taskId)(
               Effect.gen(function* () {
                 const { link, snapshot } = yield* current(taskId, url)
+                // What its lead did on its worker comes home first: merged without it, the pull request would leave it out unseen.
+                yield* homeFirst(taskId)
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
                 if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
@@ -1853,6 +1864,7 @@ export class Changes extends Context.Service<
               Effect.gen(function* () {
                 const { snapshot, host, repository } = yield* current(taskId, url)
                 if (snapshot.state !== 'open') return
+                yield* homeFirst(taskId)
                 const read = yield* host.change(repository, snapshot.number)
                 yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, false, stands)
               }),
@@ -1872,7 +1884,7 @@ export class Changes extends Context.Service<
         askedAt: (worktree, branch) => Effect.sync(() => remotesAsked.get(`${worktree} ${branch}`) ?? null),
         openingNext: (taskId) => Effect.sync(() => nextOpening.has(taskId)),
         opensNext: (taskId, opening) => Effect.sync(() => void (opening ? nextOpening.add(taskId) : nextOpening.delete(taskId))),
-        pushBranch: (taskId, heads) => provide(locked(taskId)(pushBranch(taskId, heads))),
+        pushBranch: (taskId, heads) => provide(locked(taskId)(Effect.andThen(homeFirst(taskId), pushBranch(taskId, heads)))),
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),

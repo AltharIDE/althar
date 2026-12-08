@@ -10,7 +10,7 @@ import { assert, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Scope } from 'effect'
 
 import { homeCopyFile } from '../../../src/kit/files/homeCopyFile'
-import { workerExecution } from '../../../src/api/workerHome/execution'
+import { workerExecution, type WorkerLedger } from '../../../src/api/workerHome/execution'
 import { prepareWorkerWorkspace } from '../../../src/api/workerHome/workerWorkspace'
 import type { WorkerOpening } from '../../../src/store/plans/workerExecution'
 import { repository, until } from '../../support/support'
@@ -65,6 +65,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     connectPreview: () => assert.fail('No transport fixture needed'),
     wantAgents: () => {},
     relayNames: () => {},
+    homeAddresses: () => {},
     connected: () => [],
     openTools: () => undefined,
     history: () => undefined,
@@ -573,9 +574,9 @@ it.live('keeps a folder open, the worker’s copy with it, while its last checkp
     // Not stopped: the worker would remove its copy of the work. Still open and read there, and said to be behind.
     yield* until(
       Effect.sync(() => service.behind?.(worktree)),
-      (said) => said !== undefined,
+      (said) => said?.includes('stays open, with the work, until they do') === true,
     )
-    assert.include(service.behind?.(worktree), 'stays open, with the work, until they do')
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'unsent' })
     assert.strictEqual(worker.asked.stopped, 0)
     assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
     // Its work comes home at last: it closes.
@@ -586,6 +587,105 @@ it.live('keeps a folder open, the worker’s copy with it, while its last checkp
     )
     assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
     assert.isUndefined(service.behind?.(worktree))
+    assert.isUndefined(service.away?.(worktree))
+  }),
+)
+
+it.live('says the home’s copy is behind while an open folder’s steady sync can’t land, and not once one does', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const service = workerExecution(() => worker.pool, undefined, undefined, Duration.millis(20))
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    // Open, its work coming home as it goes: nothing said, but that it is there.
+    assert.isUndefined(service.behind?.(worktree))
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'open' })
+    worker.refuse(true)
+    yield* until(
+      Effect.sync(() => service.behind?.(worktree)),
+      (said) => said !== undefined,
+    )
+    assert.include(service.behind?.(worktree), 'couldn’t send the task’s latest changes home just now')
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'unsent' })
+    // Still in use: it stays open, whatever its sync says.
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+    worker.refuse(false)
+    yield* until(
+      Effect.sync(() => [service.behind?.(worktree)]),
+      ([said]) => said === undefined,
+    )
+    assert.deepStrictEqual(service.away?.(worktree), { workerId, why: 'open' })
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+    yield* Scope.close(run, Exit.void)
+  }),
+)
+
+/**
+ * The fake worker's update, as the pool decides it (agentRuns.ts): asked, it waits while any run of the worker's is open,
+ * and is told once none is, as a run's end tells it. The home's ledger enrolls the worker, as asking needs.
+ */
+const askable = (worker: ReturnType<typeof fakeWorker>) => {
+  let state: 'asked' | 'started' | undefined
+  const tell = () => {
+    if (state === 'asked' && worker.asked.runs.length === worker.asked.stopped) state = 'started'
+  }
+  const pool: AgentWorkerPool = {
+    ...worker.pool,
+    update: () => {
+      state ??= 'asked'
+      tell()
+      return true
+    },
+    updateOf: () => (state === undefined ? undefined : { state: state === 'asked' ? 'waiting' : 'started' }),
+    retryUpdate: tell,
+    start: async (id, placement, start) => {
+      const agent = await worker.pool.start(id, placement, start)
+      return {
+        ...agent,
+        stop: async () => {
+          const exit = await agent.stop()
+          tell()
+          return exit
+        },
+      }
+    },
+  }
+  const ledger: WorkerLedger = { workers: () => [{ workerId, projectIds: [projectId], name: 'hermes-box' }], revoke: () => undefined }
+  return { pool, ledger, told: () => state === 'started' }
+}
+
+// The worker deletes a run's checkout once it confirms the run stopped: a folder whose last work can't come home is never
+// closed for an update, which would lose that work. The update waits for it, and says so.
+it.live('never closes a folder whose last work can’t come home for an update: it waits, says why, and goes once that lands', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const update = askable(worker)
+    const service = workerExecution(
+      () => update.pool,
+      () => update.ledger,
+      undefined,
+      Duration.millis(20),
+    )
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    // What ran there ends, and its last work can't land: the folder stays open, the worker's copy with it.
+    worker.refuse(true)
+    yield* Scope.close(run, Exit.void)
+    yield* until(
+      Effect.sync(() => service.behind?.(worktree)),
+      (said) => said !== undefined,
+    )
+    yield* service.update!(workerId)
+    assert.isFalse(update.told())
+    assert.strictEqual(worker.asked.stopped, 0)
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+    assert.deepInclude(service.enrolled?.()?.[0], { update: { state: 'waiting' }, updateWaitsFor: [{ worktree, why: 'unsent' }] })
+    // Its work lands at the next sync: the folder closes, its work home, and the worker is told.
+    worker.refuse(false)
+    yield* until(Effect.sync(update.told), (told) => told)
+    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
   }),
 )
 

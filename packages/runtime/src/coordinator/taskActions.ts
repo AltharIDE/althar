@@ -30,6 +30,7 @@ import { Reviews } from '../workflow/reviews/reviews'
 import { Shelves } from '../workflow/tasks/shelves'
 import { taskShipRoute } from '../workflow/runs/shipRoute'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
+import { localRefusal, placementRefused } from '../workspace/workers/taskPlaces'
 import { Projects } from '../workspace/projects/projects'
 import { Plans } from '../workflow/plans/plans'
 import type { PlanUsage } from '../agents/accounts/planUsage'
@@ -1417,6 +1418,11 @@ export class TaskActions extends Context.Service<
             })
           // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
           if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          // Nor a preset that works Local, for a task on a worker: it moves to the home first.
+          if (preset.parts.workspace === 'local' && plan.state === 'accepted' && plan.parameters.worksIn !== 'checkout') {
+            const onWorker = yield* localRefusal(task.id).pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
+            if (onWorker !== undefined) return yield* plainly(placementRefused(onWorker), task.slug)
+          }
           // Asked by a socket, nothing changes where any of its parts would take the person's word.
           const { end, follows } = yield* presetEnd(task, preset)
           if (!word && (yield* takesPersonsWord(task, preset, end))) return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })

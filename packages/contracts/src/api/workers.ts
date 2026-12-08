@@ -102,15 +102,28 @@ export const ProjectWorker = Schema.Struct({
 export type ProjectWorker = typeof ProjectWorker.Type
 
 /**
- * Where an update the person asked of a worker stands on its home: asked (until the worker is between runs and held for
- * no task, or connects), started (told to the worker, so no longer taken back), waiting (the worker said something of
- * its own runs: it's asked again before long), or how it ended: on a new release (`done`), with nothing newer it trusts
- * (`current`), or failed, and why. One that ended is said for a while, then not at all.
+ * What of its home's an update asked of a worker waits for: a task whose agent is at work there (`work`), a command the
+ * person runs in a task's folder there (`commands`), or a task's last changes there, which haven't come home yet
+ * (`unsent`). Open: a newer home may say more, read here as `work`.
+ */
+export const WorkerUpdateWait = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  why: OpenLiterals(['work', 'commands', 'unsent'], 'work'),
+})
+export type WorkerUpdateWait = typeof WorkerUpdateWait.Type
+
+/**
+ * Where an update the person asked of a worker stands on its home: asked (until it connects; connected, it waits), started
+ * (told to the worker, so no longer taken back), waiting (something runs there: the home's work, which it says where it
+ * knows it, or the worker's own; it's told as soon as that's over, and takes no new task meanwhile), or how it ended: on a
+ * new release (`done`), with nothing newer it trusts (`current`), or failed, and why. One that ended is said for a while,
+ * then not at all.
  */
 export const WorkerUpdate = Schema.Union([
   Schema.Struct({ state: Schema.Literal('asked') }),
   Schema.Struct({ state: Schema.Literal('started') }),
-  Schema.Struct({ state: Schema.Literal('waiting') }),
+  Schema.Struct({ state: Schema.Literal('waiting'), for: Schema.optionalKey(Schema.Array(WorkerUpdateWait)) }),
   Schema.Struct({ state: Schema.Literal('done'), version: Schema.String }),
   Schema.Struct({ state: Schema.Literal('current'), version: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ state: Schema.Literal('failed'), message: Schema.String }),

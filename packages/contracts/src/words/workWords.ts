@@ -359,6 +359,13 @@ export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | und
       return 'Only a task under way moves. One not started yet runs where its plan places it, and one that ended stays where it ran.'
     case 'not_brought_home':
       return `${name} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`
+    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes home.
+    case 'kept_there':
+      return code.problem === undefined
+        ? `${name} has work that hasn’t come home yet, so the task stays there with it. Try the move again in a moment.`
+        : `${name} has work that hasn’t come home yet, so the task stays there with it: ${code.problem}`
+    case 'on_worker':
+      return `This task runs on ${name}. Move it to ${home ?? 'the home'} first, then to Local.`
     case 'update_home':
       return planUnfitWords({ kind: 'unknown' })
     case 'home':
@@ -376,14 +383,11 @@ export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | und
       return workerUnfitWords({ kind: code.why }, name)
     case 'agent':
       return workerUnfitWords({ kind: 'agent', agentId: '' }, name)
-    // A refusal's code keeps the words clients already released say of it (`PINNED_SENTENCES`); a start that fails on a
-    // worker says the plainer ones of `workerUnfitWords`.
+    // The words clients already released say of it (`PINNED_SENTENCES`), which a start that fails on a worker says too.
     case 'signed_out':
-      return `The lead’s agent isn’t signed in on ${name}. Sign it in from its sheet in Settings › Computers.`
+      return workerUnfitWords({ kind: 'signedOut', agentId: '' }, name)
     case 'agent_starts':
-      return code.problem === undefined
-        ? `${name} hasn’t started the lead’s agent once yet: it does as the agent signs in there.`
-        : `The lead’s agent couldn’t start on ${name}: ${code.problem}`
+      return workerUnfitWords({ kind: 'agentStarts', agentId: '', ...(code.problem === undefined ? {} : { problem: code.problem }) }, name)
     case 'sandbox':
       return workerUnfitWords({ kind: 'sandbox', problem: code.problem ?? '' }, name)
     case 'disk':

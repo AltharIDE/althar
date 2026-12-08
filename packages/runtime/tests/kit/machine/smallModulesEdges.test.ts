@@ -586,10 +586,12 @@ const wandering = {
   unbarred: [] as Array<string>,
   checkpointFails: true,
   closing: 'stops' as 'stops' | 'fails' | 'dies',
+  /** Not connected to the home now, as where its connection dropped. */
+  away: false,
 }
 const workers = {
   open: () => Effect.die('No worker opens here.'),
-  list: () => [workerOf(RUNNER_1, 'runner-1', ['small', 'large']), workerOf(RUNNER_2, 'runner-2', ['small'])],
+  list: () => [...(wandering.away ? [] : [workerOf(RUNNER_1, 'runner-1', ['small', 'large'])]), workerOf(RUNNER_2, 'runner-2', ['small'])],
   checkpointWorktree: () =>
     wandering.checkpointFails
       ? Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }))
@@ -603,12 +605,19 @@ const workers = {
   placed: (input: { readonly workerId: string | null }) => void wandering.placedOn.push(input.workerId),
   unbar: (input: { readonly workerId: string }) => void wandering.unbarred.push(input.workerId),
 }
+/** The same, with what the home knows of each worker it enrolled, connected now or not. */
+const enrolledToo = {
+  ...workers,
+  enrolled: () => [
+    { workerId: RUNNER_1, name: 'runner-1', connected: !wandering.away, busy: false, providers: ['claude-code'], projectIds: [] },
+  ],
+}
 
 describe('moving a task to and from workers', () => {
   it.live('moves it out, refuses a model the worker lacks and a worker not listed, and brings its work home as asked', () =>
     Effect.gen(function* () {
       // Each run starts from a fresh worker, as a repeated run does too.
-      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops' })
+      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops', away: false })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const sql = yield* SqlClient.SqlClient
@@ -635,10 +644,18 @@ describe('moving a task to and from workers', () => {
       assert.strictEqual(kept.steps[0]?.model, 'large')
       assert.strictEqual(kept.steps[0]?.effort, 'high')
 
-      // Back home, its checkpoint failing: it stays unless asked to move from its last turn.
+      // Back home, its checkpoint failing while it is connected: its work there is the task's newest, so it stays, whatever
+      // is said of its last turn, and says why.
       assert.strictEqual(
         yield* refusal({ to: 'home' }),
-        'runner-1 couldn’t bring its work home, so it stays there: The worker is gone. Try again, or move it from what its last turn brought home.',
+        'runner-1 has work that hasn’t come home yet, so the task stays there with it: The worker is gone.',
+      )
+      assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'runner-1 has work that hasn’t come home yet')
+      // Gone from the home, it stays unless asked to move from its last turn, and says why and to reconnect it.
+      wandering.away = true
+      assert.strictEqual(
+        yield* refusal({ to: 'home' }),
+        'runner-1 couldn’t bring its work home, so it stays there: The worker is gone. Reconnect it and move it again, or move it from what its last turn brought home.',
       )
       // A folder that can't be closed keeps it there, in the words it gave, or in ours where it gave none.
       wandering.closing = 'fails'
@@ -652,7 +669,10 @@ describe('moving a task to and from workers', () => {
       assert.include((home as { said: string }).said, 'Its work came along as its last turn on runner-1 brought it home, as asked.')
       assert.include((home as { said: string }).said, 'What it ran on runner-1 stopped with the move')
       assert.deepStrictEqual(wandering.placedOn.at(-1), null)
-    }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => (wandering.away = false))),
+      Effect.provide(runtime(':memory:', {}, { workers: enrolledToo })),
+    ),
   )
 
   it.live('ends the session of a helper kept to be asked more, which starts again where it runs now', () =>
@@ -1189,7 +1209,7 @@ describe('moving a task whose worker cannot checkpoint, or whose plan stays home
       const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }))
       assert.strictEqual(
         (stays as { message: string }).message,
-        'runner-1 couldn’t bring its work home, so it stays there: This home can’t bring work back from its workers. Try again, or move it from what its last turn brought home.',
+        'runner-1 couldn’t bring its work home, so it stays there: This home can’t bring work back from its workers. Try the move again, or move it from what its last turn brought home.',
       )
       const moved = yield* places.place({
         taskId: made.taskId,

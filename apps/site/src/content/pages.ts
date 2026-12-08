@@ -143,6 +143,26 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/compare/t3-code': {
+    path: '/compare/t3-code',
+    name: 'Althar vs T3 Code',
+    title: 'Althar vs T3 Code · Althar',
+    description:
+      'T3 Code gives you threads to run; Althar gives you work back, reviewed. What differs and what’s the same, checked against T3 Code’s docs.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  /** A guide: its title and description are its post's own (content/posts/conductorAlternatives.md). */
+  '/compare/conductor-alternatives': {
+    path: '/compare/conductor-alternatives',
+    name: 'The best Conductor alternatives in 2026',
+    title: 'The best Conductor alternatives in 2026 · Althar',
+    description:
+      'Eight apps that run Claude Code, Codex and other agents side by side, each in a worktree of its own: what each does, what it costs, and how to move.',
+    image: '/og/home.jpg',
+    index: true,
+    type: 'article',
+  },
   /** What a phone's camera opens from the pairing QR in Althar on a computer, where the phone has no Althar yet: linked from nowhere, kept out of search. */
   '/pair': {
     path: '/pair',

@@ -5,6 +5,7 @@ import { type ConnectionList, inkFor, type Machine, type ProjectInk, type Status
 import type { HomeDoor, HomeWelcomeProps, WelcomeNeed } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
+import { useAgentsOff } from '../../data/models'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../../shared/models/agents'
@@ -69,9 +70,10 @@ export const needsOf = (
   machine: Machine | null,
   list: ConnectionList | null,
   connects = false,
+  off: ReadonlySet<string> = new Set(),
 ): WelcomeNeed[] | null => {
   if (status === null) return null
-  const agents = status.agents.filter((agent) => agent.id !== 'copilot-direct')
+  const agents = status.agents.filter((agent) => agent.id !== 'copilot-direct' && !off.has(agent.id))
   const installed = agents.filter((agent) => agent.installed)
   const shown = installed.length > 0 ? installed : agents.filter((agent) => agent.guide !== null).slice(0, 2)
   const needs: WelcomeNeed[] = shown.map((agent) => {
@@ -128,6 +130,7 @@ export const useHomeWelcome = (
       .data ?? null
   const list = useQuery({ ...read.connections(), enabled: canCall(client, 'ListConnections') }).data ?? null
   const found = useFound(makes)
+  const off = useAgentsOff()
   const { repositories } = useHostRepositories(list, '')
   const [toured] = useState(touredHere)
   // Updated from here, the window reconnects onto the ways in: the tour is for another visit.
@@ -162,7 +165,7 @@ export const useHomeWelcome = (
     at: home === null ? '' : home.ssh !== undefined ? home.ssh.target : new URL(home.https.origin).host,
     machine,
     ...(machine === null ? {} : { git: machine.git }),
-    needs: needsOf(status, machine, list, connects),
+    needs: needsOf(status, machine, list, connects, off),
     // The home's own repositories on its hosts, not this computer's, which have their door.
     repositories: (repositories ?? [])
       .filter((one) => !one.id.startsWith('here:'))

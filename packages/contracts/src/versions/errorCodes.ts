@@ -40,6 +40,12 @@ const MergeRefusal = OpenLiterals(
   'unknown',
 )
 
+/**
+ * Why a task's work on its worker hasn't come home, as the runtime's NotHome says it: its folder open there and its last
+ * changes not sent (`unsent`), or kept there while the worker isn't connected (`kept`).
+ */
+const NotHomeWhy = OpenLiterals(['unsent', 'kept'], 'unknown')
+
 /** Why a task has no pull request to open: at work, settled, one open, nothing new, changes not committed, or conflicts. */
 const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts'], 'unknown')
 
@@ -203,6 +209,11 @@ export const ErrorCode = OpenUnion(
       files: Schema.Array(Schema.String),
       detail: Schema.String,
     }),
+    /**
+     * A task's work its worker still has and hasn't sent home, so nothing of it ships, merges or is pushed, nor its folder
+     * removed, on the home's copy behind it: why, and the worker by its name.
+     */
+    Schema.Struct({ _tag: Schema.Literal('NotHome'), why: NotHomeWhy, name: Schema.String }),
     /**
      * A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
      * release's words list; and as a home of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
@@ -782,6 +793,8 @@ export const ErrorCode = OpenUnion(
      * Where a task runs, that can't be as asked: why, as a worker's own check or the task's plan finds it, with the
      * worker by name (`name`), how many repositories and the most it takes, its free disk, the lead's model, what its
      * sandbox or agent said (`problem`), and where the home is (`home`). One whose work couldn't come home its home says.
+     * Moved to Local while it runs on a worker (`on_worker`): it moves to the home first. Its worker connected but its work
+     * not come home (`kept_there`): it stays there with it, whatever the person said of its last turn, and `problem` says why.
      */
     Schema.Struct({
       _tag: Schema.Literal('PlacementRefused'),
@@ -810,6 +823,8 @@ export const ErrorCode = OpenUnion(
           'disk',
           'git',
           'model',
+          'on_worker',
+          'kept_there',
         ],
         'unknown',
       ),
