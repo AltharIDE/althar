@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <b>Stop babysitting tabs and terminals.</b><br />
+  <b>Building software has never felt so fast</b><br />
   Tell Althar's coordinator what you want. It puts agents to work, can have a model from another lab review them, and brings you back finished work, with the proof.
 </p>
 

@@ -1,8 +1,8 @@
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import s from './PageFrame.module.css'
 

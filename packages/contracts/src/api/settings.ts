@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { SettingChanged } from '../settings'
+import { SettingChanged } from '../settings/settings'
+import { OpenLiterals } from '../versions/open'
 import { call, ClientAuthority, command } from './rpc'
 import { AccountStrategy, AfterMergeRule, FolderWait, PresetParts, ShipRoute } from './shared'
 
@@ -152,6 +153,26 @@ export const AppSettings = Schema.Struct({
 })
 export type AppSettings = typeof AppSettings.Type
 
+/** How long one set of the person's instructions may be, in characters: a page, so every brief that holds them stays short. */
+export const INSTRUCTIONS_LENGTH = 4_000
+
+/**
+ * Whose a set of the person's instructions is (docs/decisions/the-persons-setup.md, "The person's instructions"): every
+ * project's, or one project's. A layer to come, as a preset's, is a member of its own: one a client doesn't know reads
+ * as `unknown`, which it shows as nothing.
+ */
+export const InstructionsScope = OpenLiterals(['everywhere', 'project'], 'unknown')
+export type InstructionsScope = typeof InstructionsScope.Type
+
+/** One set of the person's instructions: whose, what they say (empty where they have written none), and when they last changed them. */
+export const Instructions = Schema.Struct({
+  scope: InstructionsScope,
+  body: Schema.String,
+  /** Null where they have never written any. */
+  changedAt: Schema.NullOr(Schema.String),
+})
+export type Instructions = typeof Instructions.Type
+
 /**
  * The person's settings for every project: the settings read, each switch, presets and applying one.
  * The setting changes an agent asks for or made, answered and undone.
@@ -160,12 +181,26 @@ export const SettingsApi = RpcGroup.make(
   call('GetSettings', {}, AppSettings, { socket: true }),
   /** The presets the person has, in a project where one is named: built in, then their own. */
   call('ListPresets', { projectId: Schema.optional(Schema.String) }, Schema.Array(Preset), { socket: true }),
+  /**
+   * The person's instructions, in the order the coordinator's and a lead's briefs give them: every project's, then, where
+   * one is named, that project's.
+   */
+  call('GetInstructions', { projectId: Schema.optional(Schema.String) }, Schema.Array(Instructions), { socket: true }),
+  /**
+   * Says the person's instructions for every project, or, where one is named, for that project, whole; empty takes them
+   * away. Each session of the coordinator and of a lead reads them from its next turn. Changed from the home's own window:
+   * a window on another computer shows them, held, until a socket may change them too. No agent's tool changes them.
+   */
+  command('SetInstructions', { projectId: Schema.optional(Schema.String), body: Schema.String }, Schema.Void),
   /** Turns Althar's co-authoring of commits and pull requests on or off; the agents' own credit lines go either way. */
   command('SetCoAuthor', { on: Schema.Boolean }, Schema.Void, { socket: true }),
-  /** Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. */
-  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void, { socket: true }),
+  /**
+   * Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. The
+   * person's own window's: on, a review posts with no press of theirs, which is their word.
+   */
+  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void),
   /** What "Run it" on code from outside the team does without asking: ask each time, run safely, or trust it fully. */
-  command('SetRunOutside', { to: Schema.Literals(['ask', 'safe', 'full']) }, Schema.Void),
+  command('SetRunOutside', { to: Schema.Literals(['ask', 'safe', 'full']) }, Schema.Void, { socket: true }),
   /** What sending a message does while an agent is mid-turn: queue it, or steer the agent with it at once. */
   command('SetSendMidTurn', { to: Schema.Literals(['queue', 'steer']) }, Schema.Void, { socket: true }),
   /** Makes a route the person's default for every Ship, as Make this my default does; null goes back to each task's own. */
@@ -188,7 +223,7 @@ export const SettingsApi = RpcGroup.make(
     { socket: true },
   ),
   /** Removes one of the person's presets; a built-in one stays. */
-  command('RemovePreset', { id: Schema.String }, Schema.Void),
+  command('RemovePreset', { id: Schema.String }, Schema.Void, { socket: true }),
   /** Says not to offer a task's parts as a preset: its card stops offering them, and they aren't offered again. */
   command('DeclinePresetOffer', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Edits one of the person's presets, from Settings: its name, its parts, and whether it is kept to its task's project. */

@@ -48,7 +48,7 @@ const refusingHost = async () => {
       done(typeof address === 'object' && address !== null ? address.port : 0)
     }),
   )
-  return { url: `http://127.0.0.1:${port}/meridian/api.git`, close: () => new Promise((done) => server.close(done)) }
+  return { url: `http://127.0.0.1:${port}/kestrel/api.git`, close: () => new Promise((done) => server.close(done)) }
 }
 
 const shoot = async (page: Page, name: string) => {
@@ -90,15 +90,13 @@ test('a home’s window shows its lead’s pictures, and says why its host refus
   })
   const host = await refusingHost()
   const repo = repository(root)
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
-  const { electronApp, page } = await launch(root, { ALTHAR_API_SOCKET: '1', ALTHAR_FAKE_REMOTE: host.url }).catch(
-    async (error: unknown) => {
-      daemon.kill('SIGTERM')
-      await ended
-      await host.close()
-      throw error
-    },
-  )
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
+  const { electronApp, page } = await launch(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
+    daemon.kill('SIGTERM')
+    await ended
+    await host.close()
+    throw error
+  })
   try {
     await expect
       .poll(() => {
@@ -143,9 +141,9 @@ test('a home’s window shows its lead’s pictures, and says why its host refus
     await expect(remote.getByRole('button', { name: 'runner-1, over SSH. Computers', exact: true })).toBeVisible()
     await remote
       .getByRole('complementary', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
-    await expect(remote.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
 
     // The home connects its code host: the check says at once that the token can't push to the project's repository.
     const card = remote.getByRole('region', { name: 'Before the first pull request' })
@@ -158,11 +156,11 @@ test('a home’s window shows its lead’s pictures, and says why its host refus
     await card.getByLabel('Paste it').fill('github_pat_e2e')
     await card.getByRole('button', { name: 'Check' }).click()
     await expect(card.getByRole('heading', { name: 'This token can’t push' })).toBeVisible()
-    await expect(card.getByText('It can read meridian/api but not push there.')).toBeVisible()
+    await expect(card.getByText('It can read kestrel/api but not push there.')).toBeVisible()
     await card.screenshot({ path: 'test-results/home-work-connect-cant-push.png', scale: 'css' })
     await card.getByRole('button', { name: 'Connect as it is' }).click()
     // And the project's card says so, as the project stands, with Connect again in place.
-    await expect(card.getByText('Can’t push to meridian/api')).toBeVisible()
+    await expect(card.getByText('Can’t push to kestrel/api')).toBeVisible()
     await card.screenshot({ path: 'test-results/home-work-project-cant-push.png', scale: 'css' })
 
     // A task on the home whose lead shows a screenshot, and ends in a pull request the host won't take.
@@ -176,7 +174,7 @@ test('a home’s window shows its lead’s pictures, and says why its host refus
     await toConversation(remote)
     const stuck = remote.getByRole('region', { name: 'Thread' }).getByText(/^Couldn't open the pull request\./)
     await expect(stuck).toBeVisible()
-    await expect(stuck).toContainText('GitHub refused a push to meridian/api with you’s token.')
+    await expect(stuck).toContainText('GitHub refused a push to kestrel/api with you’s token.')
     await expect(remote.getByText(/git push|unable to access/)).toHaveCount(0)
     await expect(remote.getByRole('button', { name: 'Open code hosts' })).toBeVisible()
 

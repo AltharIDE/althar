@@ -86,7 +86,7 @@ export const spans = (kept = /card|round/i) => {
       span.end = (endTime, exit) => {
         end(endTime, exit)
         const text = span.attributes.get('db.query.text')
-        // A card worked out says whether it was kept, and why not (Queries.ts).
+        // A card worked out says whether it was kept, and why not (read/queries/queries.ts).
         const wasKept = span.attributes.get('kept')
         const name =
           typeof text === 'string'
@@ -186,7 +186,7 @@ export const summary = (times: ReadonlyArray<number>) => {
 
 /**
  * Every process the runtime starts, by its command and first words: on this thread, how many, how long starting each
- * held the loop, and who; and on the runner thread (spawner.ts), where the runtime's own commands start, how many and
+ * held the loop, and who; and on the runner thread (kit/machine/spawner.ts), where the runtime's own commands start, how many and
  * how long each ran, read off what this thread asks of the runner.
  */
 export const spawns = () => {

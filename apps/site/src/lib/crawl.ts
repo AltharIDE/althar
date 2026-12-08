@@ -1,7 +1,9 @@
 import { KIND_WORD as CHANGE_WORD, CURRENT, isOut, KINDS, RELEASES, releaseUrl, ROADMAP, STAGE_WORD, STAGES } from '../content/changelog'
+import { comparisonAt } from '../content/compare'
 import { INSTALL, LINKS } from '../content/facts'
 import { DOES, FITS, NOT, STORY, SUMMARY, TAGLINE, WHY } from '../content/llms'
 import { PAGE_META, type PageMeta, type PagePath } from '../content/pages'
+import { postAt } from '../content/posts'
 import { KIND_WORD, type Shift, SHIFTS, UPCOMING, type Upcoming } from '../content/shifts'
 import { byMonth, newestFirst, soonestFirst, stillAhead } from '../shifts/group'
 import { urlOf } from './meta'
@@ -42,9 +44,16 @@ export const robotsTxt = (origin: string): string =>
 
 const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
-/** The shifts change when a shift is added, the changelog with each release; the other pages carry no date we can stand behind. */
+/**
+ * The shifts change when a shift is added, the changelog with each release, a comparison or a guide when its facts were
+ * last checked; the other pages carry no date we can stand behind.
+ */
 const lastModified = (path: string): string | undefined =>
-  path === '/shifts' ? newestFirst(SHIFTS)[0]?.date : path === '/changelog' ? CURRENT.date : undefined
+  path === '/shifts'
+    ? newestFirst(SHIFTS)[0]?.date
+    : path === '/changelog'
+      ? CURRENT.date
+      : (comparisonAt(path)?.checked ?? postAt(path)?.updated)
 
 export const sitemapXml = (origin: string): string => {
   const urls = indexed().map((page) => {
@@ -102,7 +111,7 @@ export const llmsTxt = (origin: string): string => {
     '',
     '- Free and open source, under the Apache License 2.0. For macOS, Windows and Linux, tested most on macOS. Early, and moving fast.',
     `- Download it from [GitHub Releases](${LINKS.releases}); on a Mac, Homebrew installs it from our tap: \`${INSTALL.brew}\`. Or run it from source: see the [README](${LINKS.repo}#readme).`,
-    '- Claude Code, Codex and Google Antigravity sign in from inside Althar; the others sign in with their own tools first (for example `opencode auth login` or `copilot login`). Althar’s first screen finds the agents on your computer and shows which are ready.',
+    `- Claude Code, Codex, GitHub Copilot and Google Antigravity sign in from inside Althar; the others sign in with their own command first, in Terminal (for example \`opencode auth login --standalone\`). Althar’s first screen finds the agents on your computer and shows which are ready. Each agent, what pays for it and how it signs in: ${urlOf(origin, '/docs/agents')}`,
     `- Agents join through the [Agent Client Protocol](${LINKS.acp}). The [README](${LINKS.repo}#your-agents) lists the ones Althar runs today, and the ones on the way.`,
     '- Every page on this site may be read and quoted.',
     '',

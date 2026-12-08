@@ -8,14 +8,15 @@ import {
   type ProjectSummary,
   type ProjectTracker,
   type RepositoryOwner,
+  refusedAs,
 } from '@althar/contracts'
 
 import { type Client, messageOf, newProjectId } from '../../data/client'
 import { keys, reads as readsOf } from '../../data/reads'
-import type { Host } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
-import { type CloneChoice, sameRepository } from '../../shared/hostRepositories'
-import { remoteOf } from '../../shared/remotes'
+import type { Host } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { type CloneChoice, sameRepository } from '../../shared/repositories/hostRepositories'
+import { remoteOf } from '../../shared/repositories/remotes'
 
 /*
  * A project before it is made: what its own tab holds, in the window's tabs
@@ -57,6 +58,8 @@ export interface DraftFolder {
   readonly remote: string | null
   /** The project whose folder it is already, as reading it said. */
   readonly project: { readonly id: string; readonly name: string } | null
+  /** A project removed from Althar whose folder it was, as reading it said: what Create brings back, chosen alone. */
+  readonly removed?: { readonly id: string; readonly name: string }
   /** Main's id for it, when it was added from what main found. */
   readonly found: string | null
   /** What git it has; made ready as the project is made. */
@@ -248,6 +251,20 @@ export const inkOf = (draft: Draft, projects: ReadonlyArray<ProjectSummary>): Pr
     projects.map((project) => project.ink),
   )
 
+/**
+ * The project removed from Althar that Create brings back rather than make a
+ * new one: where the folders chosen are that project's and nothing else, as
+ * reading them said. Null where Create makes a new project.
+ */
+export const backOf = (draft: Draft): { readonly id: string; readonly name: string } | null => {
+  if ((draft.way ?? 'folder') !== 'folder' || draft.reading.length > 0) return null
+  const chosen = draft.folders.filter((folder) => folder.came === undefined)
+  const [first] = chosen
+  const removed = first?.removed
+  if (first === undefined || removed === undefined) return null
+  return chosen.every((folder) => folder.grant === first.grant && folder.removed?.id === removed.id) ? removed : null
+}
+
 /** A new draft, made now. */
 export const freshDraft = (): Draft => ({
   id: newProjectId(),
@@ -310,8 +327,8 @@ export const draftsOf = (client: Client): DraftStore => {
 export const errorOf = (failure: unknown): DraftError => {
   const said = messageOf(failure)
   if (!(failure instanceof ApiError)) return { said }
-  if (failure.reason === 'FolderRefused' && failure.why === 'unreadable') return { said, fix: { kind: 'access' } }
-  if (failure.reason === 'CloneRefused' && failure.why === 'sso') return { said, fix: { kind: 'sso', url: failure.detail ?? null } }
+  if (refusedAs(failure, 'FolderRefused', 'unreadable')) return { said, fix: { kind: 'access' } }
+  if (refusedAs(failure, 'CloneRefused', 'sso')) return { said, fix: { kind: 'sso', url: failure.detail ?? null } }
   return { said }
 }
 
@@ -325,6 +342,8 @@ export const foldersOf = (
   const [inside] = reading.kind === 'inside' ? reading.repositories : []
   if (inside !== undefined) return { error: `That’s a folder inside ${inside.name}. Add ${inside.name} itself.` }
   const project = reading.project === null ? null : { id: reading.project.id, name: reading.project.name }
+  // A project removed from Althar there comes back whole, however many repositories it is read as.
+  const removed = reading.removed === undefined ? {} : { removed: { id: reading.removed.id, name: reading.removed.name } }
   // A folder with no repository in it gets git as the project is made.
   if (reading.kind === 'folder' && reading.repositories.length === 0)
     return {
@@ -336,6 +355,7 @@ export const foldersOf = (
           where: reading.path === undefined ? (shown.where ?? reading.name) : shortFolder(reading.path),
           remote: null,
           project,
+          ...removed,
           found: shown.found ?? null,
           git: 'none',
           empty: reading.empty === true,
@@ -352,6 +372,7 @@ export const foldersOf = (
       where: alone && shown.where !== undefined ? shown.where : shortFolder(found.path),
       remote: found.remote,
       project: alone ? project : null,
+      ...removed,
       found: alone ? (shown.found ?? null) : null,
       git: found.commits === false ? 'unborn' : 'ready',
       empty: false,
@@ -503,8 +524,11 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         }))
         return null
       }
+      // A project removed from Althar comes back as it was: nothing is put on a host, and its tracker is its own.
+      const back = way === 'folder' ? backOf(at) : null
+      const tracker = back === null ? plan.tracker : null
       // A repository to put on a host needs its name there, and where it goes: read now where it wasn't yet, before anything is done.
-      let publish = plan.publish
+      let publish = back === null ? plan.publish : null
       if (publish !== null && publish.name === '') {
         store.change(at.id, (now) => ({ ...now, homeError: 'Give it a name.' }))
         return null
@@ -537,7 +561,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         steps: {
           source: 'doing',
           home: publish === null ? 'idle' : 'waiting',
-          issues: plan.tracker === null ? 'idle' : 'waiting',
+          issues: tracker === null ? 'idle' : 'waiting',
         },
       }))
       const stop = (next: Partial<Draft>) => store.change(at.id, (now) => ({ ...now, creating: false, steps: IDLE, ...next }))
@@ -633,7 +657,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
             store.change(at.id, (now) => ({ ...now, folders: now.folders.map((one) => (one.path === alone.path ? there : one)) }))
           } catch (failure) {
             // A name the host has already is said at the name.
-            if (failure instanceof ApiError && failure.reason === 'PublishRefused' && failure.why === 'taken') {
+            if (refusedAs(failure, 'PublishRefused', 'taken')) {
               stop({ homeError: messageOf(failure) })
               return null
             }
@@ -652,14 +676,18 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           grant: first.grant,
           name,
           projectId: at.id,
+          // The project removed from Althar the page said comes back does, under its own id: the draft is made into it. Only
+          // then, so a folder chosen beside its own makes the new project the page said.
+          ...(back === null ? {} : { bringBack: true }),
           ink,
           repositories: kept.map(({ grant, path }) => ({ grant, path })),
         })
+        if (made.id !== at.id) store.change(at.id, (now) => ({ ...now, made: true }))
 
         // Where its issues go: the project is made, so a tracker that can't be set is said in its settings, not here.
-        if (plan.tracker !== null) {
+        if (tracker !== null && made.id === at.id) {
           step('issues', 'doing')
-          await client.setProjectTracker({ projectId: made.id, tracker: plan.tracker }).catch(() => undefined)
+          await client.setProjectTracker({ projectId: made.id, tracker }).catch(() => undefined)
           step('issues', 'done')
         }
         // The projects read again, so the project is in them as its tab opens.

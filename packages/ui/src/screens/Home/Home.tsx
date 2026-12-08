@@ -7,9 +7,9 @@ import { NeedList } from '../../home/NeedLine/NeedLine'
 import { type ProjectListItem, ProjectList, type ProjectListText } from '../../home/ProjectList/ProjectList'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
 import { SinceRow, type SinceRowProps } from '../../home/SinceRow/SinceRow'
-import { cx } from '../../lib/cx'
-import { ListMotion } from '../../lib/ListMotion'
-import { reducedMotion } from '../../lib/motion'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import { reducedMotion } from '../../lib/motion/motion'
 import { Button } from '../../primitives/Button/Button'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { Heading } from '../../primitives/Heading/Heading'
@@ -38,6 +38,10 @@ import s from './Home.module.css'
  * the way to their coordinators. When a call comes, the light lies down and
  * the calls arrive in its place.
  *
+ * Over it all, where the window gives it, what waits on the person in their
+ * other homes (`elsewhere`, the home area's OtherHomes): a line at the top
+ * that scrolls away with the page, and moves nothing under it.
+ *
  * As the window opens, each line arrives on its own, top to bottom
  * (`data-arrive-each`, see screens/Launch). After, a line given its call's
  * key as `data-move` comes in, moves up as one above it goes, and fades
@@ -49,7 +53,7 @@ export interface HomeText {
   title: string
   /** How many calls wait on you, over them. */
   yours: (n: number) => string
-  /** Under it, where: in Halyard and Meridian, or in 4 projects. */
+  /** Under it, where: in Halyard and Kestrel, or in 4 projects. */
   where: (projects: readonly string[]) => string
   /** The line that opens what the loop did: how many things, since when you last looked (3 h ago). */
   since: (n: number, when: string) => string
@@ -148,6 +152,8 @@ export interface HomeProps {
   onTalk?: (id: string) => void
   /** Start a new project, in a tab of its own. Without it, no way to from here. */
   onNewProject?: () => void
+  /** At the top, over the calls or the home at rest: what waits on the person in their other homes. */
+  elsewhere?: ReactNode
   /** From a project's menu in the list: its settings, and taking it out of Althar, which asks first. */
   onProjectSettings?: (id: string) => void
   onRemoveProject?: (id: string) => void
@@ -185,6 +191,7 @@ export function Home({
   onNewProject,
   onProjectSettings,
   onRemoveProject,
+  elsewhere,
   className,
   text,
 }: HomeProps) {
@@ -223,6 +230,7 @@ export function Home({
         <Heading level={1} className={s.title}>
           <VisuallyHidden>{t.title}</VisuallyHidden>
         </Heading>
+        {elsewhere != null && <div className={s.elsewhere}>{elsewhere}</div>}
         {atRest ? (
           <Rest
             t={t.rest}

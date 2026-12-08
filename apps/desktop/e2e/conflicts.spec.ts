@@ -124,7 +124,7 @@ test('quitting while the lead merges a conflict keeps its merge and completes re
   }
   const again = await launch(home)
   try {
-    await again.page.getByRole('navigation', { name: 'Projects' }).getByText('meridian').click()
+    await again.page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
     await showPanes(again.page, { conversation: false, board: true })
     const work = again.page.getByRole('region', { name: 'The project’s work' })
     const card = work.getByRole('region', { name: 'Needs you' }).getByRole('article').filter({ hasText: 'Add a retry' })

@@ -14,6 +14,7 @@ import {
   type ConnectionInfo,
   type FeedPosition,
   type FinderQuery,
+  type GoalSetBy,
   type SearchDocuments,
 } from '@althar/contracts'
 import { checkedPosition, checkedWatch } from './checkedWatch'
@@ -529,6 +530,23 @@ export const refusedHere = (tag: string) =>
  */
 export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
   client.connection === undefined || (homeHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
+
+/**
+ * Whether this window sets goals, as `/goal` and the goal's controls offer to: any, on this computer's own runtime; on
+ * another computer's home, only where the home says it has the call (`has`) and lists it for this connection. Every
+ * release before goals came to a socket (v0.11.0 and host-v0.3.3 the last) lists `SetThreadGoal` in a socket's `calls`,
+ * as its contract marked it, yet refuses it, and none of them says `has`: offered there, each press would be refused.
+ */
+export const setsGoals = (client: Pick<Client, 'connection'>) =>
+  client.connection === undefined ||
+  (canCall(client, 'SetThreadGoal') && (client.connection.identity.role !== 'socket' || client.connection.has !== undefined))
+
+/**
+ * Who a goal is set by once this window sets or changes it, as its home keeps it: the person, on this computer's own
+ * runtime; another connection, on another computer's home, which this window reaches through the home's socket.
+ */
+export const goalsSetBy = (client: Pick<Client, 'connection'>): GoalSetBy =>
+  client.connection === undefined ? 'person' : 'anotherConnection'
 
 /**
  * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there

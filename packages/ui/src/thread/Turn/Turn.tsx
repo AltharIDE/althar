@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import s from './Turn.module.css'
@@ -37,13 +37,14 @@ export type TurnProps = RootProps<
 /**
  * The agent's turn: one name for the whole turn, then whatever it holds. Its
  * actions row, when it has Copy, Quote or a note, waits for the turn to be
- * hovered or reached by keyboard.
+ * hovered or reached by keyboard. Words selected in what it said can be
+ * quoted (SelectedWords).
  */
 export function Turn({ model, voice, mark, at, children, meta, copy, onQuote, bare, className, text, ...rest }: TurnProps) {
   const t = { ...turnText, ...text }
   const name = model ? model.name : voice
   return (
-    <article className={cx(s.turn, className)} aria-label={name} data-arrivals="" {...rest}>
+    <article className={cx(s.turn, className)} aria-label={name} data-arrivals="" data-turn="" {...rest}>
       {!bare && (
         <header className={s.head}>
           {model ? (

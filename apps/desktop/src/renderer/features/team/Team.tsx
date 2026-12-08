@@ -7,11 +7,11 @@ import { IconButton, Menu, MenuItem, MenuSeparator } from '@althar/ui/primitives
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useEffortNames, useModelNames } from '../../shared/modelNames'
-import { ModelChoice } from '../../shared/ModelChoice'
-import type { Choice } from '../../shared/models'
-import { stepText } from '../../shared/steps'
+import { useServices } from '../../data/Services'
+import { useEffortNames, useModelNames } from '../../shared/models/modelNames'
+import { ModelChoice } from '../../shared/models/ModelChoice'
+import type { Choice } from '../../shared/models/models'
+import { stepText } from '../../shared/tasks/steps'
 import { ENDS, endOf } from '../project/Card'
 
 /*

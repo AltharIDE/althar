@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { GITHUB } from '../../fixtures/outputs'
+import { GITHUB } from '../../fixtures/work/outputs'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
 import { ChangeSet } from '../../outputs/ChangeSet/ChangeSet'
 import { States } from '../../storybook/States'
@@ -25,7 +25,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const pr = [{ repo: 'meridian/api', number: 1191, url: 'https://github.com/meridian/api/pull/1191', files: [] }]
+const pr = [{ repo: 'kestrel/api', number: 1191, url: 'https://github.com/kestrel/api/pull/1191', files: [] }]
 const TITLE = 'Return 409 when a refund idempotency key is reused'
 
 type Stage = 'running' | 'waiting' | 'sent back' | 'merged'

@@ -13,8 +13,8 @@ import {
   LOAD_NOTHING_RUNNING,
   LOAD_SLOTS,
   LOAD_UNKNOWN_WORK,
-} from '../../fixtures/load'
-import { LOAD_WORKER_FULL, LOAD_WORKERS } from '../../fixtures/computers'
+} from '../../fixtures/home/load'
+import { LOAD_WORKER_FULL, LOAD_WORKERS } from '../../fixtures/setup/computers'
 import { States } from '../../storybook/States'
 import { LoadPeek } from './LoadPeek'
 
@@ -90,7 +90,7 @@ export const ReadsItsNumbers: Story = {
     await expect(peek.getByText('Agents')).toBeInTheDocument()
     await expect(peek.getByText('3 of 4')).toBeInTheDocument()
     await expect(peek.getByRole('heading', { name: 'Running' })).toBeInTheDocument()
-    await expect(peek.getByRole('button', { name: /Coordinator.*Meridian · Claude Code · 4 processes.*5%.*0\.8 GB/ })).toBeInTheDocument()
+    await expect(peek.getByRole('button', { name: /Coordinator.*Kestrel · Claude Code · 4 processes.*5%.*0\.8 GB/ })).toBeInTheDocument()
     // Althar itself, in its part, with nothing to open.
     await expect(peek.getByText('Althar')).toBeInTheDocument()
     await expect(peek.getByText('9 processes')).toBeInTheDocument()

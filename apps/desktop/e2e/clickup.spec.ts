@@ -48,7 +48,7 @@ test('connects ClickUp by a pasted personal token, and the project can stop link
     // The project's own switch: on until the person says.
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
     await projectSettings(page, 'Tasks')
     const link = page.getByRole('switch', { name: 'Link pull requests on their issues' })

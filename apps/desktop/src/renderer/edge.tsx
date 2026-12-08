@@ -9,10 +9,10 @@ import { createRoot } from 'react-dom/client'
 import { connect, receivePort } from './data/client'
 import { follow } from './data/feed'
 import { makeQueryClient } from './data/reads'
-import { ServicesProvider } from './data/services'
+import { ServicesProvider } from './data/Services'
 import { EdgeView, type EdgePlaceShown } from './features/edge/EdgeView'
 import { edgeKey, edgeRead, followEdge, useEdge } from './features/edge/useEdge'
-import { followScheme } from './shared/scheme'
+import { followScheme } from './shared/window/scheme'
 
 /*
  * The edge's entry (features/edge): a page of its own, in the island round

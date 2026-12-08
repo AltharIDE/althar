@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import { Agents } from '@althar/runtime'
 import { Effect, Layer, Logger } from 'effect'
 
-import { initializeHome, serveHome } from '../../host/src/home'
-import { parseOptions } from '../../host/src/options'
+import { initializeHome, serveHome } from '../../host/src/home/home'
+import { parseOptions } from '../../host/src/config/options'
 
 const root = process.argv[2] ?? ''
 const profile = join(root, 'profile')

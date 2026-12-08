@@ -3,20 +3,21 @@ import { type DragEvent, useEffect, useState } from 'react'
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
 import { RemoveProject } from '@althar/ui/chrome'
 import { type IconName, modKey } from '@althar/ui/foundations'
-import { type ProjectRef } from '@althar/ui/home'
+import { OtherHomes, type ProjectRef } from '@althar/ui/home'
 import { Problem } from '@althar/ui/primitives'
 import { PermissionAnswers } from '@althar/ui/thread'
 import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
 
 import { canCall, messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
-import { taskStatusOf } from '../../shared/taskStatus'
-import { queuedCountWords, queuedOfWords } from '../../shared/agents'
-import { permissionOf, type Reply, replyOf } from '../../shared/permissions'
-import type { DoneHere } from '../../shared/standing'
-import { ago, clock, MINUTE, useNow } from '../../shared/time'
+import { useAgentsOff } from '../../data/models'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
+import { queuedCountWords, queuedOfWords } from '../../shared/models/agents'
+import { permissionOf, type Reply, replyOf } from '../../shared/calls/permissions'
+import type { DoneHere } from '../../shared/tasks/standing'
+import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
 import { useNewTab } from '../tabs/TabsFrame'
 import type { StartModel } from '../start/useStart'
 import { yoursByProject } from '../board/lanes'
@@ -24,7 +25,8 @@ import { homeGlanceOf, refOf } from './glance'
 import s from './Home.module.css'
 import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
-import { useModelNames } from '../../shared/modelNames'
+import { useModelNames } from '../../shared/models/modelNames'
+import { useOtherHomes } from '../../shared/computers/otherHomes'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.
@@ -126,7 +128,9 @@ export function HomeView({
   /** Opens Settings at an agent's sign-in, started: a stuck step's line whose agent is signed out offers it. */
   onSignIn?: (agentId: string) => void
 }) {
-  const { client, cache } = useServices()
+  const { client, cache, host } = useServices()
+  const off = useAgentsOff()
+  const elsewhere = useOtherHomes(host.homes)
   // The project whose removal is being asked; those removed here, gone from the home until it is read without them.
   const [asking, setAsking] = useState<string | null>(null)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
@@ -205,7 +209,7 @@ export function HomeView({
       onNext: doNext,
       doing,
       failed: (taskId) => model.failed[taskId],
-      ...(onSignIn === undefined ? {} : { onSignIn }),
+      ...(onSignIn === undefined || off.has(need.signIn ?? '') ? {} : { onSignIn }),
     }),
   }))
 
@@ -300,6 +304,21 @@ export function HomeView({
             onOpenProject={onProject}
             onTalk={onTalk}
             onNewProject={() => newTab.start()}
+            // What waits on the person in their other homes, each a press away, in this window's place (features/homes).
+            elsewhere={
+              <OtherHomes
+                homes={elsewhere.others.map((other) => ({
+                  id: other.id,
+                  name: other.name,
+                  icon: other.local ? 'computer' : 'home',
+                  yours: other.yours,
+                }))}
+                onOpen={(id) => {
+                  const other = elsewhere.others.find((one) => one.id === id)
+                  if (other !== undefined) elsewhere.go(other)
+                }}
+              />
+            }
             {...(onSettings === undefined ? {} : { onProjectSettings: onSettings })}
             // Removed only where the home lets this window, as in the project's settings: another computer's home keeps it.
             {...(canCall(client, 'RemoveProject') ? { onRemoveProject: setAsking } : {})}

@@ -80,10 +80,11 @@ export interface LoadAgents {
 }
 
 /**
- * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, out of
- * memory or disk space, or not connected.
+ * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
+ * for one (its own check found its agents' sandbox, or every agent signed in there, can't start), out of memory or disk
+ * space, or not connected.
  */
-export type WorkerState = 'working' | 'free' | 'full' | 'offline'
+export type WorkerState = 'working' | 'free' | 'unready' | 'full' | 'offline'
 
 /** One of the home's workers, as the peek lists it under the home's own readings. */
 export interface LoadWorker {
@@ -99,6 +100,8 @@ export interface LoadWorker {
   memory?: number
   /** Offline: since when, in words (12m ago). */
   away?: string
+  /** Not ready: why, in words (Claude Code couldn’t start). */
+  why?: string
 }
 
 /** Fewer than the number may work for now, and why; null while as many may as it says. */

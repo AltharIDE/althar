@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 
 import * as acp from '@agentclientprotocol/sdk'
 
-import type { InProcessAgent, McpServer } from '../AgentConnection'
-import { REFUSAL_META } from '../registry'
+import type { InProcessAgent, McpServer } from '../connection/agentConnection'
+import { REFUSAL_META } from '../registry/registry'
 import { bounded, nativeMcp, nativeTools, type NativeTool, type NativeToolResult, type NativeProcessHooks } from './tools'
 
 export interface NativeModel {

@@ -8,31 +8,33 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 
 ## What it holds
 
+`src/` holds the package's entry, `index.ts`, and its code in folders by what it is ([structure.js](structure.js) names them), from the bottom: calls over HTTP (`http/`), what signs Althar in (`credentials/`), the two models (`model/`) and how a connection is checked (`checks/`); each code host in `codeHosts/` and each tracker in `trackers/`, with what they share at the top of each; over them, every product (`products/`) and what a lead reaches of a service beyond the model (`serviceApi/`); and the fake service (`testing/`, the `./testing` entry). GitLab's and Bitbucket's adapters import GitHub's, and `trackers/trackers.ts` the trackers and the code hosts that are trackers too; nothing imports back up.
+
 | Module | What it does |
 | --- | --- |
-| `model.ts` | The two models: code host and tracker, their data and their capabilities, and what a code host does its own way (`Hosting`) |
-| `products.ts` | Every product: its name, hosted service, whether it runs self-hosted, how a person signs in, where its tokens are made, its adapter and its check |
-| `access.ts` | What a connection can do, as its service says: the check's lines, each ok, no or unknown, with why and where it is put right |
-| `probe.ts` | How a check asks: reads with the connection's credential, bounded in time, an answer kept whatever its status, never failing |
-| `servers.ts` | Which product answers at a company's own address, asked without signing in |
-| `github.ts` | GitHub and GitHub Enterprise Server: a code host over REST (GraphQL where REST can't), and a tracker of its issues. Each adapter's file holds its product's check too |
-| `gitlab.ts` | GitLab, on gitlab.com or a company's own server: a code host of merge requests over REST, and a tracker of its issues |
-| `bitbucketCloud.ts` | Bitbucket Cloud: a code host of pull requests over REST, with Pipelines' step logs |
-| `bitbucketDataCenter.ts` | Bitbucket Data Center, on a company's own server: a code host of pull requests over REST |
-| `linear.ts` | Linear, a tracker, over GraphQL |
-| `jira.ts` | Jira Cloud and Jira Data Center, a tracker each, over REST: version 3 on Cloud, version 2 on Data Center |
-| `jiraText.ts` | Jira's text to Markdown and back: Cloud's Atlassian Document Format, Data Center's wiki markup |
-| `trello.ts` | Trello, a tracker, over REST: a card by its short link, its list as its status |
-| `clickup.ts` | ClickUp, a tracker, over REST (v2): a task by its id or custom id, a list's statuses read by type, a pull request linked by a comment |
-| `releases.ts`, `*Releases.ts` | Releases on each code host: tags, a release published as the host does, the runs on a tag with what each waits on, approving them, running failed jobs again. [RELEASES.md](RELEASES.md) says what each host can and can't do, and the docs relied on |
-| `http.ts` | Calls to a service's API: signed in per call, bounded in time, answers checked, failures classified, GETs cached by ETag |
-| `api.ts` | Authenticated API fallbacks: relative paths, Jira core/Agile/service-desk namespaces, GraphQL operation parsing, protected families, bounded responses and explicit continuation; no credential-bearing redirects |
-| `issueDiscussion.ts` | Unabridged discussion pages and comment edits on every tracker, with Linear and GitLab native replies |
-| `issueAttachments.ts` | Multipart Jira/Trello issue uploads and linked GitHub/GitLab uploads, bounded to 5 MiB; Linear delegates to its signed upload |
-| `hostReviews.ts` | GitLab and Bitbucket review summaries, inline comments and native verdicts, commit checks and explicit uncertain outcomes after partial writes |
-| `linearResources.ts`, `linearUpload.ts` | Linear workspace resources and relationships; signed attachment uploads without sending the account credential to storage |
-| `signIn.ts` | The device flow and OAuth with PKCE, and refreshing a token |
-| `links.ts` | Which host a git remote is on, and what a pasted link points at |
+| `http/http.ts` | Calls to a service's API: signed in per call, bounded in time, answers checked, failures classified, GETs cached by ETag |
+| `credentials/signIn.ts` | The device flow and OAuth with PKCE, and refreshing a token |
+| `model/model.ts` | The two models: code host and tracker, their data and their capabilities, and what a code host does its own way (`Hosting`) |
+| `checks/access.ts` | What a connection can do, as its service says: the check's lines, each ok, no or unknown, with why and where it is put right |
+| `checks/probe.ts` | How a check asks: reads with the connection's credential, bounded in time, an answer kept whatever its status, never failing |
+| `codeHosts/releases.ts`, `codeHosts/*/*Releases.ts` | Releases on each code host: tags, a release published as the host does, the runs on a tag with what each waits on, approving them, running failed jobs again. [RELEASES.md](RELEASES.md) says what each host can and can't do, and the docs relied on |
+| `codeHosts/hostReviews.ts` | GitLab and Bitbucket review summaries, inline comments and native verdicts, commit checks and explicit uncertain outcomes after partial writes |
+| `codeHosts/github/github.ts` | GitHub and GitHub Enterprise Server: a code host over REST (GraphQL where REST can't), and a tracker of its issues. Each adapter's file holds its product's check too |
+| `codeHosts/gitlab/gitlab.ts` | GitLab, on gitlab.com or a company's own server: a code host of merge requests over REST, and a tracker of its issues |
+| `codeHosts/bitbucket/bitbucketCloud.ts` | Bitbucket Cloud: a code host of pull requests over REST, with Pipelines' step logs |
+| `codeHosts/bitbucket/bitbucketDataCenter.ts` | Bitbucket Data Center, on a company's own server: a code host of pull requests over REST |
+| `trackers/linear/linear.ts` | Linear, a tracker, over GraphQL |
+| `trackers/linear/linearResources.ts`, `linearUpload.ts` | Linear workspace resources and relationships; signed attachment uploads without sending the account credential to storage |
+| `trackers/jira/jira.ts` | Jira Cloud and Jira Data Center, a tracker each, over REST: version 3 on Cloud, version 2 on Data Center |
+| `trackers/jira/jiraText.ts` | Jira's text to Markdown and back: Cloud's Atlassian Document Format, Data Center's wiki markup |
+| `trackers/trello/trello.ts` | Trello, a tracker, over REST: a card by its short link, its list as its status |
+| `trackers/clickup/clickup.ts` | ClickUp, a tracker, over REST (v2): a task by its id or custom id, a list's statuses read by type, a pull request linked by a comment |
+| `products/products.ts` | Every product: its name, hosted service, whether it runs self-hosted, how a person signs in, where its tokens are made, its adapter and its check |
+| `products/servers.ts` | Which product answers at a company's own address, asked without signing in |
+| `products/links.ts` | Which host a git remote is on, and what a pasted link points at |
+| `serviceApi/api.ts` | Authenticated API fallbacks: relative paths, Jira core/Agile/service-desk namespaces, GraphQL operation parsing, protected families, bounded responses and explicit continuation; no credential-bearing redirects |
+| `serviceApi/issueDiscussion.ts` | Unabridged discussion pages and comment edits on every tracker, with Linear and GitLab native replies |
+| `serviceApi/issueAttachments.ts` | Multipart Jira/Trello issue uploads and linked GitHub/GitLab uploads, bounded to 5 MiB; Linear delegates to its signed upload |
 | `testing/` | The fake service: a code host and tracker in memory that a test acts on as other people |
 
 ## Principles
@@ -42,7 +44,7 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 - **A service's own words reach the screen; its shapes don't.** Changes, checks, reviews, comments and issues are the model's; the adapter converts, including text to Markdown.
 - **Every answer is read through a schema.** An answer that doesn't fit fails as `invalid_response`, never as a wrong value downstream.
 - **Cheap "anything new?".** A GET can be cached by its ETag, so polling an unchanged pull request costs GitHub's rate limit nothing; activity reads from a cursor.
-- **No secret of Althar's.** Sign-in is the device flow or PKCE, which need none; anything else is a token the person pastes (on Trello, with their own Power-Up's API key). Credentials are asked for per call, never logged, and never put in a URL.
+- **No secret of Althar's.** Sign-in is the device flow or PKCE, which need none; anything else is a token the person pastes (on Trello, without Althar's app, with their own Power-Up's API key). Credentials are asked for per call, never logged, and never put in a URL.
 - **Idempotent where the service isn't.** Opening a change first finds one already open from its branch; a link is attached to a Trello card once.
 - **A check only reads.** What a connection can do is asked with GETs and GraphQL queries, and a refusal is itself an answer. What only a write would show is said to be unknown, never guessed.
 
@@ -56,7 +58,7 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 
 - **GitLab's checks** are its own pipelines' jobs, and a child or downstream pipeline as one check, beside the commit statuses a CI service outside GitLab posts: a pipeline job that is also among them is read once.
 - **GitLab's issues** are open or closed: the statuses of its paid tiers aren't read.
-- **Moving an issue to In Progress** (`start`) is Linear's, Jira's and Trello's. Linear takes the team's `started` state with the lowest position; Jira takes the first transition available now into the In Progress category, and one whose screen requires a field is refused by Jira, and fails; Trello puts the card at the top of its board's first open list named Doing or In progress (one for review, testing or what is blocked reads as started too, but isn't where work starts), and fails on a board with none. GitHub's and GitLab's issues are open or closed, so their `start` leaves the issue as it is (`capabilities.starts` is false). An issue already started, done or cancelled is never moved, and nothing is asked of the service for it. Linear's sign-in already asks for `write`, a Jira token carries the person's own permissions (the check reads `TRANSITION_ISSUES`), and a Trello token made for Althar writes (the check reads its `write`), so no connection needs signing in again.
+- **Moving an issue to In Progress** (`start`) is Linear's, Jira's and Trello's. Linear takes the team's `started` state with the lowest position; Jira takes the first transition available now into the In Progress category, and one whose screen requires a field is refused by Jira, and fails; Trello puts the card at the top of its board's first open list named Doing or In progress (one for review, testing or what is blocked reads as started too, but isn't where work starts), and fails on a board with none. GitHub's and GitLab's issues are open or closed, so their `start` leaves the issue as it is (`capabilities.starts` is false). An issue already started, done or cancelled is never moved, and nothing is asked of the service for it. Linear's sign-in already asks for `write`, a Jira token carries the person's own permissions (the check reads `TRANSITION_ISSUES`), and a Trello token made for Althar writes (the check reads its `write`, or Althar's app's `write:board:trello` scope), so no connection needs signing in again.
 - **Trello's statuses** are read from its lists' names (Done, Doing, Backlog, Won't do and the like). A board whose lists are named otherwise reads as to do until its lists can be mapped.
 - **Jira's text** converts what issues and Althar's comments hold. Anything rarer (an attachment, a colour, a smart link's card) keeps its text, or its name, and no more. Quotes, lists and emphasis nested more than sixteen deep are read as text, so that converting takes time in proportion to the text, however odd it is.
 - **Bitbucket Cloud merges what the branch holds:** its API takes no head to merge at, so the adapter checks the head the person saw just before, and a push in the moment between would be merged. Data Center's pull request version closes that gap.
@@ -76,7 +78,7 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 - **Bitbucket Data Center's HTTP access tokens** don't say their own permission: only an account that can't write to a repository, and so no token of it, is certain. Pushing and merging otherwise read as unknown.
 - **A Linear API key's permissions** aren't said: commenting and moving issues read as unknown, except with Althar's own sign-in, which asks to read and write.
 - **Filing an issue isn't checked before it is asked for.** A Jira account's Create Issues permission, a fine-grained GitHub token's Issues permission, and the GitHub App's Issues: Read and write (set on the app, not here) are found out when an issue is filed, and a refusal reaches the card in the service's words. Labels a tracker has no name for are left off, except where the host makes them itself (GitHub, GitLab).
-- **Trello's tokens** are read together by their name, Althar: where several differ in what they may write, which is this one isn't said, and writing reads as unknown.
+- **Trello's tokens** made for a Power-Up key are read together by their name, Althar: where several differ in what they may write, which is this one isn't said, and writing reads as unknown. An OAuth 2.0 token of Althar's app can't be asked about at all: what it may write is the scopes Atlassian said it gave as it handed the token over, kept with the token; where none were said, writing reads as unknown.
 - **Jira's permissions** are the account's in any project, not in the one Althar works in.
 - **ClickUp's answers** follow its API reference (v2), checked against developer.clickup.com on 17 November 2026: the adapter hasn't run against a real account yet. Taking a task's priority, due date or sprint points off sends `null`, which the reference doesn't document for an update. Its comments are plain text, so Markdown goes as it is written; a description is read and written as Markdown.
 - **ClickUp has no search by words** in its v2 API: a list's or each workspace's tasks are read newest change first, ten pages of a hundred, and Althar narrows by words, status, assignee and priority after. A task changed longer ago than that is found by its key.

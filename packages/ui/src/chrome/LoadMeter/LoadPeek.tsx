@@ -3,8 +3,8 @@ import { useId } from 'react'
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { below, Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Switch } from '../../primitives/Switch/Switch'
 import {
@@ -90,7 +90,7 @@ export const loadPeekText: LoadPeekText = {
   running: 'Running',
   runningOn: (machine) => `Running on ${machine}`,
   workers: 'Workers',
-  workerState: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline', updating: 'Updating' },
+  workerState: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline', updating: 'Updating' },
   workerAgents: (running, atOnce) => `${running} of ${atOnce}`,
   workerAway: (since) => `Offline ${since}`,
   workerCpu: (p) => `CPU ${p}%`,
@@ -247,7 +247,7 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
 /** Where a worker stands, in a few words at its row's end: offline and since when, full, free, or its agents of its number. */
 function standingOf(worker: LoadWorker, t: LoadPeekText) {
   if (worker.state === 'offline') return worker.away === undefined ? t.workerState.offline : t.workerAway(worker.away)
-  if (worker.state === 'full' || worker.state === 'updating') return t.workerState[worker.state]
+  if (worker.state === 'full' || worker.state === 'updating' || worker.state === 'unready') return t.workerState[worker.state]
   const agents = worker.agents
   if (agents === undefined || (agents.running === 0 && worker.state === 'free')) return t.workerState[worker.state]
   return t.workerAgents(agents.running, agents.atOnce)
@@ -280,7 +280,12 @@ function WorkerRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
       <span className={s.usage}>
         {!off && worker.cpu !== undefined && <Meter name={t.workerCpu(percent(worker.cpu))} share={worker.cpu} />}
         {!off && worker.memory !== undefined && <Meter name={t.workerMemory(percent(worker.memory))} share={worker.memory} />}
-        <span className={cx(s.figure, s.standing, off && s.away, worker.state === 'full' && s.troubled)}>{standingOf(worker, t)}</span>
+        <span
+          className={cx(s.figure, s.standing, off && s.away, (worker.state === 'full' || worker.state === 'unready') && s.troubled)}
+          title={worker.why}
+        >
+          {standingOf(worker, t)}
+        </span>
       </span>
     </>
   )

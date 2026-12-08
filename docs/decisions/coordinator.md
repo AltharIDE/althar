@@ -89,20 +89,47 @@ checkout or a task's folder.
   owns, detached at the default branch. Each copy is a repository of its
   own, and Althar makes its git folder again for every turn. The copy
   borrows the person's repository's objects to read, and its only remote is
-  a bare mirror of the person's refs, which Althar keeps beside the folder
-  and only Althar writes, with the index the copy was last checked out
-  with, so checking it out again compares rather than rewrites every file.
+  a bare mirror of the code host's branches as the person's repository last
+  fetched them, and of this computer's tags, which Althar keeps beside the
+  folder and only Althar writes, with the index the copy was last checked
+  out with, so checking it out again compares rather than rewrites every
+  file. The person's own local branches are never in it: one left behind a
+  rewrite of the host's would read as the host's (DEV-324). A repository
+  with no remote has no host to show, and its mirror holds the person's
+  branches; the coordinator's brief names it. The tags may include some
+  never pushed, as a lead's waiting for the person's word: the brief says
+  so, and `read_release` reads the host's.
 - **As each turn ends, Althar fetches the project's remote** into the
   person's repository, mirrors those refs and makes the copies fresh, while
-  the person reads and writes, so the next turn goes out at once. A turn
-  that comes before that is done waits for it; one with copies older than
-  15 minutes, or that a turn may have written in since, has them made fresh
-  first. So the coordinator's own `git fetch` brings the remote as of its
-  last turn, and its `git fetch`, `git tag` and anything else it writes stay
-  in the copy, which is thrown away. Althar's own git never reads what it
-  leaves there: links left in a copy's place are removed, never followed.
-  Making them before each turn cost 4 to 7 seconds in a large repository,
-  before the model saw the person's words (12 Nov 2026).
+  the person reads and writes, so the next turn goes out at once. A branch
+  the host deleted goes only as the person's git prunes it (`fetch.prune`):
+  those refs are theirs, and Althar's own reads go by them too. A turn that
+  comes before that is done waits for it; one with copies older than 15
+  minutes, or that a turn may have written in since, has them made fresh
+  first. A merge or a push Althar makes or hears of makes them fresh again
+  too: the merge line landing a change, a pull request merged on the host,
+  a push of a task's branch, a tag, a branch made, a canvas saved. Where
+  the coordinator's session is here and no turn of its reads the copies,
+  that starts at once, in the background, and again as it ends where the
+  host moved meanwhile; during a turn it only marks them, so nothing is
+  written under the agent, and the turn's end makes them fresh. So in a busy
+  project, where each lead's turn ends with a push, the next turn still
+  rarely waits. Nothing is fetched on every turn.
+- **Where the host doesn't answer**, as when the person's SSH key isn't in
+  an agent the app can use, or it takes longer than 15 seconds, the copy's
+  branch is fetched with Althar's own sign-in where a connection reaches
+  the host, as the conflict sweep fetches it. The coordinator's turn says
+  what it couldn't fetch: that the copy may be out of date, and when Althar
+  last fetched it, as a stamp beside the mirror says (git's own FETCH_HEAD
+  is written by a fetch that fails too). It is said once, as it happens,
+  and again with a brief or after a compaction, not every turn it stays
+  so. So the coordinator's own `git
+  fetch` brings the remote as of its last turn, or of the last merge or
+  push Althar saw, and its `git fetch`, `git tag` and anything else it
+  writes stay in the copy, which is thrown away. Althar's own git never
+  reads what it leaves there: links left in a copy's place are removed,
+  never followed. Making them before each turn cost 4 to 7 seconds in a
+  large repository, before the model saw the person's words (12 Nov 2026).
 - A project with no repositories gets an empty folder.
 
 **Its commands go by the project's rules,** the person's Never and Ask
@@ -236,7 +263,7 @@ the person's next message.
 
 ## A goal is a task's
 
-A goal is never the coordinator's own: it directs tasks, and an objective it kept working toward would hold up everything else the person asks it. A goal the person gives it, in plain words ("set a goal to…") or with `/goal <objective>` in its composer, which is sent to it as words, becomes a task's. It drafts a task for the objective, sets the goal on it with `set_goal`, and plans it as it plans any task, its preset, lead and effort included. The goal waits for the plan: while it is counting down or held nothing starts for it, and the plan's lead takes it up from its first turn, working toward it turn after turn up to the goal's limit. `set_goal` also sets a goal on a task already at work, whose lead takes it up at once. It is done only on the person's word in the turn, as goals are the person's; the task's thread says it as Althar's line ("The coordinator set the goal, as you asked: …"), and the person pauses, edits or clears it from the task.
+A goal is never the coordinator's own: it directs tasks, and an objective it kept working toward would hold up everything else the person asks it. A goal the person gives it, in plain words ("set a goal to…") or with `/goal <objective>` in its composer, which is sent to it as words, becomes a task's. It drafts a task for the objective, sets the goal on it with `set_goal`, and plans it as it plans any task, its preset, lead and effort included. The goal waits for the plan: while it is counting down or held nothing starts for it, and the plan's lead takes it up from its first turn, working toward it turn after turn up to the goal's limit. `set_goal` also sets a goal on a task already at work, whose lead takes it up at once. It is done only where a message in the turn asked for it, the person's or a socket's, which `set_goal` names by its id from `read_turn`, and kept as set by that message's sender, as a goal set on the task is: no agent sets one on its own, and a message asks for one goal. The task's thread says it as Althar's line ("The coordinator set the goal, as you asked: …"), and the person pauses, edits or clears it from the task.
 
 ## Permission requests
 
@@ -251,3 +278,4 @@ isn't being extended to more agents ([what-agents-may-do.md](what-agents-may-do.
 - 8 Nov 2026: the limits sweep (#696) built: the coordinator's commands go by the project's rules, reach the network and read ordinary files anywhere.
 - 18 Nov 2026: every session of the coordinator starts from the same brief, not only a handover's: it gained what the repositories tell agents (their `AGENTS.md` and `CLAUDE.md`), the tasks finished last and the earlier conversation in short, and is written while the agent starts.
 - 24 Nov 2026: a goal given to the coordinator becomes a task's, through `set_goal` ([A goal is a task's](#a-goal-is-a-tasks)).
+- 1 Dec 2026: `set_goal` sets a goal where a socket's message asks for one too, kept as the socket's ([A goal is a task's](#a-goal-is-a-tasks)).

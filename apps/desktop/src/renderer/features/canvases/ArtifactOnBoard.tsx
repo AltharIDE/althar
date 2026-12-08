@@ -1,14 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+import { type ReactNode, useSyncExternalStore } from 'react'
 
 import type { BoardCall, BoardSnapshot, BoardTask } from '@althar/contracts'
-import { ArtifactTile, BoardCard } from '@althar/ui/board'
+import { ArtifactTile, BoardCard, type BoardCardProps } from '@althar/ui/board'
 import { TaskStatus } from '@althar/ui/foundations'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { ago } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { ago } from '../../shared/words/time'
 import { useArtifact } from './ArtifactInThread'
 
 /*
@@ -26,6 +26,12 @@ export const artifactOnBoardText = {
   drawing: 'Drawing',
   drawingNext: (version: number) => `Drawing v${version}`,
   asks: 'Asks you',
+  /** What a permission that can't be undone says after its action. */
+  cantUndo: 'Can’t be undone',
+  /** A permission to run a command, whose command is long or is all it said: the board never prints it. */
+  wantsToRun: 'Wants to run a command',
+  /** Any other ask whose own words are long. */
+  wantsAllowed: 'Wants to be allowed something',
   failed: (why: string) => `Your answer didn’t go: ${why}`,
 }
 
@@ -51,6 +57,64 @@ export const choicesOf = (call: BoardCall | null) => {
   const field = call?.question?.fields[0]
   if (call === null || field === undefined || field.type !== 'choice' || field.multiple === true) return null
   return { field: field.id, text: field.question, options: field.options.map((one) => ({ value: one.value, label: one.label })) }
+}
+
+/** The props of a card that stands for an artifact's ask: all but how it opens, which is the artifact's. */
+type ArtifactAskCard = Omit<BoardCardProps, 'onOpen' | 'current' | 'text'>
+
+/**
+ * What a permission its chat asks says in one short line, never its command, nor the title the agent's adapter gave it,
+ * which is often the command with a verb in front: what can't be undone, by its action and so; else, for a command, that
+ * it wants to run one; else what it said, where that is short. The command is in its chat, where it is decided.
+ */
+export const askedIn = (call: BoardCall): string => {
+  if (call.irreversible !== undefined) return `${call.irreversible.verb}. ${artifactOnBoardText.cantUndo}.`
+  if (call.command !== null) return artifactOnBoardText.wantsToRun
+  const said = call.title.trim()
+  return said === '' || said.includes('\n') || said.length > 60 ? artifactOnBoardText.wantsAllowed : said
+}
+
+/**
+ * An artifact's chat asking to be allowed something (a permission, or a checkout): the same compact card as a task's,
+ * its title, what it asks in a line, and a press to open the artifact in its room, where it is decided. Never a tile
+ * with a preview: there is nothing to answer on it.
+ */
+export function ArtifactAsk({
+  projectId,
+  taskId,
+  work,
+  card,
+  ...rest
+}: {
+  projectId: string
+  taskId: string
+  work?: BoardTask
+  card: ArtifactAskCard
+  'data-move'?: string
+}) {
+  const { open } = useArtifact(projectId, taskId, work)
+  return <BoardCard {...card} onOpen={open} {...rest} />
+}
+
+/**
+ * A permission no card of the board waits on, by its task: an artifact's chat set aside, or left in another lane, is still
+ * an artifact, so its command stays off the board and its press opens its room; any other task's is `other`.
+ */
+export function StandaloneAsk({
+  projectId,
+  taskId,
+  artifact,
+  other,
+  ...rest
+}: {
+  projectId: string
+  taskId: string
+  artifact: ArtifactAskCard
+  other: ReactNode
+  'data-move'?: string
+}) {
+  const { chat } = useArtifact(projectId, taskId)
+  return chat?.artifact !== undefined ? <ArtifactAsk projectId={projectId} taskId={taskId} work={chat} card={artifact} {...rest} /> : other
 }
 
 export function ArtifactOnBoard({

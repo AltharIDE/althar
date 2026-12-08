@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
@@ -35,7 +35,7 @@ export interface ListenSource {
   id: string
   /** The service's mark. Without one, a generic glyph. */
   mark?: Brand
-  /** What it is: PR 1206, MER-431. */
+  /** What it is: PR 1206, KES-431. */
   label: string
   /** Where it lives: the repository, the team. */
   where?: string

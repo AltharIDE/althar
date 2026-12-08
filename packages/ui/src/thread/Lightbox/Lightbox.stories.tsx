@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { Dash } from '../../fixtures/meridian'
+import { Dash } from '../../fixtures/world/Dash'
 import {
   SHOT_AFTER,
   SHOT_BEFORE,
@@ -12,7 +12,7 @@ import {
   SHOT_RUN,
   SHOT_SMALL,
   SHOT_UNSIZED,
-} from '../../fixtures/shots'
+} from '../../fixtures/thread/shots'
 import { Lightbox } from './Lightbox'
 
 const meta = {

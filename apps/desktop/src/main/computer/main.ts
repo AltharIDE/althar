@@ -1,8 +1,8 @@
 import { BrowserWindow, globalShortcut, powerMonitor, screen, systemPreferences } from 'electron'
 
-import { ownersIn, type RuntimeProcess } from '../runtimeProcess'
-import type { Windows } from '../windows'
-import { tell } from '../ipc'
+import { ownersIn, type RuntimeProcess } from '../runtimeProcess/runtimeProcess'
+import type { Windows } from '../windows/windows'
+import { tell } from '../ipc/ipc'
 import { displayInputProblem } from './display'
 import { computerChannel, handleComputerWindow } from './ipc'
 import { computerSessions } from './sessions'

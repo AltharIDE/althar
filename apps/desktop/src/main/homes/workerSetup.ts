@@ -7,7 +7,7 @@ import type { Fields } from '@althar/runtime/logFile'
 import { sshArguments } from '@althar/transport-node'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
-import type { SshHomeTarget } from '../../homes'
+import type { SshHomeTarget } from '../../homes/homes'
 import type {
   WorkerAgent,
   WorkerCheck,
@@ -16,12 +16,12 @@ import type {
   WorkerSetup,
   WorkerSetupAction,
   WorkerSignInEvent,
-} from '../../workers'
+} from '../../homes/workers'
 import { ReleaseProblem, type HostRelease, type WorkerRelease } from './release'
 import { loggedInWith, type SetupSystem } from './setup'
 
 /*
- * Adding a worker over SSH (apps/desktop/src/workers.ts says the steps): ssh.sh's worker operations, piped to the
+ * Adding a worker over SSH (apps/desktop/src/homes/workers.ts says the steps): ssh.sh's worker operations, piped to the
  * machine's sh by the person's own OpenSSH, with its host keys checked and nothing forwarded. As a home's setup does,
  * it looks the machine over, makes a user of its own where it logged in as root, and gets the signed release there,
  * downloaded there or sent from here. Then the release makes the worker's key, the window has its home sign it, and
@@ -707,13 +707,10 @@ export const workerSetups = (
     },
     /**
      * The worker's agents and their sign-ins, by its whole check over SSH: each signed in started once, as a task would
-     * start it, which also says its models to the home. One that can't say whether it is signed in (Junie, Qwen Code, Mistral
-     * Vibe, signed in in a terminal) is signed in only once it starts.
+     * start it, which also says its models to the home, and whether it did, with why where not. One that can't say whether
+     * it is signed in (Junie, Qwen Code, Mistral Vibe, signed in in a terminal) is signed in only once it starts.
      */
-    agents: async (ssh: string) => {
-      const check = await checkOver(ssh)
-      return (check?.agents ?? []).map(({ id, name, signedIn }) => ({ id, name, signedIn }))
-    },
+    agents: async (ssh: string) => (await checkOver(ssh))?.agents ?? [],
     /**
      * The worker's sandbox, by its check run now over SSH, as Check again runs it: said as soon as the check sees it, while
      * the rest of the check (each agent started) goes on there. Null from a release that doesn't say it; it fails where the

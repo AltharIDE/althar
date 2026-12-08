@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { ARTIFACTS, NOTES_KEPT, NOTES_SEEN } from '../../fixtures/chrome'
+import { ARTIFACTS, NOTES_KEPT, NOTES_SEEN } from '../../fixtures/home/chrome'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { States, statesOn } from '../../storybook/States'
 import { ListPeek } from './ListPeek'

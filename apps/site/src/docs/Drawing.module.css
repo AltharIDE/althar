@@ -1,0 +1,51 @@
+/*
+ * How a project, its coordinator and its tasks fit: hairlines and type on the
+ * page's own ground, no fills or shadows. One line runs down from you to the
+ * coordinator and branches to each task, at 4px in from the frame's padding,
+ * the centre of the dot and the square it joins.
+ */
+
+.drawing { --wire: var(--t-4); --x: 20px; padding: 4px 0 10px; }
+.drawing p { margin: 0; }
+
+.you { display: flex; align-items: center; gap: 10px; margin-left: calc(var(--x) + 1px) !important; font-size: 14px; font-weight: 600; color: var(--signal); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--signal); }
+.ask { position: relative; margin-left: calc(var(--x) + 1px) !important; padding: 10px 0 12px 19px; font-size: 13px; color: var(--t-3); }
+.ask::before { content: ''; position: absolute; left: 4px; top: 4px; bottom: 0; width: 1px; background: var(--wire); }
+
+/* The project: a frame, its name on its top edge. */
+.project { position: relative; padding: 18px var(--x) 14px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line-2); }
+/* What the project holds, on its bottom edge under its name. */
+.name, .holds { position: absolute; right: 16px; padding: 0 8px; background: var(--n-2); }
+.name { top: -10px; display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; color: var(--t-1); }
+
+.coordinator { position: relative; padding-bottom: 10px; }
+.coordinator::before { content: ''; position: absolute; left: 4px; top: -18px; height: 22px; width: 1px; background: var(--wire); }
+.coordinator::after { content: ''; position: absolute; left: 4px; top: 16px; bottom: 0; width: 1px; background: var(--wire); }
+.who { display: flex; align-items: center; gap: 10px; font-size: 14.5px; font-weight: 620; color: var(--t-1); }
+.square { width: 9px; height: 9px; border-radius: 2px; background: var(--live); }
+.what { padding: 3px 0 0 19px; font-size: 13.5px; line-height: 1.5; color: var(--t-2); }
+
+/* Its tasks, off the line: what each is, who leads it, where it stands. */
+.tasks { margin: 0; padding: 0; list-style: none; }
+.tasks li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 128px 116px; align-items: baseline; gap: 4px 16px; padding: 9px 0 9px 26px; }
+.tasks li::before { content: ''; position: absolute; left: 4px; top: 0; height: calc(50% + 1px); width: 13px; border-left: 1px solid var(--wire); border-bottom: 1px solid var(--wire); border-bottom-left-radius: 6px; }
+.tasks li:not(:last-child)::after { content: ''; position: absolute; left: 4px; top: 50%; bottom: 0; width: 1px; background: var(--wire); }
+.title { font-size: 14px; line-height: 1.4; color: var(--t-1); }
+.lead { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--t-2); white-space: nowrap; }
+.lead :global(svg) { align-self: center; }
+.stands { font-size: 13px; color: var(--live); text-align: right; white-space: nowrap; }
+.yours { color: var(--signal); font-weight: 560; }
+
+.holds { bottom: -9px; font-size: 12.5px; line-height: 18px; color: var(--t-3); }
+
+/* A phone: who leads it and where it stands go under each task's name. */
+@media (max-width: 640px) {
+  .drawing { --x: 14px; }
+  .tasks li { grid-template-columns: minmax(0, 1fr) auto; }
+  .title { grid-column: 1 / -1; }
+  .stands { text-align: right; }
+  .tasks li::before { height: 21px; }
+  .tasks li:not(:last-child)::after { top: 20px; }
+}
+

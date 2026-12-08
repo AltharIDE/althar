@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 
-import { STEPS_418 } from '../../fixtures/chrome'
-import { OPUS } from '../../fixtures/models'
+import { STEPS_418 } from '../../fixtures/home/chrome'
+import { OPUS } from '../../fixtures/world/models'
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { SettledPeek, WorkPeek } from './WorkPeek'

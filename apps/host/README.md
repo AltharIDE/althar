@@ -113,6 +113,38 @@ Use the `next` value from `devices` with `--after` for another page. Revocation 
 
 Pair again if you change the TLS key or replace a self-signed certificate. Renewals with the same key and trusted chain keep working. Back up the home database and desktop keyring according to your usual recovery plan.
 
+### Phones away from home, through Althar's relay
+
+A phone paired with the home can reach it from anywhere through Althar's relay, without an open port or a VPN. The relay only carries the phone's TLS connection, which still ends at the home's own certificate and key, the ones the phone pinned when it paired. The home holds one outbound link to the relay, proved with its relay key and a pass from Althar Cloud. Pairing still happens on the home's own network: the relay serves only the device challenge and the API, and never brings a new device in. [The protocol](../relay/PROTOCOL.md)
+
+Keep three files private, with mode 0600 and owned by the host user, outside project workspaces:
+
+- the relay key: the 32 raw bytes of an Ed25519 private key, outside the profile too;
+- the pass, as Althar Cloud gave it, which names this home and that key. Renewals are written over it, whole and with the same mode: the home looks for one every ten minutes, and at once when the relay says the pass is ending or refuses it;
+- a relay file naming them:
+
+  ```json
+  {
+    "version": 1,
+    "pass": "/private/relay/pass.json",
+    "key": "/private/relay/relay.key"
+  }
+  ```
+
+  A self-hosted relay adds its `"domain"` (Althar's is `althar-relay.net`) and `"ca"`, the certificate authority its nodes' certificates come from. Anything else in the file is refused.
+
+Add `--relay` to `configure-network`, with the other options as before, and restart:
+
+```sh
+althar-host configure-network --profile /path/to/profile \
+  --origin https://home.example:6769 --listen-address 0.0.0.0 \
+  --tls-certificate /private/tls/certificate.pem --tls-key /private/tls/key.pem \
+  --relay /private/relay/relay.json
+systemctl --user restart althar-host.service
+```
+
+`configure-network` refuses a pass that has ended or is for another key, and the restarted home one for another home. Once it runs, new pairing codes, and every paired device as it connects, learn the home's relay names. The service log says when the link is up or lost, and when the pass needs renewing. If it says another computer linked with this home's relay key, the key was copied: make a new key and get a new pass for it.
+
 ### Answer permissions with a security key
 
 Use an HTTPS home at a DNS name with a certificate your browser trusts. Pair the desktop to that same address. A personal FIDO2 security key with a PIN can confirm each answer in the browser. The home keeps the connection's existing authority and applies the specific decision once it verifies the confirmation.
@@ -187,7 +219,7 @@ A worker cleans up after its tasks too. Each run gets its own checkout, its help
 | The worker release it runs, as `current`, and the one before | `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program` |
 | Its services | `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.timer` |
 
-Each time `althar-worker.service` starts, it starts `althar-worker-check.service` beside it, the worker's check of itself (its agents' sandbox, its tools, each signed-in agent started once), so a fix an administrator made since, such as the sandbox's AppArmor rule, reaches the home within seconds; Settings › Computers' Check again runs the same check over SSH at once. The timer checks hourly for a newer worker release on Althar's releases page, signed by the same key, and switches to it while the worker runs no task. A worker carries the programs of the agents signed in on it only, under `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker/programs`: signing an agent in downloads its program first (or uses the worker's own install of it, where it fits), and an update downloads the release's base and brings the programs its new pins need before it moves. A worker installed from a home's release moves to the worker's own release of the same version at its first check. `journalctl --user -u althar-worker.service` shows what the worker did, and `journalctl --user -u althar-worker-update.service` what its updates did.
+Each time `althar-worker.service` starts, it starts `althar-worker-check.service` beside it, the worker's check of itself (its agents' sandbox, its tools, each signed-in agent started once), so a fix an administrator made since, such as the sandbox's AppArmor rule, reaches the home within seconds; Settings › Computers' Check again runs the same check over SSH at once. The timer checks hourly for a newer worker release on Althar's releases page, signed by the same key, and switches to it while the worker runs no task. A managed worker installs supported agent programs used by its home, as the home reports them on connection and after changes. It checks the sandbox and starts each signed-in agent to see which models it can run. The worker keeps its own agent sign-ins and stores the programs under `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker/programs`: signing an agent in downloads its program first (or uses the worker's own install of it, where it fits), and an update downloads the release's base and brings the programs its new pins need before it moves. A worker installed from a home's release moves to the worker's own release of the same version at its first check. `journalctl --user -u althar-worker.service` shows what the worker did, and `journalctl --user -u althar-worker-update.service` what its updates did.
 
 **Updating now.** Once a newer worker release is out, the window offers it: under the Updates glyph in its bar, and in Settings › Computers. The home asks the worker between its runs, after the task it runs, or once it connects; the worker runs the same update in a unit of its own and says how it ended, or comes back on its new release. A worker from before this, or one set up by hand, can't be asked: it updates on its own timer, and the window gives the line to run on it now, as its own login:
 
@@ -444,7 +476,7 @@ From `apps/host`:
 
 ```sh
 bun run check
-bun run test tests/vault.test.ts tests/home.test.ts --maxWorkers=1
+bun run test tests/service/vault.test.ts tests/home/home.test.ts --maxWorkers=1
 bun run test tests/process.test.ts --maxWorkers=1
 ```
 

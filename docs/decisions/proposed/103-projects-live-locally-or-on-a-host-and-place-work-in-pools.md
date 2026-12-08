@@ -5,6 +5,11 @@
 - **Status:** Proposed
 - **Date:** 2026-11-07
 - **Updated:** 2026-11-26
+- **Amended, 8 Dec 2026:** by [the shape](../../plans/shape.md). In Althar
+  Cloud an organization's projects live in its home there, which clients
+  reach through Althar Cloud's sync service; Postgres is never a project's
+  authority.
+  Where this proposal says otherwise, the shape holds.
 - **Owner:** Runtime and desktop maintainers
 - **Amends:** [ADR-048](../foundations.md#where-the-runtime-runs-and-who-may-reach-it),
   not replaces it: the local utility process, one writer per profile and
@@ -38,7 +43,7 @@ The same app can show local, self-hosted and Althar-hosted projects.
 
 | Part | Owns | Can run on |
 | --- | --- | --- |
-| Project home | Canonical state, conversations, always-on coordinator, scheduling and asks | This computer, another computer the person owns, or Althar hosting |
+| Project home | Canonical state, conversations, always-on coordinator, scheduling and asks | This computer, another computer the person owns, an organization's own server, or Althar Cloud, with a home for each project there |
 | Worker | A task's agents, workspaces, commands, builds and runs | This computer, personal remote hosts, or managed cloud hosts |
 | Client | Presentation, the person's input, local editor and browser | Desktop, and later phone or web |
 
@@ -61,7 +66,11 @@ flowchart TB
     UI -.-> Relay
     Phone -.-> Relay
     Relay -.-> Home
-    subgraph Authority[Project home: this computer, own host or Althar hosting]
+    Sync[Althar Cloud sync service: the only way to a home in the cloud]
+    UI -.-> Sync
+    Phone -.-> Sync
+    Sync -.-> Home
+    subgraph Authority[Project home: this computer, own host, or Althar Cloud with one per project]
         Home[TypeScript/Node home, coordinator and scheduler]
         DB[(SQLite and durable artifacts)]
         Home --> DB
@@ -79,8 +88,12 @@ flowchart TB
 ### One project authority, several clients
 
 The home is the only writer of its project record. Desktop clients, CLI
-clients and workers never open its SQLite file. Its profile can hold several
-projects, as now; this does not require a database or process per project.
+clients and workers never open its SQLite file. On the person's own computer
+or server, and on an organization's, its profile can hold several projects,
+as now, with no database or process per project. In Althar Cloud too, an
+organization's home holds its projects, the same runtime, and clients reach
+it through Althar Cloud's sync service, never directly
+([the shape](../../plans/shape.md)).
 Project ids are resolved with their home, rather than treated as local paths.
 
 Keep SQLite's exclusive lock and backups. Do not put it on a network share,
@@ -110,7 +123,7 @@ one. No automatic migration or two-way database sync in the first slice.
 #### Worker ownership and access
 
 Every pool has one owner, either a person or an organization. The
-[existing project owner contract](../../../packages/contracts/src/identities.ts)
+[existing project owner contract](../../../packages/contracts/src/homes/identities.ts)
 already represents both kinds of owner. Use the durable person identity
 for personal projects and private worker pools. Linking a cloud account
 adds a login and billing relationship for managed services while retaining
@@ -122,7 +135,9 @@ The home is the project writer and scheduler. A project and its home have
 an owner scope, and projects in a home initially share that scope. Keep
 ownership separate from the home ID, machine and endpoint. Moving the
 home preserves project and pool ownership. One computer can serve a
-personal home and attach as a client to a company home. Each connection
+personal home and attach as a client to a company home, one the
+organization runs on its own server. The company's projects in Althar
+Cloud are reached through its sync service instead. Each connection
 uses the identity and grants for its own home.
 
 A worker registration belongs to a pool. For private capacity the owner
@@ -498,11 +513,11 @@ the supervisor/profile from agent processes with OS identities and scoped
 IPC. A command reader or bearer token readable by those processes is not
 that boundary.
 
-Managed cloud needs an isolated task environment and a tenant boundary.
-Choose containers on tenant-isolated machines or microVMs after measuring
-real builds and escape exposure; ordinary shared-kernel containers alone
-are not an assumed boundary for unrelated customers. Cache prepared images
-and dependencies, restore snapshots and add credentials after restoration.
+Managed cloud needs an isolated task environment and a tenant boundary:
+each organization's home runs on its own, and agents' tasks run in
+sandboxes of their own. How Althar Cloud provides them is its own choice. Cache prepared
+images and dependencies, restore snapshots and add credentials after
+restoration.
 Measure warm/cold allocation to first usable command and first useful agent
 response, p50/p95, queue time, idle memory and active process-tree memory.
 Include repository setup, caches, toolchains, provider startup and
@@ -557,26 +572,30 @@ awake to coordinate and respond to asks. If it goes offline, the worker
 follows the bounded lease and reconciliation rules, and the home can pick
 up retained results when it returns.
 
-The proposed second paid product is **hosting the home itself**. It keeps
-the coordinator and project record available when the person's device is
-offline. Home migration, recovery and export belong to that product.
+The proposed second paid product is **hosting a home**. In Althar Cloud an
+organization's projects, or a person's own, live in a home there, the same
+runtime, which keeps their coordinators and records available when the
+person's devices are offline. Clients reach it through Althar Cloud's sync service, never
+directly. Moving a project there and back, recovery and export belong to
+that product.
 
 Keep these independent: local/self-hosted single-player; optional **Connect**
-relay access to running homes; **Hosted** for a managed single-player home;
-cloud workers as optional compute; and multiplayer collaboration. This is
-a technical service boundary, not a relay pricing decision. Direct use and
-managed hosting do not require a relay. Hosting does not imply unlimited
-agent compute, model usage or artifacts. Service entitlements cannot change
-who owns a local record, grant person authority or force a self-hosted
-project through the relay.
+relay access to running homes; **Hosted** for projects in Althar Cloud,
+each with its own home; cloud workers as optional compute; and multiplayer
+collaboration. This is a technical service boundary, not a relay pricing
+decision. Direct use and managed hosting do not require a relay. Hosting
+does not imply unlimited agent compute, model usage or artifacts. Service
+entitlements cannot change who owns a local record, grant person authority
+or force a self-hosted project through the relay.
 
-Managed single-player initially keeps one home writer and isolated profile,
-using the same runtime and SQLite. Placement, backups and failover must
-fence the old writer before a replacement opens it. Multiplayer may later
-use doc 07's Postgres authority; it is not required to put one person's
-project on their own server. Choose US or EU placement for homes, backups,
-artifacts and eligible pools; respect that choice during recovery and
-overflow. A pool's own provider bill stays with its owner.
+A hosted project keeps one writer, its own home, isolated from other
+projects and using the same runtime and SQLite, whether one person works in
+it or an organization does. Backups and failover must fence the old writer
+before a replacement opens it. Postgres holds only Althar Cloud's accounts,
+organizations, access and billing, never a project's record: this replaces
+the multiplayer Postgres authority doc 07 once proposed
+([the shape](../../plans/shape.md)). How the cloud runs its homes is its
+own. A pool's own provider bill stays with its owner.
 
 ## What changes, by package
 
@@ -591,13 +610,13 @@ New hosts and protocols named here still have to be built.
 | `apps/desktop` main/preload | Route local and remote connections in [`main.ts`](../../../apps/desktop/src/main/main.ts), `startRuntime` and `connect`; keep local supervision. Implement pairing, tunnels and client-side file/editor grants. Split native actions out of [`runtime.ts`](../../../apps/desktop/src/runtime/runtime.ts); route forwarded runs through [`browser/pages.ts`](../../../apps/desktop/src/main/browser/pages.ts). |
 | `apps/desktop` renderer | Home-aware clients and caches in [`data/client.ts`](../../../apps/desktop/src/renderer/data/client.ts); host/pool setup, connection state, run location and local test copies. Never resolve a remote path with the client's filesystem. |
 | `apps/cli` | [`main.ts`](../../../apps/cli/src/main.ts) attaches through the API (DEV-128), locally or remotely. An attached CLI is not the person's paired device merely because SSH authenticated it. |
-| `packages/contracts` | [`transport.ts`](../../../packages/contracts/src/transport.ts), [`Api.ts`](../../../packages/contracts/src/Api.ts) and [`files.ts`](../../../packages/contracts/src/files.ts): version handshake, authenticated connection roles, home/workspace references, durable cursors, file transfers and previews. Keep worker control separate from person commands. |
+| `packages/contracts` | [`transport.ts`](../../../packages/contracts/src/protocol/transport.ts), [`api.ts`](../../../packages/contracts/src/protocol/api.ts) and [`files.ts`](../../../packages/contracts/src/messages/files.ts): version handshake, authenticated connection roles, home/workspace references, durable cursors, file transfers and previews. Keep worker control separate from person commands. |
 | `packages/domain` | Host, pool, placement, attempt/lease and snapshot identities, states and commands in [`src`](../../../packages/domain/src). Keep project authority distinct from workspace location. |
-| `packages/persistence-sqlite` | Migrations from [`schema.sql`](../../../packages/persistence-sqlite/schema.sql) for pool assignments, host locations, leases, acknowledgements and snapshots. Keep [`Database.ts`](../../../packages/persistence-sqlite/src/Database.ts)'s exclusive lock. |
-| `packages/runtime` control | [`Runtime.ts`](../../../packages/runtime/src/Runtime.ts), [`Config.ts`](../../../packages/runtime/src/Config.ts), [`Api.ts`](../../../packages/runtime/src/Api.ts), [`Instance.ts`](../../../packages/runtime/src/Instance.ts) and [`ToolServer.ts`](../../../packages/runtime/src/ToolServer.ts): host services, actor provenance, placement, fenced worker dispatch and result reconciliation. The current tool server is loopback HTTP with per-session role tokens, not a remote UI endpoint. |
-| `packages/runtime` execution/files | [`Projects.ts`](../../../packages/runtime/src/Projects.ts), [`local.ts`](../../../packages/runtime/src/local.ts), [`Sessions.ts`](../../../packages/runtime/src/Sessions.ts), [`Runs.ts`](../../../packages/runtime/src/Runs.ts), [`Launches.ts`](../../../packages/runtime/src/Launches.ts), [`Folders.ts`](../../../packages/runtime/src/Folders.ts), [`diffs.ts`](../../../packages/runtime/src/diffs.ts), [`sentFiles.ts`](../../../packages/runtime/src/sentFiles.ts) and [`Artifacts.ts`](../../../packages/runtime/src/Artifacts.ts): move filesystem/process operations behind host-qualified execution and transfer interfaces. Today they assume local paths and processes. |
-| `packages/provider-adapters`, `packages/skills` | [`AgentConnection.ts`](../../../packages/provider-adapters/src/AgentConnection.ts) and [`projection.ts`](../../../packages/skills/src/projection.ts): run ACP beside the agent, host capability probes, supported headless auth and portable skill projection. Extend #684's `agentTools.ts`, `mcpSync.ts`, `skillSync.ts` and `agentServers.ts` when it lands; those files are still on its branch at this writing. |
-| Managed services | First, account linking, an outbound execution gateway, isolated worker allocation, bounded artifact transfer and metering. Later, managed home lifecycle and optional client relay. Preserve home and person authority across all three. |
+| `packages/persistence-sqlite` | Migrations from [`schema.sql`](../../../packages/persistence-sqlite/schema.sql) for pool assignments, host locations, leases, acknowledgements and snapshots. Keep [`database.ts`](../../../packages/persistence-sqlite/src/database/database.ts)'s exclusive lock. |
+| `packages/runtime` control | [`src/runtime.ts`](../../../packages/runtime/src/runtime.ts), [`config.ts`](../../../packages/runtime/src/store/instance/config.ts), [`api/api.ts`](../../../packages/runtime/src/api/api.ts), [`instance.ts`](../../../packages/runtime/src/store/instance/instance.ts) and [`toolServer.ts`](../../../packages/runtime/src/agents/tools/toolServer.ts): host services, actor provenance, placement, fenced worker dispatch and result reconciliation. The current tool server is loopback HTTP with per-session role tokens, not a remote UI endpoint. |
+| `packages/runtime` execution/files | [`projects/projects.ts`](../../../packages/runtime/src/workspace/projects/projects.ts), [`local.ts`](../../../packages/runtime/src/workspace/worktrees/local.ts), [`sessions/sessions.ts`](../../../packages/runtime/src/sessions/sessions.ts), [`runs.ts`](../../../packages/runtime/src/workflow/runs/runs.ts), [`launches/launches.ts`](../../../packages/runtime/src/workspace/launches/launches.ts), [`projects/folders.ts`](../../../packages/runtime/src/workspace/projects/folders.ts), [`diffs.ts`](../../../packages/runtime/src/workspace/worktrees/diffs.ts), [`sentFiles.ts`](../../../packages/runtime/src/sessions/input/sentFiles.ts) and [`artifacts/artifacts.ts`](../../../packages/runtime/src/store/artifacts/artifacts.ts): move filesystem/process operations behind host-qualified execution and transfer interfaces. Today they assume local paths and processes. |
+| `packages/provider-adapters`, `packages/skills` | [`agentConnection.ts`](../../../packages/provider-adapters/src/connection/agentConnection.ts) and [`projection.ts`](../../../packages/skills/src/runs/projection.ts): run ACP beside the agent, host capability probes, supported headless auth and portable skill projection. Extend #684's `agentTools.ts`, `mcpSync.ts`, `skillSync.ts` and `agentServers.ts` when it lands; those files are still on its branch at this writing. |
+| Managed services | First, account linking, an outbound execution gateway, isolated worker allocation, bounded artifact transfer and metering. Later, a managed home for each hosted project, which clients reach through Althar Cloud's sync service, and the optional client relay. Preserve home and person authority across all three. |
 
 The desktop host waits for the first screen before connector fetches,
 seals through main, and asks main to draw screenshots. The headless host must
@@ -655,7 +674,7 @@ covers certificate and journal setup.
 
 **Tasks run side by side on a worker, and its folders outlive the home's absence, 29 Nov 2026:** a worker of this release runs as many tasks at once as its home starts there. Each run holds a record of its own on the worker's login, rather than one reservation for all of it, and the worker keeps one stream waiting beside those at work, so a start goes to the waiting one, or to the next as the worker opens it; a lead never waits for a worker busy with other tasks, and the home's ledger keeps a run for each workspace rather than one for each worker. A task's folder there opens with no agent of its own (`AgentRunStart.provider_id` empty, `keep`): its leads, helpers, commands and terminals start beside it, as many at once as the worker has room for. When the home's stream for it ends, a restart or a connection that drops, the worker stops what ran in it, as a home's own runs stop with it, and keeps the folder going for up to a week, its lease its own, naming it in each hello (`detached_runs`). The home keeps what taking it up again needs in its worker ledger, as each sync leaves it; once the worker is back, a waiting stream takes it up (`AgentRunResume`), the folder's work comes home at once, and it stays open ten minutes for the lead or a command to join as it was, setup, builds and all. One the home doesn't want any more is reconciled, and one the worker stopped keeping first is said behind. A worker task's terminal opens in its folder there: the person's shell in a pseudo-terminal of the worker's, held by the run's lease like any command, its size, what is typed and what runs in front of it going to and from the home's terminal as a local one's do. The canvases above a task's several repositories go to the worker as its folder opens and come home with its checkpoints, file by file (`file_list`, and reads and writes at a set's own folder), so `canvas_get` and `canvas_publish` work there as for one repository.
 
-**A worker runs as many tasks as its own number, 30 Nov 2026:** the home's scheduler (`Busy.ts`) follows the worker. Each worker has its own Agents at once in Settings › Computers, the person's number or a default from its own cores and memory by the formula this computer's comes from (it now says all the memory its runs may use, `total_memory_mib`; an older one's default is worked out from what is free). A task placed there waits only while as many other tasks have agents at work there as that number, or while the worker updates: never for a folder it keeps open for a task done, kept, stopped or abandoned. So capacity adds up: this computer's number plus each worker's. The window shows a worker as itself, how busy it is against its number ("2 of 3 at work"), and every task at work there, never as one task ([scheduling](../scheduling.md#on-the-homes-workers)). The desktop home also takes up and reconciles the runs a worker kept through a restart or a dropped connection, as the Linux host does, so one the home no longer wants stops holding the worker.
+**A worker runs as many tasks as its own number, 30 Nov 2026:** the home's scheduler (`busy.ts`) follows the worker. Each worker has its own Agents at once in Settings › Computers, the person's number or a default from its own cores and memory by the formula this computer's comes from (it now says all the memory its runs may use, `total_memory_mib`; an older one's default is worked out from what is free). A task placed there waits only while as many other tasks have agents at work there as that number, or while the worker updates: never for a folder it keeps open for a task done, kept, stopped or abandoned. So capacity adds up: this computer's number plus each worker's. The window shows a worker as itself, how busy it is against its number ("2 of 3 at work"), and every task at work there, never as one task ([scheduling](../scheduling.md#on-the-homes-workers)). The desktop home also takes up and reconciles the runs a worker kept through a restart or a dropped connection, as the Linux host does, so one the home no longer wants stops holding the worker.
 
 What still holds, each for a reason: a worker not connected takes nothing; an older release runs one task at a time, eight commands at once and no terminal, and says so with the update that changes it; what ran in a folder stops when its home goes, as a home's own runs do, while the folder itself and all of its work stay; a folder kept for a home that hasn't come back in a week stops, and its work since its last checkpoint goes with it, as the home's copy then says; and the worker's own restart, an update say, stops its runs, their folders kept until the home reconciles them.
 
@@ -725,9 +744,10 @@ flowchart TD
    sends a new task to another approved worker, unassigned pools stay unused,
    concurrent homes cannot overbook, a stale attempt cannot complete, and
    local verification includes uncommitted remote source without losing edits.
-6. **Hosted single-player.** Managed regional homes, recovery and export,
-   secrets, independent updates and entitlements. Use the person's own pools
-   first; distinguish coordinator availability, provider usage and worker
+6. **Hosted single-player.** A managed home for each project, reached
+   through Althar Cloud's sync service; recovery and export, secrets,
+   independent updates and entitlements. Use the person's own pools first;
+   distinguish coordinator availability, provider usage and worker
    capacity. Prove restore, key recovery, writer fencing, offline clients and
    a complete export back to a personal host. This does not wait for relay.
 

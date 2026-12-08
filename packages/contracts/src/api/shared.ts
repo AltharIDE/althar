@@ -1,12 +1,12 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations'
-import { CanvasKind } from '../canvases'
-import { HeardCode } from '../errorCodes'
-import { MESSAGE_FILES } from '../files'
-import { SentLineComment } from '../lineComments'
-import { KnownArray, OpenLiterals } from '../open'
-import { MESSAGE_IMAGES } from '../pictures'
-import { SettingChangeCard } from '../settings'
+import { FromAutomation, HeardAutomationCard } from '../automations/automations'
+import { CanvasKind } from '../canvases/canvases'
+import { HeardCode } from '../versions/errorCodes'
+import { MESSAGE_FILES } from '../messages/files'
+import { SentLineComment } from '../messages/lineComments'
+import { KnownArray, OpenLiterals } from '../versions/open'
+import { MESSAGE_IMAGES } from '../pictures/pictures'
+import { SettingChangeCard } from '../settings/settings'
 
 /* What the calls of more than one area use (src/api/<area>.ts has each area's own). */
 
@@ -54,21 +54,39 @@ export const OtherTask = Schema.Struct({ taskId: Schema.String, title: Schema.St
 export type OtherTask = typeof OtherTask.Type
 
 /**
+ * A step of git's a checkout is in the middle of (ADR-091): a merge, a rebase, a cherry-pick, a revert, or patches being applied
+ * (`am`). Open: a newer home may name another.
+ */
+export const CheckoutMidway = OpenLiterals(['merge', 'rebase', 'cherry-pick', 'revert', 'am'], 'unknown')
+export type CheckoutMidway = typeof CheckoutMidway.Type
+
+/**
  * What a Local task waits for before it starts (ADR-091): a checkout another
- * task works in (`taken`, by that task), or the person committing what isn't
- * committed in it, as they chose (`changes`).
+ * task works in (`taken`, by that task), or the person's checkout itself
+ * (`changes`): what isn't committed in it, as they chose to wait for it; the
+ * step of git's it is in the middle of, finished (`midway`); or files git
+ * doesn't track there, which the task's branch has and git won't switch
+ * over, moved or removed (`overwrites`, DEV-322). A home before DEV-322 sends
+ * neither, and a client before it reads both as changes to commit.
  */
 export const CheckoutWait = Schema.Union([
   Schema.Struct({ why: Schema.Literal('taken'), by: OtherTask }),
-  Schema.Struct({ why: Schema.Literal('changes'), repository: Schema.String }),
+  Schema.Struct({
+    why: Schema.Literal('changes'),
+    repository: Schema.String,
+    midway: Schema.optional(CheckoutMidway),
+    /** The files, a folder of them with its slash, as git named them: the first it would refuse over, or all of them. */
+    overwrites: Schema.optional(Schema.Array(Schema.String)),
+  }),
 ])
 export type CheckoutWait = typeof CheckoutWait.Type
 
 /**
  * What Althar asks before a Local task takes a repository's checkout
- * (ADR-091): it has changes not committed (`changes`, which files), or is
- * on a branch of the person's own (`branch`), which it never switches
- * without asking. `base` is the branch tasks start from.
+ * (ADR-091): it has changes not committed (`changes`, which files git
+ * tracks), or is on a branch of the person's own (`branch`), which it never
+ * switches without asking. `base` is the branch tasks start from. Files git
+ * doesn't track never hold a task back (DEV-322).
  */
 export const CheckoutAsk = Schema.Struct({
   repository: Schema.String,
@@ -76,6 +94,14 @@ export const CheckoutAsk = Schema.Struct({
   files: Schema.Array(Schema.String),
   branch: Schema.NullOr(Schema.String),
   base: Schema.String,
+  /**
+   * For changes: the files git doesn't track there, which stay as they are: how many, and the top-level folders most of them
+   * are in, the most first, none where they are spread out. Absent where there are none, and from a home before DEV-322,
+   * whose `files` has them among the rest.
+   */
+  untracked: Schema.optional(Schema.Struct({ count: Schema.Int, folders: Schema.Array(Schema.String) })),
+  /** For changes: a step of git's the checkout is in the middle of, which counts as them; absent where there is none. */
+  midway: Schema.optional(CheckoutMidway),
 })
 export type CheckoutAsk = typeof CheckoutAsk.Type
 
@@ -224,10 +250,9 @@ export const PlanUsage = Schema.Struct({ accounts: Schema.Array(AccountUsage), e
 export type PlanUsage = typeof PlanUsage.Type
 
 /**
- * When finished tasks' folders go (ADR-056): by how each task ended
- * (`smart`: a review's at once, a merged change's after 3 days, a done
- * task's after a week, an abandoned one's after 2 weeks, sooner when space
- * runs low), one wait for all, or only when the person cleans up.
+ * When finished tasks' folders go (ADR-056): as each task finishes
+ * (`smart`, unless something still needs its folder), one wait for all, or
+ * only when the person cleans up.
  */
 export const FolderWait = Schema.Literals(['smart', 'day', 'week', 'month', 'never'])
 export type FolderWait = typeof FolderWait.Type
@@ -551,6 +576,15 @@ export const ChangeSummary = Schema.Struct({
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
   /**
+   * How it went, where its checks pass on its head now (DEV-200), as Althar saw it from the push that opened it: `pushes`,
+   * its heads Althar saw; `fixes`, the pushes after a head that was sent back, as its checks failed there and never passed,
+   * a reviewer on its host asked for changes there, or its lead was asked for changes while it stood, by the person or a
+   * review step's findings. One push that answered several is one fix; a failure that passed when run again is none.
+   * Absent where its checks don't pass on its head, none finished, or it was attached to the task, so Althar didn't see
+   * its first push.
+   */
+  checksWent: Schema.optional(Schema.Struct({ pushes: Schema.Number, fixes: Schema.Number })),
+  /**
    * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
    * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
    * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
@@ -714,6 +748,11 @@ export const UserMessageItem = Schema.Struct({
       claimed: Schema.optional(Schema.Boolean),
       /** Queued, and no agent is on its way to read it: the agent started for it couldn't start, and none has since. */
       unsent: Schema.optional(Schema.Boolean),
+      /**
+       * Queued, and held for the person: the turn that took it failed as its agent's service was out of reach, and it goes
+       * only at their own word, their Try again or their next message, whatever else the thread does meanwhile.
+       */
+      held: Schema.optional(Schema.Boolean),
       /** Some of its words came from dictation: the agent was told it may have been misheard. Taken back, it goes back to the composer so. */
       dictated: Schema.optional(Schema.Boolean),
     }),
@@ -759,6 +798,18 @@ export const AgentTextItem = Schema.Struct({
 })
 
 /**
+ * Where the person gave an answer: over which kind of client (their window, a device they paired, the home's socket, as
+ * a window on another computer reaches it, or the command line's own task), and from which device, by its id and the
+ * name it was paired by. A client says where only of an answer given elsewhere than itself.
+ */
+export const AnsweredFrom = Schema.Struct({
+  kind: OpenLiterals(['window', 'paired_device', 'socket', 'command_line'], 'unknown'),
+  deviceId: Schema.String,
+  device: Schema.String,
+})
+export type AnsweredFrom = typeof AnsweredFrom.Type
+
+/**
  * A tool call: what it is, how it stands, the command it runs and the files
  * it touches, without its raw input and output; and what it handed back:
  * pictures, files it wrote whole or pointed at, and, for a command that
@@ -782,6 +833,11 @@ export const ToolCallItem = Schema.Struct({
     /** For a refused call: who refused it, and the reason they gave where they gave one. */
     declinedBy: Schema.optional(Schema.Literals(['rules', 'coordinator', 'person'])),
     declinedWhy: Schema.optional(Schema.String),
+    /**
+     * For a call that asked the person: where they answered it. Absent where Althar's rules or the lead did, and from
+     * homes before 7 Dec 2026, or for a call answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     /** The agent asking the person something: its question stands in the thread in its place. */
     asks: Schema.optional(Schema.Boolean),
     /**
@@ -897,6 +953,11 @@ export const QuestionItem = Schema.Struct({
     fields: Schema.Array(QuestionField),
     state: Schema.Literals(['open', 'answered', 'withdrawn']),
     answers: Schema.NullOr(Schema.Record(Schema.String, FieldAnswer)),
+    /**
+     * Answered: where the person answered it. Absent where Althar did, and from homes before 7 Dec 2026, or for a question
+     * answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     withdrawn: Schema.NullOr(Schema.Literals(['turn', 'task'])),
   }),
 })
@@ -1089,6 +1150,22 @@ export const GalleryUpdate = Schema.Struct({
 export type GalleryUpdate = typeof GalleryUpdate.Type
 
 /**
+ * A file of the repository's own instructions for its reviewers that a review was given (docs/decisions/reviews.md,
+ * "The repository's review instructions"): `REVIEW.md` at its root, or `.althar/review.md`, read from its default branch,
+ * never from the change under review. `cut` where it was too long to give whole, and only its start was given.
+ */
+export const ReviewInstructions = Schema.Struct({
+  /** Its repository, by name. */
+  repository: Schema.String,
+  /** From the repository's root. */
+  path: Schema.String,
+  /** The branch it was read from: the repository's default. */
+  branch: Schema.String,
+  cut: Schema.Boolean,
+})
+export type ReviewInstructions = typeof ReviewInstructions.Type
+
+/**
  * What a step reported when it ended: the lead's summary of its work or of
  * settling a review, or the review's verdict and findings. The person reads
  * this rather than the work itself.
@@ -1122,6 +1199,8 @@ export const StepResultItem = Schema.Struct({
      * major findings, under Major only). Absent for any other.
      */
     afterMerge: Schema.optional(Schema.Struct({ url: Schema.String, words: Schema.String, kept: Schema.optional(Schema.Boolean) })),
+    /** For a review: the repository's own instructions its reviewer was given, in the order it read them. Absent where it has none. */
+    instructions: Schema.optional(Schema.Array(ReviewInstructions)),
     /** Who reported it, for a review. */
     agentId: Schema.NullOr(Schema.String),
     /**
@@ -1611,6 +1690,12 @@ export const TaskCard = Schema.Struct({
       reviewAfterMerge: Schema.optional(Schema.Boolean),
       /** Why it works where it does, in the coordinator's words, where that isn't the project's default; null otherwise. */
       worksInWhy: Schema.optional(Schema.NullOr(Schema.String)),
+      /**
+       * A line under its review row the person should know: why its reviewer isn't the one planned, where Althar put another
+       * on (that one's agent turned off, or it was the lead's own model), or what the planned one needs before it can review
+       * (its provider signed in again). Absent otherwise, and from an older home.
+       */
+      reviewerNote: Schema.optional(Schema.String),
       /** The task working Local now, which it would wait for there; null where Local is free. */
       localTaken: Schema.optional(Schema.NullOr(OtherTask)),
       /** The branch its work goes into, where it isn't the default (ADR-093): release/0.8.0; null or absent for the default. */
@@ -1767,6 +1852,12 @@ export const TaskCard = Schema.Struct({
    */
   conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Its lead's last work on its worker hasn't come home, and the worker still has it: why, in a sentence. Nothing of it
+   * ships, merges or is pushed, nor its folder removed, until it has. Without it, the home's copy is all of its work, or
+   * all of it there will be (a home of the release before never says).
+   */
+  notHome: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
    */
@@ -1868,6 +1959,8 @@ export const RunItem = Schema.Struct({
     ref: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.Literals(['branch', 'pull_request']), which: Schema.String }))),
     command: Schema.String,
     url: Schema.NullOr(Schema.String),
+    /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+    shown: Schema.optional(Schema.String),
     startedAt: Schema.String,
     /** It ended: by itself, with its exit code where known and its last line; or stopped. Null while it runs. */
     ended: Schema.NullOr(
@@ -1996,6 +2089,8 @@ export const IssueDraftCard = Schema.Struct({
   leftOff: Schema.optional(Schema.Array(Schema.String)),
   /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
   waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Which revision of the draft this is, which File sends (`FileIssueDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 
@@ -2121,6 +2216,10 @@ export const ReviewDraftCard = Schema.Struct({
    * the next ones post. Null or absent otherwise.
    */
   automation: Schema.optional(Schema.NullOr(Schema.Struct({ ...FromAutomation.fields, postsReviews: Schema.Boolean }))),
+  /** Which revision of the draft this is, which Post sends (`PostReviewDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
+  /** The repository's own instructions its lead was given as it drafted it. Absent where it has none. */
+  instructions: Schema.optional(Schema.Array(ReviewInstructions)),
 })
 export type ReviewDraftCard = typeof ReviewDraftCard.Type
 
@@ -2172,7 +2271,7 @@ export const SetupItem = Schema.Struct({
 export const AutomationItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('automation'),
-  content: AutomationCard,
+  content: HeardAutomationCard,
 })
 
 /**
@@ -2488,6 +2587,8 @@ export const Launch = Schema.Struct({
   /** Where it runs, in words: the task's title, the default branch, or the branch it runs. */
   where: Schema.String,
   workerId: Schema.optional(Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/))),
+  /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+  shown: Schema.optional(Schema.String),
   /** The branch or pull request it runs a copy of, at a glance (feature/x, PR #12 · feature/x); none for the default branch or a task's. */
   branch: Schema.optional(Schema.NullOr(Schema.String)),
 })

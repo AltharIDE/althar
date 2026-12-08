@@ -75,6 +75,12 @@ impl WorkspaceTransfer {
                 "A worker workspace already exists; keep it for recovery",
             ));
         }
+        // Said before a byte of it is written, where the disk hasn't the room: never the system's own words from halfway.
+        room_for(
+            parent,
+            u64::from(source.size).saturating_add(KEPT_FREE),
+            "this task’s files from its home need",
+        )?;
         let staging = parent.join(format!(".{run_id}.import"));
         private_directory(&staging)?;
         let archive = match OpenOptions::new()
@@ -164,18 +170,7 @@ impl WorkspaceTransfer {
             .stored_bytes()
             .saturating_mul(2)
             .saturating_add(KEPT_FREE);
-        let free = rustix::fs::statvfs(&self.project)
-            .map_or(u64::MAX, |disk| disk.f_bavail.saturating_mul(disk.f_frsize));
-        if needed > free {
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                format!(
-                    "The worker has {} free; this task’s checkout needs about {} there. Free space on the worker, or run this task on the home.",
-                    size_words(free),
-                    size_words(needed)
-                ),
-            ));
-        }
+        room_for(&self.project, needed, "this task’s checkout needs")?;
         history.fetch_into(checkout, taken).await?;
         let parent = run_git(checkout, &["rev-parse", "--verify", "FETCH_HEAD^"]).await?;
         if parent.trim() != source.head {
@@ -246,6 +241,29 @@ const COMMITS_REF: &str = "refs/althar/worker-head";
 /// What stays free on the worker's disk once a checkout is made: its agent and builds need room too.
 const KEPT_FREE: u64 = 256 * 1024 * 1024;
 
+/// Refuses what needs more of the disk `folder` is on than is free, as `StorageFull` in words the home shows as they
+/// are (agent.rs): what is free, what `what` needs, and what to do. Where the disk can't be read, it goes on, and the
+/// system says what it says.
+fn room_for(folder: &Path, needed: u64, what: &str) -> io::Result<()> {
+    let free = rustix::fs::statvfs(folder)
+        .map_or(u64::MAX, |disk| disk.f_bavail.saturating_mul(disk.f_frsize));
+    enough_room(free, needed, what)
+}
+
+fn enough_room(free: u64, needed: u64, what: &str) -> io::Result<()> {
+    if needed <= free {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::StorageFull,
+        format!(
+            "The worker has {} free; {what} about {} there. Free space on the worker, or run this task on the home.",
+            size_words(free),
+            size_words(needed)
+        ),
+    ))
+}
+
 /// A checkpoint, its parts in files of its scratch folder: they go with it once it is sent.
 pub(crate) struct WorkspacePatch {
     pub tree: String,
@@ -257,6 +275,21 @@ pub(crate) struct WorkspacePatch {
 }
 
 struct TemporaryIndex(PathBuf);
+
+/// How many passes the checkpoint's index takes at a folder's files: a file can go as Git reads it, as a sandbox's
+/// placeholder does once the command it stood in for ends (Claude Code's `.bash_profile`), and the next pass no longer
+/// finds it. Git leaves its index as it was where a pass fails.
+const RECORD_PASSES: usize = 3;
+
+/// Whether one of `RECORD_PASSES` of `git` succeeded.
+async fn recorded(mut git: impl FnMut() -> Command) -> io::Result<bool> {
+    for _ in 0..RECORD_PASSES {
+        if git().status().await?.success() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 impl Drop for TemporaryIndex {
     fn drop(&mut self) {
@@ -309,6 +342,13 @@ pub(crate) async fn workspace_patch(
     if objects.canonicalize()? != objects {
         return Err(invalid("The worker's Git object directory was replaced"));
     }
+    // What the checkout's own .git/info/exclude keeps out stays out, as its home's Git keeps it out there: the checkpoint
+    // reads the checkout through a Git folder of its own, which has none.
+    if let Ok(exclude) = crate::agent_files::read_in_checkout(directory, ".git/info/exclude") {
+        let info = index.0.join("info");
+        fs::create_dir_all(&info)?;
+        fs::write(info.join("exclude"), exclude)?;
+    }
     // Read the workspace through fresh Git configuration. A provider can edit
     // its own .git/config; its filters must not run in the worker supervisor.
     let git_in_index = |name: &str| {
@@ -350,9 +390,13 @@ pub(crate) async fn workspace_patch(
     if !git.status().await?.success() {
         return Err(invalid("Could not start the worker's workspace checkpoint"));
     }
-    let mut git = checkpoint_git();
-    git.args(["add", "-A", "--", "."]);
-    if !git.status().await?.success() {
+    if !recorded(|| {
+        let mut git = checkpoint_git();
+        git.args(["add", "-A", "--", "."]);
+        git
+    })
+    .await?
+    {
         return Err(invalid(
             "Could not record the files in the worker's workspace checkpoint",
         ));
@@ -362,14 +406,16 @@ pub(crate) async fn workspace_patch(
     let canvases = directory.join(".althar").join("canvases");
     if fs::symlink_metadata(&canvases).is_ok_and(|found| found.is_dir())
         && fs::symlink_metadata(directory.join(".althar")).is_ok_and(|found| found.is_dir())
+        && !recorded(|| {
+            let mut git = checkpoint_git();
+            git.args(["add", "-A", "-f", "--", ".althar/canvases"]);
+            git
+        })
+        .await?
     {
-        let mut git = checkpoint_git();
-        git.args(["add", "-A", "-f", "--", ".althar/canvases"]);
-        if !git.status().await?.success() {
-            return Err(invalid(
-                "Could not record the task's canvases in the worker's workspace checkpoint",
-            ));
-        }
+        return Err(invalid(
+            "Could not record the task's canvases in the worker's workspace checkpoint",
+        ));
     }
     let tree = checkpoint_git().args(["write-tree"]).output().await?;
     if !tree.status.success() || tree.stdout.len() > 66 {
@@ -515,6 +561,37 @@ async fn workspace_diff(
 mod tests {
     use super::*;
     use crate::{agent_workspace_set::WorkspaceSet, wire::AgentWorkspaceRepository};
+
+    #[tokio::test]
+    async fn records_again_where_a_file_went_as_it_was_read() -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let passes = fixture.path().join("passes");
+        // A pass that fails once, as one that met a file going does; the next finds nothing gone.
+        let pass = || {
+            let mut sh = Command::new("/bin/sh");
+            sh.args(["-c", "echo >> \"$0\"; [ \"$(wc -l < \"$0\")\" -ge 2 ]"])
+                .arg(&passes);
+            sh
+        };
+        assert!(recorded(pass).await?);
+        assert_eq!(fs::read_to_string(&passes)?.lines().count(), 2);
+        // One that fails each time still fails, after its passes.
+        assert!(!recorded(|| Command::new("/bin/false")).await?);
+        Ok(())
+    }
+
+    #[test]
+    fn says_plainly_when_the_disk_has_no_room_and_goes_on_where_it_has() {
+        const MIB: u64 = 1024 * 1024;
+        assert!(enough_room(512 * MIB, 512 * MIB, "this task’s checkout needs").is_ok());
+        let refused = enough_room(127 * MIB, 300 * MIB, "this task’s files from its home need")
+            .expect_err("Too little room");
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(
+            refused.to_string(),
+            "The worker has 127 MB free; this task’s files from its home need about 300 MB there. Free space on the worker, or run this task on the home."
+        );
+    }
 
     #[tokio::test]
     async fn stages_an_authenticated_bundle_and_exports_worker_commits_and_dirty_files()
@@ -683,6 +760,17 @@ mod tests {
         assert!(String::from_utf8_lossy(&index_patch.bytes()?).contains("+Forced into the index"));
         assert!(String::from_utf8_lossy(&copied.patch.bytes()?).contains("+New working contents"));
         drop(copied);
+
+        // What its own .git/info/exclude keeps out stays out of the checkpoint, as its home's Git keeps it out.
+        fs::create_dir_all(worker.join(".git/info"))?;
+        fs::write(worker.join(".git/info/exclude"), "kept-out.txt\n")?;
+        fs::write(worker.join("kept-out.txt"), "Not the project's\n")?;
+        let excluded = workspace_patch(&worker, "exclude", &tree, &head, false, large).await?;
+        let excluded_patch = String::from_utf8_lossy(&excluded.patch.bytes()?).into_owned();
+        assert!(!excluded_patch.contains("kept-out.txt"));
+        assert!(excluded_patch.contains("+Unsaved in Git"));
+        drop(excluded);
+        fs::remove_file(worker.join("kept-out.txt"))?;
 
         // More than an older home takes: said, with what to do, and the changes stay.
         // Bytes Git can't pack smaller, as a build's output is.

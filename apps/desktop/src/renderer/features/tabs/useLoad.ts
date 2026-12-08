@@ -5,11 +5,12 @@ import type { Load, LoadShare } from '@althar/contracts'
 import { type LoadAgents, type LoadGlance, type LoadMeterText, type LoadRow, type LoadWorker } from '@althar/ui/chrome'
 import { MemoryPressure, Room } from '@althar/ui/foundations'
 
-import { useServices } from '../../data/services'
-import { brandOf } from '../../shared/agents'
-import { usePlaces } from '../../shared/usePlaces'
-import { loadWorkerOf, useWorkers } from '../../shared/useWorkers'
-import { usePreferences } from '../../shared/usePreferences'
+import { reads } from '../../data/reads'
+import { useServices } from '../../data/Services'
+import { brandOf } from '../../shared/models/agents'
+import { usePlaces } from '../../shared/computers/usePlaces'
+import { loadWorkerOf, useWorkers } from '../../shared/computers/useWorkers'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { useWindowHome } from '../homes/windowHome'
 
 /*
@@ -150,6 +151,8 @@ export const useLoad = (projects: boolean): LoadModel => {
   const load = on ? reading.data : undefined
   const agents = usePlaces(on)
   const workers = useWorkers(on)
+  // The agents a worker couldn't start, named as this home names them.
+  const homeAgents = useQuery({ ...reads(client).status(), enabled: on }).data?.agents
   const home = useWindowHome()
 
   const open = (id: string) => {
@@ -164,7 +167,10 @@ export const useLoad = (projects: boolean): LoadModel => {
   return {
     glance: load === undefined ? null : glanceOf(load),
     agents,
-    workers: workers === null ? null : workers.workers.map((one) => loadWorkerOf(one)),
+    workers:
+      workers === null
+        ? null
+        : workers.workers.map((worker) => loadWorkerOf(worker, (id) => homeAgents?.find((agent) => agent.id === id)?.name ?? id)),
     openWorker: (id) => void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: id } }),
     open,
     hide: () => set('showLoad', false),

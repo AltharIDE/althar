@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use prost::Message;
@@ -16,20 +17,23 @@ use tonic::transport::Channel;
 
 use crate::{
     agent::{
-        AgentUnit, CHUNK_BYTES, COULD_NOT_START, Failure, LOST_LEASE, Provider, STOP_TIMEOUT,
-        Sender, local_deadline, send, stop_group, unit_write, update_unit_lease,
+        AgentUnit, CHUNK_BYTES, Failure, LOST_LEASE, Provider, STOP_TIMEOUT, Sender,
+        launch_failure, local_deadline, send, stop_group, unit_write, update_unit_lease,
     },
     agent_preview::forward_preview,
+    agent_said::{HELD, HelperLink},
     agent_setup::workspace_folder,
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_terminal::{FRONT, PRINTED, UNIT_FLOW, UNIT_SIZE, login_shell, side, terminal_args},
     agent_workspace::WorkspaceTransfer,
+    althar_relay::PreviewPace,
     valid_id,
     wire::{
-        AgentHelperStart, AgentManagedExit, AgentManagedInput, AgentManagedOutput, AgentManagedRef,
-        AgentManagedStart, AgentPreviewOpen, AgentRunOutcome, AgentSkillFiles, AgentTerminalFlow,
-        AgentTerminalFront, AgentTerminalSize, AgentTerminalStart, AgentWorkspaceSetupSource,
-        AgentWorkspaceSource, agent_worker_frame::Payload as WorkerMessage,
+        AgentHelperResume, AgentHelperResumed, AgentHelperStart, AgentManagedExit,
+        AgentManagedInput, AgentManagedOutput, AgentManagedRef, AgentManagedStart,
+        AgentPreviewOpen, AgentRunOutcome, AgentSkillFiles, AgentTerminalFlow, AgentTerminalFront,
+        AgentTerminalSize, AgentTerminalStart, AgentWorkspaceSetupSource, AgentWorkspaceSource,
+        agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -37,13 +41,15 @@ use crate::{
 const HELPER_INPUT: usize = 48;
 const TERMINAL_INPUT: usize = 1024;
 
-pub(crate) struct ManagedCommands<'a> {
-    run_id: &'a str,
-    root: &'a Path,
-    parent: &'a str,
+pub(crate) struct ManagedCommands {
+    run_id: String,
+    root: PathBuf,
+    parent: String,
     /// The tools the run's setup installs (`name@version`): each command and helper finds them first, as its agent does.
     tools: Vec<String>,
     outgoing: Sender,
+    /// Its helpers go on through the stream ending, for its home to take up again with its run (agent_said.rs).
+    keeps_helpers: bool,
     lease: watch::Sender<Instant>,
     active: HashMap<String, ActiveCommand>,
     pending: Option<PendingHelper>,
@@ -83,6 +89,8 @@ struct ActiveCommand {
     /// A terminal's size and whether what it prints is held, as the home said them last.
     terminal: Option<watch::Sender<TerminalState>>,
     checkout: Option<PathBuf>,
+    /// A helper kept through its stream ending: where what it says goes, and what of it the home has.
+    link: Option<Arc<HelperLink>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,22 +112,24 @@ enum Program {
     },
 }
 
-impl<'a> ManagedCommands<'a> {
+impl ManagedCommands {
     pub(crate) fn new(
-        run_id: &'a str,
-        root: &'a Path,
-        parent: &'a str,
+        run_id: &str,
+        root: &Path,
+        parent: &str,
         tools: &[String],
         outgoing: Sender,
         until: Instant,
+        keeps_helpers: bool,
     ) -> Self {
         let (lease, _) = watch::channel(until);
         Self {
-            run_id,
-            root,
-            parent,
+            run_id: run_id.to_owned(),
+            root: root.to_owned(),
+            parent: parent.to_owned(),
             tools: tools.to_vec(),
             outgoing,
+            keeps_helpers,
             lease,
             active: HashMap::new(),
             pending: None,
@@ -136,7 +146,71 @@ impl<'a> ManagedCommands<'a> {
         self.lease.send_replace(until);
     }
 
-    pub(crate) fn preview(&mut self, request: AgentPreviewOpen, channel: Channel) {
+    /// Its stream ended, its run kept: its helpers go on, what they say held for its home to take up again (`resume`);
+    /// its commands, terminals and previews stop, and a helper still uploading isn't started.
+    pub(crate) fn detach(&mut self) {
+        let (gone, _) = mpsc::channel(1);
+        self.outgoing = gone;
+        self.pending = None;
+        self.previews.abort_all();
+        for command in self.active.values() {
+            match &command.link {
+                Some(link) => link.detach(),
+                None => {
+                    command.stop.send_replace(true);
+                }
+            }
+        }
+    }
+
+    /// Taken up on a stream again: each helper its home names goes on there, from what the home has of what it said; any
+    /// other stops. What it took of what the home sent each, for the home to send the rest again.
+    pub(crate) fn resume(
+        &mut self,
+        outgoing: Sender,
+        wanted: &[AgentHelperResume],
+    ) -> Vec<AgentHelperResumed> {
+        self.outgoing = outgoing;
+        let mut resumed = Vec::new();
+        for (id, command) in &self.active {
+            let named = wanted.iter().find(|one| &one.command_id == id);
+            match (&command.link, named) {
+                (Some(link), Some(named))
+                    if !link.ended() && link.said().again_from(named.output_received) =>
+                {
+                    resumed.push(AgentHelperResumed {
+                        command_id: id.clone(),
+                        input_received: link.input_received(),
+                    });
+                }
+                _ => {
+                    command.stop.send_replace(true);
+                }
+            }
+        }
+        resumed
+    }
+
+    /// The helpers taken up go on to its stream, once it has said so: what each held first.
+    pub(crate) fn attach(&self, resumed: &[AgentHelperResumed]) {
+        for one in resumed {
+            if let Some(link) = self
+                .active
+                .get(&one.command_id)
+                .and_then(|command| command.link.as_ref())
+            {
+                link.attach(self.outgoing.clone());
+            }
+        }
+    }
+
+    /// Opens a preview of a command's server over `channel`, at `pace` where it is given (agent_preview.rs).
+    pub(crate) fn preview(
+        &mut self,
+        request: AgentPreviewOpen,
+        channel: Channel,
+        pace: Option<Arc<PreviewPace>>,
+    ) {
         let Some(managed) = request
             .managed
             .filter(|managed| managed.run_id == self.run_id)
@@ -167,7 +241,7 @@ impl<'a> ManagedCommands<'a> {
             tokio::select! {
                 _ = stopped.changed() => {},
                 _ = process.changed() => {},
-                _ = forward_preview(channel, request.tunnel_id, group, port) => {},
+                _ = forward_preview(channel, request.tunnel_id, group, port, pace) => {},
             }
         });
     }
@@ -422,9 +496,13 @@ impl<'a> ManagedCommands<'a> {
         }
         if let Some(command) = self.active.get(&managed.command_id)
             && let Some(input) = &command.input
-            && input.try_send(request.data).is_err()
         {
-            command.stop.send_replace(true);
+            let count = request.data.len();
+            if input.try_send(request.data).is_err() {
+                command.stop.send_replace(true);
+            } else if let Some(link) = &command.link {
+                link.took(count);
+            }
         }
         Ok(())
     }
@@ -488,6 +566,8 @@ impl<'a> ManagedCommands<'a> {
             }
             _ => (None, None),
         };
+        let link = (self.keeps_helpers && matches!(program, Program::Provider { .. }))
+            .then(|| HelperLink::new(self.outgoing.clone()));
         self.active.insert(
             managed.command_id.clone(),
             ActiveCommand {
@@ -499,6 +579,7 @@ impl<'a> ManagedCommands<'a> {
                     .checkout
                     .as_ref()
                     .map(|upload| upload.destination.clone()),
+                link: link.clone(),
             },
         );
         let root = self.root.to_owned();
@@ -515,11 +596,18 @@ impl<'a> ManagedCommands<'a> {
                 outgoing,
                 directory,
                 program,
+                link,
             };
+            let asked = stopped.clone();
             let (outcome, exit_code) = requested
                 .run(lease, stopped, process, incoming, shown, files)
                 .await;
             let id = requested.managed.command_id.clone();
+            if let Some(link) = &requested.link {
+                requested.finish_kept(link, asked, outcome, exit_code).await;
+                link.end();
+                return id;
+            }
             let _ = send(
                 &requested.outgoing,
                 WorkerMessage::ManagedExit(AgentManagedExit {
@@ -574,6 +662,7 @@ struct Command {
     outgoing: Sender,
     directory: String,
     program: Program,
+    link: Option<Arc<HelperLink>>,
 }
 
 impl Command {
@@ -636,12 +725,16 @@ impl Command {
             return (AgentRunOutcome::StartFailed, None);
         };
         process.send_replace(Some(unit.group.clone()));
-        let result = match shown {
-            Some(shown) => {
+        let result = match (shown, &self.link) {
+            (Some(shown), _) => {
                 self.serve_terminal(&mut unit, &mut lease, stopped, incoming, shown)
                     .await
             }
-            None => self.serve(&mut unit, &mut lease, stopped, incoming).await,
+            (None, Some(link)) => {
+                self.serve_kept(&mut unit, &mut lease, stopped, incoming, link)
+                    .await
+            }
+            (None, None) => self.serve(&mut unit, &mut lease, stopped, incoming).await,
         };
         process.send_replace(None);
         if !stop_group(&unit.name, &unit.group).await {
@@ -746,7 +839,7 @@ impl Command {
                         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
                             let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                             return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                                Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                                Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                                 None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                                 Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                             });
@@ -812,7 +905,7 @@ impl Command {
                     if size == 0 {
                         let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                         return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                            Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                             None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                             Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                         });
@@ -821,5 +914,242 @@ impl Command {
                 }
             }
         }
+    }
+
+    /// A helper kept through its stream ending: what it says goes to the stream its home has it on now, and is held while
+    /// there is none, said again from where the home's copy stops once it is taken up again (agent_said.rs). It waits to
+    /// say more while too much is held.
+    async fn serve_kept(
+        &self,
+        unit: &mut AgentUnit,
+        lease: &mut watch::Receiver<Instant>,
+        mut stopped: watch::Receiver<bool>,
+        mut incoming: Option<mpsc::Receiver<Vec<u8>>>,
+        link: &HelperLink,
+    ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
+        if *stopped.borrow_and_update() {
+            return Ok((AgentRunOutcome::Stopped, None));
+        }
+        let mut until = *lease.borrow_and_update();
+        timeout_at(until, unit.input.write_u64_le(local_deadline(until))).await??;
+        let mut to = link.subscribe();
+        let mut sender = to.borrow_and_update().clone();
+        // Ready on the stream it started on. One that ended meanwhile: its home stops it, never having had it.
+        if let Some(sender) = &sender {
+            let _ = send(sender, WorkerMessage::ManagedReady(self.managed.clone())).await;
+        }
+        // A stream its words couldn't go on: they wait for the next.
+        let mut broken = false;
+        let mut data = [0; CHUNK_BYTES];
+        loop {
+            let piece = match (&sender, broken) {
+                (Some(_), false) => link.said().next(CHUNK_BYTES),
+                _ => None,
+            };
+            let room = link.said().unsent() < HELD;
+            let going = async {
+                match (&sender, &piece) {
+                    (Some(sender), Some(piece)) => {
+                        send(
+                            sender,
+                            WorkerMessage::ManagedOutput(AgentManagedOutput {
+                                managed: Some(self.managed.clone()),
+                                data: piece.clone(),
+                            }),
+                        )
+                        .await
+                    }
+                    _ => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(until) => return Ok((AgentRunOutcome::Unconfirmed, None)),
+                _ = stopped.changed() => return Ok((AgentRunOutcome::Stopped, None)),
+                changed = lease.changed() => {
+                    changed?;
+                    until = *lease.borrow_and_update();
+                    update_unit_lease(&mut unit.input, until).await?;
+                }
+                changed = to.changed() => {
+                    changed?;
+                    sender = to.borrow_and_update().clone();
+                    broken = false;
+                }
+                input = async { match &mut incoming { Some(source) => source.recv().await, None => std::future::pending().await } } => {
+                    let Some(input) = input else { return Ok((AgentRunOutcome::Stopped, None)); };
+                    timeout_at(until, unit_write(&mut unit.input, &input)).await??;
+                }
+                went = going, if piece.is_some() => match went {
+                    Ok(()) => link.said().went(piece.as_ref().map_or(0, Vec::len)),
+                    Err(_) => broken = true,
+                },
+                read = unit.output.read(&mut data), if room => {
+                    let size = read?;
+                    if size == 0 {
+                        let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
+                        return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
+                            Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
+                            None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
+                            Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
+                        });
+                    }
+                    link.said().take(&data[..size]);
+                }
+            }
+        }
+    }
+
+    /// A kept helper that ended: the rest of what it said, then how it ended, to its home, once it has it on a stream.
+    /// One stopped while no stream has it is no one's to hear of.
+    async fn finish_kept(
+        &self,
+        link: &HelperLink,
+        stopped: watch::Receiver<bool>,
+        outcome: AgentRunOutcome,
+        exit_code: Option<u32>,
+    ) {
+        let mut to = link.subscribe();
+        loop {
+            let sender = to.borrow_and_update().clone();
+            match sender {
+                Some(sender) => {
+                    let told = async {
+                        loop {
+                            let piece = link.said().next(CHUNK_BYTES);
+                            let Some(piece) = piece else { break };
+                            let count = piece.len();
+                            send(
+                                &sender,
+                                WorkerMessage::ManagedOutput(AgentManagedOutput {
+                                    managed: Some(self.managed.clone()),
+                                    data: piece,
+                                }),
+                            )
+                            .await?;
+                            link.said().went(count);
+                        }
+                        send(
+                            &sender,
+                            WorkerMessage::ManagedExit(AgentManagedExit {
+                                managed: Some(self.managed.clone()),
+                                outcome: outcome.into(),
+                                exit_code,
+                            }),
+                        )
+                        .await
+                    };
+                    tokio::select! {
+                        told = told => if told.is_ok() { return },
+                        changed = to.changed() => if changed.is_err() { return } else { continue },
+                    }
+                }
+                None if *stopped.borrow() => return,
+                None => {}
+            }
+            if to.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUN: &str = "war_0123456789abcdef0123456789abcdef";
+    const ENDED: &str = "proc_0123456789abcdef0123456789abcdef";
+
+    fn named(run_id: &str, command_id: &str) -> Option<AgentManagedRef> {
+        Some(AgentManagedRef {
+            run_id: run_id.into(),
+            command_id: command_id.into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn refuses_what_names_no_command_of_its_run_and_lets_go_of_what_names_one_that_ended()
+    -> io::Result<()> {
+        let (outgoing, mut frames) = mpsc::channel(4);
+        let mut commands = ManagedCommands::new(
+            RUN,
+            Path::new("/nonexistent"),
+            "run.scope",
+            &[],
+            outgoing,
+            Instant::now(),
+            true,
+        );
+        assert!(!commands.has_commands());
+        commands.renew(Instant::now());
+        // None, another run's, or a command ID that isn't one.
+        for refused in [
+            None,
+            named("war_ffffffffffffffffffffffffffffffff", ENDED),
+            named(RUN, "proc_1"),
+        ] {
+            let start = AgentManagedStart {
+                managed: refused.clone(),
+                command: "true".into(),
+                ..Default::default()
+            };
+            assert!(commands.start(start).is_err());
+            let size = AgentTerminalSize {
+                managed: refused.clone(),
+                cols: 80,
+                rows: 24,
+            };
+            assert!(commands.terminal_size(size).is_err());
+            let flow = AgentTerminalFlow {
+                managed: refused.clone(),
+                paused: true,
+            };
+            assert!(commands.terminal_flow(flow).is_err());
+            let input = AgentManagedInput {
+                managed: refused.clone(),
+                data: b"y\n".to_vec(),
+            };
+            assert!(commands.input(input).is_err());
+            if let Some(refused) = refused {
+                assert!(commands.stop(refused).await.is_err());
+            }
+        }
+        // One that ended in between: what the home says of it goes nowhere, but more than a frame holds is its mistake.
+        let size = AgentTerminalSize {
+            managed: named(RUN, ENDED),
+            cols: 120,
+            rows: 40,
+        };
+        assert!(commands.terminal_size(size).is_ok());
+        let flow = AgentTerminalFlow {
+            managed: named(RUN, ENDED),
+            paused: true,
+        };
+        assert!(commands.terminal_flow(flow).is_ok());
+        let input = |data: Vec<u8>| AgentManagedInput {
+            managed: named(RUN, ENDED),
+            data,
+        };
+        assert!(commands.input(input(b"y\n".to_vec())).is_ok());
+        assert!(commands.input(input(Vec::new())).is_err());
+        assert!(commands.input(input(vec![b'y'; CHUNK_BYTES + 1])).is_err());
+        if let Some(ended) = named(RUN, ENDED) {
+            commands.stop(ended).await?;
+        }
+        assert!(commands.checkout(ENDED).is_none());
+        // Its stream ends and is taken up again: it has nothing to go on with.
+        commands.detach();
+        let (again, _) = mpsc::channel(4);
+        let wanted = AgentHelperResume {
+            command_id: ENDED.into(),
+            output_received: 0,
+        };
+        let resumed = commands.resume(again, &[wanted]);
+        assert!(resumed.is_empty());
+        commands.attach(&resumed);
+        assert!(!commands.has_commands());
+        assert!(frames.try_recv().is_err());
+        Ok(())
     }
 }

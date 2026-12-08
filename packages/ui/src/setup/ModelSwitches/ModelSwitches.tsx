@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { CheckList } from '../../primitives/CheckList/CheckList'
 import { Field } from '../../primitives/Field/Field'
 import s from './ModelSwitches.module.css'

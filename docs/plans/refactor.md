@@ -17,8 +17,8 @@ Six causes explain most of the pain. Each is measured below, and each measure
 is a baseline that may only fall (`.github/measures.json`).
 
 1. **Every feature goes through the same few files.** The contract
-   (`packages/contracts/src/Api.ts`, 6,901 lines) is in 27% of all commits, and
-   the runtime's `Api.ts` and `Queries.ts` sit beside it. One new call needed
+   (`packages/contracts/src/protocol/api.ts`, 6,901 lines) is in 27% of all commits, and
+   the runtime's `api/api.ts` and `queries.ts` sit beside it. One new call needed
    seven edits across the seam, five of them mechanical: a stub line in two
    test files, a `vi.fn` in the desktop's fake client, a copied member in the
    desktop's client. Any two migrations in flight conflicted, on the tail of
@@ -96,7 +96,7 @@ Guard the wire and remove the busywork that made every later step expensive.
 - **0.8 Layers as a table (M).** `packages/runtime/layers.js` places every
   module in one of eight layers, and `althar/layers` refuses an import up them
   and a module it doesn't place.
-- **0.9 A size gate that doesn't force bad splits (S).** `Queries.ts` is left
+- **0.9 A size gate that doesn't force bad splits (S).** `queries.ts` is left
   out until 1.4, and the gate's message points at the layers.
 - **0.10 What the review found (S).** The lead-switch fix in `ProjectView`, the
   two calls the socket list named that don't exist, the `once()` that did
@@ -117,11 +117,11 @@ Guard the wire and remove the busywork that made every later step expensive.
   store and on the sign-ins a connection started.
 - **1.3 Handlers by area (M).** Each area's handlers in `packages/runtime/src/api/<area>.ts`,
   taking only the services they use, on a small kit of what several share;
-  `Api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
+  `api/api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
 - **1.4 Queries by screen (M, medium risk).** Items, thread, board, home,
   standing and feed, behind the same service, with one watcher that writes
-  cards. Landed: each screen's reads a module of `packages/runtime/src/queries/`
-  on a kit of what several share, which `Queries.ts` composes, under the size
+  cards. Landed: each screen's reads a module of `packages/runtime/src/read/queries/`
+  on a kit of what several share, which `queries.ts` composes, under the size
   gate like every other file.
 - **1.5 Screen reads off the main thread (M, high risk).** To the read workers,
   with an eye on their 32-job queue. Its own item, because it changes timing.
@@ -239,7 +239,7 @@ Its first slices start beside Phase 1.
   changes no behaviour. Tests get `settle()` and `tick(name)`, then a runtime
   test kit replaces module-level recorders, `process.env` writes and
   synchronous git. This takes over Phase 4 of [Tests that hold](tests-that-hold.md).
-  Landed, its first slice: the thin registry (`packages/runtime/src/Background.ts`),
+  Landed, its first slice: the thin registry (`packages/runtime/src/kit/background/background.ts`),
   each runtime's own, through which 37 loops of 25 modules start by name, forked
   in the scope they were, failing and stopping as they did: those on a timer
   (`every`, on the Clock) and those that wait on a queue, the record or a stream
@@ -247,7 +247,7 @@ Its first slices start beside Phase 1.
   loop, from the moment it gathers in. What a round hands to a fiber of its own
   goes through `fork` where it ends by itself (a settled task's stop, a stall's
   action, the end of a review after a merge). `settle()` and `tick(name)` are in
-  the runtime's `tests/support.ts`: they wait on the registry, not the clock, and
+  the runtime's `tests/support/support.ts`: they wait on the registry, not the clock, and
   give up by the test's own time. Two tests that slept a second for a loop tick it
   instead. Forks that don't start by name are a measure. Left: the plans'
   countdown, the usage-limit holds and the host's pressure, whose rounds have to
@@ -258,7 +258,7 @@ Its first slices start beside Phase 1.
   the change, as an outbox on `work_items` or cursors over `record_events`;
   `Live` goes back to streaming the window. First: the reaction to a turn's end.
   Landed, its first slice: what follows a turn's end, on an outbox on
-  `work_items` (`packages/runtime/src/FollowUps.ts`). An outbox rather than
+  `work_items` (`packages/runtime/src/store/records/followUps.ts`). An outbox rather than
   cursors, for three reasons: `work_items` is the outbox 07 describes already,
   with the states, the holder and the attempts a follow-up needs, so nothing
   had to be migrated; a turn's end is given to its reactions only once all of
@@ -266,7 +266,7 @@ Its first slices start beside Phase 1.
   which a cursor woken by the record growing would read before; and a launch
   tells its own follow-ups from an earlier one's by who holds them, as
   `outward.ts` tells its actions. A turn's end is owed in the transaction that
-  records it (`sessionTurns.ts`), one work item each, and given as Live says
+  records it (`sessions/turns/turns.ts`), one work item each, and given as Live says
   the turn ended to each reaction as work of its own by name, one after
   another: Runs checking a step for its report, Changes looking at a lead's
   conflict round, its checks, what it committed and its branches, a helper's
@@ -310,32 +310,89 @@ Its first slices start beside Phase 1.
   what it gave again, and warns of each it couldn't read; and three loops
   that woke for every event on Live, each message's every streamed growth
   among them, are gone: Live's listeners went from 10 to 7, a count that
-  only falls. Left: what
-  follows the person's words, a turn's start, the connection and a fresh
-  reading of an account's plan, which only Runs still takes from Live, so
-  its `among` stays (the person's words close a waiting lead's card and
-  release its wait on something outside, which the turn they start does
-  again); Busy's end of a session that waited for a place, in memory
-  (`turns`) and on its thread (`waits_for_place`), which rides on Live with
-  its wake; the card in the coordinator's thread for a draft whose plan
-  never came, posted at its turn's end from what `Coordinator.drafts`
-  follows on Live in memory, which a restart loses, though a board reads
-  such a draft as the person's on its face; a call closed other than one set
-  aside and answered, which owes nothing; what ends as the runtime closes, once its modules have stopped
-  listening, which is done with nothing given, as a restart carries it on
-  itself; a turn a stop cut short, which owes nothing, so Changes' hold and
-  push at launch (`holdAfterRestart`, `pushNow`) stay; Stalls, Busy's wake,
-  Overlaps and the wait on a review's turn, which read Live as what happens
-  now, and stay; and a `run` loop that takes from a queue yields between its
-  rounds, where `settle` can find it idle with work still queued, which
-  FollowUps forks by name to avoid and other loops may share.
+  only falls.
+  Its third slice: what only Runs still took from Live. The person's words
+  are owed in the transaction that accepts them (`Sessions.send`), by their
+  input, and the start of a turn that carries them in the one that records
+  its prompt sent (`sessions/turns/turns.ts`), by its turn, in one step with what
+  it gives that nothing interrupts, only while the turn still runs; one
+  over or stopped by then is done with nothing given (`forgo`). Their word
+  is only what they sent from a window or a paired device (`personsWord`):
+  a socket's message, shown in the thread, answers nothing, as it did
+  before. Each is an end of its own kind, given to Runs with turns' and
+  sessions' ends, one at a time in the order they came: the words close a
+  waiting lead's card, answering the calls open as they were sent, and
+  release its wait on something outside; the turn carries its step on.
+  After a restart the words do the same, which is safe twice, and a turn
+  they started that Althar's stop cut short before its step went on has
+  that step carried on as a restart carries on one at work, once it has a
+  place: only where its session ended as the runtime closed, or was found
+  live after a crash, never where the person stopped it. The connection, a fresh reading of an account's plan and an agent
+  trying its service again mid-turn are what happens now: none is in the
+  record, and what waits for them is looked at again as Althar starts, so
+  nothing is owed; Runs hears them in its stall watch's loop, its one on
+  Live. So Runs' `among` went, and with it FollowUps' places among what a
+  module hears, which no module needs now: each reaction goes in the order
+  given. Live's listeners went from 7 to 6. Busy's end of a session that
+  waited for a place is a reaction too (`Busy.sessionEnded`): a restart
+  that came before it was done started again the agent the person had
+  stopped, `restored` reading the wait left on its thread as one Althar's
+  stop cut short. Now, given again, it lets that wait go where no session
+  came on the thread since; `restored` leaves a thread whose session's end
+  is still owed, read once a look through the index of what is claimed;
+  and an end as the runtime closes owes nothing, as a restart carries it
+  on itself. The coordinator's card for a draft whose
+  plan never came was posted with the draft already, outside its
+  transaction: it is posted in the transaction that makes the draft now
+  (`card`), once however often its command is given, so a restart has it
+  whatever became of its turn's end, which only reads it again. And a `run`
+  loop takes from its queue through the registry (`loop.take`), which marks
+  what it took in the step that takes it: `settle` never finds a loop idle
+  with work waiting in its queue, or taken and not yet in its round. The
+  seven loops that took from a queue do; FollowUps still forks each end by name,
+  as its order, not to avoid the gap. Left: a call closed other than one
+  set aside and answered, which owes nothing; a turn a stop cut short,
+  which owes nothing, so Changes' hold and push at launch
+  (`holdAfterRestart`, `pushNow`) stay; Stalls, with what Runs looks at
+  now, Busy's wake, Overlaps, the coordinator's live drafts and the wait on
+  a review's turn, which read Live as what happens now, and stay; and a
+  loop woken by the record growing (the ledger's `listen`) or by a stream,
+  whose wake `settle` doesn't see until its round begins.
+  Its fourth slice: those loops take their wake through the registry too.
+  The ledger gives each listener a queue it offers a wake to as what grew
+  the record commits, and Live and the sign-ins say each event to each
+  listener's own queue (`kit/background/listeners.ts`), offered to all
+  before any is woken, rather than through a PubSub, which hands what it
+  publishes straight to a fiber waiting on it, out of the registry's sight
+  until that fiber runs. A loop takes the record's wake with `loop.listen`
+  and each event it hears with `loop.stream`, a round each, as it takes
+  from a queue with `loop.take`, so from the moment a wake comes to the end
+  of the round it starts, `settle` waits. Eleven loops do: the
+  coordinator's drafts and its drafts discarded, Overlaps, Stalls, Busy's
+  hearing, the models' and usage data's sign-ins, usage data's and Nudges'
+  reads of the record, the card watcher, woken by the record or a card
+  asked for, and the relay's renewal, which took from its queue past the
+  registry; and an overlap's look is forked by name, so what an edit
+  starts is waited for too. Each has a test that settles with every round
+  but a timer's begun late (`late`), as on a busy machine, which fails
+  without it. A loop whose first round comes before it waits makes its
+  queue its own first (`claim`), so what comes during that round counts,
+  and the card watcher's back-off after a round that failed rests
+  (`rest`), settled though the record grows meanwhile. The
+  registry sees a wake only once it is offered: what comes from outside, a
+  relay's message on its socket, an agent's on its pipe or a sign-in
+  check's process, is under way before then, and a test waits until it
+  is. Left: the forks that don't start by name, the plans' countdown and
+  the usage-limit holds among them, whose waits `settle` doesn't see; and
+  a timer's wake, between its sleep and its round, which a test ticks
+  rather than moving the clock.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
   its status, from the domain lifecycles, with the fact in the same statement
   and rows decoded with schemas. Illegal edges are logged for a release before
   they are refused. In order: node attempts, tasks, runs, attention requests.
-  Landed, its first slice: the helper, `move` (`packages/runtime/src/records.ts`),
+  Landed, its first slice: the helper, `move` (`packages/runtime/src/store/records/records.ts`),
   which moves a row's state from where its caller needs it to stand, or from
   wherever it stands, with what else changes and its next revision, in one
   statement, each edge checked against its lifecycle in `@althar/domain`; one
@@ -354,80 +411,148 @@ Its first slices start beside Phase 1.
   forbids from where it stands, before anything moves. The domain draws an
   attention request's lifecycle, as doc 01's lifetimes say it, and doc 05 draws
   it too. The calls' other writer withdraws an undone turn's calls in one UPDATE
-  that moves no revision (`turnUndo.ts`), which `move` would.
-  Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
-  in the same statement and rows decoded with schemas; an undone turn's calls,
-  once their revision is to move; where a task, a run and a call are made,
-  still in the modules that ask for them, not their own, as `admitAttempt` is
-  for an attempt; and refusing what the lifecycle forbids, once each edge below
-  is decided. These are the edges node attempts take that their lifecycle
-  forbids, seen in the runtime's tests or read from the code, each logged now
-  with its caller. Each is a decision: the lifecycle and doc 05 draw it, or the
-  code takes another way.
-  - **admitted to held**: a step that waits before it starts, for a place
-    (`Runs.waitForPlace`), for its checkout (`runCheckouts.holdForCheckout`), or
-    for a reset, its agent nearly out (`runCapacity.holdForLimit`).
-  - **held to admitted**: a held step given its place (`Runs.startPlaced`),
-    handed on from a usage limit (`runRecovery.handOverHeld`), or done waiting
-    on something outside (`runRecovery.pollExternal`).
-  - **waiting_attention to held**: a step the person answered, or a restart
-    stopped, waiting for a place (`Runs.waitForPlace`), or for a reset
-    (`runRecovery.waitForReset`).
-  - **admitted or held to waiting_attention**: a step that couldn't start, or
-    held and not handed on, asks the person (`Runs.stuckAsked`); one a restart
-    stopped before it started, whose lead asked a question, waits on the answer
-    (`runRecovery.interrupted`).
-  - **failed to waiting_attention**: a stuck call reopened as its answer failed
-    to carry on, its attempt back out of an end (`runRecovery.reopenStuck`).
-  - **running, waiting_attention or held to cancelled**, without cancelling: a
-    task stopped (`Tasks.suspend`) or unstarted (`Runs.unstart`), its project
-    removed (`Projects.remove`), its review skipped (`runPlanChanges.skipReview`),
-    its stopped run replaced by a Ship (`runShipping.ship`), or a step skipped
-    or abandoned as the person answered (`runRecovery.carryOn`). The sweeps of
-    a stop, an unstart, a removal and a Ship take `ready`, `verifying`,
-    `uncertain` and `reconciling` to cancelled too, though nothing writes those
-    states.
-  - **admitted, waiting_attention or held to failed**: a step handed to another
-    agent, or tried again, ends failed (`runRecovery.carryOn`): the lifecycle
-    ends a handover as `superseded`, and fails an attempt only from running,
-    verifying or reconciling.
-  - **admitted or waiting_attention to succeeded**: a step's report kept while
-    it waits on the person, or before it ran (`Runs.ended`, from `finish_step`,
-    a review's verdict, and a round or an aside that ends quietly).
-  - **Where an attempt starts**: it is made `admitted` (`admitAttempt`), where
-    doc 05 draws it starting at `ready`, which nothing writes.
+  that moves no revision (`sessions/turns/undo.ts`), which `move` would.
+  Its third slice decided each edge the code took that a lifecycle forbade:
+  the doc follows the code where it is a real flow, and of the two that only
+  a race took, one is fixed and the other could never happen. `move` now
+  refuses what a lifecycle forbids under the tests, as a defect that names
+  the edge and whose move it was (`ForbiddenMove`), so a move nobody drew
+  fails the test that makes it rather than drifting. However it is caught,
+  and on whatever fiber, `move` tells it to a list the tests' shared setup
+  reads, which fails the test that made one once it ends, naming the edge
+  and whose move it was; a test that refuses one on purpose takes it
+  (`takeRefused`). Where it matters for what runs next, the catches that keep
+  a failure to where it happened let it through too (`refusedOr`):
+  `contained`, FollowUps' reactions, a step's starts, hand-overs and
+  publishing that would ask the person instead, and Reviews' startup. In a
+  release it is logged as an error and made all the same,
+  so an edge nobody foresaw never breaks the person's work. The tests'
+  shared setup says to refuse (`ALTHAR_REFUSE_FORBIDDEN_MOVES`, read by
+  `RefuseForbidden` in `records.ts`); a runtime started as a release
+  (`release`) never does, whatever the environment says, and the packaged
+  desktop app, the host's entry and the command line start theirs so. A
+  lifecycle says where its rows are made, too (`starts`). What was decided:
+  - **Node attempts**: the domain and doc 05 draw, each with what Althar does
+    there, admitted to held (a step that waits before it starts, for a place,
+    its checkout or a reset); held to admitted (a held step given its place);
+    waiting_attention to held (one answered, or stopped by a restart, that
+    waits for a place or a reset); admitted or held to waiting_attention (one
+    that couldn't start, or held and not handed on, asks the person); failed
+    to waiting_attention (its hand-over failed to carry on, the one move out
+    of an end, made one way whoever asks the person, `reopenAttempt`: its end
+    and its node's taken back, unless another attempt took its place);
+    running, waiting_attention or held to cancelled (a stop, an
+    unstart, a removal, a skip or a Ship ends it at once, in the transaction
+    that decides it, without `cancelling`); admitted, waiting_attention or
+    held to failed (a review handed over, or publishing tried again);
+    admitted or waiting_attention to succeeded (its report kept before it
+    ran, or while it waits on the person); and an attempt made `admitted`,
+    besides `ready`, which nothing writes yet. Where the doc named another
+    state for the same meaning, it now says what the code does and why: a
+    hand-over the doc ended `superseded` the code ends `failed`, as the
+    attempt's node, which has no `superseded`, and a new attempt takes over;
+    a lead's step handed over goes on in the same attempt; nothing writes
+    `superseded` yet. The sweeps of a stop, an unstart, a removal and a Ship
+    still name `ready`, `verifying`, `uncertain` and `reconciling`, which
+    nothing writes, so no edge from those to `cancelled` is drawn: one taken
+    would fail the tests.
+  - **Attention requests**: answered to open, a stuck call whose answer
+    failed to carry on, open again to answer anew (`runRecovery.reopenStuck`),
+    the one way back from an end, which doc 05 says beside doc 01's
+    lifetimes.
+  - **Tasks and runs**: a task is made `open`, besides a draft, where it is
+    asked for with no plan to wait for, as a review, or brought in; a run is
+    made `running`, besides `admitted`, which nothing writes yet.
+  - **A task settled from a draft**, only by a race, is fixed: settling a
+    merged task moves it only from open or abandoned, as it read it before
+    git's work (`moveTaskFrom`), so one reopened as a draft meanwhile is left
+    a draft, and the next settle, as a run of it ends, reads it again; one
+    abandoned meanwhile is done all the same; one settled meanwhile is
+    settled once; and one whose round of work opened meanwhile, read again
+    where it moves, is left for that round to settle. `leadTools.test.ts`
+    holds settle's git while the task moves.
+  - **An answered call withdrawn at startup** could never happen: the
+    withdrawal in `Permissions.layer` of the calls an earlier launch set
+    aside never found one, since Permissions needs Instance, and building
+    Instance reconciles the earlier launch first, which withdraws every open
+    permission call and cancels every open request (`reconcile.ts`); and
+    nothing answers a call before the layers are built. The block is gone,
+    reconcile being the one place that does it, and the restart test covers
+    a call set aside too. Nothing a person sees changed.
+  - **On the way**: asking the person about a step moves its attempt only
+    from admitted, running, held or waiting, or reopens one a hand-over
+    ended, and asks nothing where it can't, as where a review's new attempt
+    took over; reopening moves the node back only from failed; and a
+    hand-over's end leaves an attempt a stop cut short as it is. Doc 05 says
+    which drawn states nothing writes yet: `ready`, `verifying`,
+    `cancelling`, `uncertain`, `reconciling` and `superseded` for an
+    attempt, `admitted` for a run, and `expired` for a call.
 
-  These are the edges tasks, runs and attention requests take that their
-  lifecycles forbid, seen in the runtime's tests of the modules whose writers
-  moved (34 files) or read from the code; each is a decision as those above
-  are.
-  - **An attention request answered to open**: a stuck call whose answer
-    failed to carry on is open again, to answer anew
-    (`runRecovery.reopenStuck`), where doc 01 ends a call once answered and doc
-    05 now draws it so.
-  - **Where a task starts**: it is made `open` where it is asked for without a
-    plan to wait on (`Projects.createTask`), as a review (`Reviews.start`) and
-    as a worktree another tool made, brought in (`Elsewhere.makeTask`), where
-    doc 05 draws a task starting as a draft.
-  - **Where a run starts**: it is made `running`, as its plan starts
-    (`Runs.run`), as a round of work after it opens (`runShipping.openRound`)
-    and as a Ship (`runShipping.ship`), where doc 05 draws it starting
-    `admitted`, which nothing writes.
-  - **A task settled from a draft**, only by a race: settling a merged task
-    reads where it stands before git's work and moves it after
-    (`changeShipping.settleIfDone`), so one reopened as a draft between the two
-    would move draft to done. No test took it. Nothing takes a run along an
-    edge its lifecycle forbids, and nothing writes an attention request
-    `expired`.
-  - **An attention request answered to withdrawn**, only by a race: as
-    Althar starts, the permission calls an earlier launch set aside are read
-    open, then each withdrawn in a transaction of its own without being read
-    again (`Permissions.layer`), so one answered between the two would move
-    answered to withdrawn. No test took it.
+  Run with forbidden moves refused, the 33 files of the runtime's tests that
+  move these rows most take no edge beyond these, nor do the apps' tests
+  that run a real runtime (the command line's local and workers, the
+  desktop's client and its home's pictures, the host's home and workers).
+  Once every refusal failed its test however it was caught, 41 files across
+  runs, reviews, helpers, Ship, changes, FollowUps, the coordinator and
+  situations took none either. CI's whole run is the rest's check.
+  Its fourth slice finishes it. A plan's, a review draft's and an issue
+  draft's state each have a lifecycle in `@althar/domain`, drawn from what the
+  code does (`planLifecycle`, `reviewDraftLifecycle`, `issueDraftLifecycle`),
+  and a writer of their own in `store/records`: `planStates.ts`,
+  `reviewDraftStates.ts` and `issueDraftStates.ts`, which make each in the
+  state its lifecycle starts in and move it only from where its caller read
+  it stand, in the transaction it moves in (`movePlanFrom`,
+  `moveReviewDraftFrom`, `moveIssueDraftFrom`), each move naming whose it is.
+  Plans', Reviews' and IssueDrafts' guarded changes, which had set the state
+  through a spread no count saw, move it through these, and change what else
+  they change with `change` as before; a plan's other writers (a proposal
+  replacing the one before, an acceptance held, a task let go and a project
+  removed, which declined it) do too. A plan never moves without its fact:
+  its writer records it with the move. Doc 05 draws a plan's lifecycle beside
+  a task's and a run's, and doc 06 each draft's. Their measures are 1
+  (`runtime-plan-writers`, from 5 seen; `runtime-review-draft-writers`,
+  `runtime-issue-draft-writers`). Where a row is made is its writer's too: a
+  task (`newTask`), a run (`newRun`), a call (`openAttention`), a plan
+  (`proposePlan`), a draft and an attempt (`admitAttempt`) are made through
+  `make` (`records.ts`), which refuses under the tests, and logs and makes in
+  a release, a row made in a state its lifecycle doesn't start in, as `move`
+  does an edge.
+  The worker ledger, a file of its own on node:sqlite apart from the store,
+  draws its attempts' and agent runs' lifecycles beside it
+  (`api/workerHome/ledgerStates.ts`), not in `@althar/domain`, where each
+  state would want a table of its words in the store. Its moves were fenced
+  compare-and-sets already; each is now prepared through one writer
+  (`moving`), from the states it names to one, and as a statement's edges are
+  known as it is prepared, they are checked then: one its lifecycle doesn't
+  draw fails the ledger's opening, so every test that opens one refuses it
+  before any row moves. A project command's cancel, one statement that
+  either cancelled it or asked its worker to, is a move and a flag in one
+  transaction. Its measure went from 6 to 1 (`runtime-worker-ledger-writers`).
+  The desktop's end-to-end runs refuse too: their launch starts the app's
+  runtime refusing (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), which a packaged app,
+  a release, never does, and `move` says each refusal in a file the launch
+  names (`ALTHAR_REFUSED_MOVES`), which it reads as the app closes, however
+  it closed, failing the spec softly, so what else failed is said too.
+  Run with forbidden moves refused, 64 files of the runtime's tests across
+  plans, reviews, issue drafts and issue changes, issues, the coordinator,
+  helpers, questions, projects, runs, Ship, changes, tasks, automations and
+  the worker home took no edge beyond what is drawn, the lifecycles here being drawn
+  from what the code does: a draft filed again from failed or uncertain, a
+  filing told to wait by its tracker waiting again, a draft waiting never
+  sent failing, and a review not posted drafted again, pending once more.
+  Nor did the end-to-end specs of a task's course and of one merged in its
+  task (`course`, `merging`); the first, run with a run's edge to suspended
+  taken out of its lifecycle, failed naming it.
+  Left: the fact in the same statement, which SQLite can't write with an
+  UPDATE but through a trigger: a plan's writer records it with each move, and
+  Reviews' and IssueDrafts' one guarded change each in the move's
+  transaction, but a node attempt's, a task's, a run's and a call's callers
+  still record it beside their move; rows decoded with schemas; and an
+  undone turn's calls, once their revision is to move.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
   Landed, its first slice: each kind of thread item keeps what its schema
-  says (`packages/runtime/src/itemContent.ts`), one a kind, the cards Althar
+  says (`packages/runtime/src/store/threads/itemContent.ts`), one a kind, the cards Althar
   writes whole being the contract's. `addItem` and `updateItem` take the kind
   and its content, typed by that schema; the screens' read of items
   (`queries/items.ts`), the recorder of tool calls, a lead's line of skills
@@ -462,21 +587,48 @@ Its first slices start beside Phase 1.
   (`declined`), so no task was found by the files its lead edited, its test
   writing the window's shape: it reads the kind the recorder keeps, and a
   refusal from the call's last answer (`searchRows.ts`).
-  Left: the change feed carrying the task and thread of each change, which
-  its read and the card watcher work out by SQL for every change
-  (`taskOf.ts`, `queries/feed.ts`): the feed is never trimmed, so filling
-  columns for its history is the watcher's whole read at a launch, which a
-  migration would make the window wait for; it wants columns `Ledger` writes
-  from here on, and the history filled in batches in the background, the reads
-  falling back where a row isn't yet. External links' `snapshot.state`, read
-  27 times, the busiest field still in JSON, written in nine places that want
-  one writer first; a step result's `step` (14); the record's and the work
-  items' payloads (`sha`, `why`, `id`); the nested parts the item schemas
+  Landed, its second slice, in one migration (0112): each change in the feed
+  keeps the task and thread it is of beside it, in `change_log_of`, which the
+  ledger writes as it adds the change, worked out from the rows it names by
+  the mapping the runtime had (`TASK_OF`, now the store's `changeOf.ts`, with
+  the feed's threads beside it as `THREAD_OF`, both typed over every kind the
+  feed names). Not a column on `change_log`: SQLite reads every row of a STRICT
+  table with checks as a column is added, 2.2 s a column on a feed of two
+  million changes, and the feed is never trimmed. So nothing at a launch reads
+  the feed's history: 0112 says where the ledger began (`change_log_history`),
+  a loop started by name (`Feed.history`) fills the changes before it a batch
+  of 500 at a time, newest first, so each holds the writer a few milliseconds
+  (2,000 took 13 to 25 ms on a loaded computer; about 8 s of the writer's time
+  in all for two million changes, over some minutes), and the card watcher and
+  the feed's read work out a change with nothing kept yet as they did
+  (`taskOfChange`, `threadOfChange`); adding a change costs SQLite about 8 µs
+  more.
+  An external link's snapshot has one writer, `linkSnapshots.ts`
+  (`keepSnapshot`, `snapshotColumns`), each write naming whose it is, a merged
+  pull request kept as anything else said in the log with it, and a measure
+  holds it at one (`runtime-link-snapshot-writers`); its state is a column it
+  keeps beside the snapshot, filled by 0112 (1.1 s on 200,000 links) and read
+  by the 28 queries that read it in JSON. A step result's step is the item's
+  own column, filled by 0112 (1.6 s on 400,000 items, 1.2 s of it SQLite
+  checking each as the column is added), written by `addItem` and
+  `updateItem` (`stepOf`) and read by the 14 queries that read it in JSON. Each
+  is indexed for what finds rows by it, the finder's marks set aside while
+  0112 fills them, and the JSON keeps both for a release. The transcript in
+  `threads.ts`, a task's latest report in `queries/standing.ts` and the fast
+  lane's line of a model move read their items with `contentOf`: a field of
+  another shape reads as absent, a card that isn't whole as far as it goes,
+  and a row that isn't an object reads as empty rather than failing the
+  transcript. `json_extract` in the runtime went from 362 to 320. Tests start
+  from a store the release before made (`schema.test.ts`, `storeBefore.test.ts`,
+  whose feed reads the same before and after its history is filled), and
+  write links as the store keeps them (`snapshotColumns`).
+  Left: the record's and the work items' payloads (`sha`, `why`, `id`) and the
+  other fields still read in JSON (320); the nested parts the item schemas
   leave `Unknown` (evidence, findings, a pull request's summary, line
-  comments), each read by its own reader; what still parses an item by hand
-  (the transcript in `threads.ts`, `queries/standing.ts`, `fastLane.ts`'s read
-  of a model move that may not be whole); and dropping the JSON's copies of
-  the keys a release on.
+  comments, a question's fields), each read by its own reader, the
+  transcript's included; a question's answers, read by hand from its call's
+  payload; the finder's view of a link, which still reads its state in JSON;
+  and dropping the JSON's copies of the keys a release on.
 
 For every item: a reconcile pass for rows already in states the lifecycle
 forbids, tests that start from a store the last release made, and migrations
@@ -498,7 +650,7 @@ process (3.7).
 - **3.1 `defineTool` (M).** Landed: every one of Althar's tools, 162 by name
   in 170 definitions (a name the coordinator and a lead each have their own
   of counts twice), is one `defineTool` in its area
-  (`packages/runtime/src/toolDefinition.ts`): its name and description, its
+  (`packages/runtime/src/store/tools/toolDefinition.ts`): its name and description, its
   input as the agent reads it (JSON Schema, as listed) and as its call reads
   it (a schema it is decoded with, or a reading of its own that refuses with
   why), who is offered it, and its call. Who is offered it is on the
@@ -583,7 +735,7 @@ process (3.7).
 
 - **3.3 Agents as strategies (M).** Landed: what differs between agents is
   said by each agent's entry in the registry, as its `strategy`
-  (`AgentStrategy`, `packages/provider-adapters/src/registry.ts`), which
+  (`AgentStrategy`, `packages/provider-adapters/src/registry/registry.ts`), which
   every entry says whole: whether its adapter runs `/compact`; how its
   plan's usage is read (`usage`: its own channel first, Codex's app-server,
   then its plan's endpoint; what its sessions say, then the endpoint, Claude
@@ -616,8 +768,8 @@ process (3.7).
   and sync's records by the person's agent), are gone but one, Codex as
   another tool naming its worktrees' folders by their parent. Every agent
   runs the same commands with the same arguments and environment and says
-  the same words, which provider-adapters' `tests/strategy.test.ts` and
-  `tests/serverKeepers.test.ts` hold per agent, as the runtime took each
+  the same words, which provider-adapters' `tests/registry/strategy.test.ts` and
+  `tests/servers/serverKeepers.test.ts` hold per agent, as the runtime took each
   branch by its id. `althar/no-agent-ids` refuses an agent's id, as the
   registry writes it or `claude`, compared, asked with `in`, looked for in
   a list or a set, or keyed on in the runtime's `src`; the lines that name
@@ -772,32 +924,79 @@ process (3.7).
   token refused, a name taken, a folder changed) and pairing a phone say an error
   through `messageOf` or `errorWords` too, so each takes the window's words once
   its error has a code.
-  Left: the other errors. 37 of the reasons words.ts says the person can put
-  right (a folder, a clone or a publish refused, a project's, an image's, a
-  file's and a note's refusals, the issue and review drafts, a code host's
-  sign-in); the runtime's others (a push refused, git's own words, an agent that
-  couldn't start, an account refused); and 65 refusals it makes by hand
-  (`Invalid`, the workers', pairing's, the command receipts'), many with words of
-  their own that want a code of their own. Then a refused pull request's files,
-  which its code carries as the runtime lists them in words, not their paths;
-  the window telling failures apart by `reason` and `why`, where a screen acts on
-  one, rather than by the code; a screen that reads a home's words to decide what
-  to show (`HandedBack` looks for "too large"), and those that show a caught
-  error's own message (a worker's refusals, Settings' tools, skills and presets),
-  whose errors have no code yet, as the home said it; the phone, which shows
-  `message` until its pin moves and it words codes itself; and, should a client's
-  words change, whether a released client reads the new ones from its home, or
-  the runtime keeps the old sentence for it, a decision the test that holds each
-  sentence will ask for.
+  Its second slice: every refusal the runtime makes, and every reason words.ts
+  says the person can put right, has a code, 63 more, each with the facts its
+  words need and no other: a project's and what goes into one (`NotARepository`,
+  `FolderRefused`, `CloneRefused`, `PublishRefused`, `RepositoryRefused`,
+  `RepositoriesNeeded`, `BranchNotFound`, `ProjectRefused`, `UnknownAgent`,
+  `DocumentRefused`, `ImageRefused`, `FileRefused`, `NoteRefused`), a code
+  host's, a tracker's and an account's (`NotConnected`, `NotAnIssue`, the
+  command-line tools' `CliSignedOut`, `CliUnanswered` and `CliElsewhere`,
+  `OtherAccount`, `ConnectorFailed`, `PushRefused`, `GitFailed`,
+  `SignOutFailed`, `AccountRefused`, `OutwardUncertain`, and the drafts'
+  `DraftClosed`, `DraftUntitled`, `ChangesClosed`, `ReviewDraftClosed`,
+  `ReviewDraftIncomplete`), the rules' and the record's (`RuleOnAnotherList`,
+  `CommandIdReused`), the home's own (`SnapshotRequired`, `RequestFailed`,
+  `ConnectionClosed`, `DatabaseInUse`, the receipts' `CommandRefused`,
+  `DeviceRefused`, `ConnectionRefused`, `PairingRefused`, the desktop's
+  `PhonesRefused`, `ApprovalRefused`, `OpenElsewhere`,
+  `WorkersOff`, `WorkerRefused`, `WorkspaceSnapshotRefused`,
+  `AgentConnectionRefused`, `GoalRefused`, `CoordinatorUnavailable`, an agent's
+  `OptionUnavailable` and `TurnInProgress`, and `NotFound` and `Forbidden` for
+  what its workers and windows elsewhere ask of it), and a task's work
+  (`PresetRefused`, `ChangeRefused`, `MergeReviewRefused`, `SkillRefused`,
+  `ServerRefused`, `UndoRefused`, `BranchRefused`, `ScreenshotsRefused`,
+  `AttachRefused`, `ReviewRefused`, `LaunchRefused`, `PlacementRefused`). The
+  refusals that carried their own sentence carry their code whole now, made as
+  they are refused, and their message is its words. Where a sentence names the
+  home's computer, or passes on what another part said (git, a host, a worker,
+  the merge line, an agent's file, the agents' catalog), the code says what
+  was refused and the home says the rest, as a branch missing here did. Each
+  message is what a released client read before, word for word: every new
+  sentence is pinned in the contract's testing module (86 codes), the runtime's
+  tests hold its errors to them, and a corpus of 7,428 of the runtime's errors,
+  said before and after, differs only where an error was made by hand in a
+  shape the runtime doesn't make. Errors the runtime sends with no code fall
+  from 102 to 14, now counting every error words.ts says and the desktop's
+  own part of the home. The window, its main process and the command line decide by
+  an error's code (`refusalOf`, `refusedAs`) wherever a screen acts on one:
+  a name taken, a sign-in to make again, a push behind, a merge that conflicts,
+  undo's files, a document too large, a picture or a run not kept, pairing's
+  final refusals, a snapshot to read again, a connection closed. A home of an
+  older release, which sends no code, is read in that one place by what it
+  sent: its reason, which names the code or one it was renamed to, its why,
+  and else its words, where they are the code's own sentence for a why; a test
+  holds every refusal the release before made by hand, and every pinned one,
+  to the code a home of this release sends for it, never with another why.
+  Decisions by an error's words fall from 40 to none, a measure that only
+  falls.
+  Left: the 14 errors still said only in their words, each worded elsewhere:
+  what an agent said as it couldn't start, was refused or stopped, or kept its
+  model or effort; an install's and the keychain's; the skills package's
+  refusals (but for the two the runtime makes); the agents' tools'
+  (`ToolRefused`, a sentence each, some 300, which the window meets as Keep
+  them together and Drop it); and the fast lane's and automations', worded for
+  the coordinator. Composed names stay facts where splitting them would take a
+  code each: a pull request's (PR #12), a host's noun, a worker's name, the
+  branch or pull request a run is on, and the files a protected push held
+  back, which the runtime keeps as one line; a merge's files and detail, which
+  its code sent before this slice, still go for every why;
+  the errors the window makes itself, as a move it refuses, which it says by
+  their message; a refused pull request's files, which its code carries as the
+  runtime lists them in words, not their paths; the phone, which shows
+  `message` until its pin moves and it words codes itself; and, should a
+  client's words change, whether a released client reads the new ones from its
+  home, or the runtime keeps the old sentence for it, a decision the test that
+  holds each sentence will ask for.
 
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
-  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
+  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels/channels.ts`
   with what it carries and what it answers. Main's end of them and the
   preload's are the only code that touches Electron's IPC; a handler reads
   what it is sent as `unknown`, as main did, and must answer its channel's
   shape; the preload's bridge satisfies the window's `Host`; and
-  `tests/channels.test.ts` refuses a channel either side uses that isn't
+  `tests/channels/channels.test.ts` refuses a channel either side uses that isn't
   named, or one named that isn't used on both. No channel's name, arguments
   or answer changed. `main.ts` went from 1,831 lines to 457 that put the
   parts together in the order they started before, each part a module that
@@ -822,17 +1021,18 @@ work in flight follows, rather than a refactor under it.
 | Share of commits touching the contract | 27% | by hand |
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
-| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice | `measures.json` |
+| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice, 320 after its second | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
-| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
-| Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
-| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
+| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's, 130 after its fourth | `measures.json` |
+| Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice, 6 after its third | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second; 5 plans seen, besides one guarded change of each of plans, review drafts and issue drafts that none saw, and 6 of the worker ledger's, each 1 after 2.3's fourth | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
-| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37) | `measures.json` |
+| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37); 14 after its second, counting every error words.ts says (0 and 14) | `measures.json` |
+| Places a client decides by an error's words, not its code | 40 on 2 Dec; none after 3.6's second slice | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -845,7 +1045,7 @@ work in flight follows, rather than a refactor under it.
   is on a value import cycle, one new call adds no line to a test stub, and
   adding a migration is one file.
 - **The second pull request** does 1.4, the first slice of 1.6, and 1.10. The
-  screens' reads are a module each under `packages/runtime/src/queries/`, with
+  screens' reads are a module each under `packages/runtime/src/read/queries/`, with
   one watcher that writes the board's cards. The window's client makes a method
   of every call from the contract, so a new call needs no edit there; the 233
   methods still written by hand are a count that only falls. The kit is imported
@@ -899,18 +1099,43 @@ work in flight follows, rather than a refactor under it.
   home has, and one of another major says which to update. Left from it: a
   newer client's payload to an older home, the phone's side once its pin
   moves, and the three unions still closed.
-- **3.6** has its first slice (above): an error carries a code, which the window
-  and the command line say in their own words, and a released client reads the
-  same sentence as before. Left from it: the other errors' codes, the window's
-  switches on `reason`, and the phone.
-- **2.4** has its first slice (above): a schema per kind of thread item,
-  which every write goes through and every read of an item for a screen
-  decodes with, and a card's record and a question's thread and session in
-  columns. Left from it: the change feed's task and thread, external links'
-  state and the other fields still read in JSON, and the nested parts and
-  readers by hand the schemas don't reach yet.
-- **Next:** 2.3's edges decided, so what the lifecycles forbid can be
-  refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
-  first slice, 2.3's tasks, runs and attention requests, and 2.2's second
-  slice: a session's end and a call set aside on FollowUps, the coordinator's
-  drafts kept, and done work swept (above).
+- **3.6** has its second slice (above): every refusal the runtime makes and
+  every reason the person can put right carries a code, in the words a
+  released client read, and the window and the command line decide by codes,
+  reading an older home by what it sent, in one place. Left from it: 14 errors
+  worded elsewhere (an agent's, an install's, the keychain's, the skills
+  package's, the agents' tools', the fast lane's and automations'), the
+  window's own, and the phone.
+- **2.4** has its second slice (above): a schema per kind of thread item,
+  which every write goes through and every read of an item decodes with, the
+  transcript and a task's card too; a card's record, a question's thread and
+  session, a link's state and a step result's step in columns; and the feed's
+  task and thread kept beside each change, its history filled in the
+  background. Left from it: the payloads and other fields still read in JSON,
+  the nested parts the schemas leave `Unknown`, and dropping the JSON's copies
+  a release on.
+- **2.3** has landed (above): every state with a lifecycle is written by its
+  own module, plans', review drafts' and issue drafts' too, and the worker
+  ledger's through one writer along lifecycles drawn beside it; each row is
+  made where its lifecycle starts; and what a lifecycle forbids fails the unit
+  test or end-to-end spec that made it, while a release logs it and makes it.
+  Left from it: the fact in the same statement for the older writers, rows
+  decoded with schemas, and an undone turn's calls.
+- **2.2** has its fourth slice (above): nothing of what follows a change is
+  heard on Live any more, the person's words and the turn they start owed
+  as they are recorded; Busy's end of a waiting session and the
+  coordinator's draft cards hold across a restart; and `settle` sees every
+  wake a loop takes, work queued for it, the record growing and what it
+  hears on Live. Left from it: what reads Live as what happens now, which
+  stays, and the forks not started by name, whose waits `settle` doesn't
+  see.
+- **Where it ends, 2 Dec 2026.** The seventeenth pull request rounds the
+  refactor off. Every item above has landed or has its slices, and every
+  package is in folders by area (ADR-108). What the refactor took apart is
+  held by lint (`althar/calls-in-areas`, `althar/layers`, `althar/structure`,
+  `althar/file-names`, `althar/no-host-names`, `althar/no-agent-ids`,
+  `althar/press-at-once`, `althar/off-the-thread`) and by the measures, which
+  only fall. What each item leaves, above, is no longer a round of its own:
+  the rest of 1.5, of 2.2, 2.4 and 3.6, and the phone's side once its pin
+  moves, are done as the work that touches them comes, to the same rules
+  (AGENTS.md).

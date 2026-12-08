@@ -26,7 +26,7 @@ its installs, builds and tests easily takes several GB and many cores.
   stored. Each task counts 2.5 cores and 3 GB, and 4 GB are left for the
   system, the person's own apps and Althar itself. The number is the lower of
   the two figures, at least 1 and at most 16. So 16 GB and 10 cores give 4.
-  The formula is one pure function, `packages/runtime/src/atOnce.ts`. A
+  The formula is one pure function, `packages/runtime/src/kit/machine/atOnce.ts`. A
   computer that gains memory, or a profile moved to another one, gets a
   number that fits.
 - **The person can set their own number,** from 1 to 16, in Settings, which
@@ -107,10 +107,20 @@ capacity adds up: this computer's number, plus each worker's own.
 - **One task, one place.** What a task's agents left running is part of the
   task's place, never a second one, so a task never waits behind its own
   server.
+- **What was left running counts only beside an agent at work.** With no
+  agent starting or in a turn on this computer, the first task that waits has
+  a place, whatever was left running and whatever memory or the CPU says, so
+  what was left running never takes the last place, which is an agent's
+  (DEV-323, DEV-326). A place so lent is no longer its task's: that task's
+  next work, a review or what Althar tells its lead, waits as work under way
+  for the next place to free, rather than going on beside what took it, so
+  no more agents work than the number. A waiting task's card and `read_task`
+  name what holds each place, and what a task kept only by what it left
+  running left there.
 
 ## What goes first
 
-What waits stands in one of four orders (`Order` in `Busy.ts`). Within each,
+What waits stands in one of four orders (`Order` in `busy.ts`). Within each,
 what waited longest goes first.
 
 1. **What the person did:** their answer to a question or a stuck step, what
@@ -268,7 +278,7 @@ agent's service, without the person.
   connection. An agent that says it is reconnecting while its service doesn't
   answer has that turn stopped and held at once.
 - **Online, a failing service is tried again** after 15 seconds, a minute,
-  then four minutes (`Connectivity.ts`). A fourth failure in a row makes the
+  then four minutes (`connectivity.ts`). A fourth failure in a row makes the
   step Stuck, naming the service and what it said. A turn that goes through
   resets the count. The agents' own retries come first.
 - **While the computer is offline, no new work starts.** Only what the person
@@ -360,7 +370,7 @@ of each drawn in its own colour. They open a peek with the last two minutes
 and each piece of work's share. When the computer slows, this says whether
 Althar's work is the cause, and which task.
 
-- **The runtime reads the computer** (`MachineLoad.ts`), because only it
+- **The runtime reads the computer** (`machineLoad.ts`), because only it
   knows which process is whose. The window asks for a reading (`GetLoad`)
   every three seconds while the meter is on and the window is in view, and
   never otherwise. While the meter is on the runtime also reads on its own
@@ -469,6 +479,7 @@ how it stands.
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
+- 7 Dec 2026: what was left running counts only beside an agent at work, so with none at work the first task in Up next starts, and the place it kept is lent until its task's next work has one by its turn; memory a Mac can't read as it counts it is judged by the pressure macOS reports alone, and never counts as full (DEV-323, DEV-326).
 - 29 Nov 2026: cards, Up next and the load meter count the same agents at work, a waiting task's own included, and a task with an agent at work isn't said or counted to wait.
 - 23 Nov 2026: what host pressure holds back is said in Up next, on the held task's header and chip, and Start anyway starts one as the person's own start.
 - 16 Nov 2026: tasks wait for their blockers, plain ones the coordinator and leads set, and start by themselves once they have merged (DEV-228, DEV-230).
@@ -481,4 +492,4 @@ how it stands.
 
 ADR-106 gives each provider session a worker identity. Commands and ordinary child processes share that worker's CPU allocation where the platform supports it: delegated CPU groups on Linux, optional shared CPU-weight jobs on Windows, and background policy on macOS. Native tool calls from the same session share an identity. Background priority remains the fallback, so a new language needs no scheduler adapter or resource setup.
 
-Sustained contention or memory pressure temporarily paces additional autonomous work through the existing queue; recovery restores admission within the person's configured cap. Existing builds keep running, the saved setting stays intact, and direct user actions retain their priority. Idle CPU remains available. External services can escape a worker's process family, so this is automatic best-effort scheduling rather than a hard memory or universal CPU guarantee. [ADR-106](proposed/106-builds-and-tests-share-a-host-resource-budget.md) describes the controls, failure handling and native validation.
+Sustained contention or memory pressure temporarily paces additional autonomous work through the existing queue; recovery restores admission within the person's configured cap. Memory in use that can't be read as the system counts it, as on a Mac whose `vm_stat` doesn't answer, is judged by the pressure the system reports alone, and counts as normal where that can't be read either: free pages alone would count the cache a Mac keeps on purpose as used (DEV-326). Existing builds keep running, the saved setting stays intact, and direct user actions retain their priority. Idle CPU remains available. External services can escape a worker's process family, so this is automatic best-effort scheduling rather than a hard memory or universal CPU guarantee. [ADR-106](proposed/106-builds-and-tests-share-a-host-resource-budget.md) describes the controls, failure handling and native validation.

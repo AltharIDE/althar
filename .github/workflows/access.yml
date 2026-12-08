@@ -1,0 +1,49 @@
+name: access
+
+# The access rules (packages/access/core): formatting, Clippy and the crate's tests, among them every answer the
+# TypeScript rules gave that they replaced (tests/vectors.json), measured by cargo-llvm-cov, which fails under 90% of
+# the crate's lines. Then the WebAssembly the homes run, built again and compared with the one checked in, with the
+# catalog, roles and limits generated from it: a change to the Rust that isn't built into the package fails here. The
+# package's TypeScript tests run in harness.yml.
+on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packages/access/**'
+      - '.github/workflows/access.yml'
+      - '.bun-version'
+      - 'bun.lock'
+      - 'package.json'
+      - 'vite.config.ts'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Rust access rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup component add llvm-tools
+      # Pinned by its commit, as it installs a binary: v2.90.16.
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p althar-access --all-targets -- -D warnings
+      - run: cargo llvm-cov --locked -p althar-access --fail-under-lines 90
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile --ignore-scripts --filter althar --filter @althar/access
+      - run: bun run check:rules
+        working-directory: packages/access

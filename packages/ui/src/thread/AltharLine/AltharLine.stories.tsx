@@ -3,7 +3,7 @@ import { expect, userEvent, within } from 'storybook/test'
 
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
-import { queueTakeOut } from '../../fixtures/queueTakeOut'
+import { queueTakeOut } from '../../fixtures/thread/queueTakeOut'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { logLines } from '../FailedLogs/FailedLogs'
 import { AltharLine } from './AltharLine'
@@ -136,6 +136,25 @@ export const FolderLinkedElsewhere: Story = {
 }
 export const FolderLinkedElsewhereDark: Story = { ...FolderLinkedElsewhere, globals: { theme: 'dark' } }
 export const FolderNotRepairedDark: Story = { ...FolderNotRepaired, globals: { theme: 'dark' } }
+/**
+ * A teardown that didn't go through as its task's folder went (decisions: workspaces-and-runs, Setting up a task's
+ * folder): what may still be running, the teardown and the end of what it printed folded under Details; the folder went
+ * all the same.
+ */
+export const TeardownFailed: Story = {
+  args: {
+    tone: 'warning',
+    children: 'kestrel-api’s teardown failed with exit code 1, so what its setup started may still be running.',
+    details:
+      'docker compose down --volumes\n\nCannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?',
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Details' }))
+    await expect(canvas.getByText(/Is the docker daemon running\?/)).toBeVisible()
+  },
+}
+export const TeardownFailedDark: Story = { ...TeardownFailed, globals: { theme: 'dark' } }
 /** An errand's lines in the thread, in plain words: kept, on hold (two ways), resumed, a step failing, called off. */
 export const ErrandLines: Story = {
   render: () => (
@@ -256,9 +275,14 @@ export const QueueTakeOutUnclaimed: Story = {
     children: (
       <>
         {TAKEN_OUT} Its lead wasn’t asked to fix anything: harness / coverage (packages/runtime) fails on main too. Put it back in the queue
-        when you want, or ask its lead to look.
+        when you want, or tell its lead to put it back or to look.
       </>
     ),
     logs: LOGS,
   },
+}
+
+/** MCP servers a worker doesn't have: a quiet info line, said once, naming the worker as Settings › Computers does. */
+export const MissingMcpOnWorker: Story = {
+  args: { children: '3 of its MCP servers aren’t on hermes-box.', details: 'playwright, site-browser, node_repl' },
 }

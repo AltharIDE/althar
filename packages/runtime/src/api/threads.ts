@@ -1,17 +1,18 @@
-import { ApiError, type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
+import { type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect } from 'effect'
+import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { controlGoal, goalLine, goalThread, readGoal } from '../threadGoals'
-import { Artifacts } from '../Artifacts'
-import { addItem } from '../threads'
-import { Issues } from '../Issues'
-import { Queries } from '../Queries'
-import { clearView, showEarlier, undoClearView } from '../chatView'
-import { Coordinator } from '../Coordinator'
-import { Tasks } from '../Tasks'
-import { Sessions } from '../Sessions'
+import { controlGoal, type GoalSetter, goalLine, goalThread, readGoal } from '../sessions/threadGoals'
+import { Artifacts } from '../store/artifacts/artifacts'
+import { addItem } from '../store/threads/threads'
+import { Issues } from '../connections/issues/issues'
+import { Queries } from '../read/queries/queries'
+import { clearView, showEarlier, undoClearView } from '../store/threads/chatView'
+import { Coordinator } from '../coordinator/coordinator'
+import { Tasks } from '../workflow/tasks/tasks'
+import { Sessions } from '../sessions/sessions'
 import type { ApiKit } from './kit'
 
 /**
@@ -38,18 +39,20 @@ export const threadsHandlers = ({
     const coordinator = yield* Coordinator
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
-    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     const issues = yield* Issues
-    // Goals are the person's: set on their word alone, from their window on the home or a device enrolled to give it; never
-    // by a socket, which nothing on this computer tells from an agent's (foundations), with /goal to a lead either.
-    const personSetsGoal = sender.kind === 'window' || sender.kind === 'paired_device'
+    // A goal is set by a client: the person's own window, a device enrolled to give their word, or a socket, as it talks to
+    // leads (foundations, 1 Dec 2026). It is kept as set by its sender, and a socket's drives the lead as its messages do,
+    // never as the person's word: nothing on this computer tells the socket's client from an agent's. A connection of the
+    // home's own sets none.
+    const goalSetter: GoalSetter | undefined = sender.kind === 'internal' ? undefined : sender.kind
     const setThreadGoal = (
       threadId: string,
       control: GoalControl,
       lead?: { readonly agentId: string; readonly model?: string | undefined; readonly effort?: string | undefined },
     ) =>
       Effect.gen(function* () {
-        if (!personSetsGoal) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
+        if (goalSetter === undefined) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
         const choice =
           lead === undefined
             ? undefined
@@ -58,14 +61,14 @@ export const threadsHandlers = ({
                 ...(lead.model === undefined ? {} : { model: lead.model }),
                 ...(lead.effort === undefined ? {} : { effort: lead.effort }),
               }
-        const result = yield* Effect.provideContext(controlGoal(threadId, control, choice), store)
+        const result = yield* Effect.provideContext(controlGoal(threadId, control, goalSetter, choice), store)
         if (!result.changed) return result.goal
         // What changed is said in the thread, as Althar's line: the person sees it there, as the lead and anyone reading after do.
         yield* Effect.provideContext(
           addItem({ projectId: result.projectId, threadId }, 'notice', {
             source: 'runtime',
             severity: 'info',
-            title: goalLine(control, result.before, result.goal),
+            title: goalLine(control, result.before, result.goal, goalSetter),
           }),
           store,
         )
@@ -96,6 +99,8 @@ export const threadsHandlers = ({
         ),
       ReadOutput: ({ threadId, itemId }) => api(queries.output(threadId, itemId)),
       ReadDocument: ({ threadId, path }) => api(queries.document(threadId, path)),
+      ReadTable: ({ threadId, path, after }) => api(queries.table(threadId, path, after)),
+      CountTableRows: ({ threadId, path }) => api(queries.tableRows(threadId, path)),
       ClearView: ({ commandId, threadId }) =>
         api(
           Effect.flatMap(envelope('thread.clear_view', { threadId }, commandId), (made) =>
@@ -124,9 +129,9 @@ export const threadsHandlers = ({
               if (goal !== undefined) {
                 const task = yield* goalThread(threadId)
                 if (task !== undefined) {
-                  if (!personSetsGoal) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
+                  if (goalSetter === undefined) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
                   if ([images, files, comments, canvasComments].some((parts) => (parts?.length ?? 0) > 0))
-                    return yield* new ApiError({ reason: 'Invalid', message: 'Send attachments in a message alongside the goal.' })
+                    return yield* codedError({ _tag: 'GoalRefused', why: 'attachments' }, { reason: 'Invalid' })
                   if (goal.action !== 'show') yield* setThreadGoal(threadId, goal)
                   else {
                     const current = yield* readGoal(threadId)
@@ -202,7 +207,7 @@ export const threadsHandlers = ({
             const bytes = yield* artifacts.read(digest)
             const type = bytes === null ? null : pictureType(bytes)
             if (bytes === null || type === null || bytes.byteLength > PICTURE_BYTES)
-              return yield* new ApiError({ reason: 'NotFound', message: 'This picture isn’t kept here.' })
+              return yield* codedError({ _tag: 'NotFound', what: 'picture' })
             return { mediaType: type, bodyBase64: Buffer.from(bytes).toString('base64') }
           }),
         ),

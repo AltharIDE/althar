@@ -1,39 +1,48 @@
 import { homedir } from 'node:os'
 
-import { type AccountStatus, type MessageSender, ApiError, type SentFile, type SentImage, type LineComment } from '@althar/contracts'
+import {
+  type AccountStatus,
+  type MessageSender,
+  ApiError,
+  codedError,
+  type SentFile,
+  type SentImage,
+  type LineComment,
+} from '@althar/contracts'
 import { ActorId, type ProjectId } from '@althar/domain'
 import { type Database, Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Effect, Option, Schema } from 'effect'
+import { Cause, Clock, Context, Effect, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import type { Account, Accounts } from '../Accounts'
-import { Artifacts } from '../Artifacts'
-import { codeOf } from '../errorCodes'
-import { FileRefused, NotFound } from '../errors'
-import { CALL_FAILED, contained, Failures } from '../Failures'
-import { Agents, RuntimeConfig } from '../Config'
-import { bringBackThen } from '../bringBack'
-import { Folders } from '../Folders'
-import { Instance } from '../Instance'
-import type { PlanUsage } from '../PlanUsage'
-import { Issues } from '../Issues'
-import { Limits } from '../Limits'
-import type { Models } from '../Models'
-import type { ModelFacts } from '../ModelFacts'
-import type { Installs } from '../Installs'
-import { CurrentClient } from '../ClientContext'
-import { Queries } from '../Queries'
-import { lagLogged, slowCall } from '../lag'
-import { timestamp } from '../records'
-import { Setups } from '../Setups'
-import * as Runtime from '../Runtime'
-import { checkFiles, copyFiles, type InputFile } from '../sentFiles'
-import { type InputImage, keepSent } from '../sentImages'
-import { SignIns } from '../SignIns'
-import { endingOf } from '../signInEnding'
-import { expected, words } from '../words'
-import { Elsewhere } from '../Elsewhere'
-import { openWords } from '../elsewhere/open'
+import type { Account, Accounts } from '../agents/accounts/accounts'
+import { Artifacts } from '../store/artifacts/artifacts'
+import { codeOf } from '../kit/errors/errorCodes'
+import { FileRefused, NotFound } from '../kit/errors/errors'
+import { CALL_FAILED, contained, Failures } from '../store/instance/failures'
+import { Agents, RuntimeConfig } from '../store/instance/config'
+import { bringBackThen } from '../workspace/worktrees/bringBack'
+import { Folders } from '../workspace/projects/folders'
+import { Instance } from '../store/instance/instance'
+import type { PlanUsage } from '../agents/accounts/planUsage'
+import { Issues } from '../connections/issues/issues'
+import { Limits } from '../agents/accounts/limits'
+import type { Models } from '../agents/models/models'
+import type { ModelFacts } from '../agents/models/modelFacts'
+import type { Installs } from '../agents/installs/installs'
+import { CurrentClient } from '../store/instance/clientContext'
+import { Queries } from '../read/queries/queries'
+import { lagLogged, slowCall } from '../kit/background/lag'
+import { timestamp } from '../store/records/records'
+import type { DecisionSender } from '../store/records/envelope'
+import { Setups } from '../workspace/launches/setups'
+import * as Runtime from '../runtime'
+import { checkFiles, copyFiles, type InputFile } from '../sessions/input/sentFiles'
+import { type InputImage, keepSent } from '../sessions/input/sentImages'
+import { SignIns } from '../agents/accounts/signIns'
+import { endingOf } from '../agents/accounts/signInEnding'
+import { expected, words } from '../store/words/words'
+import { Elsewhere } from '../workflow/tasks/elsewhere'
 
 /** The issues a task is made from, each once, in the order given: issue first, then issues. */
 export const issuesOf = (issue: string | undefined, issues: ReadonlyArray<string> | undefined): ReadonlyArray<string> => {
@@ -53,12 +62,21 @@ export const ConnectionSender = Context.Reference<MessageSender>('@althar/runtim
 })
 
 /**
- * What every area's handlers share on one connection: who is calling (`sender`, `identity`, `actorId`), how a call
- * answers the window (`api`), how a command is said (`envelope`), and the helpers more than one area uses. Built once a
- * connection, before the areas. Each area reads the services it needs itself: the kit reads only what its own helpers use.
+ * Where this connection's answers come from, as their decisions keep it: its sender, or the command line, whose own
+ * task is served as a window (`Host.serve`). Without it, its sender.
+ */
+export const AnswersFrom = Context.Reference<DecisionSender | undefined>('@althar/runtime/AnswersFrom', {
+  defaultValue: () => undefined,
+})
+
+/**
+ * What every area's handlers share on one connection: who is calling (`sender`, `identity`, `actorId`) and where its
+ * answers come from (`answersFrom`), how a call answers the window (`api`), how a command is said (`envelope`), and the
+ * helpers more than one area uses. Built once a connection, before the areas. Each area reads the services it needs
+ * itself: the kit reads only what its own helpers use.
  */
 export const apiKit = Effect.gen(function* () {
-  const context = yield* Effect.context<Instance | Crypto.Crypto>()
+  const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
   type QueryServices =
     | SqlClient.SqlClient
     | Database.ReadLane
@@ -73,6 +91,7 @@ export const apiKit = Effect.gen(function* () {
     | SignIns
   const queryContext = yield* Effect.context<QueryServices>()
   const sender = yield* ConnectionSender
+  const answersFrom: DecisionSender = (yield* AnswersFrom) ?? sender
   const artifacts = yield* Artifacts
   const queries = yield* Queries
   const folders = yield* Folders
@@ -90,7 +109,7 @@ export const apiKit = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const ledger = yield* Ledger
   // What bringing a task's removed folder back needs (ADR-056).
-  const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+  const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
   const setups = yield* Setups
   /**
    * A task's folder about to open, or to take files sent to its lead:
@@ -175,18 +194,18 @@ export const apiKit = Effect.gen(function* () {
    * A call's failure as the window gets it: in words; and, when it isn't
    * the person's to put right, in the log and reported, by the call's name.
    */
-  // A window's call is the person's: its git commands start before the background's (spawner.ts). One that takes long
-  // says so in a development build's log (lag.ts).
+  // A window's call is the person's: its git commands start before the background's (kit/machine/spawner.ts). One that takes long
+  // says so in a development build's log (kit/background/lag.ts).
   const timedCall = lagLogged()
     ? <A, E, R>(effect: Effect.Effect<A, E, R>) => slowCall(callName, effect)
     : <A, E, R>(effect: Effect.Effect<A, E, R>) => effect
   /**
    * Refused, in the composer's words, while another process has a conversation brought into the thread open
-   * (elsewhere/open.ts): the window puts the message back in the composer, and the person sends it again once it's closed.
+   * (workspace/elsewhere/open.ts): the window puts the message back in the composer, and the person sends it again once it's closed.
    */
   const closedElsewhere = (threadId: string) =>
     Effect.flatMap(elsewhere.openElsewhere(threadId), (open) =>
-      open === null ? Effect.void : Effect.fail(new ApiError({ reason: 'OpenElsewhere', why: open, message: openWords(open) })),
+      open === null ? Effect.void : Effect.fail(codedError({ _tag: 'OpenElsewhere', agent: open }, { why: open })),
     )
   const api = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, ApiError, Exclude<R, QueryServices>> =>
     Effect.provideContext(
@@ -275,6 +294,7 @@ export const apiKit = Effect.gen(function* () {
     )
   return {
     sender,
+    answersFrom,
     identity,
     actorId,
     api,

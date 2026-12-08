@@ -5,7 +5,7 @@ import type { LoadAgents, LoadGlance, WorkerState } from '../../chrome/LoadMeter
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
@@ -73,7 +73,21 @@ export interface ComputerWorker {
    * The agents it can run, by name, each with its mark where it has one; `signedIn` where it says, as a worker its home
    * set up does, and `id` to sign one in by.
    */
-  agents: readonly { id?: string | undefined; name: string; mark?: Brand | undefined; signedIn?: boolean | undefined }[]
+  agents: readonly {
+    id?: string | undefined
+    name: string
+    mark?: Brand | undefined
+    signedIn?: boolean | undefined
+    /** Whether its check started it, signed in; false with why, in its own words, where it said (`problem`). */
+    started?: boolean | undefined
+    problem?: string | undefined
+    /** Check again runs the worker's check now, for one that couldn't start. */
+    checking?: boolean | undefined
+    /** What the last Check again came to, where it still couldn't start, or the check couldn't run. */
+    note?: string | undefined
+    unsupported?: boolean | undefined
+    providerNames?: readonly string[] | undefined
+  }[]
   /** The projects it may work on, by name. */
   projects: readonly string[]
   /** Those projects, by id, where the window picks them (`ComputersProps.onProjects`). */
@@ -165,8 +179,16 @@ export interface ComputersText {
   pickProjects: string
   signedIn: string
   notSignedIn: string
+  agentCouldNotStart: string
+  agentUnavailable: string
+  providerSignIn: (names: readonly string[]) => string
+  signInOnWorker: string
   signIn: string
+  /** For a signed-in agent that couldn't start: its sign-in again, on the worker. */
+  signInAgain: string
   signInHere: string
+  /** Where this window can't run a worker's check: that it runs again by itself, then the line that runs it now there. */
+  checksItself: string
   signInSteps: {
     code: (page: string) => string
     copyCode: string
@@ -224,7 +246,7 @@ export const computersText: ComputersText = {
   add: 'Add a worker',
   addLine: 'A Linux computer this home runs tasks on',
   reading: 'Reading…',
-  state: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
+  state: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline' },
   never: 'Never connected',
   stateLine: (worker) => {
     const most = worker.atOnce?.count ?? 1
@@ -232,12 +254,15 @@ export const computersText: ComputersText = {
       case 'working':
         return `${Math.max(1, worker.tasks.length)} of ${most} at work`
       case 'free':
-        // Free, but its check found what stops a task there: said below, on its Ready line.
-        return worker.unready !== undefined
-          ? 'Can’t take a task yet'
-          : most === 1
-            ? 'Takes 1 task at a time'
-            : `Takes ${most} tasks at once`
+        return most === 1 ? 'Takes 1 task at a time' : `Takes ${most} tasks at once`
+      case 'unready': {
+        // Its check found what stops a task there: its sandbox, said on its Ready line; or each agent signed in there,
+        // none of which could start, by name, each with why on its row.
+        const failed = worker.agents.filter((agent) => agent.signedIn === true && agent.started === false).map((agent) => agent.name)
+        return worker.unready === undefined && failed.length > 0
+          ? `${new Intl.ListFormat(undefined).format(failed)} couldn’t start`
+          : 'Can’t take a task yet'
+      }
       case 'full':
         return 'Out of memory or disk space'
       case 'offline': {
@@ -276,9 +301,15 @@ export const computersText: ComputersText = {
   noProjects: 'None yet',
   pickProjects: 'Pick the projects it works on. It takes no tasks until one is picked.',
   signedIn: 'Signed in',
-  notSignedIn: 'Not signed in',
+  notSignedIn: 'Not signed in on this worker',
+  agentCouldNotStart: 'Couldn’t start',
+  agentUnavailable: 'Unavailable on this worker',
+  providerSignIn: (names) => 'Connect ' + new Intl.ListFormat(undefined).format(names) + ' on this worker to use those models here.',
+  signInOnWorker: 'Sign in on this worker',
   signIn: 'Sign in',
+  signInAgain: 'Sign in again',
   signInHere: 'Sign in on the worker itself: this window can’t reach it over SSH.',
+  checksItself: 'It checks again by itself within 15 minutes. To check now, run this on it:',
   signInSteps: {
     code: (page) => `Enter this code at ${page}`,
     copyCode: 'Copy code',
@@ -340,11 +371,14 @@ export const computersText: ComputersText = {
   done: 'Done',
 }
 
-/** Out of reach, or out of room: said in the danger colour. */
-const troubled = (state: WorkerState) => state === 'offline' || state === 'full'
+/** Out of reach, out of room, or not ready for a task: said in the danger colour. */
+const troubled = (state: WorkerState) => state === 'offline' || state === 'full' || state === 'unready'
 
 /** What takes a worker its home set up off its computer, run there as its login (apps/worker/src/uninstall.rs). */
 export const UNINSTALL = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall'
+
+/** What runs a worker's own check now, there, as its service's start runs it (apps/host/src/setup/workerSetup.ts). */
+export const CHECK_NOW = 'systemctl --user start althar-worker-check.service'
 
 /** A computer's head: its round picture, the home's in ink and one out of reach in red; its name and a line; the way in. */
 function Head({
@@ -481,7 +515,10 @@ export interface ComputersProps {
   /** Reads who is signed in again, for an agent signed in in a terminal on the worker. */
   onCheckSignIn?: (() => void) | undefined
   onCancelSignIn?: (() => void) | undefined
-  /** Runs a worker's check again now, for a problem its administrator fixed; none where this window can't reach it. */
+  /**
+   * Runs a worker's check again now, for a problem fixed on it: its sandbox an administrator let start, or an agent that
+   * couldn't start. None where this window can't reach it, which says what runs it there instead.
+   */
   onCheckWorker?: ((id: string) => void) | undefined
   /** Opens a sign-in's page in the person's browser. */
   onOpenLink?: ((url: string) => void) | undefined
@@ -724,6 +761,8 @@ function WorkerSheet({
   const stranded = !working && worker.stranded === true
   const why = onRemove === null ? t.removeElsewhere(home) : working ? t.removeLater : stranded ? t.removeStranded : null
   const update = fleetUpdate([worker])
+  // Its check runs from here over the SSH address it was set up at; else, where its home set it up, it says what runs it.
+  const checks = onCheck !== undefined && worker.reachable === true && worker.state !== 'offline'
   return (
     <div className={tt.opened}>
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
@@ -763,8 +802,8 @@ function WorkerSheet({
                         <CopyButton value={worker.unready.command} ghost />
                       </span>
                     )}
-                    {/* Once its administrator has fixed it: its check now, over the SSH address it was set up at. */}
-                    {onCheck !== undefined && worker.reachable === true && (
+                    {/* Once its administrator has fixed it: its check now, over the SSH address it was set up at, or there. */}
+                    {checks ? (
                       <span className={s.signInRow}>
                         <LinkButton onClick={onCheck} disabled={worker.unready.checking === true}>
                           {worker.unready.checking === true ? t.checkingAgain : t.checkAgain}
@@ -773,6 +812,8 @@ function WorkerSheet({
                           <span className={s.checkNote}>{worker.unready.note}</span>
                         )}
                       </span>
+                    ) : (
+                      worker.managed === true && <CheckOnIt t={t} />
                     )}
                   </span>
                 </SheetFact>
@@ -804,6 +845,7 @@ function WorkerSheet({
                     signingIn={signingIn}
                     onPaste={onPaste}
                     onCheck={onCheckSignIn}
+                    onCheckWorker={checks ? onCheck : undefined}
                     onCancel={onCancelSignIn}
                     onOpenLink={onOpenLink}
                     t={t}
@@ -917,13 +959,30 @@ export interface WorkerSignInView {
     | { kind: 'failed'; message: string }
 }
 
-/** A worker's agents, each signed in or not, with Sign in; the sign-in under way under its agent. */
+/** Where this window can't run a worker's check: that it runs again by itself, and the line that runs it now, to copy. */
+function CheckOnIt({ t }: { t: ComputersText }) {
+  return (
+    <span className={s.leftToDo}>
+      <span className={s.addressHint}>{t.checksItself}</span>
+      <span className={s.lineToRun}>
+        <Code className={s.lineToRunText}>{CHECK_NOW}</Code>
+        <CopyButton value={CHECK_NOW} ghost />
+      </span>
+    </span>
+  )
+}
+
+/**
+ * A worker's agents, each signed in or not, with Sign in; one signed in that couldn't start, with why in its own words,
+ * Sign in again and Check again; the sign-in under way under its agent.
+ */
 function Agents({
   worker,
   onSignIn,
   signingIn,
   onPaste,
   onCheck,
+  onCheckWorker,
   onCancel,
   onOpenLink,
   t,
@@ -932,7 +991,10 @@ function Agents({
   onSignIn: ((agent: string) => void) | undefined
   signingIn: WorkerSignInView | null
   onPaste: ((code: string) => void) | undefined
+  /** Reads who is signed in again, for a sign-in run in a terminal. */
   onCheck: (() => void) | undefined
+  /** Runs the worker's whole check now, where this window can; else it says what runs it there. */
+  onCheckWorker: (() => void) | undefined
   onCancel: (() => void) | undefined
   onOpenLink: ((url: string) => void) | undefined
   t: ComputersText
@@ -950,14 +1012,45 @@ function Agents({
                 {agent.mark !== undefined && <BrandMark brand={agent.mark} size={13} />}
                 {agent.name}
               </span>
-              {agent.signedIn === true ? (
+              {agent.unsupported === true ? (
+                <span className={s.agentState}>{t.agentUnavailable}</span>
+              ) : agent.signedIn === true && agent.started === false ? (
+                <Problem as="span" size="small" className={s.agentFails}>
+                  {t.agentCouldNotStart}
+                </Problem>
+              ) : agent.signedIn === true ? (
                 <span className={s.agentState}>{t.signedIn}</span>
               ) : canSignIn && agent.id !== undefined && signing === null ? (
-                <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signIn}</LinkButton>
+                <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signInOnWorker}</LinkButton>
               ) : (
                 <span className={s.agentState}>{t.notSignedIn}</span>
               )}
             </span>
+            {agent.unsupported !== true && agent.providerNames !== undefined && signing === null && (
+              <span className={s.addressHint}>{t.providerSignIn(agent.providerNames)}</span>
+            )}
+            {/* Signed in, yet it couldn't start: why, then its sign-in again, or its check again once put right there. */}
+            {agent.unsupported !== true && agent.signedIn === true && agent.started === false && signing === null && (
+              <div className={s.agentProblem}>
+                {agent.problem !== undefined && <span className={s.agentWhy}>{agent.problem}</span>}
+                {((canSignIn && agent.id !== undefined) || onCheckWorker !== undefined) && (
+                  <span className={s.signInRow}>
+                    {canSignIn && agent.id !== undefined && (
+                      <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signInAgain}</LinkButton>
+                    )}
+                    {onCheckWorker !== undefined && (
+                      <LinkButton onClick={onCheckWorker} disabled={agent.checking === true}>
+                        {agent.checking === true ? t.checkingAgain : t.checkAgain}
+                      </LinkButton>
+                    )}
+                    {onCheckWorker !== undefined && agent.checking !== true && agent.note !== undefined && (
+                      <span className={s.checkNote}>{agent.note}</span>
+                    )}
+                  </span>
+                )}
+                {onCheckWorker === undefined && worker.managed === true && <CheckOnIt t={t} />}
+              </div>
+            )}
             {signing !== null && (
               <div className={s.signInStep}>
                 {signing.step.kind === 'starting' && (
@@ -1058,9 +1151,12 @@ function Agents({
           </div>
         )
       })}
-      {onSignIn !== undefined && worker.reachable !== true && worker.agents.some((agent) => agent.signedIn === false) && (
-        <span className={s.addressHint}>{t.signInHere}</span>
-      )}
+      {/* Out of this window's reach: an agent signed out there, or one that couldn't start, is signed in there. */}
+      {onSignIn !== undefined &&
+        worker.reachable !== true &&
+        worker.agents.some((agent) => agent.signedIn === false || (agent.signedIn === true && agent.started === false)) && (
+          <span className={s.addressHint}>{t.signInHere}</span>
+        )}
     </div>
   )
 }

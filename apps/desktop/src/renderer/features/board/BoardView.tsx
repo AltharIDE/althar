@@ -42,10 +42,12 @@ import { BoardLane, Outcome, TaskKind, TaskStatus, taskStatusText, unreachable, 
 import { Button, LinkButton, MenuItem, MergeButton, NextStep, trackOf as trackItems, Problem } from '@althar/ui/primitives'
 import { type ComponentProps, createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react'
 
-import { pictureUrl } from '../../../main/pictureAddress'
-import { abandonedBlocker, blockerText, blockerWords } from '../../shared/blockers'
+import { pictureUrl } from '../../../main/places/pictureAddress'
+import { abandonedBlocker, blockerText, blockerWords } from '../../shared/tasks/blockers'
+import { opens } from '../../data/intent'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../../data/merges'
-import { taskStatusOf } from '../../shared/taskStatus'
+import { useAgentsOff } from '../../data/models'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import {
   atOnceWords,
   busyWords,
@@ -55,11 +57,21 @@ import {
   reconnectsWords,
   waitsWords,
   workerWaitWords,
-} from '../../shared/agents'
-import { localText } from '../../shared/local'
-import { askOf, callKindOf, isAnswered, isSettleable, isUndrafted, kindWords, takesDone, takesKeep, whereOf } from '../../shared/calls'
-import { moreOf as questionMore } from '../../shared/questions'
-import { productBrand, productName } from '../../shared/products'
+} from '../../shared/models/agents'
+import { localText } from '../../shared/tasks/local'
+import {
+  askOf,
+  callKindOf,
+  isAnswered,
+  isSettleable,
+  isUndrafted,
+  kindWords,
+  takesDone,
+  takesKeep,
+  whereOf,
+} from '../../shared/calls/calls'
+import { moreOf as questionMore } from '../../shared/calls/questions'
+import { productBrand, productName } from '../../shared/words/products'
 import {
   checkFailuresOf,
   doingWords,
@@ -73,21 +85,22 @@ import {
   shipText,
   standingOf,
   standingText,
-} from '../../shared/standing'
-import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/steps'
-import { useTaskTitle } from '../../shared/taskTitle'
-import { ago, clock, runningCalmly } from '../../shared/time'
-import { runsOnOf, useWorkers } from '../../shared/useWorkers'
-import { text as stuckText } from '../task/StuckCall'
+  waitsToComeHome,
+} from '../../shared/tasks/standing'
+import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
+import { useTaskTitle } from '../../shared/tasks/taskTitle'
+import { ago, clock, runningCalmly } from '../../shared/words/time'
+import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
+import { text as stuckText } from '../task/calls/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
-import { ArtifactOnBoard } from '../canvases/ArtifactOnBoard'
+import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
 import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } from './lanes'
 import { useRunningOrder } from './runningOrder'
 import type { LineActions } from './useBoard'
 import type { WorkActions } from './useWorkActions'
-import { useHomeName } from '../../shared/homeName'
+import { useHomeName } from '../../shared/words/homeName'
 
 /*
  * The project's work, as the kit's board lays it out: up next, running,
@@ -681,6 +694,7 @@ function Folded({
       into={into?.title ?? ''}
       {...(into === undefined ? {} : { onOpenInto: () => onOpen(into.threadId) })}
       {...(work.stopped?.at == null ? {} : { at: ago(work.stopped.at, new Date(now)) })}
+      {...opens(work.threadId)}
       onOpen={() => onOpen(work.threadId)}
       {...(sendBack === undefined
         ? {}
@@ -801,12 +815,13 @@ const askedOf = (call: BoardCall): Pick<Card, 'why' | 'command' | 'commandWhole'
  * A permission, or a checkout ask, of a task the board shows no card of as waiting: an artifact's chat, or a plan not
  * started. The same card as a waiting task's: its task's title, what it asks, and its task a press away, to decide there.
  */
-export const permissionCardOf = (call: BoardCall): Card => ({
+export const permissionCardOf = (call: BoardCall, artifact = false): Card => ({
   status: TaskStatus.Yours,
   word: callKindOf(call),
   title: whereOf(call),
   at: ago(call.createdAt),
-  ...askedOf(call),
+  // An artifact's chat never has its command on the board: it is in its chat.
+  ...(artifact ? { why: askedIn(call), whyOneLine: true } : askedOf(call)),
 })
 
 /** Whether a call asks for an answer of yes or no: a permission, or a checkout; not a question or a stuck step. */
@@ -881,7 +896,17 @@ export const abandonedCardOf = (work: BoardTask): Card => {
  * A ready task's card: a change to accept, with its pull request and checks; a review drafted; or a plain task that finished, with
  * what it handed back, or else its branch, where its lead wrote in the repository: on this Mac, as no pull request is coming.
  */
-export const readyCardOf = (work: BoardTask, actions?: CardActions): Card => withHanded(work, readyCard(work, actions))
+export const readyCardOf = (work: BoardTask, actions?: CardActions): Card => withHanded(work, notHomeOf(work, readyCard(work, actions)))
+
+/**
+ * A change, or commits held for Ship, whose lead's last work is still on its worker: not ready to accept, as its word
+ * says, why at its foot, and no Ship or Merge to press until it comes home. Done and Keep for later stay in its corner.
+ */
+const notHomeOf = (work: BoardTask, card: Card): Card => {
+  if (work.afterMerge?.state === 'found' || !waitsToComeHome(work)) return card
+  const { next: _next, why: _why, ...rest } = card
+  return { ...rest, word: readyWordOf(work), foot: <Fact tone="warm">{work.notHome}</Fact> }
+}
 
 const readyCard = (work: BoardTask, actions?: CardActions): Card => {
   const base = { status: TaskStatus.Yours, kind: kindOf(work), ...localOf(work), ...towardOf(work), title: work.title, ...fromOf(work) }
@@ -1296,6 +1321,9 @@ export function BoardView({
   onPlaces?: () => void
 }) {
   const name = (id: string | null) => agents.find((agent) => agent.id === id)?.name ?? id ?? ''
+  // A card of a step whose agent was turned off offers no sign-in to it.
+  const off = useAgentsOff()
+  const signInOf = (call: BoardCall) => (off.has(call.stuck?.agentId ?? '') ? undefined : onSignIn)
   // Clearing a chat off Scratch settles it, as Done does a task.
   const clear = actions?.markDone
   // Which of Settled's tabs shows, while something is kept for later.
@@ -1401,6 +1429,7 @@ export function BoardView({
               : Wait.You
         }
         reason={after ?? reason}
+        {...opens(work.threadId)}
         onOpen={() => onOpen(work.threadId)}
         {...teamOf(work)}
         // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a plan.
@@ -1587,6 +1616,7 @@ export function BoardView({
                 {...stoppedCardOf(work, now, actions)}
                 {...parentOf(work, onOpen)}
                 errands={work.errands}
+                {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
             ))}
@@ -1638,6 +1668,7 @@ export function BoardView({
                 {...runningCardOf(work, now, name, actions)}
                 {...parentOf(work, onOpen)}
                 errands={work.errands}
+                {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
             ),
@@ -1648,23 +1679,52 @@ export function BoardView({
           {asks.map((ask) =>
             // An artifact's own chat asking: the artifact, its question answered on it (ADR-104).
             ask.waiting !== null && ask.waiting.task.artifact !== undefined && projectId !== undefined ? (
-              <ArtifactOnBoard
-                key={ask.waiting.task.taskId}
-                data-move={ask.waiting.task.taskId}
-                projectId={projectId}
-                work={ask.waiting.task}
-                call={ask.waiting.call}
-              />
+              isAsk(ask.waiting.call) ? (
+                <ArtifactAsk
+                  key={ask.waiting.task.taskId}
+                  data-move={ask.waiting.task.taskId}
+                  projectId={projectId}
+                  taskId={ask.waiting.task.taskId}
+                  work={ask.waiting.task}
+                  card={permissionCardOf(ask.waiting.call, true)}
+                />
+              ) : (
+                <ArtifactOnBoard
+                  key={ask.waiting.task.taskId}
+                  data-move={ask.waiting.task.taskId}
+                  projectId={projectId}
+                  work={ask.waiting.task}
+                  call={ask.waiting.call}
+                />
+              )
             ) : ask.waiting !== null ? (
               <BoardCard
                 taskId={ask.waiting.task.taskId}
                 workerId={ask.waiting.task.workerId}
                 key={ask.waiting.task.taskId}
                 data-move={ask.waiting.task.taskId}
-                {...waitingCardOf(ask.waiting, name, onSignIn)}
+                {...waitingCardOf(ask.waiting, name, signInOf(ask.waiting.call))}
                 {...parentOf(ask.waiting.task, onOpen)}
                 errands={ask.waiting.task.errands}
+                {...opens(ask.waiting.task.threadId)}
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
+              />
+            ) : isAsk(ask.call) && projectId !== undefined && ask.call.taskId !== null ? (
+              <StandaloneAsk
+                key={ask.call.id}
+                projectId={projectId}
+                taskId={ask.call.taskId}
+                data-move={ask.call.id}
+                artifact={permissionCardOf(ask.call, true)}
+                other={
+                  <BoardCard
+                    taskId={ask.call.taskId}
+                    data-move={ask.call.id}
+                    {...permissionCardOf(ask.call)}
+                    {...opens(ask.call.threadId)}
+                    onOpen={() => onOpen(ask.call.threadId)}
+                  />
+                }
               />
             ) : isAsk(ask.call) ? (
               <BoardCard
@@ -1672,13 +1732,15 @@ export function BoardView({
                 key={ask.call.id}
                 data-move={ask.call.id}
                 {...permissionCardOf(ask.call)}
+                {...opens(ask.call.threadId)}
                 onOpen={() => onOpen(ask.call.threadId)}
               />
             ) : (
               <CallCard
                 key={ask.call.id}
                 data-move={ask.call.id}
-                {...callCardOf(ask.call, name, onSignIn)}
+                {...callCardOf(ask.call, name, signInOf(ask.call))}
+                {...opens(ask.call.threadId)}
                 onOpen={() => onOpen(ask.call.threadId)}
               />
             ),
@@ -1692,6 +1754,7 @@ export function BoardView({
               {...issuesCardOf(work)}
               {...parentOf(work, onOpen)}
               errands={work.errands}
+              {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
           ))}
@@ -1704,6 +1767,7 @@ export function BoardView({
               {...abandonedCardOf(work)}
               {...parentOf(work, onOpen)}
               errands={work.errands}
+              {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
           ))}
@@ -1716,6 +1780,7 @@ export function BoardView({
               {...readyCardOf(work, actions)}
               {...parentOf(work, onOpen)}
               errands={work.errands}
+              {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
           ))}
@@ -1791,6 +1856,7 @@ export function BoardView({
                           }
                         : {})}
                       at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}
+                      {...opens(work.threadId)}
                       onOpen={() => onOpen(work.threadId)}
                       text={{ task: unnamed }}
                     />
@@ -1838,6 +1904,7 @@ function Kept({ work, now, onOpen, actions }: { work: BoardTask; now: string; on
     <KeptRow
       taskId={work.taskId}
       data-move={work.taskId}
+      {...opens(work.threadId)}
       title={work.title}
       at={work.keptAt == null ? '' : text.keptAt(ago(work.keptAt, new Date(now)))}
       onOpen={onOpen}

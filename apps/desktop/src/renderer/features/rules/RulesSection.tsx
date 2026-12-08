@@ -27,7 +27,7 @@ import {
   type TallyKind as KitTallyKind,
 } from '@althar/ui/screens'
 
-import { PartPending, pendingText } from '../../shared/Pending'
+import { PartPending, pendingText } from '../../shared/window/Pending'
 import { HEADING } from '../projectSettings/sections'
 import s from './Rules.module.css'
 import type { RulesModel } from './useRules'

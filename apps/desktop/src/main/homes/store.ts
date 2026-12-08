@@ -6,7 +6,7 @@ import { HttpsHomeTarget, HomeId } from '@althar/contracts'
 import { httpsOrigin, sshArguments } from '@althar/transport-node'
 import { Schema } from 'effect'
 
-import type { RemoteHome, SshHomeTarget } from '../../homes'
+import type { RemoteHome, SshHomeTarget } from '../../homes/homes'
 
 const MAX_BYTES = 384 * 1024
 const MAX_HOMES = 50
@@ -193,6 +193,16 @@ export const homeStore = (profile: string) => {
         const found = savedOf(homes, id)
         const renamed = { ...found, name: label }
         return { homes: homes.map((one) => (one.id === id ? renamed : one)), result: renamed }
+      }),
+    /** A home's relay names, as it said them: kept where they changed, for reaching it from anywhere (`connection/bridge.ts`). */
+    relayed: (id: string, relays: ReadonlyArray<string>) =>
+      change((homes) => {
+        const found = homes.find((one) => one.id === id)
+        if (found?.https === undefined || JSON.stringify(found.https.relays ?? []) === JSON.stringify(relays))
+          return { homes, result: undefined }
+        const { relays: _was, ...https } = found.https
+        const changed = { ...found, https: relays.length === 0 ? https : { ...https, relays: [...relays] } }
+        return { homes: homes.map((one) => (one.id === id ? changed : one)), result: undefined }
       }),
     /** A saved home reached another way: its identity stays, only how SSH reaches it changes. */
     change: (id: string, ssh: SshHomeTarget) =>

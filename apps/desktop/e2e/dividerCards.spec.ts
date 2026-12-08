@@ -31,7 +31,7 @@ test('the board’s cards stay in their lanes while the divider moves', async ()
   try {
     await sizeWindow(electronApp, page, 1440, 860)
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // A card running, and one that needs the person: a lane each.
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await startTask(page, 'Cache the rates', '[lead:finish]')

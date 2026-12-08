@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import s from './LinkButton.module.css'
 
 export interface LinkButtonProps extends ComponentProps<'button'> {

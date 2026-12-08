@@ -1,8 +1,8 @@
 import type { MouseEvent, ReactElement } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Spinner } from '../../primitives/Spinner/Spinner'
@@ -177,7 +177,7 @@ export function SettleWays({
             icon="pin"
             label={t.keep}
             size="small"
-            tooltipShut
+            tooltip={false}
             busy={busy === 'keep'}
             disabled={busy === 'done'}
             onClick={only(onKeep)}
@@ -191,7 +191,7 @@ export function SettleWays({
             icon="check"
             label={t.done}
             size="small"
-            tooltipShut
+            tooltip={false}
             busy={busy === 'done'}
             disabled={busy === 'keep'}
             onClick={only(onDone)}

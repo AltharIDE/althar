@@ -2,8 +2,8 @@ import type { Elsewhere, ElsewhereConversation, ElsewhereSetup, ElsewhereWorktre
 import { Brand, Icon } from '@althar/ui/foundations'
 import { type OtherToolItem, type OtherToolTile } from '@althar/ui/setup'
 
-import { shortFolder } from '../../shared/folders'
-import { ago } from '../../shared/time'
+import { shortFolder } from '../../shared/words/folders'
+import { ago } from '../../shared/words/time'
 
 /*
  * What other tools left for a project, as the kit's tiles show it (docs/decisions/workspaces-and-runs.md, "Bringing in

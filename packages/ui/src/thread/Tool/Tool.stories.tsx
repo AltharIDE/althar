@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { LINT_OUTPUT, ROUTER_DIFF, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/meridian'
+import { LINT_OUTPUT, ROUTER_DIFF, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/world/kestrel'
 import { ThreadFrame, threadDecorator } from '../../storybook/ThreadFrame'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { Diff } from '../Diff/Diff'
@@ -110,6 +110,50 @@ export const DeclinedByRules: Story = {
     state: ToolState.Declined,
     why: 'Althar’s rules: git pull changes the repository; this role only reads',
     meta: undefined,
+  },
+}
+
+/** Allowed on another device than this one, such as the person's phone: the row says which, quietly. */
+export const AllowedElsewhere: Story = {
+  args: {
+    kind: ToolKind.Run,
+    verb: 'Ran',
+    target: 'fly deploy --app kestrel-staging',
+    meta: undefined,
+    answeredFrom: 'iPhone',
+    took: '41s',
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Allowed from iPhone')).toBeInTheDocument()
+  },
+}
+
+/** Said no to on another device: the row says which, after "Denied". */
+export const DeclinedElsewhere: Story = {
+  args: { ...Declined.args, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('from iPhone')).toBeInTheDocument()
+  },
+}
+
+/* a computer paired by code is named by its hostname, which can run long */
+const LONG_DEVICE = 'Kestrel’s MacBook Pro (16-inch, 2024) in the studio upstairs, by the window that looks over the yard'
+
+/** Allowed on a device with a long name, in a narrow column: the name gives way, cut short, and says it all on hover. */
+export const AllowedElsewhereLongName: Story = {
+  args: { ...AllowedElsewhere.args, answeredFrom: LONG_DEVICE },
+  decorators: [(Story) => <div style={{ width: 420 }}>{Story()}</div>],
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`Allowed from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
+}
+
+/** Denied on a device with a long name, in a narrow column: cut short after "Denied", and whole on hover. */
+export const DeclinedElsewhereLongName: Story = {
+  args: { ...DeclinedElsewhere.args, answeredFrom: LONG_DEVICE },
+  decorators: AllowedElsewhereLongName.decorators,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`from ${LONG_DEVICE}`)).toBeInTheDocument()
   },
 }
 
@@ -229,6 +273,8 @@ export const AllStates: Story = {
         { state: 'failed', node: <Tool {...args} {...Failed.args} /> },
         { state: 'declined by you', node: <Tool {...args} {...Declined.args} /> },
         { state: 'declined by rules', node: <Tool {...args} {...DeclinedByRules.args} /> },
+        { state: 'allowed elsewhere', node: <Tool {...args} {...AllowedElsewhere.args} /> },
+        { state: 'declined elsewhere', node: <Tool {...args} {...DeclinedElsewhere.args} /> },
         { state: 'cancelled', node: <Tool {...args} {...Cancelled.args} /> },
         { state: 'long command', node: <Tool {...args} {...LongCommand.args} /> },
         { state: 'live', node: <Tool {...args} {...Live.args} /> },

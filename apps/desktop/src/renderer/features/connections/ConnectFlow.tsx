@@ -21,7 +21,7 @@ import {
   ConnectWays,
 } from '@althar/ui/setup'
 
-import { useHomeName } from '../../shared/homeName'
+import { useHomeName } from '../../shared/words/homeName'
 import s from './Connections.module.css'
 import type { ConnectModel } from './useConnect'
 import { hostOf, hostsCode, ownerOf, placesAt, serviceBrand, serviceName, type StepKind, type Way } from './ways'
@@ -152,7 +152,8 @@ export const text = {
   waitingFor: (who: string) => `Waiting for ${who}`,
   ownersApprove: (owner: string) => `If you don’t own ${owner}, its owners approve it first.`,
   approveOn: (service: string) => `Approve Althar on ${service}`,
-  approveOpen: (host: string) => `Pick your workspace on ${host}, then Approve.`,
+  approveOpen: (product: Product, host: string) =>
+    product === 'trello' ? 'Sign in with your Trello account, then Accept.' : `Pick your workspace on ${host}, then Approve.`,
   copyLink: 'Copy the link for another browser',
 
   /* gh's or glab's sign-in */
@@ -626,7 +627,8 @@ const checkLines = (model: ConnectModel, product: Product): ReadonlyArray<Connec
       }
     })
   }
-  const needs = needsOf(product, isHosted(webUrl), places.length > 0)
+  // Trello's key goes only with a token made for it: Althar's app signs in without one.
+  const needs = needsOf(product, isHosted(webUrl), places.length > 0).filter((need) => need !== 'key' || model.way?.kind !== 'browser')
   // Known before the service is asked: the server answered, the site, the key typed.
   const known = (need: AccessLine['need']): string | undefined =>
     need === 'server' || need === 'site' ? hostOf(webUrl) : need === 'key' ? `····${model.key.value.trim().slice(-4)}` : undefined
@@ -848,7 +850,7 @@ function StepBody({ model, step, way, compact, many }: { model: ConnectModel; st
         )
       return (
         <>
-          <ConnectText>{text.approveOpen(host)}</ConnectText>
+          <ConnectText>{text.approveOpen(product, host)}</ConnectText>
           <ConnectActions>
             <ConnectWaiting>{text.waitingFor(host)}</ConnectWaiting>
           </ConnectActions>

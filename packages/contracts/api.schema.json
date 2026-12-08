@@ -1295,6 +1295,16 @@
           },
           "type": "array"
         },
+        "off": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "probing": {
           "type": "boolean"
         }
@@ -1574,6 +1584,19 @@
           },
           "type": "array"
         },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SetupPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "skillSync": {
           "$ref": "#/$defs/SyncView"
         },
@@ -1658,6 +1681,37 @@
     "AlwaysScope": {
       "enum": ["exact", "prefix", "kind"],
       "type": "string"
+    },
+    "AnsweredFrom": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["window", "paired_device", "socket", "command_line"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["window", "paired_device", "socket", "command_line"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "deviceId", "device"],
+      "type": "object"
     },
     "ApiErrorEncoded": {
       "additionalProperties": true,
@@ -2602,63 +2656,6 @@
       "required": ["id", "kind", "title", "reason", "command", "stuck", "createdAt"],
       "type": "object"
     },
-    "AutomationCard": {
-      "additionalProperties": true,
-      "properties": {
-        "ask": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "properties": {
-                "done": {
-                  "type": "boolean"
-                },
-                "what": {
-                  "enum": ["resume", "run"],
-                  "type": "string"
-                }
-              },
-              "required": ["what", "done"],
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "automationId": {
-          "type": "string"
-        },
-        "definition": {
-          "$ref": "#/$defs/AutomationDefinition"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "was": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AutomationDefinition"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": ["automationId", "definition", "was", "ask", "state", "nextAt"],
-      "type": "object"
-    },
     "AutomationDefinition": {
       "additionalProperties": true,
       "properties": {
@@ -2720,7 +2717,7 @@
           ]
         },
         "content": {
-          "$ref": "#/$defs/AutomationCard"
+          "$ref": "#/$defs/HeardAutomationCard"
         },
         "createdAt": {
           "type": "string"
@@ -2860,7 +2857,7 @@
       "additionalProperties": true,
       "properties": {
         "automation": {
-          "$ref": "#/$defs/AutomationView"
+          "$ref": "#/$defs/HeardAutomationView"
         },
         "cursor": {
           "maximum": 9007199254740991,
@@ -2916,191 +2913,6 @@
         }
       },
       "required": ["agentId", "model"],
-      "type": "object"
-    },
-    "AutomationSummary": {
-      "additionalProperties": true,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "latest": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pauseReason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pausedBy": {
-          "anyOf": [
-            {
-              "enum": ["person", "itself"],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "projectId": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "reviewRequested": {
-          "anyOf": [
-            {
-              "enum": [true],
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "schedule": {
-          "$ref": "#/$defs/Schedule"
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "work": {
-          "enum": ["task", "review"],
-          "type": "string"
-        }
-      },
-      "required": ["id", "projectId", "name", "prompt", "schedule", "work", "state", "pausedBy", "pauseReason", "nextAt", "latest"],
-      "type": "object"
-    },
-    "AutomationView": {
-      "additionalProperties": true,
-      "properties": {
-        "allPaused": {
-          "type": "boolean"
-        },
-        "definition": {
-          "$ref": "#/$defs/AutomationDefinition"
-        },
-        "id": {
-          "type": "string"
-        },
-        "latest": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pauseReason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pausedBy": {
-          "anyOf": [
-            {
-              "enum": ["person", "itself"],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "postsReviews": {
-          "type": "boolean"
-        },
-        "projectId": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "reviewRequested": {
-          "anyOf": [
-            {
-              "enum": [true],
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "runs": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "schedule": {
-          "$ref": "#/$defs/Schedule"
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "work": {
-          "enum": ["task", "review"],
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "projectId",
-        "name",
-        "prompt",
-        "schedule",
-        "work",
-        "state",
-        "pausedBy",
-        "pauseReason",
-        "nextAt",
-        "latest",
-        "definition",
-        "postsReviews",
-        "runs",
-        "allPaused"
-      ],
       "type": "object"
     },
     "AutomationWork": {
@@ -3161,7 +2973,7 @@
         },
         "automations": {
           "items": {
-            "$ref": "#/$defs/AutomationSummary"
+            "$ref": "#/$defs/HeardAutomationSummary"
           },
           "type": "array"
         },
@@ -4063,6 +3875,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -4176,6 +4001,16 @@
                   "anyOf": [
                     {
                       "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reviewerNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
                     },
                     {
                       "type": "null"
@@ -5563,6 +5398,42 @@
             }
           ]
         },
+        "checksWent": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "fixes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "pushes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["pushes", "fixes"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "conflicts": {
           "anyOf": [
             {
@@ -6002,12 +5873,65 @@
           "enum": ["changes", "branch"],
           "type": "string"
         },
+        "midway": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckoutMidway"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repository": {
           "type": "string"
+        },
+        "untracked": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "count": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "folders": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["count", "folders"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["repository", "holdup", "files", "branch", "base"],
       "type": "object"
+    },
+    "CheckoutMidway": {
+      "anyOf": [
+        {
+          "enum": ["merge", "rebase", "cherry-pick", "revert", "am"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["merge", "rebase", "cherry-pick", "revert", "am"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "CheckoutWait": {
       "anyOf": [
@@ -6028,6 +5952,29 @@
         {
           "additionalProperties": true,
           "properties": {
+            "midway": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckoutMidway"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overwrites": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "repository": {
               "type": "string"
             },
@@ -6230,6 +6177,394 @@
         }
       },
       "required": ["grant", "path"],
+      "type": "object"
+    },
+    "CloudAccount": {
+      "additionalProperties": true,
+      "properties": {
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudEnded"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "person": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudPerson"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["person"],
+      "type": "object"
+    },
+    "CloudEnded": {
+      "additionalProperties": true,
+      "properties": {
+        "aside": {
+          "type": "boolean"
+        },
+        "at": {
+          "type": "string"
+        },
+        "person": {
+          "$ref": "#/$defs/CloudPerson"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "enum": ["elsewhere", "ran_out"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["elsewhere", "ran_out"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["why", "person", "at", "aside"],
+      "type": "object"
+    },
+    "CloudPasskey": {
+      "additionalProperties": true,
+      "properties": {
+        "addedAt": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "addedAt"],
+      "type": "object"
+    },
+    "CloudPerson": {
+      "additionalProperties": true,
+      "properties": {
+        "deletion": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "dueAt": {
+                  "type": "string"
+                }
+              },
+              "required": ["dueAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["name", "email"],
+      "type": "object"
+    },
+    "CloudPlace": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "here": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastSeenAt": {
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudSignInMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signedInAt": {
+          "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "enum": ["app", "browser"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["app", "browser"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["id", "via", "signedInAt", "lastSeenAt", "here"],
+      "type": "object"
+    },
+    "CloudProvider": {
+      "enum": ["github", "google", "apple"],
+      "type": "string"
+    },
+    "CloudSignInMethod": {
+      "anyOf": [
+        {
+          "enum": ["passkey", "email_code", "github", "google", "apple"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["passkey", "email_code", "github", "google", "apple"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "CloudSignInState": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": ["starting"],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "link": {
+              "type": "string"
+            },
+            "page": {
+              "type": "string"
+            },
+            "state": {
+              "enum": ["code"],
+              "type": "string"
+            }
+          },
+          "required": ["state", "code", "page", "link", "expiresAt"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "person": {
+              "$ref": "#/$defs/CloudPerson"
+            },
+            "state": {
+              "enum": ["done"],
+              "type": "string"
+            }
+          },
+          "required": ["state", "person"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": ["expired"],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": ["stopped"],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "state": {
+              "enum": ["failed"],
+              "type": "string"
+            }
+          },
+          "required": ["state", "message"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["starting", "code", "done", "expired", "stopped", "failed"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        }
+      ]
+    },
+    "CloudSignInWays": {
+      "additionalProperties": true,
+      "properties": {
+        "addPasskey": {
+          "type": "string"
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passkeys": {
+          "items": {
+            "$ref": "#/$defs/CloudPasskey"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "linkedAt": {
+                "type": "string"
+              },
+              "provider": {
+                "anyOf": [
+                  {
+                    "enum": ["github", "google", "apple"],
+                    "type": "string"
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "not": {
+                          "enum": ["github", "google", "apple"]
+                        }
+                      }
+                    ],
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": ["provider", "linkedAt"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["email", "passkeys", "providers", "addPasskey"],
       "type": "object"
     },
     "CodeFile": {
@@ -6816,6 +7151,16 @@
         },
         "position": {
           "$ref": "#/$defs/FeedPosition"
+        },
+        "relays": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["identity", "hostDeviceId", "apiVersion", "appVersion", "position"],
@@ -7702,6 +8047,26 @@
       "required": ["agentId", "model", "effort"],
       "type": "object"
     },
+    "EditorPlace": {
+      "additionalProperties": true,
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folder": {
+          "type": "string"
+        }
+      },
+      "required": ["folder", "file"],
+      "type": "object"
+    },
     "Elsewhere": {
       "additionalProperties": true,
       "properties": {
@@ -8078,14 +8443,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["admin", "goals"],
+                  "enum": ["admin", "goals", "network"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["admin", "goals"]
+                        "enum": ["admin", "goals", "network"]
                       }
                     }
                   ],
@@ -8103,6 +8468,16 @@
             "_tag": {
               "enum": ["NotFound"],
               "type": "string"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "what": {
               "anyOf": [
@@ -8127,7 +8502,15 @@
                     "helper",
                     "change",
                     "remote",
-                    "offered_model"
+                    "offered_model",
+                    "worker",
+                    "project_here",
+                    "worker_file",
+                    "task_file",
+                    "terminal",
+                    "picture",
+                    "snapshot",
+                    "preview"
                   ],
                   "type": "string"
                 },
@@ -8155,7 +8538,15 @@
                           "helper",
                           "change",
                           "remote",
-                          "offered_model"
+                          "offered_model",
+                          "worker",
+                          "project_here",
+                          "worker_file",
+                          "task_file",
+                          "terminal",
+                          "picture",
+                          "snapshot",
+                          "preview"
                         ]
                       }
                     }
@@ -8327,6 +8718,38 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NotHome"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsent", "kept"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsent", "kept"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["NoChangeToOpen"],
               "type": "string"
             },
@@ -8334,6 +8757,19 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "paths": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -8392,6 +8828,68 @@
             }
           },
           "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DraftChanged"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": ["review", "issue", "automation"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["review", "issue", "automation"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "what"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoRoom"],
+              "type": "string"
+            },
+            "free": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "needed": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "free", "needed"],
           "type": "object"
         },
         {
@@ -8519,6 +9017,2744 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NotARepository"],
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "path"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["FolderRefused"],
+              "type": "string"
+            },
+            "count": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "folder": {
+              "type": "string"
+            },
+            "in": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "names": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unreadable", "too_wide", "too_many", "broken_repository", "repositories_inside", "taken"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unreadable", "too_wide", "too_many", "broken_repository", "repositories_inside", "taken"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "folder"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CloneRefused"],
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "remote": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["sso", "not_found", "failed"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["sso", "not_found", "failed"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "remote", "host"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PublishRefused"],
+              "type": "string"
+            },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remote": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["has_remote", "taken", "push_failed"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["has_remote", "taken", "push_failed"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "remote"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RepositoryRefused"],
+              "type": "string"
+            },
+            "in": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["taken", "no_name"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["taken", "no_name"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RepositoriesNeeded"],
+              "type": "string"
+            },
+            "choices": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "unknown": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": ["_tag", "unknown", "choices"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["BranchNotFound"],
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "repository", "branch"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ProjectRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["no_name", "last_repository", "no_role", "not_a_fork", "no_upstream_access", "id_taken", "bad_setup"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["no_name", "last_repository", "no_role", "not_a_fork", "no_upstream_access", "id_taken", "bad_setup"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["UnknownAgent"],
+              "type": "string"
+            },
+            "agentId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "agentId"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DocumentRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["not_markdown", "outside", "too_large"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["not_markdown", "outside", "too_large"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TableRefused"],
+              "type": "string"
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["not_table", "outside", "too_large", "broken"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["not_table", "outside", "too_large", "broken"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ImageRefused"],
+              "type": "string"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsupported", "too_large", "too_many", "missing", "unkept"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsupported", "too_large", "too_many", "missing", "unkept"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["FileRefused"],
+              "type": "string"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["too_large", "too_many_files", "too_many", "too_much", "unreadable", "missing", "nowhere", "gone", "in_way"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "too_large",
+                          "too_many_files",
+                          "too_many",
+                          "too_much",
+                          "unreadable",
+                          "missing",
+                          "nowhere",
+                          "gone",
+                          "in_way"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoteRefused"],
+              "type": "string"
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["empty", "long", "full"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["empty", "long", "full"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotConnected"],
+              "type": "string"
+            },
+            "service": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotAnIssue"],
+              "type": "string"
+            },
+            "what": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "what"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CliSignedOut"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CliUnanswered"],
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "tool"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CliElsewhere"],
+              "type": "string"
+            },
+            "address": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "tool", "address"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["OtherAccount"],
+              "type": "string"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "login": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "login", "expected"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ConnectorFailed"],
+              "type": "string"
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "service": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unauthorized", "forbidden", "not_found", "rate_limited", "unreachable", "rejected", "invalid_response"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unauthorized", "forbidden", "not_found", "rate_limited", "unreachable", "rejected", "invalid_response"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "service"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PushRefused"],
+              "type": "string"
+            },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "needs": {
+              "anyOf": [
+                {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "enum": ["writeSkills", "writeOpenSpec", "pushProtected"],
+                        "type": "string"
+                      },
+                      {
+                        "allOf": [
+                          {
+                            "not": {
+                              "enum": ["writeSkills", "writeOpenSpec", "pushProtected"]
+                            }
+                          }
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remote": {
+              "type": "string"
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "behind",
+                    "denied",
+                    "forbidden",
+                    "protected",
+                    "unreachable",
+                    "unanswered",
+                    "refused",
+                    "failed",
+                    "moved",
+                    "never",
+                    "contributor_force_push",
+                    "maintainer_edits_disabled",
+                    "fork_gone",
+                    "unplaced",
+                    "no_push_address",
+                    "sign_in_denied",
+                    "sign_in_forbidden"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "behind",
+                          "denied",
+                          "forbidden",
+                          "protected",
+                          "unreachable",
+                          "unanswered",
+                          "refused",
+                          "failed",
+                          "moved",
+                          "never",
+                          "contributor_force_push",
+                          "maintainer_edits_disabled",
+                          "fork_gone",
+                          "unplaced",
+                          "no_push_address",
+                          "sign_in_denied",
+                          "sign_in_forbidden"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "remote"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["GitFailed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SignOutFailed"],
+              "type": "string"
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "staying": {
+              "type": "boolean"
+            }
+          },
+          "required": ["_tag", "staying"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AccountRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["no_room", "not_a_folder", "usual", "taken", "no_name", "one", "no_terminal", "host", "no_sign_out"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["no_room", "not_a_folder", "usual", "taken", "no_name", "one", "no_terminal", "host", "no_sign_out"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["OutwardUncertain"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DraftClosed"],
+              "type": "string"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "enum": ["filed", "discarded", "filing"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["filed", "discarded", "filing"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DraftUntitled"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ChangesClosed"],
+              "type": "string"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "enum": ["applied", "discarded", "applying"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["applied", "discarded", "applying"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ReviewDraftClosed"],
+              "type": "string"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "enum": ["posted", "discarded", "posting"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["posted", "discarded", "posting"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ReviewDraftIncomplete"],
+              "type": "string"
+            },
+            "missing": {
+              "anyOf": [
+                {
+                  "enum": ["verdict", "summary", "comment"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["verdict", "summary", "comment"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "missing"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RuleOnAnotherList"],
+              "type": "string"
+            },
+            "exact": {
+              "type": "boolean"
+            },
+            "list": {
+              "anyOf": [
+                {
+                  "enum": ["ask", "never"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["ask", "never"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "pattern", "exact", "list"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CommandIdReused"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["OptionUnavailable"],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "value"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TurnInProgress"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CoordinatorUnavailable"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DatabaseInUse"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SnapshotRequired"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unconfirmed", "moved", "elsewhere", "mismatch", "too_old"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unconfirmed", "moved", "elsewhere", "mismatch", "too_old"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RequestFailed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ConnectionClosed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CommandRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["outcome_unknown", "unrecorded", "bad_id", "unencodable", "id_reused", "too_many"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["outcome_unknown", "unrecorded", "bad_id", "unencodable", "id_reused", "too_many"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DeviceRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unauthenticated",
+                    "connection_unauthenticated",
+                    "revoked",
+                    "key_taken",
+                    "too_many",
+                    "not_found",
+                    "not_a_connection",
+                    "unreadable",
+                    "bad_request"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "unauthenticated",
+                          "connection_unauthenticated",
+                          "revoked",
+                          "key_taken",
+                          "too_many",
+                          "not_found",
+                          "not_a_connection",
+                          "unreadable",
+                          "bad_request"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ConnectionRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["refused", "no_socket"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["refused", "no_socket"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PhonesRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsaved", "certificate", "port_taken", "shut_unsaved"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsaved", "certificate", "port_taken", "shut_unsaved"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RelayRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsaved", "key"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsaved", "key"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PairingRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["code", "too_many", "unreachable"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["code", "too_many", "unreachable"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApprovalRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unverified", "unavailable", "key_refused"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unverified", "unavailable", "key_refused"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["OpenElsewhere"],
+              "type": "string"
+            },
+            "agent": {
+              "anyOf": [
+                {
+                  "enum": ["claude_code", "codex"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["claude_code", "codex"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "agent"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["WorkersOff"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["none", "certificates", "operator"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["none", "certificates", "operator"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["WorkerRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["not_removed", "not_updated", "not_added", "not_changed", "file_unread"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["not_removed", "not_updated", "not_added", "not_changed", "file_unread"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["WorkspaceSnapshotRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["downloading", "unavailable", "unstaged", "moved", "unverified", "behind", "worker_said"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["downloading", "unavailable", "unstaged", "moved", "unverified", "behind", "worker_said"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AgentConnectionRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["active", "unsaved", "unsupported", "invalid", "shell", "modes", "checking", "not_saved", "blocked"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["active", "unsaved", "unsupported", "invalid", "shell", "modes", "checking", "not_saved", "blocked"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["GoalRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["not_task", "length", "closed", "attachments"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["not_task", "length", "closed", "attachments"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CloudRefused"],
+              "type": "string"
+            },
+            "handle": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unreachable",
+                    "signed_out",
+                    "name_malformed",
+                    "handle_malformed",
+                    "handle_taken",
+                    "picture_unreadable",
+                    "picture_too_large",
+                    "confirm",
+                    "sign_in_again",
+                    "sole_owner",
+                    "gone",
+                    "another_account",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "unreachable",
+                          "signed_out",
+                          "name_malformed",
+                          "handle_malformed",
+                          "handle_taken",
+                          "picture_unreadable",
+                          "picture_too_large",
+                          "confirm",
+                          "sign_in_again",
+                          "sole_owner",
+                          "gone",
+                          "another_account",
+                          "refused"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["InstructionsRefused"],
+              "type": "string"
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["long"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["long"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PresetRefused"],
+              "type": "string"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["nothing_kept", "name_taken"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["nothing_kept", "name_taken"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ChangeRefused"],
+              "type": "string"
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "count": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repositories": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "queue_held",
+                    "task_gone",
+                    "merge_line",
+                    "unnamed",
+                    "no_worktree",
+                    "no_repository",
+                    "name_taken",
+                    "nothing_below",
+                    "nothing_waited",
+                    "stacks_and_waits",
+                    "branch_taken",
+                    "worker_repositories",
+                    "review_stays",
+                    "review_from_pull_request",
+                    "no_reviewer_model"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "queue_held",
+                          "task_gone",
+                          "merge_line",
+                          "unnamed",
+                          "no_worktree",
+                          "no_repository",
+                          "name_taken",
+                          "nothing_below",
+                          "nothing_waited",
+                          "stacks_and_waits",
+                          "branch_taken",
+                          "worker_repositories",
+                          "review_stays",
+                          "review_from_pull_request",
+                          "no_reviewer_model"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["MergeReviewRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["none_waiting", "no_lead", "task_gone", "no_reviewer", "saved_waiting", "merged"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["none_waiting", "no_lead", "task_gone", "no_reviewer", "saved_waiting", "merged"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SkillRefused"],
+              "type": "string"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["off", "not_github"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["off", "not_github"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ServerRefused"],
+              "type": "string"
+            },
+            "agents": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "not_read",
+                    "not_in_repository",
+                    "not_had",
+                    "unchanged",
+                    "no_agent",
+                    "bad_name",
+                    "althar",
+                    "nowhere",
+                    "both",
+                    "scheme",
+                    "arguments",
+                    "variables",
+                    "headers",
+                    "bad_variable",
+                    "bad_header",
+                    "taken"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "not_read",
+                          "not_in_repository",
+                          "not_had",
+                          "unchanged",
+                          "no_agent",
+                          "bad_name",
+                          "althar",
+                          "nowhere",
+                          "both",
+                          "scheme",
+                          "arguments",
+                          "variables",
+                          "headers",
+                          "bad_variable",
+                          "bad_header",
+                          "taken"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["UndoRefused"],
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "stop_first",
+                    "not_undoable",
+                    "busy",
+                    "shared_folder",
+                    "unread",
+                    "no_checkpoint",
+                    "incomplete_checkpoint",
+                    "folders_moved",
+                    "edited_between",
+                    "changed",
+                    "outside",
+                    "folder_changed",
+                    "file_changed",
+                    "unchecked",
+                    "branch_changed",
+                    "edited",
+                    "staged",
+                    "link",
+                    "unrestored",
+                    "interrupted_branch",
+                    "interrupted_files"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "stop_first",
+                          "not_undoable",
+                          "busy",
+                          "shared_folder",
+                          "unread",
+                          "no_checkpoint",
+                          "incomplete_checkpoint",
+                          "folders_moved",
+                          "edited_between",
+                          "changed",
+                          "outside",
+                          "folder_changed",
+                          "file_changed",
+                          "unchecked",
+                          "branch_changed",
+                          "edited",
+                          "staged",
+                          "link",
+                          "unrestored",
+                          "interrupted_branch",
+                          "interrupted_files"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "files"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["BranchRefused"],
+              "type": "string"
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "where": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["no_clone", "bad_name", "not_connected", "unreachable", "branches_unread", "unread", "not_taken"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["no_clone", "bad_name", "not_connected", "unreachable", "branches_unread", "unread", "not_taken"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ScreenshotsRefused"],
+              "type": "string"
+            },
+            "caption": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "noun": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "service": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unkept", "all_left_out", "none", "no_pictures"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unkept", "all_left_out", "none", "no_pictures"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AttachRefused"],
+              "type": "string"
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "files": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pushes": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repositories": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "task": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "task_closed",
+                    "link_unconnected",
+                    "not_a_pull_request",
+                    "other_repository",
+                    "no_number",
+                    "repository_unconnected",
+                    "several",
+                    "not_there",
+                    "host_said",
+                    "closed",
+                    "unplaced",
+                    "fork_gone",
+                    "edits_disabled",
+                    "cant_push",
+                    "elsewhere",
+                    "followed",
+                    "sent_to",
+                    "unfetched",
+                    "branch_taken",
+                    "lead_working",
+                    "uncommitted",
+                    "conflicts"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "task_closed",
+                          "link_unconnected",
+                          "not_a_pull_request",
+                          "other_repository",
+                          "no_number",
+                          "repository_unconnected",
+                          "several",
+                          "not_there",
+                          "host_said",
+                          "closed",
+                          "unplaced",
+                          "fork_gone",
+                          "edits_disabled",
+                          "cant_push",
+                          "elsewhere",
+                          "followed",
+                          "sent_to",
+                          "unfetched",
+                          "branch_taken",
+                          "lead_working",
+                          "uncommitted",
+                          "conflicts"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ReviewRefused"],
+              "type": "string"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repositories": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "link_unconnected",
+                    "not_a_pull_request",
+                    "other_repository",
+                    "no_number",
+                    "repository_unconnected",
+                    "several",
+                    "not_there",
+                    "host_said",
+                    "unsupported",
+                    "closed",
+                    "unfetched",
+                    "head_moved",
+                    "no_agent",
+                    "settled",
+                    "nothing_to_run",
+                    "copy_elsewhere",
+                    "nothing_runs"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "link_unconnected",
+                          "not_a_pull_request",
+                          "other_repository",
+                          "no_number",
+                          "repository_unconnected",
+                          "several",
+                          "not_there",
+                          "host_said",
+                          "unsupported",
+                          "closed",
+                          "unfetched",
+                          "head_moved",
+                          "no_agent",
+                          "settled",
+                          "nothing_to_run",
+                          "copy_elsewhere",
+                          "nothing_runs"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["LaunchRefused"],
+              "type": "string"
+            },
+            "on": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "port": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repositories": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runnable": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "task": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "no_repository_named",
+                    "branch_in_worktree",
+                    "aside",
+                    "project_not_here",
+                    "task_not_here",
+                    "runnable_gone",
+                    "repository_not_here",
+                    "task_repository_not_here",
+                    "no_way_to_run",
+                    "worker_old",
+                    "worker_refused",
+                    "worker_taken",
+                    "worker_said",
+                    "project_removed",
+                    "other_repository",
+                    "unfetched",
+                    "none_to_keep",
+                    "which_repository",
+                    "none_to_run_in",
+                    "which_repository_in",
+                    "preview_stopped",
+                    "preview_unreached",
+                    "worker_no_task",
+                    "no_worktree_for_worker",
+                    "worker_no_terminals",
+                    "project_off_computer",
+                    "task_off_computer"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "no_repository_named",
+                          "branch_in_worktree",
+                          "aside",
+                          "project_not_here",
+                          "task_not_here",
+                          "runnable_gone",
+                          "repository_not_here",
+                          "task_repository_not_here",
+                          "no_way_to_run",
+                          "worker_old",
+                          "worker_refused",
+                          "worker_taken",
+                          "worker_said",
+                          "project_removed",
+                          "other_repository",
+                          "unfetched",
+                          "none_to_keep",
+                          "which_repository",
+                          "none_to_run_in",
+                          "which_repository_in",
+                          "preview_stopped",
+                          "preview_unreached",
+                          "worker_no_task",
+                          "no_worktree_for_worker",
+                          "worker_no_terminals",
+                          "project_off_computer",
+                          "task_off_computer"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            "worker": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PlacementRefused"],
+              "type": "string"
+            },
+            "count": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "freeMib": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "home": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "problem": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "aside",
+                    "none_free",
+                    "started",
+                    "not_under_way",
+                    "not_brought_home",
+                    "close_failed",
+                    "update_home",
+                    "home",
+                    "review",
+                    "local",
+                    "lead",
+                    "repositories",
+                    "gone",
+                    "busy",
+                    "full",
+                    "agent",
+                    "signed_out",
+                    "unchecked",
+                    "agent_starts",
+                    "sandbox",
+                    "disk",
+                    "git",
+                    "model"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "aside",
+                          "none_free",
+                          "started",
+                          "not_under_way",
+                          "not_brought_home",
+                          "close_failed",
+                          "update_home",
+                          "home",
+                          "review",
+                          "local",
+                          "lead",
+                          "repositories",
+                          "gone",
+                          "busy",
+                          "full",
+                          "agent",
+                          "signed_out",
+                          "unchecked",
+                          "agent_starts",
+                          "sandbox",
+                          "disk",
+                          "git",
+                          "model"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "allOf": [
                 {
                   "not": {
@@ -8532,8 +11768,11 @@
                       "TaskRefused",
                       "ShipRefused",
                       "CantMerge",
+                      "NotHome",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
+                      "DraftChanged",
+                      "NoRoom",
                       "SessionRunning",
                       "NoSession",
                       "RetryRefused",
@@ -8544,7 +11783,74 @@
                       "AlwaysNotOffered",
                       "NothingToWaitFor",
                       "NotHeld",
-                      "RulesChanged"
+                      "RulesChanged",
+                      "NotARepository",
+                      "FolderRefused",
+                      "CloneRefused",
+                      "PublishRefused",
+                      "RepositoryRefused",
+                      "RepositoriesNeeded",
+                      "BranchNotFound",
+                      "ProjectRefused",
+                      "UnknownAgent",
+                      "DocumentRefused",
+                      "TableRefused",
+                      "ImageRefused",
+                      "FileRefused",
+                      "NoteRefused",
+                      "NotConnected",
+                      "NotAnIssue",
+                      "CliSignedOut",
+                      "CliUnanswered",
+                      "CliElsewhere",
+                      "OtherAccount",
+                      "ConnectorFailed",
+                      "PushRefused",
+                      "GitFailed",
+                      "SignOutFailed",
+                      "AccountRefused",
+                      "OutwardUncertain",
+                      "DraftClosed",
+                      "DraftUntitled",
+                      "ChangesClosed",
+                      "ReviewDraftClosed",
+                      "ReviewDraftIncomplete",
+                      "RuleOnAnotherList",
+                      "CommandIdReused",
+                      "OptionUnavailable",
+                      "TurnInProgress",
+                      "CoordinatorUnavailable",
+                      "DatabaseInUse",
+                      "SnapshotRequired",
+                      "RequestFailed",
+                      "ConnectionClosed",
+                      "CommandRefused",
+                      "DeviceRefused",
+                      "ConnectionRefused",
+                      "PhonesRefused",
+                      "RelayRefused",
+                      "PairingRefused",
+                      "ApprovalRefused",
+                      "OpenElsewhere",
+                      "WorkersOff",
+                      "WorkerRefused",
+                      "WorkspaceSnapshotRefused",
+                      "AgentConnectionRefused",
+                      "GoalRefused",
+                      "CloudRefused",
+                      "InstructionsRefused",
+                      "PresetRefused",
+                      "ChangeRefused",
+                      "MergeReviewRefused",
+                      "SkillRefused",
+                      "ServerRefused",
+                      "UndoRefused",
+                      "BranchRefused",
+                      "ScreenshotsRefused",
+                      "AttachRefused",
+                      "ReviewRefused",
+                      "LaunchRefused",
+                      "PlacementRefused"
                     ]
                   }
                 }
@@ -9072,6 +12378,26 @@
           ]
         },
         "project": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
           "anyOf": [
             {
               "additionalProperties": true,
@@ -9789,6 +13115,320 @@
         }
       ]
     },
+    "HeardAutomationCard": {
+      "additionalProperties": true,
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "done": {
+                  "type": "boolean"
+                },
+                "what": {
+                  "enum": ["resume", "run"],
+                  "type": "string"
+                }
+              },
+              "required": ["what", "done"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "automationId": {
+          "type": "string"
+        },
+        "definition": {
+          "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeardAutomationDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["automationId", "definition", "was", "ask", "state", "nextAt"],
+      "type": "object"
+    },
+    "HeardAutomationDefinition": {
+      "additionalProperties": true,
+      "properties": {
+        "allowEverything": {
+          "type": "boolean"
+        },
+        "late": {
+          "$ref": "#/$defs/AutomationLate"
+        },
+        "lead": {
+          "$ref": "#/$defs/AutomationStep"
+        },
+        "minutes": {
+          "$ref": "#/$defs/AutomationMinutes"
+        },
+        "name": {
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "work": {
+          "$ref": "#/$defs/AutomationWork"
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "prompt", "schedule", "zone", "lead", "work", "allowEverything", "minutes", "late"],
+      "type": "object"
+    },
+    "HeardAutomationSummary": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "latest": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "itself"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "work": {
+          "enum": ["task", "review"],
+          "type": "string"
+        }
+      },
+      "required": ["id", "projectId", "name", "prompt", "schedule", "work", "state", "pausedBy", "pauseReason", "nextAt", "latest"],
+      "type": "object"
+    },
+    "HeardAutomationView": {
+      "additionalProperties": true,
+      "properties": {
+        "allPaused": {
+          "type": "boolean"
+        },
+        "definition": {
+          "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "id": {
+          "type": "string"
+        },
+        "latest": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "itself"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postsReviews": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "work": {
+          "enum": ["task", "review"],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "prompt",
+        "schedule",
+        "work",
+        "state",
+        "pausedBy",
+        "pauseReason",
+        "nextAt",
+        "latest",
+        "definition",
+        "postsReviews",
+        "runs",
+        "allPaused"
+      ],
+      "type": "object"
+    },
     "HeardEvent": {
       "anyOf": [
         {
@@ -10033,6 +13673,17 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["CloudAccount"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["Drafting"],
               "type": "string"
             },
@@ -10087,7 +13738,18 @@
               "allOf": [
                 {
                   "not": {
-                    "enum": ["Changed", "Streaming", "Context", "Background", "Launches", "Terminals", "PlanUsage", "Drafting", "Output"]
+                    "enum": [
+                      "Changed",
+                      "Streaming",
+                      "Context",
+                      "Background",
+                      "Launches",
+                      "Terminals",
+                      "PlanUsage",
+                      "CloudAccount",
+                      "Drafting",
+                      "Output"
+                    ]
                   }
                 }
               ],
@@ -10095,6 +13757,64 @@
             }
           },
           "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
+    "HeardSchedule": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TimeOfDay"
+            },
+            "days": {
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "every": {
+              "enum": ["week"],
+              "type": "string"
+            }
+          },
+          "required": ["every", "days", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["hour"],
+              "type": "string"
+            },
+            "minute": {
+              "maximum": 59,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": ["every", "minute"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["week", "hour"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
           "type": "object"
         }
       ]
@@ -10830,6 +14550,19 @@
                           }
                         ]
                       },
+                      "instructions": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/ReviewInstructions"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "keptViews": {
                         "anyOf": [
                           {
@@ -11552,6 +15285,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -11665,6 +15411,16 @@
                   "anyOf": [
                     {
                       "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reviewerNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
                     },
                     {
                       "type": "null"
@@ -12225,6 +15981,24 @@
         "atOnce": {
           "$ref": "#/$defs/AgentsAtOnce"
         },
+        "behind": {
+          "anyOf": [
+            {
+              "enum": ["worker", "home"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["worker", "home"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
         "busy": {
           "type": "boolean"
         },
@@ -12585,6 +16359,47 @@
         "canRollBack"
       ],
       "type": "object"
+    },
+    "Instructions": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "changedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/InstructionsScope"
+        }
+      },
+      "required": ["scope", "body", "changedAt"],
+      "type": "object"
+    },
+    "InstructionsScope": {
+      "anyOf": [
+        {
+          "enum": ["everywhere", "project"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["everywhere", "project"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "Irreversible": {
       "additionalProperties": true,
@@ -13018,6 +16833,18 @@
         "product": {
           "$ref": "#/$defs/Product"
         },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "$ref": "#/$defs/IssueDraftState"
         },
@@ -13216,6 +17043,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands", "by"],
@@ -13349,6 +17189,16 @@
           ]
         },
         "runnableId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shown": {
           "anyOf": [
             {
               "type": "string"
@@ -17123,6 +20973,16 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -17350,6 +21210,122 @@
       "required": ["deviceId", "name", "publicKey", "role", "revision", "createdAt", "revokedAt"],
       "type": "object"
     },
+    "RelayHomeName": {
+      "maxLength": 253,
+      "type": "string"
+    },
+    "RelayMissed": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "name", "at"],
+      "type": "object"
+    },
+    "RelayNames": {
+      "items": {
+        "$ref": "#/$defs/RelayHomeName"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array"
+    },
+    "RelayReach": {
+      "additionalProperties": true,
+      "properties": {
+        "missed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayMissed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/RelayReachState"
+        },
+        "switchable": {
+          "type": "boolean"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayStoppedWhy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["switchable", "on", "state"],
+      "type": "object"
+    },
+    "RelayReachState": {
+      "anyOf": [
+        {
+          "enum": ["off", "connecting", "on", "signed_out", "copied", "stopped"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["off", "connecting", "on", "signed_out", "copied", "stopped"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RelayStoppedWhy": {
+      "anyOf": [
+        {
+          "enum": ["lapsed", "removed"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["lapsed", "removed"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RelayWorkerName": {
+      "maxLength": 253,
+      "type": "string"
+    },
     "RepositoryConventions": {
       "additionalProperties": true,
       "properties": {
@@ -17543,6 +21519,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands"],
@@ -17788,6 +21777,19 @@
         "fork": {
           "type": "boolean"
         },
+        "instructions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ReviewInstructions"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "number": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -17816,6 +21818,18 @@
               },
               "required": ["url", "at"],
               "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
             },
             {
               "type": "null"
@@ -17937,6 +21951,25 @@
     "ReviewDraftState": {
       "enum": ["pending", "posting", "posted", "failed", "uncertain", "discarded"],
       "type": "string"
+    },
+    "ReviewInstructions": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": ["repository", "path", "branch", "cut"],
+      "type": "object"
     },
     "ReviewSeverity": {
       "enum": ["blocking", "major", "minor", "nit"],
@@ -18073,6 +22106,16 @@
                 },
                 {
                   "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "shown": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19284,6 +23327,56 @@
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
     },
+    "SetupPart": {
+      "additionalProperties": true,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/SyncedAgent"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncedAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "loads": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": ["agent", "kind", "name", "where", "why", "loads", "by"],
+      "type": "object"
+    },
     "ShipFar": {
       "enum": ["push", "ready", "merge"],
       "type": "string"
@@ -20413,6 +24506,19 @@
                 }
               ]
             },
+            "instructions": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/ReviewInstructions"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "keptViews": {
               "anyOf": [
                 {
@@ -20951,6 +25057,69 @@
     "SyncedAgent": {
       "enum": ["claude", "codex", "opencode"],
       "type": "string"
+    },
+    "TablePage": {
+      "additionalProperties": true,
+      "properties": {
+        "bytes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        },
+        "head": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TablePlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["path", "bytes", "head", "rows", "next"],
+      "type": "object"
+    },
+    "TablePlace": {
+      "additionalProperties": true,
+      "properties": {
+        "byte": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["byte", "line"],
+      "type": "object"
     },
     "TallyKind": {
       "enum": [
@@ -21543,6 +25712,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -21656,6 +25838,16 @@
                   "anyOf": [
                     {
                       "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reviewerNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
                     },
                     {
                       "type": "null"
@@ -22905,6 +27097,27 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
+        "setBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "anotherConnection"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["person", "anotherConnection"]
+                  }
+                }
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "enum": ["active", "paused", "blocked", "complete", "limited"],
           "type": "string"
@@ -23858,6 +28071,19 @@
                 }
               ]
             },
+            "notHome": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "nothingBuilt": {
               "anyOf": [
                 {
@@ -24351,6 +28577,16 @@
                 }
               ]
             },
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "asks": {
               "anyOf": [
                 {
@@ -24715,6 +28951,16 @@
         },
         "at": {
           "type": "string"
+        },
+        "loads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "type": "string"
@@ -25458,6 +29704,16 @@
                     }
                   ]
                 },
+                "held": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "interrupting": {
                   "type": "boolean"
                 },
@@ -25612,6 +29868,20 @@
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
           "type": "integer"
+        },
+        "relays": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RelayWorkerName"
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "serverName": {
           "type": "string"
@@ -26056,7 +30326,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26084,7 +30354,7 @@
         "required": ["commandId", "projectId", "grant"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26671,6 +30941,53 @@
         "type": "null"
       }
     },
+    "CancelCloudDeletion": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "CancelCloudSignIn": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "flowId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "flowId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "CancelSignIn": {
       "admin": false,
       "error": {
@@ -26748,6 +31065,48 @@
       "socket": false,
       "success": {
         "type": "null"
+      }
+    },
+    "ChangeCloudProfile": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "ChangeIssueDraft": {
@@ -27003,7 +31362,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -27070,6 +31429,28 @@
         "type": "null"
       }
     },
+    "CheckSetup": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "CheckSkillUpdates": {
       "admin": false,
       "error": {
@@ -27107,7 +31488,7 @@
         "required": ["commandId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/FoldersFreed"
       }
@@ -27372,6 +31753,35 @@
         "type": "null"
       }
     },
+    "ConfirmCloudIdentity": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "page": {
+            "type": "string"
+          }
+        },
+        "required": ["page"],
+        "type": "object"
+      }
+    },
     "ConnectCli": {
       "admin": false,
       "error": {
@@ -27478,6 +31888,46 @@
         "$ref": "#/$defs/ConnectionSummary"
       }
     },
+    "CountTableRows": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "rows": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": ["Infinity", "-Infinity", "NaN"],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": ["rows"],
+        "type": "object"
+      }
+    },
     "CreateBranch": {
       "admin": false,
       "error": {
@@ -27504,7 +31954,7 @@
         "required": ["commandId", "projectId", "repositoryId", "branch"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -28057,6 +32507,31 @@
         "type": "null"
       }
     },
+    "EndCloudPlace": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "placeId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "placeId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "FileIssueDraft": {
       "admin": false,
       "error": {
@@ -28072,6 +32547,18 @@
           },
           "draftId": {
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "draftId"],
@@ -28203,6 +32690,32 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeFolders"
+      }
+    },
+    "FindProjects": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "named": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": ["named"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "FindServer": {
@@ -28392,7 +32905,7 @@
         },
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AcpCatalog"
       }
@@ -28544,6 +33057,82 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/CanvasDetail"
+      }
+    },
+    "GetCloudAccount": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudAccount"
+      }
+    },
+    "GetCloudPlaces": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/CloudPlace"
+        },
+        "type": "array"
+      }
+    },
+    "GetCloudSignIn": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "flowId": {
+            "type": "string"
+          }
+        },
+        "required": ["flowId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudSignInState"
+      }
+    },
+    "GetCloudSignInWays": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudSignInWays"
       }
     },
     "GetConnectGuide": {
@@ -28702,6 +33291,37 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeSnapshot"
+      }
+    },
+    "GetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/Instructions"
+        },
+        "type": "array"
       }
     },
     "GetLineComments": {
@@ -29027,6 +33647,23 @@
             "type": "null"
           }
         ]
+      }
+    },
+    "GetRelayReach": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
       }
     },
     "GetRepositories": {
@@ -30201,7 +34838,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30385,7 +35022,7 @@
         "required": ["connectionId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/TrackerContainer"
@@ -30465,7 +35102,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/IssueList"
       }
@@ -30608,7 +35245,7 @@
         "required": ["connectionId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/RepositoryOwner"
@@ -31243,6 +35880,28 @@
         "$ref": "#/$defs/PlaceOutcome"
       }
     },
+    "NewRelayKey": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
+      }
+    },
     "OpenChange": {
       "admin": false,
       "error": {
@@ -31398,6 +36057,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "bringBack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
@@ -31672,6 +36341,77 @@
         "type": "null"
       }
     },
+    "PlaceInTask": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EditorPlace"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "PlaceOfCode": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EditorPlace"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
     "PlacePlan": {
       "admin": false,
       "error": {
@@ -31761,6 +36501,18 @@
           },
           "draftId": {
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "draftId"],
@@ -31965,7 +36717,7 @@
         "required": ["commandId", "at", "connectionId", "owner", "name", "private"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/PublishedRepository"
       }
@@ -32067,6 +36819,28 @@
           }
         },
         "required": ["commandId", "taskId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "PutCloudEndingAside": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
         "type": "object"
       },
       "socket": false,
@@ -32382,6 +37156,41 @@
         "$ref": "#/$defs/PictureBytes"
       }
     },
+    "ReadTable": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TablePlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/TablePage"
+      }
+    },
     "ReadWorkerFile": {
       "admin": false,
       "error": {
@@ -32588,7 +37397,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -32599,6 +37408,63 @@
             "type": "string"
           }
         ]
+      }
+    },
+    "RemoveCloudPasskey": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "passkeyId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "passkeyId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "RemoveCloudPicture": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "RemovePreset": {
@@ -32621,7 +37487,7 @@
         "required": ["commandId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32646,7 +37512,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32706,7 +37572,7 @@
         "required": ["commandId", "taskId", "seen"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/FoldersFreed"
       }
@@ -32883,6 +37749,33 @@
         "type": "object"
       },
       "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "ReportUnreached": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "at": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "at"],
+        "type": "object"
+      },
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33158,6 +38051,18 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "automationId"],
@@ -33339,7 +38244,7 @@
         "required": ["commandId", "connection"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -33468,6 +38373,45 @@
           }
         },
         "required": ["name"],
+        "type": "object"
+      }
+    },
+    "ScheduleCloudDeletion": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "dueAt": {
+            "type": "string"
+          }
+        },
+        "required": ["dueAt"],
         "type": "object"
       }
     },
@@ -33690,6 +38634,34 @@
         "type": "null"
       }
     },
+    "SetAgentOff": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "off": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "agentId", "off"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "SetAgentsAtOnce": {
       "admin": false,
       "error": {
@@ -33768,7 +38740,7 @@
         "required": ["commandId", "projectId", "home"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33824,6 +38796,36 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "SetCloudPicture": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "bodyBase64": {
+            "maxLength": 6990508,
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "mediaType": {
+            "enum": ["image/png", "image/jpeg", "image/webp"],
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "mediaType", "bodyBase64"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "SetCoAuthor": {
@@ -33941,6 +38943,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId", "body"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -34228,7 +39265,7 @@
         "required": ["commandId", "on"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -34637,7 +39674,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ProjectRulesView"
       }
@@ -34672,9 +39709,34 @@
         "required": ["commandId", "projectId", "tracker"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "SetRelayReach": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "on"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
       }
     },
     "SetRepository": {
@@ -34756,7 +39818,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34868,7 +39930,7 @@
         "required": ["commandId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35092,7 +40154,7 @@
         "required": ["commandId", "threadId", "control"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -35641,6 +40703,28 @@
         "type": "null"
       }
     },
+    "SignOutOfCloud": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "SkipReview": {
       "admin": false,
       "error": {
@@ -35766,6 +40850,38 @@
       "socket": true,
       "success": {
         "type": "boolean"
+      }
+    },
+    "StartCloudSignIn": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "flowId": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/CloudSignInState"
+          }
+        },
+        "required": ["flowId", "state"],
+        "type": "object"
       }
     },
     "StartPlan": {
@@ -36540,6 +41656,18 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "automationId"],
@@ -36721,6 +41849,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "UnlinkCloudProvider": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "provider": {
+            "$ref": "#/$defs/CloudProvider"
+          }
+        },
+        "required": ["commandId", "provider"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }

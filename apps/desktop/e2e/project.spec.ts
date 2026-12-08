@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, chooseFolder, launch, openFirstProject, projectSettings, say, still } from './support'
+import { backToWork, chooseFolder, launch, openFirstProject, projectSettings, say, shown, startTask, still } from './support'
 
 /*
  * A project made in a tab of its own, named first and then given its
@@ -31,22 +31,22 @@ const asLeft = (folder: string): string =>
 
 test('renames a project, adds and leaves out a repository, and removes it, all without a restart', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
-  const web = repository(home, 'meridian-web')
+  const kestrel = repository(home, 'kestrel')
+  const web = repository(home, 'kestrel-web')
   // Its work goes to the fake GitHub, which isn't connected yet.
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/web.git'], { cwd: web })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/web.git'], { cwd: web })
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
-    const before = [asLeft(meridian), asLeft(web)]
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    const before = [asLeft(kestrel), asLeft(web)]
 
     // Its header's ⋯ says what it is made of, and never where it is.
     await page.getByRole('button', { name: 'More', exact: true }).click()
-    await expect(page.getByRole('menu', { name: 'More' }).getByRole('menuitem')).toHaveText([/^meridian/])
+    await expect(page.getByRole('menu', { name: 'More' }).getByRole('menuitem')).toHaveText([/^kestrel/])
     await page.keyboard.press('Escape')
-    await expect(page.getByText(meridian)).toHaveCount(0)
+    await expect(page.getByText(kestrel)).toHaveCount(0)
 
     // Renamed in place: the header and the tab say it at once.
     await projectSettings(page, 'General')
@@ -78,16 +78,16 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await page.getByRole('button', { name: 'Add a folder' }).click()
     const here = page.getByRole('list', { name: HERE })
     // The name, first in its card; its folder, which ends the same, follows.
-    await expect(here.getByText('meridian-web', { exact: true }).first()).toBeVisible()
+    await expect(here.getByText('kestrel-web', { exact: true }).first()).toBeVisible()
     // The branch its new tasks work toward, a picker on its card.
-    await expect(here.getByRole('button', { name: /^Branch new tasks in meridian-web work toward: / })).toBeVisible()
+    await expect(here.getByRole('button', { name: /^Branch new tasks in kestrel-web work toward: / })).toBeVisible()
     const github = page.getByRole('region', { name: 'GitHub' })
-    await expect(github.getByText('meridian/web')).toBeVisible()
+    await expect(github.getByText('kestrel/web')).toBeVisible()
     await expect(github.getByText('Not connected')).toBeVisible()
     // Its own work stays here: it has no remote.
-    await expect(page.getByRole('region', { name: 'No remote' }).getByText('meridian', { exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'No remote' }).getByText('kestrel', { exact: true })).toBeVisible()
     await page.screenshot({ path: 'test-results/project-repositories.png', animations: 'disabled' })
-    // GitHub's own walk, over the page: a token, pasted, and what it can do. The fake GitHub has no meridian/web, which the check
+    // GitHub's own walk, over the page: a token, pasted, and what it can do. The fake GitHub has no kestrel/web, which the check
     // says; connected as it is, the walk closes.
     await github.getByRole('button', { name: 'Connect GitHub' }).click()
     const connecting = page.getByRole('dialog', { name: 'GitHub' })
@@ -99,15 +99,15 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await connecting.getByLabel('Paste it').fill('github_pat_e2e')
     await connecting.getByRole('button', { name: 'Check' }).click()
     await expect(connecting.getByRole('heading', { name: 'It doesn’t reach every repository' })).toBeVisible()
-    await expect(connecting.getByText('It doesn’t see meridian/web.')).toBeVisible()
+    await expect(connecting.getByText('It doesn’t see kestrel/web.')).toBeVisible()
     await connecting.getByRole('button', { name: 'Connect as it is' }).click()
     await expect(connecting).toHaveCount(0)
     // The page hears it, and says who Althar is there.
     await expect(github.getByText('Connected as you')).toBeVisible()
     await page.screenshot({ path: 'test-results/project-repositories-connected.png', animations: 'disabled' })
-    await here.getByRole('button', { name: 'More for meridian-web' }).click()
+    await here.getByRole('button', { name: 'More for kestrel-web' }).click()
     await page.getByRole('menuitem', { name: /Leave out of Refunds v2/ }).click()
-    await expect(here.getByText('meridian-web', { exact: true })).toHaveCount(0)
+    await expect(here.getByText('kestrel-web', { exact: true })).toHaveCount(0)
     // The last one stays: with no remote, it has nothing more to offer.
     await expect(here.getByRole('button', { name: /More for/ })).toBeHidden()
     // Back to its work.
@@ -130,7 +130,7 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await expect(tabs.getByRole('button', { name: /^Refunds v2/ })).toBeHidden()
     // With no project left, the welcome again, past the tour already seen.
     await expect(page.getByRole('heading', { name: 'Your agents', level: 1 })).toBeVisible()
-    expect([asLeft(meridian), asLeft(web)]).toEqual(before)
+    expect([asLeft(kestrel), asLeft(web)]).toEqual(before)
   } finally {
     await electronApp.close()
   }
@@ -138,7 +138,7 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
 
 test('makes a project in a tab of its own: named first, then its folders, found here and chosen, and made into its tab', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   // Where people keep code: Northwind's repositories, on GitHub and GitLab, and one of nobody's.
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -150,8 +150,8 @@ test('makes a project in a tab of its own: named first, then its folders, found 
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The + opens a tab of its own, named as it is typed; a folder of this computer's, what it has named like it.
     await tabs.getByRole('button', { name: 'New project' }).click()
@@ -180,8 +180,8 @@ test('makes a project in a tab of its own: named first, then its folders, found 
     await page.screenshot({ path: 'test-results/new-project.png' })
 
     // Away and back, it is as it was.
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await tabs.getByRole('button', { name: /^Northwind/ }).click()
     await expect(folders.getByRole('button', { name: 'Leave out' })).toHaveCount(2)
 
@@ -199,7 +199,68 @@ test('makes a project in a tab of its own: named first, then its folders, found 
     await page.keyboard.press('Escape')
     await expect(page.getByRole('heading', { name: 'Northwind', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Scratch/ })).toHaveCount(0)
-    // Home's, Althar's own, and the projects': meridian and Northwind.
+    // Home's, Althar's own, and the projects': kestrel and Northwind.
+    await expect(tabs.getByRole('listitem')).toHaveCount(4)
+  } finally {
+    await electronApp.close()
+  }
+})
+
+test('brings a removed project back as its folder is added again: as it was, with its task, its conversation saying so', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const kestrel = repository(home, 'kestrel')
+  const ops = repository(home, 'ops')
+  const { electronApp, page } = await launch(home)
+  const tabs = page.getByRole('navigation', { name: 'Projects' })
+  /** A new project in a tab of its own, from a folder chosen, as the person makes one, up to Create. */
+  const chosen = async (name: string, path: string) => {
+    await tabs.getByRole('button', { name: 'New project' }).click()
+    await page.getByRole('textbox', { name: 'Name' }).fill(name)
+    await page
+      .getByRole('radiogroup', { name: 'Where its code comes from' })
+      .getByRole('radio', { name: /^A folder/ })
+      .click()
+    await chooseFolder(electronApp, path)
+    await page.getByRole('button', { name: 'Choose a folder…' }).click()
+    await expect(page.getByRole('region', { name: 'Its folders' }).getByText(basename(path), { exact: true })).toBeVisible()
+  }
+  try {
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    // A task its lead finished, and another project, so the window keeps its tabs once kestrel goes.
+    await startTask(page, 'Add a retry to the checkout call')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await chosen('Ops', ops)
+    await page.getByRole('button', { name: /^Create Ops/ }).click()
+    await expect(page.getByRole('heading', { name: 'Ops', level: 1 })).toBeVisible()
+
+    // Removed from its settings: the dialog says adding its folder again brings it back.
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await projectSettings(page, 'General')
+    await page.getByRole('navigation', { name: 'Project settings' }).getByRole('button', { name: 'Remove from Althar…' }).click()
+    const remove = page.getByRole('dialog', { name: 'Remove kestrel from Althar?' })
+    await expect(remove.getByText(/Its conversation and tasks go until you add its folder again\./)).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-back-remove.png', animations: 'disabled' })
+    await remove.getByRole('button', { name: 'Remove project' }).click()
+    await expect(tabs.getByRole('button', { name: /^kestrel/ })).toBeHidden()
+
+    // Its folder added as a new project, under another name: the tab says kestrel comes back instead, before Create, and it
+    // does, as it was, the tab opening on it.
+    await chosen('Payments', kestrel)
+    await expect(
+      page.getByText('kestrel was removed from Althar. It comes back as it was, with its own name, colour and settings.'),
+    ).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-back-readd.png', animations: 'disabled' })
+    await page.getByRole('button', { name: /^Bring back kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await expect(tabs.getByRole('button', { name: /^kestrel/ })).toHaveAttribute('aria-current', 'page')
+    await expect(tabs.getByRole('button', { name: /^Payments/ })).toHaveCount(0)
+    await backToWork(page)
+    await expect(shown(page, 'Back in Althar: you added its folder again.')).toBeVisible()
+    await expect(shown(page, 'Add a retry to the checkout call').first()).toBeVisible()
+    await still(page)
+    await page.screenshot({ path: 'test-results/project-back.png', animations: 'disabled' })
+    // Home's, Althar's own, and the projects': Ops and kestrel, once each.
     await expect(tabs.getByRole('listitem')).toHaveCount(4)
   } finally {
     await electronApp.close()
@@ -208,10 +269,10 @@ test('makes a project in a tab of its own: named first, then its folders, found 
 
 test('says a note the coordinator kept in the person’s own words, in place, shown as markdown and kept so', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, meridian)
+    await openFirstProject(electronApp, page, kestrel)
     // The person decides something in conversation, and the coordinator keeps it.
     await say(page, 'Release from `main` on Tuesdays, **never on a Friday**. [coordinator:keep-note]')
     await expect(page.getByText(/^Kept as note_/)).toBeVisible()

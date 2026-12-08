@@ -41,7 +41,7 @@ function Page({ start = 'general' }: { start?: Id }) {
           />
         }
       >
-        <SettingGroup title="How its tasks work" note="For every task in Meridian, from its next step on.">
+        <SettingGroup title="How its tasks work" note="For every task in Kestrel, from its next step on.">
           <SettingList>
             <SettingSwitch
               title="Resolve merge conflicts automatically"

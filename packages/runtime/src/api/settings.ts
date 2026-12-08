@@ -1,19 +1,21 @@
-import { type ApiHandlers, ApiError } from '@althar/contracts'
-import type { Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect } from 'effect'
+import { type ApiHandlers, codedError, INSTRUCTIONS_LENGTH } from '@althar/contracts'
+import type { ProjectId } from '@althar/domain'
+import type { Commands, Ledger } from '@althar/persistence-sqlite'
+import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Automations } from '../Automations'
-import { Changes } from '../Changes'
-import { coAuthorLine, coAuthorOn, setCoAuthor } from '../credit'
-import { plansAndReviewsOf, newProjectDefaultsOf, setPlansAndReviews, setNewProjectDefaults } from '../plansAndReviews'
-import { reviewSeal, setReviewSeal, setReviewSealStyle } from '../pullRequestReview'
-import { FolderCleanup } from '../FolderCleanup'
-import type { Instance } from '../Instance'
-import { Busy } from '../Busy'
-import { SettingsTools } from '../SettingsTools'
-import { postTeamReviews, runOutside, sendMidTurn, setPostTeamReviews, setRunOutside, setSendMidTurn } from '../Reviews'
-import { setShipRoute, shipRouteSetting } from '../shipRoute'
+import { Automations } from '../workflow/tasks/automations'
+import { Changes } from '../workflow/changes/changes'
+import { coAuthorLine, coAuthorOn, setCoAuthor } from '../connections/codeHosts/credit'
+import { plansAndReviewsOf, newProjectDefaultsOf, setPlansAndReviews, setNewProjectDefaults } from '../policy/plansAndReviews'
+import { reviewSeal, setReviewSeal, setReviewSealStyle } from '../workflow/changes/pullRequestReview'
+import { FolderCleanup } from '../workflow/tasks/folderCleanup'
+import type { Instance } from '../store/instance/instance'
+import { Busy } from '../workflow/busy/busy'
+import { SettingsTools } from '../coordinator/tools/settingsTools'
+import { postTeamReviews, runOutside, sendMidTurn, setPostTeamReviews, setRunOutside, setSendMidTurn } from '../workflow/reviews/reviews'
+import { setShipRoute, shipRouteSetting } from '../workflow/runs/shipRoute'
 import {
   declinePresetOffer,
   BUILT_IN,
@@ -25,22 +27,33 @@ import {
   resetPreset,
   savePreset,
   tunePreset,
-} from '../presets'
-import { Plans } from '../Plans'
-import { presetModels } from '../presetModels'
-import { usableModels } from '../usableModels'
+} from '../agents/models/presets'
+import { Plans } from '../workflow/plans/plans'
+import { presetModels } from '../agents/models/presetModels'
+import { usableModels } from '../agents/models/usableModels'
+import { agentsOff } from '../agents/models/preferences'
+import { instructionsFor, instructionsOf, instructionsSaid, setInstructions } from '../policy/instructions'
+import { NotFound } from '../kit/errors/errors'
 import type { ApiKit } from './kit'
 
 /**
  * The person's settings for every project: the settings read, each switch, presets and applying one.
  * The setting changes an agent asks for or made, answered and undone.
  */
-export const settingsHandlers = ({ actorId, api }: ApiKit) =>
+export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
   Effect.gen(function* () {
     const plans = yield* Plans
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
+    /** A project the person's instructions are of: there, or not found. */
+    const projectThere = (projectId: string) =>
+      Effect.gen(function* () {
+        const [project] = yield* sql<{ id: ProjectId }>`SELECT id FROM projects WHERE id = ${projectId}`
+        if (project === undefined) return yield* new NotFound({ kind: 'project', id: projectId })
+        return project.id
+      })
     const cleanup = yield* FolderCleanup
     const pullRequests = yield* Changes
     const busy = yield* Busy
@@ -70,6 +83,24 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
                 machine: { count: atOnce.machine.count, cores: atOnce.machine.cores, memory: atOnce.machine.memory },
               },
             }
+          }),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      GetInstructions: ({ projectId }) =>
+        api(
+          Effect.gen(function* () {
+            if (projectId === undefined) return [yield* instructionsOf(null)]
+            return yield* instructionsFor({ projectId: yield* projectThere(projectId) })
+          }),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetInstructions: ({ commandId, projectId, body }) =>
+        api(
+          Effect.gen(function* () {
+            // As long as a brief holds: the window stops there, so only a client of its own gets this far.
+            if (instructionsSaid(body).length > INSTRUCTIONS_LENGTH)
+              return yield* codedError({ _tag: 'InstructionsRefused', why: 'long', most: INSTRUCTIONS_LENGTH })
+            const of = projectId === undefined ? null : yield* projectThere(projectId)
+            const said = yield* envelope('settings.instructions', { projectId: of, body }, commandId)
+            yield* Effect.provideContext(setInstructions({ envelope: said, projectId: of, body }), store)
           }),
         ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetCoAuthor: ({ on }) => api(setCoAuthor(on)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
@@ -103,7 +134,7 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
           Effect.gen(function* () {
             const all = yield* presetsIn(projectId ?? null)
             // Each lead as people know its model, where the agents offer it.
-            const models = presetModels(yield* usableModels(projectId ?? undefined).pipe(Effect.orElseSucceed(() => [])))
+            const models = presetModels(yield* usableModels(projectId ?? undefined).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
             // The projects they're kept to, or can be, by name, for Settings to say.
             const named = new Map(
               (yield* sql<{ id: string; name: string }>`SELECT id, name FROM projects`).map((one) => [one.id, one.name] as const),
@@ -134,7 +165,7 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
             Effect.gen(function* () {
               const from = taskId === undefined ? null : yield* partsOfTask(taskId)
               const kept = parts ?? from?.parts
-              if (kept === undefined) return yield* new ApiError({ reason: 'Invalid', message: 'Say which task, or what parts, to keep.' })
+              if (kept === undefined) return yield* codedError({ _tag: 'PresetRefused', why: 'nothing_kept' }, { reason: 'Invalid' })
               return yield* savePreset({
                 name,
                 parts: kept,

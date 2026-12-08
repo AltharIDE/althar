@@ -5,11 +5,12 @@ import { Fact } from '@althar/ui/board'
 import { type EdgeWork, NeedLine, type ProjectRef } from '@althar/ui/home'
 import { Button, LinkButton, MergeButton } from '@althar/ui/primitives'
 
-import { abandonedBlocker, blockerText } from '../../shared/blockers'
-import { commandOf, titleOf } from '../../shared/callCommand'
-import { askOf, callKindOf, isUnshipped, kindWords, whereOf } from '../../shared/calls'
-import type { Reply } from '../../shared/permissions'
-import { briefOf as questionBrief } from '../../shared/questions'
+import { opens } from '../../data/intent'
+import { abandonedBlocker, blockerText } from '../../shared/tasks/blockers'
+import { commandOf, titleOf } from '../../shared/calls/callCommand'
+import { askOf, callKindOf, isUnshipped, kindWords, whereOf } from '../../shared/calls/calls'
+import type { Reply } from '../../shared/calls/permissions'
+import { briefOf as questionBrief } from '../../shared/calls/questions'
 import {
   doingWords,
   doneHere,
@@ -24,8 +25,9 @@ import {
   readyWordOf,
   shipText,
   standingText,
-} from '../../shared/standing'
-import { text as stuckText } from '../task/StuckCall'
+  waitsToComeHome,
+} from '../../shared/tasks/standing'
+import { text as stuckText } from '../task/calls/StuckCall'
 import type { ActionFailure } from '../board/useWorkActions'
 
 /*
@@ -181,15 +183,25 @@ const unsentBriefOf = (task: HomeTask): string | undefined => {
     : `${change.repository.slice(change.repository.lastIndexOf('/') + 1)} ${change.prefix}${change.number} · ${task.conflictUnsent}`
 }
 
-/** The one next thing a ready task's open pull request needs, where it has one: none for a review, a plain task, a conflict handed back, or checks its lead brought to the person. */
+/**
+ * The one next thing a ready task's open pull request needs, where it has one: none for a review, a plain task, a conflict
+ * handed back, checks its lead brought to the person, or its lead's last work still on its worker.
+ */
 export const nextOf = (task: HomeTask): Next | null =>
   task.afterMerge?.state === 'found'
     ? { kind: 'fix_after_merge', words: task.afterMerge.words }
-    : task.held !== undefined && task.kind !== 'review'
-      ? { kind: 'ship', commits: task.held.commits }
-      : task.kind !== 'change' || task.handedBack != null || task.checksBack != null || task.change === null || task.change.state !== 'open'
-        ? null
-        : standingOf(task.change).next
+    : // Neither Ship nor Merge until its lead's last work comes home from its worker, which its brief says.
+      waitsToComeHome(task)
+      ? null
+      : task.held !== undefined && task.kind !== 'review'
+        ? { kind: 'ship', commits: task.held.commits }
+        : task.kind !== 'change' ||
+            task.handedBack != null ||
+            task.checksBack != null ||
+            task.change === null ||
+            task.change.state !== 'open'
+          ? null
+          : standingOf(task.change).next
 
 /**
  * The calls first, then the tasks that wait on issues to file, those whose lead stopped, then the tasks ready to accept; any in
@@ -306,7 +318,8 @@ export const needsOf = ({
     if (project === undefined) return []
     const next = nextOf(task)
     // Its conflict not asked of its lead (the person turned that off, say): why, beside the button, never the button alone.
-    const brief = task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? briefOf(task)
+    const brief =
+      task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? (waitsToComeHome(task) ? task.notHome : null) ?? briefOf(task)
     const word = readyWordOf(task)
     return [
       {
@@ -324,7 +337,7 @@ export const needsOf = ({
 ]
 
 /** The words of a change whose pull request, or branch, stands to be looked over and accepted. */
-const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.blocked, readyText.readyOnPush, readyText.checksRunning])
+const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.blocked, readyText.readyOnPush, readyText.checksStuck])
 
 /**
  * Whether a ready task's line opens it to review: a review drafted, or a change to look over and accept, whatever stands in
@@ -381,6 +394,7 @@ export function needLineOf(
       <NeedLine
         key={need.id}
         data-move={need.id}
+        {...opens(need.threadId)}
         kind={answer.kind}
         project={need.project}
         title={need.title}
@@ -394,6 +408,7 @@ export function needLineOf(
     <NeedLine
       key={need.id}
       data-move={need.id}
+      {...opens(need.threadId)}
       kind={need.kind}
       project={need.project}
       title={need.title}

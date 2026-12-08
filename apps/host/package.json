@@ -1,6 +1,6 @@
 {
   "name": "@althar/host",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": true,
   "description": "A persistent Althar home on a personal Linux host.",
   "license": "Apache-2.0",
@@ -10,7 +10,7 @@
   "type": "module",
   "scripts": {
     "build": "vp build && vp build --config vite.worker.config.ts",
-    "release:smoke": "bun run build && node scripts/release-smoke.ts",
+    "release:smoke": "bun run build && node scripts/releaseSmoke.ts",
     "start": "node dist/althar-host.js",
     "check": "vp check",
     "fix": "vp check --fix",
@@ -19,22 +19,22 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.113.0",
-    "@agentclientprotocol/codex-acp": "2.12.1",
+    "@agentclientprotocol/claude-agent-acp": "0.115.0",
+    "@agentclientprotocol/codex-acp": "2.13.0",
     "@althar/contracts": "workspace:*",
     "@althar/persistence-sqlite": "workspace:*",
     "@althar/provider-adapters": "workspace:*",
     "@althar/runtime": "workspace:*",
     "@althar/transport-node": "workspace:*",
     "@althar/worker-protocol": "workspace:*",
-    "effect": "4.0.7",
+    "effect": "4.1.7",
     "node-pty": "1.1.0",
     "sharp": "^0.35.5",
     "tar": "7.5.22"
   },
   "devDependencies": {
     "@althar/testing": "workspace:*",
-    "@effect/vitest": "4.0.7",
+    "@effect/vitest": "4.1.7",
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "5.1.0",
     "node-gyp": "12.4.0",

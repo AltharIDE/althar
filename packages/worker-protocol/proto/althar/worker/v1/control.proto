@@ -43,6 +43,8 @@ message AgentWorkerFrame {
     AgentTerminalFront terminal_front = 19;
     // The files beneath a folder of the run's checkout, as file_list asked.
     AgentFileListing file_listing = 20;
+    // Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
+    AgentRefsResult refs_result = 21;
   }
 }
 
@@ -90,6 +92,12 @@ message AgentHomeFrame {
     AgentTerminalFlow terminal_flow = 26;
     // Lists the files beneath a folder of the run's checkout. Sent only to a worker whose capability says folder_files.
     AgentFileList file_list = 27;
+    // Branches, tags or pull requests the home fetched for the task, brought into a repository of the run's checkout as
+    // its start was: a Git bundle, thin against a commit the checkout holds, whose refs the worker sets there to the
+    // commits named. Its bytes follow in refs_chunk frames, and the worker says whether it took them (refs_result). One
+    // at a time, and sent only to a worker whose capability says ref_puts.
+    AgentRefsPut refs_put = 28;
+    AgentFileChunk refs_chunk = 29;
   }
 }
 
@@ -217,6 +225,12 @@ message AgentWorkerCapability {
   // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
   // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
   bool folder_runs = 17;
+  // It takes refs the home brings into a run's checkout (refs_put): a branch, a tag or a pull request fetched for the task.
+  bool ref_puts = 18;
+  // It keeps a kept run's helper agents (its lead among them) going through a connection that drops, holding what they
+  // say for the home, where the home's hello says it takes them up again (keeps_helpers): taken up with their run
+  // (AgentRunResume.helpers), each carries on from what the home last had of it.
+  bool kept_helpers = 19;
 }
 
 message AgentHomeHello {
@@ -228,6 +242,13 @@ message AgentHomeHello {
   // It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
   // through its disk. An older home takes a 16 MiB patch and 64 MiB of commits.
   bool takes_large_checkpoints = 6;
+  // It takes up a kept run's helper agents again after its stream for them ends (AgentRunResume.helpers), so a worker
+  // that keeps them (kept_helpers) keeps them going meanwhile. An older home doesn't: theirs stop with the stream.
+  bool keeps_helpers = 7;
+  // The protocol version it speaks itself, which `version` is where it serves a worker a version behind. A worker's
+  // updater takes no release speaking a newer one, so it never gets ahead of its home. None from an older home: the
+  // worker takes it to speak its own.
+  uint32 home_version = 8;
 }
 
 // Provider executable, provider arguments, and account credentials stay on the worker.
@@ -245,12 +266,29 @@ message AgentRunStart {
   repeated AgentWorkspaceRepository repositories = 8;
   AgentWorkspaceSetupSource skills = 9;
   // Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
-  // (AgentRunResume): its commands, helpers and terminals stop then. Only for a run with no agent of its own.
+  // (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say they keep them
+  // (kept_helpers, keeps_helpers). Only for a run with no agent of its own.
   bool keep = 10;
 }
 
 message AgentRunResume {
   string run_id = 1;
+  // The helpers of the run the home takes up with it, each with how much of what it said the home has: the worker says
+  // again what comes after that, and stops any other it kept.
+  repeated AgentHelperResume helpers = 2;
+}
+
+message AgentHelperResume {
+  string command_id = 1;
+  uint64 output_received = 2;
+}
+
+// A helper taken up again with its run, with how much the worker has taken of what the home sent it: the home sends
+// again what comes after that. What it said since output_received follows as managed_output, then its managed_exit
+// where it ended meanwhile.
+message AgentHelperResumed {
+  string command_id = 1;
+  uint64 input_received = 2;
 }
 
 message AgentWorkspaceRepository {
@@ -314,6 +352,8 @@ message AgentRunReady {
   AgentWorkspaceSetupResult setup = 4;
   string skills_path = 5;
   repeated AgentWorkerMcpCommand mcp_commands = 6;
+  // In a resume's answer: each helper it named that the worker took up again. One it named and left out is gone.
+  repeated AgentHelperResumed helpers = 7;
 }
 
 // A tool registered by name on the execution worker for this project.
@@ -457,6 +497,16 @@ message AgentWorkerHeartbeat {
   repeated string signed_in = 4;
   // Its check again, with every fourth heartbeat.
   AgentWorkerReadiness readiness = 5;
+  // In the home’s reply, the agent programs to have ready on its worker.
+  repeated string wanted_agents = 6;
+  // In the home’s reply, its names for its workers at Althar’s relay (`w-<home>.<region>.<domain>`), in the order to try
+  // them once none of its own addresses answers (apps/relay/PROTOCOL.md, section 9). None from an older home, or one with
+  // no relay: a worker keeps the names it heard last.
+  repeated string relay_names = 7;
+  // In the home’s reply, where the home may be reached now (`host:port`), best first: a worker connected at one keeps
+  // them for when it no longer answers there, as an address the home has taken since (a new network, Tailscale) would
+  // otherwise reach it only by setting it up again. None from an older home: a worker keeps the addresses it has.
+  repeated string home_addresses = 8;
 }
 
 message AgentFileRef {
@@ -508,6 +558,28 @@ message AgentFileResult {
 message AgentFileChunk {
   AgentFileRef file = 1;
   bytes data = 2;
+}
+
+// Refs for a repository of the run's checkout, and the bundle that carries them: `size` bytes whose SHA-256 is `sha256`.
+// Each ref is a full name under refs/remotes/, refs/tags/, refs/heads/ or refs/althar/, never the branch checked out.
+message AgentRefsPut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  uint32 size = 3;
+  bytes sha256 = 4;
+  repeated AgentRef refs = 5;
+}
+
+message AgentRef {
+  string name = 1;
+  string commit = 2;
+}
+
+message AgentRefsResult {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  // Where it is unavailable: why, in words to show, such as what the checkout lacks.
+  string problem = 3;
 }
 
 message AgentSnapshotRequest {

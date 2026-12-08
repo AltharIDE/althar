@@ -1,5 +1,5 @@
-import type { HomeState } from '../../homes'
-import { API_VERSION_MISMATCH, ApiError, type DomMessagePort, errorWords } from '@althar/contracts'
+import type { HomeState } from '../../homes/homes'
+import { ApiError, type DomMessagePort, errorWords, refusedAs } from '@althar/contracts'
 
 import { checkedPosition } from './checkedWatch'
 import { tabsStoreOf } from '../features/tabs/store'
@@ -9,7 +9,7 @@ import { foldersOnHome } from './homeConnection'
 import { follow } from './feed'
 import { readModelsAhead } from './models'
 import { makeQueryClient, reads } from './reads'
-import type { Host, Services } from './services'
+import type { Host, Services } from './Services'
 
 /*
  * The window opening: it connects to the runtime, reads the projects and
@@ -39,14 +39,16 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
   }
   const answerPermission = home?.current.kind === 'https' ? host.homes?.answerPermission : undefined
   const client = await timed('client-created', () => connect(port, home?.identity, answerPermission))
+  // A home's relay names, as it says them now, kept with it: one paired before its relay was on is reached from anywhere next time.
+  const relays = client.connection?.relays
+  if (home?.current.kind === 'https' && relays !== undefined) void host.homes?.relays?.(relays).catch(() => undefined)
   const cache = makeQueryClient()
   const read = reads(client)
   // Watched from where the projects were read: nothing after is missed. Unread, from now.
   const listed = await timed('first-projects', () =>
     cache.fetchQuery(read.projects()).catch((failure: unknown) => {
       // A runtime of another API version answers every call the same; the window never half-opens over it.
-      if ((home !== undefined && home.current.kind !== 'local') || (failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH))
-        throw failure
+      if ((home !== undefined && home.current.kind !== 'local') || refusedAs(failure, 'ApiVersionMismatch')) throw failure
       return null
     }),
   )

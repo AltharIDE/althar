@@ -2,9 +2,9 @@ import { createRoute, redirect, useNavigate } from '@tanstack/react-router'
 
 import { held, readFirst, reads } from '../../data/reads'
 import { rootRoute } from '../../root'
-import { PagePending } from '../../shared/Pending'
+import { PagePending } from '../../shared/window/Pending'
 import { useStart } from '../start/useStart'
-import { FIRST_SECTION, type SettingsFocus, sectionOf } from './sections'
+import { FIRST_SECTION, type SettingsFocus, sectionOf } from './setting/sections'
 import { SettingsPage } from './SettingsPage'
 
 /** What the Settings tab's address can ask beyond its section: an agent to sign in again, as a signed-out agent's error asks, or one to show. */
@@ -56,6 +56,7 @@ function Settings() {
       }
       onTask={(threadId) => void navigate({ to: '/threads/$threadId', params: { threadId } })}
       onWhatsNew={() => void navigate({ to: '/althar' })}
+      onSignInTaken={() => void navigate({ to: '/settings/$section', params: { section }, search: {}, replace: true })}
     />
   )
 }

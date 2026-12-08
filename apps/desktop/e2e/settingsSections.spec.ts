@@ -6,7 +6,7 @@ import { expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { seedClaude, seedCodex, seedHealth, seedOpenCode, seedSkill } from './agentHome'
-import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWork } from './support'
+import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWork, withFeatures } from './support'
 
 /*
  * Every section of Althar's Settings and of a project's, as a person finds them with their agents set up: tiles of MCP
@@ -15,7 +15,7 @@ import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWor
  * kept in test-results/sections. What each says is also checked, so the spec stands as a smoke test of the new structure.
  */
 
-const FAKE_SERVER = join(import.meta.dirname, '..', '..', '..', 'packages', 'runtime', 'tests', 'fixtures', 'mcp', 'server.mjs')
+const FAKE_SERVER = join(import.meta.dirname, '..', '..', '..', 'packages', 'runtime', 'tests', 'support', 'fixtures', 'mcp', 'server.mjs')
 
 const SERVERS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ['github', { type: 'stdio', command: 'node', args: [FAKE_SERVER, 'pages'] }],
@@ -108,6 +108,8 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
     '---\nname: run\ndescription: Launch and drive the app to see a change working.\n---\n',
   )
 
+  // Accounts on, so Your account is drawn too (main/preferences/featureFlags.ts).
+  withFeatures(home, { accounts: true })
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
@@ -115,6 +117,11 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
       await page.emulateMedia({ colorScheme: scheme })
       await page.keyboard.press('ControlOrMeta+Shift+Comma')
       const nav = page.getByRole('navigation', { name: 'Settings' })
+      // The person's Althar account: the card on top of the side, nobody signed in yet, opening the way in.
+      await page.getByRole('button', { name: /^Sign in to Althar/ }).click()
+      await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible()
+      await expect(page.getByRole('main').getByRole('heading', { name: 'Sign in to Althar' })).toBeVisible()
+      await shoot(page, `althar-00-account-${scheme}`)
       for (const [title, id] of GROUPS) {
         await nav.getByRole('button', { name: new RegExp(`^${title}`) }).click()
         await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
@@ -146,7 +153,7 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
       // The project's own: back to its tab, then its settings.
       await page
         .getByRole('navigation', { name: 'Projects' })
-        .getByRole('button', { name: /^meridian/ })
+        .getByRole('button', { name: /^kestrel/ })
         .click()
       for (const [title, id] of PROJECT) {
         await projectSettings(page, title)

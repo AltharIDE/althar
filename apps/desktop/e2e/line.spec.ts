@@ -31,7 +31,7 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
       .trim()
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  git('remote', 'add', 'origin', 'https://github.test/meridian/api.git')
+  git('remote', 'add', 'origin', 'https://github.test/kestrel/api.git')
   git('push', '-q', remote, 'main')
   // Someone else's pull requests, each a commit of its own, on the remote as its head.
   const pulls = PULLS.map((title, index) => {
@@ -58,13 +58,13 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await page.keyboard.press('Home')
     await expect(slider).toHaveAttribute('aria-valuenow', '1')
     await page.keyboard.press('Escape')
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     // A live lead holds the place; three reviews and a task wait for it.
     await startTask(page, 'Check checkout', '[lead:wait]')
     await expect(page.getByRole('article', { name: 'Check checkout', exact: true })).toContainText('Running')
     for (const [index] of PULLS.entries()) {
-      await say(page, `Review https://github.test/meridian/api/pull/${index + 1} [coordinator:review]`)
+      await say(page, `Review https://github.test/kestrel/api/pull/${index + 1} [coordinator:review]`)
       // A review starts from a plan of its lead alone: started at once, not after its countdown.
       await page.getByRole('button', { name: 'Start now' }).last().click()
       await expect(page.getByText(/^Waiting · 1 agent busy$/)).toHaveCount(index + 1)
@@ -202,17 +202,18 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     // First in the line before the place frees, or what was first starts in it.
     await expect(page.getByRole('button', { name: 'Waiting for a place, First in Up next' })).toBeVisible()
 
-    // The place frees: the line starts in the person's order, the review they put first (which reads in a turn), then the
-    // task, which keeps the place; the two older reviews wait on, oldest first.
+    // The place frees: the line starts in the person's order, the review they put first, which reads in a turn and so is
+    // theirs in Needs you once it has, then the task, which keeps the place; the two older reviews wait on, oldest first.
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     await running.getByRole('button', { name: 'Check checkout', exact: true }).click()
     await page.getByRole('button', { name: 'More for this task' }).click()
     await page.getByRole('menuitem', { name: /Stop the task/ }).click()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
-    await expect(running.getByRole('button', { name: `Review #3: ${PULLS[2] ?? ''}`, exact: true })).toBeVisible()
+    const needs = work.getByRole('region', { name: /^Needs you/ })
+    await expect(needs.getByRole('button', { name: `Review #3: ${PULLS[2] ?? ''}`, exact: true })).toBeVisible()
     await expect(running.getByRole('button', { name: /^Try the double jump/ })).toBeVisible()
     await expect(next.getByText('Check checkout', { exact: true })).toBeVisible()
     await expect(rows).toHaveCount(2)

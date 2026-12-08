@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import s from './KeyValues.module.css'
 
 export interface KeyValuesProps {

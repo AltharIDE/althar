@@ -6,8 +6,8 @@ import { backup, DatabaseSync } from 'node:sqlite'
 
 import { Schema } from 'effect'
 
-import { HostError } from '../errors'
-import { privateDirectory, readPrivate, writePrivate } from '../privateFiles'
+import { HostError } from '../config/errors'
+import { privateDirectory, readPrivate, writePrivate } from '../config/privateFiles'
 import { ReleaseInfo, type ReleaseInfo as Info } from './info'
 import { authenticateRelease, digest, httpsURL, releaseIdentity, type VerifiedRelease } from './release'
 

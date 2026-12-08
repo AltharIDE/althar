@@ -76,13 +76,38 @@ person's checkout. So a task may work Local, in each repository's own clone
   coordinator is told who works Local now and is asked to plan in a worktree
   meanwhile, saying why, unless the task can wait.
 - **Althar never switches a checkout with uncommitted changes, and never
-  stashes, resets or cleans it.** Clean and on its default branch, Althar
-  makes the task's branch, checks it out and remembers where it was
-  (`returns_to`). With uncommitted changes it asks the person (wait until
-  they're committed, or start in a worktree). On a branch of the person's
-  own it asks: the task's branch from where tasks start, start from the
-  person's branch, or a worktree. An answer holds only while the checkout
-  stays as it was when asked.
+  stashes, resets or cleans it.** Uncommitted changes are files git tracks:
+  changed, staged or deleted, or a merge, rebase, cherry-pick, revert or
+  `git am` under way. Clean and on its default branch, Althar makes the
+  task's branch, checks it out and remembers where it was (`returns_to`). With
+  uncommitted changes it asks the person (wait until they're committed, or
+  start in a worktree); its card lists them by name, and in the middle of a
+  merge or a rebase it asks to wait for that to finish instead, and waiting
+  says so ("Waits until app's rebase is finished"). On a branch of the
+  person's own it asks: the task's branch from where tasks start, start
+  from the person's branch, or a worktree. An answer holds only while the
+  checkout stays as it was when asked.
+- **Untracked files never hold a task** (DEV-322). A design export or a
+  build's output that git doesn't track isn't the person's uncommitted
+  work, and a switch leaves it as it is, so a checkout with only untracked
+  files is clean: the task takes it without asking. Where the card asks
+  about tracked changes, it counts the untracked files under them, by the
+  top-level folders most are in ("412 untracked files, mostly in dist/ and
+  build/, stay as they are"), and never asks for them to be committed. Git
+  itself still refuses a switch that would overwrite an untracked file, or a
+  folder of them, and Althar says so plainly, with the files and what to do,
+  and waits rather than fail: the task's start takes no checkout until git
+  would switch every one, and waits Up next ("Waits until app's untracked
+  README.md is moved or removed"), its × holding it as any wait's does; a
+  move to Local waits, its worktree kept; the checkout's way back waits,
+  said once in the thread. Each starts or moves by itself once git would.
+- **What a Local task made there is its own.** The untracked files of a
+  checkout are noted as the task takes it, so those that appear while it
+  works, and aren't committed, are the task's: a move to a worktree commits
+  them on its branch, which takes them along, and tells the lead; the
+  checkout's way back names them, left in the person's checkout; and
+  publishing, attaching or moving the task toward another branch counts
+  them with the tracked changes, never the person's own untracked files.
 - **The checkout goes back when the task is settled,** once nothing of the
   task still runs: switched back to the branch it was on, if it is clean and
   still on the task's branch. With uncommitted changes it stays, says so,
@@ -90,6 +115,15 @@ person's checkout. So a task may work Local, in each repository's own clone
   themselves stays where they put it. A settled task opened again carries on
   in a worktree, on its branch. Removing a project gives its checkouts back
   the same way.
+- **A Local task waiting to start isn't thrown away with its card.** An
+  aside the coordinator started Local whose pill's × is pressed before it
+  began, its card asking about the checkout or its step waiting for it, is
+  held rather than cleared: what it asked is withdrawn, and it goes to the
+  board, Up next, where it starts when the person starts it, or is
+  abandoned there. The coordinator's `read_task` says what a Local task
+  waits for before it starts (the person's answer about their checkout, or
+  the checkout itself), so it doesn't start another task for the same work
+  meanwhile.
 - **The person may edit while a task works there.** The lead is told the
   folder is the person's: commit only its own files, by name, and never
   switch branch, stash, reset, restore or clean. Git that would throw away
@@ -111,14 +145,17 @@ a time.
 
 - **To Local:** what the worktree hadn't committed is committed on the
   task's branch first. Then, once the person's checkout is free (no other
-  task holds it) and clean, it switches to the task's branch, remembering
-  where it was (`returns_to`), and the worktree folder goes; the branch
-  stays. On a branch of the person's own, it asks first ("switch it, or stay
-  in the worktree"), and their answer holds while the checkout is as they
-  saw it.
+  task holds it) and clean, the worktree lets go of the branch (detached at
+  its head), the checkout switches to it, remembering where it was
+  (`returns_to`), and only then does the worktree folder go; the branch
+  stays. Where git won't switch, the worktree takes its branch back and the
+  move waits, naming the files. On a branch of the person's own, it asks
+  first ("switch it, or stay in the worktree"), and their answer holds while
+  the checkout is as they saw it.
 - **To a worktree:** clean and still on the task's branch, the checkout goes
-  back where it was; already on another branch, the branch is free. Then a
-  worktree takes the branch, set up as any is. With changes not committed,
+  back where it was, the files the task made there committed on its branch
+  first; already on another branch, the branch is free. Then a worktree
+  takes the branch, set up as any is. With changes not committed,
   which are the person's, the move waits and the task carries on in Local.
 - **What holds a move** is kept on the workspace (`moving_to`), said once in
   the thread and on the folder's row ("Moves to a worktree once Board.tsx is
@@ -222,9 +259,38 @@ first lead in a repository works it out, and Althar replays it.
   setup to record from it.
 - **Secret files are copied** like any other file the setup names, because
   the person asked for it. The lead can read the checkout already.
+- **A teardown is recorded beside it** where the setup starts something
+  outside the folder that would outlive it, such as a Compose stack and its
+  volumes: `record_setup`'s `teardown`, the commands that undo it
+  (`docker compose down --volumes`). Althar offers none of its own, whatever
+  the folder holds; a teardown is only what a lead or the person recorded.
+  It runs in each task's folder just before the folder goes: its finished
+  folder removed, a change of it joined or dropped, or the task moved to the
+  person's checkout. It runs as the setup does (the repository's folder,
+  the person's login shell, outside any sandbox, as Althar's own process),
+  with the teardown recorded then, for two minutes at most, and never holds
+  the folder up: one that fails, runs out of time or can't start is logged
+  and said in the task's thread ("kestrel-api's teardown failed with exit
+  code 1, so what its setup started may still be running."), what it printed
+  folded under it, and the folder goes all the same. One that went through
+  says nothing. Never in a folder nothing set up (an aside's), another
+  tool's, or the person's checkout; on a worker it is kept with the worker's
+  setup but not run yet, as a run's folder there is its own. A teardown
+  that reaches past this computer (`terraform destroy`, `kubectl delete`, a
+  publish) is refused as it is recorded: those always ask
+  ([what agents may do](what-agents-may-do.md)).
+- **Each task's folder names its own Compose stack.** Everything Althar
+  starts for a task's worktree (its setup and teardown, its runs, its
+  agents, a terminal there) has `COMPOSE_PROJECT_NAME` set to the project's
+  and the task's folder names (`kestrel-api-retry-checkout`), so two tasks of
+  one repository, and the person's own checkout, which Compose names after
+  its folder, never take each other's containers. A Local task, and a
+  worker's folder, which is named for its run, are left as they are.
 - **The person can see and change it** in the project's settings, under
-  Running: a tab per repository, its commands and the files copied, as
-  numbered lines typed in place. A change there replaces what the lead
+  Running, "Setup and teardown": a tab per repository, its commands, the
+  files copied and its teardown ("Teardown, as each task's folder goes",
+  "Nothing to undo." where there is none), as numbered lines typed in place.
+  A window that doesn't show the teardown leaves it as it is. A change there replaces what the lead
   recorded and is the person's: it is kept with no task id, and a lead's
   `record_setup` asks the person before replacing it, and never takes the
   lead's word that they agreed. Clearing it (after a confirm) keeps nothing, so the next lead records it again. Nothing has
@@ -245,36 +311,47 @@ over it.
 ## Finished tasks' folders
 
 A worktree of a JavaScript project can take 2 GB or more, so finished
-tasks' folders go after a wait, and come back when the task needs them.
+tasks' folders go as their tasks finish, and come back when the task needs
+them.
 
-- **A task is finished once it is in Settled:** done or abandoned. A merged
-  task with commits after its pull request isn't.
-- **The wait is the person's choice** (`folder_wait`), in Settings › Work on
-  this computer, "Remove finished tasks' folders". **Smart** is the default:
-
-  | Task | Wait |
-  | --- | --- |
-  | A review | Right away |
-  | A merged change | 3 days |
-  | A done quick task | A week |
-  | An abandoned one | 2 weeks |
-  | Any, below 10% of the disk free | Sooner, oldest first, until 15% is free |
-
-  Or one wait for all (a day, a week, a month), or only on Clean up. The wait
-  runs from the latest of: when it settled, when its screen was last opened,
-  and when its folder was last opened from Althar. A sweep runs two minutes
-  after Althar starts and every hour.
+- **A task is finished once it is in Settled:** merged, done or abandoned. A
+  merged task with commits after its pull request isn't.
+- **When is the person's choice** (`folder_wait`), in Settings › Work on this
+  computer, "Remove finished tasks' folders". **Smart** is the default: each
+  folder goes as its task finishes, unless something still needs it (below).
+  Or one wait for all (a day, a week, a month), sooner, oldest first, while
+  less than 10% of the disk is free, until 15% is; or only on Clean up. A
+  wait runs from the latest of: when it settled, when its screen was last
+  opened, and when its folder was last opened from Althar. A sweep runs two
+  minutes after Althar starts and every five minutes after, so a folder goes
+  within minutes of its task's agents stopping.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
-  task's folder once empty. The branch stays, and the folder's last commit is
-  kept under `refs/althar/kept/<workspace>`. The thread says so in a line
-  ("Folder removed 3 days after the task finished · 2.3 GB").
+  task's folder once nothing is left in it but what agents' tools keep there
+  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like).
+  The branch stays, and the folder's last commit is kept under
+  `refs/althar/kept/<workspace>`. The thread says so in a line ("Folder
+  removed as the task finished · 2.3 GB"); a folder someone deleted by hand
+  is only marked gone, with no line. Task folders left behind before, holding
+  only what tools kept, go at the next sweep, as do the records of folders
+  deleted by hand.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
-- **What holds a folder back:** uncommitted changes; an abandoned change
-  whose commits were pushed nowhere; something running from it or setting it
-  up; being opened from Althar today; or git not being able to say what's in
-  it. This is asked again just before it goes, under the same lock that
-  bringing it back, opening it and running take.
+- **What holds a folder back:** uncommitted changes that never left it (a
+  picture its lead handed as evidence, or showed, did: Althar keeps its own
+  copy); something running from it or setting it up; being opened from
+  Althar today; or git not being able to say what's in it. Its commits never
+  do: they stay on its branch, and the last under its kept ref. An
+  artifact's own chat keeps its folder while the artifact is there, as its
+  canvas's files are drawn there. This is asked again just before it goes,
+  under the same lock that bringing it back, opening it and running take.
+- **Room first.** Before a task's folder is made or put back, the disk it
+  goes on is asked for room: the commit's files and 1 GB beside them for its
+  setup, builds and agent. Without it, the task isn't made, and the person
+  reads what is free and about what it needs (`NoRoom`), never git's "No
+  space left on device" from halfway through a checkout. A worker asks the
+  same before it takes in a run's files from its home, and before it checks
+  them out, and says so in its own words; a run's checkout there goes once
+  the run's end is recorded.
 - **Coming back.** A task whose folder went still shows its diff, commits and
   committed documents from the kept commit, and its screenshots from the
   artifact store. Its folder comes back at the same path before anything
@@ -295,9 +372,12 @@ tasks' folders go after a wait, and come back when the task needs them.
   Remove. Clean up takes what nothing holds, and says what it freed.
 - **It is housekeeping:** nothing in Needs you, no notifications.
 
-Off by default was turned down because nobody would turn it on.
-Right-away removal was turned down because a merged task is often run or
-followed up in the next days.
+Off by default was turned down because nobody would turn it on. Waiting
+days by how a task ended was the first default, as a merged task is often
+run or followed up in the next days; it filled a disk of 460 GB (2 December
+2026), mostly with folders held back for their commits or screenshots, and
+gave way to removal as each task finishes, since a folder comes back by
+itself in about a minute when it is needed.
 
 ## A worktree whose link broke
 
@@ -421,7 +501,7 @@ Before a run, a copy with nothing installed is set up first.
 ### Running a branch or a pull request
 
 A branch or pull request picked beside Run is fetched as something runs on
-it, not as it is picked. Althar fetches it with its own sign-in (`Fetches.ts`)
+it, not as it is picked. Althar fetches it with its own sign-in (`fetches.ts`)
 and makes a copy of its own, detached at that commit, in the project's
 `.runs/<run>`, and runs there. There's no task, no agent and no local
 branch, and the person's checkout is untouched. The copy goes when the run

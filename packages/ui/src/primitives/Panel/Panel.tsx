@@ -1,12 +1,12 @@
 import { useId, type ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../Heading/Heading'
 import s from './Panel.module.css'
 
 interface PanelOwn {
-  /** Whose it is, above the title: Meridian · project rules. */
+  /** Whose it is, above the title: Kestrel · project rules. */
   kicker?: string
   title: string
   lede?: string

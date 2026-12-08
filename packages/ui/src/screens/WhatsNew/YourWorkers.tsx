@@ -1,9 +1,9 @@
 import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useReducedMotion } from '../../lib/motion'
-import { useOnScreen } from '../../lib/onScreen'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import { useReducedMotion } from '../../lib/motion/motion'
+import { useOnScreen } from '../../lib/dom/onScreen'
+import type { RootProps } from '../../lib/dom/props'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import w from './YourWorkers.module.css'
 

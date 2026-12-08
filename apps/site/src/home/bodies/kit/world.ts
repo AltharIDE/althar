@@ -1,17 +1,17 @@
 import { createElement, isValidElement } from 'react'
 
-import * as board from '../../../../../../packages/ui/src/fixtures/board'
-import * as coordinator from '../../../../../../packages/ui/src/fixtures/coordinator'
-import * as edge from '../../../../../../packages/ui/src/fixtures/edge'
-import * as home from '../../../../../../packages/ui/src/fixtures/home'
-import * as marks from '../../../../../../packages/ui/src/fixtures/marks'
-import * as models from '../../../../../../packages/ui/src/fixtures/models'
-import * as review from '../../../../../../packages/ui/src/fixtures/meridian'
+import * as board from '../../../../../../packages/ui/src/fixtures/work/board'
+import * as coordinator from '../../../../../../packages/ui/src/fixtures/work/coordinator'
+import * as edge from '../../../../../../packages/ui/src/fixtures/home/edge'
+import * as home from '../../../../../../packages/ui/src/fixtures/home/home'
+import * as marks from '../../../../../../packages/ui/src/fixtures/world/marks'
+import * as models from '../../../../../../packages/ui/src/fixtures/world/models'
+import * as review from '../../../../../../packages/ui/src/fixtures/world/kestrel'
 
 /*
  * The kit's demo world, as the site shows it: a payments API and its
  * neighbours, read from the kit's source (ported, the site would keep its
- * own copy). The kit calls the payments project Meridian; the site calls it
+ * own copy). The kit calls the payments project Kestrel; the site calls it
  * Tally, so every name, repository and issue key in the data is said again
  * here, once, before any picture draws it. The rest of the world is as the
  * kit has it.
@@ -22,9 +22,9 @@ export const PROJECT_NAME = 'Tally'
 
 const say = (text: string) =>
   text
-    .replace(/Meridian/g, PROJECT_NAME)
-    .replace(/meridian/g, PROJECT_NAME.toLowerCase())
-    .replace(/MERIDIAN/g, PROJECT_NAME.toUpperCase())
+    .replace(/Kestrel/g, PROJECT_NAME)
+    .replace(/kestrel/g, PROJECT_NAME.toLowerCase())
+    .replace(/KESTREL/g, PROJECT_NAME.toUpperCase())
     .replace(/\bMER-/g, `${PROJECT_NAME.slice(0, 3).toUpperCase()}-`)
     // The kit's demo world is a model generation behind the one the site shows.
     .replace(/\b(Opus|Sonnet) 5(?![.\d])/g, '$1 5.5')
@@ -47,7 +47,7 @@ export const { DRAFT_LINEAR, FROM_231 } = planned
 export const PLAN_432 = planned.PLAN_432.filter((step) => step.id !== 'dry')
 export const { EDGE_NEEDS, EDGE_WORK, NOTCH } = renamed({ ...edge })
 export const { edgeLineOf } = edge
-export const { DECISION, HALYARD, MERIDIAN: TALLY, PROJECT_LIST, PUBLISH, READY, RUNNING, SIGNED_OUT, SINCE, STUCK } = renamed({ ...home })
+export const { DECISION, HALYARD, KESTREL: TALLY, PROJECT_LIST, PUBLISH, READY, RUNNING, SIGNED_OUT, SINCE, STUCK } = renamed({ ...home })
 export const { MARKED } = renamed({ ...marks })
 export const { CODEX, GEMINI_PRO, OPUS, QWEN, SONNET } = renamed({ ...models })
 export const { PROJECT } = renamed({ ...review })

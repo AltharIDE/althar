@@ -1,20 +1,38 @@
 import { hashKey, type QueryKey, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import type { ConversationView, FieldAnswer, SessionSummary, ThreadItem, WatchEvent } from '@althar/contracts'
+import {
+  type ConversationView,
+  type FieldAnswer,
+  type SessionSummary,
+  type ThreadItem,
+  type WatchEvent,
+  refusedAs,
+} from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { type PressOrder, usePress } from '../../data/press'
-import { useServices, useWatch } from '../../data/services'
-import type { OutputSoFar } from '../handed'
-import type { Heard } from '../heard'
-import { inView, isSending, mergeItems, newestReads, queueShown, releasedReadings, sending, takenBack, unsent, waiting } from '../items'
-import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../models'
-import type { Streamed } from '../thread'
-import { type Outgoing, sentWith } from '../useAttachments'
-import { useOutputs } from '../useOutputs'
-import { useStreamed } from '../useStreamed'
-import { useUnstartedSend } from '../useUnstartedSend'
+import { useServices, useWatch } from '../../data/Services'
+import type { OutputSoFar } from '../items/handed'
+import type { Heard } from '../items/heard'
+import {
+  inView,
+  isSending,
+  mergeItems,
+  newestReads,
+  queueShown,
+  releasedReadings,
+  sending,
+  takenBack,
+  unsent,
+  waiting,
+} from '../items/items'
+import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../models/models'
+import type { Streamed } from '../thread/thread'
+import { type Outgoing, sentWith } from '../composer/useAttachments'
+import { useOutputs } from '../items/useOutputs'
+import { useStreamed } from '../items/useStreamed'
+import { useUnstartedSend } from '../composer/useUnstartedSend'
 
 /*
  * A conversation's view model, the one every thread with a composer stands
@@ -142,6 +160,11 @@ export interface ConversationTools<S extends Talk> {
     images: Outgoing | undefined,
     queued?: boolean,
   ) => Promise<boolean>
+  /**
+   * Sends a draft as the person saw it, by its card's revision (Post, File). Refused as changed since (`DraftChanged`), as a
+   * socket or its drafter changed it, its card is read again, so it shows the draft as it is now for them to press again.
+   */
+  readonly asSeen: (draftId: string, send: () => Promise<unknown>) => Promise<void>
 }
 
 export interface Conversation<S extends Talk> {
@@ -182,8 +205,11 @@ export interface Conversation<S extends Talk> {
   readonly choose: (choice: Choice) => Promise<boolean>
   /** Answers the agent's question: what went wrong, in words, or null when it went through. */
   readonly answerQuestion: (attentionId: string, answers: Readonly<Record<string, FieldAnswer>>) => Promise<string | null>
-  /** Files an issue the agent drafted, as the person says; changes it before; or throws it away. */
-  readonly fileIssueDraft: (draftId: string) => Promise<void>
+  /**
+   * Files an issue the agent drafted, as the person says, as its card showed it (`revision`); `atOnce`, Always file at once,
+   * says to the agent, only once this one went, that the rest are filed at once. Changes it before; or throws it away.
+   */
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
@@ -265,16 +291,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     [cache, key],
   )
 
-  // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
-  // or shown again it would gather what it hears for a read that never comes.
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current)
-      timer.current = undefined
-    },
-    [],
-  )
-
   const fail = useCallback((failure: unknown) => {
     setError(messageOf(failure))
     given.current.noted?.(failure)
@@ -342,6 +358,23 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     [cache, key, newest, readItems, held, fail, elsewhere],
   )
 
+  const asSeen = useCallback(
+    async (draftId: string, send: () => Promise<unknown>) => {
+      try {
+        await send()
+      } catch (failure) {
+        if (refusedAs(failure, 'DraftChanged')) {
+          const card = (held()?.items ?? NO_ITEMS).find(
+            (item) => (item.kind === 'issue_draft' || item.kind === 'review_draft') && item.content.draftId === draftId,
+          )
+          if (card !== undefined) await readItems([card.id])
+        }
+        throw failure
+      }
+    },
+    [held, readItems],
+  )
+
   const releaseUnstarted = useCallback(
     (moves: ReadonlyArray<string>) =>
       setSnapshot((current) => {
@@ -364,16 +397,30 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     void (head ? readHead(read) : readItems(read))
   }, [threadId, held, readHead, readItems])
 
+  // Hidden while its screen is kept (`KeptScreens`) as well as gone, it hears nothing: the read it gathered for waits, and
+  // its timer goes, or shown again it would gather what it hears for a read that never comes. Shown again, what it had
+  // gathered is read, though nothing more of it is heard: the screen reads itself whole again only where it missed something.
+  useEffect(() => {
+    const { head, kinds, items } = changed.current
+    if (head || kinds.size > 0 || items.size > 0) timer.current ??= setTimeout(readChanged, GATHER)
+    return () => {
+      clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [readChanged])
+
   useWatch((event) => {
     const own = given.current.hear?.(event, held(), setSnapshot)
     if (own === true) return
     if (own === undefined) {
       // A command's output as far as it has come is useOutputs'; plan usage is the plan gauge's and the pickers'; what the
       // coordinator drafts is useDrafts'; what its agent is still saying is useStreamed's; the terminals are the status
-      // line's; what Althar and an agent leave running is the screen's to hear, where it shows it.
+      // line's; what Althar and an agent leave running is the screen's to hear, where it shows it; the Althar account is
+      // Settings'.
       if (
         event._tag === 'Output' ||
         event._tag === 'PlanUsage' ||
+        event._tag === 'CloudAccount' ||
         event._tag === 'Drafting' ||
         event._tag === 'Streaming' ||
         event._tag === 'Terminals' ||
@@ -680,7 +727,11 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
         (failure: unknown) => messageOf(failure),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft({ draftId })),
+    fileIssueDraft: (draftId, revision, atOnce) =>
+      act(async () => {
+        await asSeen(draftId, () => client.fileIssueDraft({ draftId, ...(revision === undefined ? {} : { revision }) }))
+        if (atOnce === true && threadId !== null) await client.preferIssueCards({ threadId, atOnce: true })
+      }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
@@ -696,6 +747,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     clearLaunch: (id) => act(() => client.clearLaunch({ id })),
     dismissError: () => setError(null),
-    tools: { setSnapshot, readHead, newest, mark, setError, fail, order, setShows, confirm, shown },
+    tools: { setSnapshot, readHead, newest, mark, setError, fail, order, setShows, confirm, shown, asSeen },
   }
 }

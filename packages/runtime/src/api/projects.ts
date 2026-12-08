@@ -2,27 +2,28 @@ import { NEW_PROJECT_DEFAULTS, type ApiHandlers, type ProjectRulesView } from '@
 import { parseRemote } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { Clock, type Crypto, Duration, Effect } from 'effect'
+import { Clock, Duration, Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Changes } from '../Changes'
-import { CloneRefused, NotFound, ProjectRefused } from '../errors'
-import { cloneFolderOf, cloneRepository, prepareFolder } from '../folderSetup'
-import { publishRepository } from '../publish'
-import { refreshRemotes } from '../recordedRemotes'
-import { Connections } from '../Connections'
-import { Folders } from '../Folders'
-import { homeFolders } from '../homeFolders'
-import { vocabulary } from '../vocabulary'
-import { conventionsOnBase } from '../conventions'
-import { Instance } from '../Instance'
-import { Launches } from '../Launches'
-import { Terminals } from '../Terminals'
-import { LeftBehind } from '../LeftBehind'
-import { localTasksIn } from '../local'
-import { PARENT_KEPT, tellOf, toldOf } from '../forks'
-import { namedRemotes } from '../git'
-import { PullRequestScreenshots } from '../PullRequestScreenshots'
+import { Changes } from '../workflow/changes/changes'
+import { CloneRefused, NotFound, ProjectRefused } from '../kit/errors/errors'
+import { cloneFolderOf, cloneRepository, prepareFolder } from '../workspace/projects/folderSetup'
+import { publishRepository } from '../workflow/changes/publish'
+import { refreshRemotes } from '../connections/codeHosts/recordedRemotes'
+import { Connections } from '../connections/connections'
+import { Folders } from '../workspace/projects/folders'
+import { homeFolders } from './clients/homeFolders'
+import { vocabulary } from '../workspace/projects/vocabulary'
+import { conventionsOnBase } from '../policy/conventions'
+import { Instance } from '../store/instance/instance'
+import { Launches } from '../workspace/launches/launches'
+import { Terminals } from '../workspace/launches/terminals'
+import { LeftBehind } from '../workflow/tasks/leftBehind'
+import { localTasksIn } from '../workspace/worktrees/local'
+import { PARENT_KEPT, tellOf, toldOf } from '../kit/git/forks'
+import { namedRemotes } from '../kit/git/git'
+import { PullRequestScreenshots } from '../workflow/pullRequests/pullRequestScreenshots'
 import {
   accountsOf,
   accountStrategyOf,
@@ -41,21 +42,21 @@ import {
   trustedBotsOf,
   usageLimitOf,
   afterMergeReviewOf,
-} from '../Policies'
-import { botLogin, botName } from '../reviewerBots'
-import { Permissions } from '../Permissions'
-import { dropNote, editNote, notesOf } from '../notes'
-import { type ProjectRepository, Projects } from '../Projects'
-import { projectTracker } from '../projectTracker'
-import { applyRules } from '../rulesChange'
-import { Queries } from '../Queries'
-import { withEdits, workedOutReach } from '../sandboxReach'
-import { tallyOf } from '../tally'
-import { Runs } from '../Runs'
-import { Sessions } from '../Sessions'
-import { makeRepository, placeRepository } from '../newRepository'
-import { makeBranch } from '../newBranch'
-import { Elsewhere } from '../Elsewhere'
+} from '../policy/policies'
+import { botLogin, botName } from '../connections/codeHosts/reviewerBots'
+import { Permissions } from '../policy/permissions/permissions'
+import { dropNote, editNote, notesOf } from '../store/threads/notes'
+import { type ProjectRepository, Projects } from '../workspace/projects/projects'
+import { projectTracker } from '../connections/issues/projectTracker'
+import { applyRules } from '../workflow/changes/rulesChange'
+import { Queries } from '../read/queries/queries'
+import { withEdits, workedOutReach } from '../policy/rules/sandboxReach'
+import { tallyOf } from '../policy/permissions/tally'
+import { Runs } from '../workflow/runs/runs'
+import { Sessions } from '../sessions/sessions'
+import { makeRepository, placeRepository } from '../workspace/projects/newRepository'
+import { makeBranch } from '../workspace/projects/newBranch'
+import { Elsewhere } from '../workflow/tasks/elsewhere'
 import type { ApiKit } from './kit'
 
 /** How long what a host said about who can push to a repository is kept: opening a project again soon after doesn't ask again. */
@@ -87,9 +88,9 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     const instance = yield* Instance
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
-    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     // What bringing a task's removed folder back needs (ADR-056).
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     /** A folder the person chose, by its grant, or a path inside it, as the runtime read one there: never a path elsewhere. */
     const within = (grant: string, path?: string) => folders.inside(grant, path)
     /** A connection's code host, signed in through it; refused where it is a tracker's, or gone. */
@@ -158,7 +159,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     /**
      * Asks the host of a repository's `origin` whether it is a fork, and of
      * which repository, through the connection that reaches it, and keeps the
-     * answer (forks.ts) for PARENT_KEPT, so reading the project again doesn't
+     * answer (kit/git/forks.ts) for PARENT_KEPT, so reading the project again doesn't
      * ask again. A host that can't be reached, or doesn't say, leaves what was
      * known: the remotes' names, or what a host said before; and isn't asked
      * again for PARENT_RETRY, so one that hangs holds up reading a project's
@@ -312,6 +313,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     }
     return {
       ListProjects: () => api(queries.projects),
+      FindProjects: ({ named }) => api(queries.projectsNamed(named)),
       LookElsewhere: ({ projectId, grant }) =>
         api(
           Effect.map(
@@ -401,12 +403,15 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
                 ),
             })
             // A project's: its host is found by its remote from now on, as any repository's is.
-            if ('projectId' in at)
+            if ('projectId' in at) {
               yield* refreshRemotes(instance.deviceId, { projectId: at.projectId }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+              // On a host now: the coordinator's copy shows its branches from its next turn (DEV-324).
+              yield* sessions.hostMoved(at.projectId)
+            }
             return published
           }),
         ),
-      OpenProject: ({ commandId, grant, name, repositories, projectId, ink }) =>
+      OpenProject: ({ commandId, grant, name, repositories, projectId, bringBack, ink }) =>
         api(
           Effect.gen(function* () {
             const path = yield* folders.path(grant)
@@ -421,6 +426,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
               ...(name === undefined ? {} : { name }),
               ...(roots === undefined ? {} : { repositories: roots }),
               ...(projectId === undefined ? {} : { projectId }),
+              ...(bringBack === undefined ? {} : { bringBack }),
               ...(ink === undefined ? {} : { ink }),
             })
             const { projects: all } = yield* queries.projects
@@ -561,11 +567,14 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
         api(
           Effect.gen(function* () {
             yield* envelope('project.create_branch', { projectId, repositoryId, branch }, commandId)
-            return yield* makeBranch({ projectId, repositoryId, branch }).pipe(
+            const made = yield* makeBranch({ projectId, repositoryId, branch }).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.provideService(Instance, instance),
               Effect.provideService(Connections, connections),
             )
+            // On the host now: the coordinator's copies list it from its next turn (DEV-324).
+            yield* sessions.hostMoved(projectId)
+            return made
           }),
         ),
       GetProjectRules: ({ projectId }) =>

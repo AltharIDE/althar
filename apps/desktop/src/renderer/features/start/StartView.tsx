@@ -5,18 +5,18 @@ import type { AgentStatus, ProjectSummary, Service } from '@althar/contracts'
 import { BrandMark, Icon, keys, modKey, primaryDown, RuntimeState } from '@althar/ui/foundations'
 import { Button, Dialog, Menu, MenuItem, Problem } from '@althar/ui/primitives'
 import { CrashReportsLine, OtherTools, RepositoryPick, type RuntimeEntry } from '@althar/ui/setup'
-import { HomeWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
+import { AccountDoor, HomeWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
 
-import { brandOf, pinnedOf } from '../../shared/agents'
+import { brandOf, pinnedOf } from '../../shared/models/agents'
 import { reads } from '../../data/reads'
-import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
+import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
 import { type Draft, draftActions, draftsOf, freshDraft, inkOf } from '../newProject/draft'
 import { SetupSide } from '../newProject/SetupSide'
 import { useSetup } from '../newProject/useSetup'
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
-import { HomePending } from '../../shared/Pending'
-import { usePreferences } from '../../shared/usePreferences'
+import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
+import { HomePending } from '../../shared/window/Pending'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { AgentSignIn } from '../accounts/AgentAccounts'
 import type { AccountSignInModel } from '../accounts/useAccountSignIn'
 import { ConnectDialog } from '../connections/ConnectDialog'
@@ -26,10 +26,12 @@ import { hostsCode, serviceOf, serviceOfProduct } from '../connections/ways'
 import { BareBar } from '../tabs/TabsFrame'
 import s from './Start.module.css'
 import { useElsewhere } from '../elsewhere/useElsewhere'
+import { useCloudSignIn } from '../../shared/account/useCloudSignIn'
+import { useFeature } from '../../shared/window/features'
 import { useFirstProject } from './useFirstProject'
 import { useHomeWelcome } from './useHomeWelcome'
 import type { StartModel } from './useStart'
-import { markToured, toured, useWelcoming, welcome } from './welcome'
+import { doorPassed, markDoorPassed, markToured, toured, useWelcoming, welcome } from './welcome'
 
 /** The longest the welcome waits, as its project is made, to know whether other tools left anything to bring in. */
 const LOOK_MOST = 4_000
@@ -208,7 +210,7 @@ export function StartView({
     return home()
   }
 
-  if (first) return <First model={model} accounts={accounts} onProject={onProject} />
+  if (first) return <FirstRun model={model} accounts={accounts} onProject={onProject} />
 
   if (model.projects === null) return <HomePending />
 
@@ -254,6 +256,62 @@ function SigningIn({ model, accounts, home }: { model: StartModel; accounts: Acc
       />
     </Dialog>
   )
+}
+
+/*
+ * The door before the welcome, on a first run: using Althar on this computer with no account, or signing in to the
+ * person's Althar account by a code the browser confirms, with what an account brings beside them. Either way the
+ * welcome goes on, and the door is passed for good on this computer; the account is in Settings from then on.
+ */
+function Door({ onPassed }: { onPassed: () => void }) {
+  const account = useCloudSignIn()
+  return (
+    <div className={`${s.window} ${s.bare}`}>
+      <BareBar className={s.over} />
+      <AccountDoor
+        step={account.step}
+        onLocal={() => {
+          // A sign-in under way stops: this computer is used with no account.
+          account.cancel()
+          onPassed()
+        }}
+        onSignIn={account.signIn}
+        onOpenPage={account.openPage}
+        onCancel={account.cancel}
+        onContinue={onPassed}
+      />
+    </div>
+  )
+}
+
+/**
+ * A first run: the door before the welcome, while accounts are on and until it has been passed on this computer, then the welcome. A first screen
+ * shown again, or one with no projects read because the runtime didn't answer, goes straight to the welcome.
+ */
+function FirstRun({
+  model,
+  accounts,
+  onProject,
+}: {
+  model: StartModel
+  accounts: AccountSignInModel
+  onProject: (projectId: string) => void
+}) {
+  // The door is the person's Althar account's, behind its feature flag: off, a first run starts at the welcome, as before
+  // accounts, and the door isn't marked passed, so a first run with accounts on meets it. Turned on once the welcome
+  // shows, it waits for that first run; turned off at the door, the welcome goes on.
+  const accountsOn = useFeature('accounts')
+  const [passed, setPassed] = useState(() => !accountsOn || doorPassed() || model.projects === null || model.projects.length > 0)
+  if (!passed && accountsOn)
+    return (
+      <Door
+        onPassed={() => {
+          markDoorPassed()
+          setPassed(true)
+        }}
+      />
+    )
+  return <First model={model} accounts={accounts} onProject={onProject} />
 }
 
 /** What the setup reads while the draft is being started: nothing chosen. */

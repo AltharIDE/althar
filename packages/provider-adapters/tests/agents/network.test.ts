@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { assert, beforeAll, it } from '@effect/vitest'
 import { Effect, Ref, Stream } from 'effect'
 
-import { connect } from '../../src/AgentConnection'
-import { agents } from '../../src/registry'
+import { connect } from '../../src/connection/agentConnection'
+import { agents } from '../../src/registry/registry'
 
 // Opt-in against signed-in agents. Dependencies and all writes stay in a scratch folder.
 const cwd = mkdtempSync(join(tmpdir(), 'althar-font-network-'))

@@ -37,6 +37,8 @@ export const workersForProfile = (
     const scope = yield* Effect.scope
     let home: Home | undefined
     let execution: WorkerExecutionPlatform | undefined
+    // The home's names at Althar's relay, as the runtime gave them last, for a worker transport that loads after.
+    let atRelay: ReadonlyArray<string> = []
     let listener: WorkerListener | undefined
     let homeId: string | undefined
     const load = Effect.tryPromise({
@@ -74,6 +76,8 @@ export const workersForProfile = (
       )
       execution = made
       if (toolPort !== undefined) made.homeTools?.(toolPort)
+      // The home's names at Althar's relay, given before its workers loaded: theirs now.
+      made.relayNames?.(atRelay)
       keepRuns()
       return made
     }
@@ -82,6 +86,11 @@ export const workersForProfile = (
     const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This home has no workers yet.' })
     const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: 'This home has no workers yet.' })
     const delegating: WorkerExecutionPlatform = {
+      wantAgents: (ids) => execution?.wantAgents?.(ids),
+      relayNames: (names) => {
+        atRelay = names
+        execution?.relayNames?.(names)
+      },
       list: (projectId) => execution?.list(projectId) ?? [],
       enrolled: () => execution?.enrolled?.() ?? null,
       addresses: () => execution?.addresses?.() ?? null,
@@ -104,6 +113,7 @@ export const workersForProfile = (
         execution?.captureCheckouts === undefined ? Effect.fail(unloaded()) : execution.captureCheckouts(input),
       checkpointWorktree: (input) =>
         execution?.checkpointWorktree === undefined ? Effect.fail(unloaded()) : execution.checkpointWorktree(input),
+      bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),
       // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
       // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
       openTerminal: (input) => (execution?.openTerminal === undefined ? Effect.fail(notYet('terminal')) : execution.openTerminal(input)),
@@ -119,12 +129,15 @@ export const workersForProfile = (
       unbar: (input) => execution?.unbar?.(input),
       placed: (input) => execution?.placed?.(input),
       behind: (worktree) => execution?.behind?.(worktree),
+      away: (worktree) => execution?.away?.(worktree),
       reserve: (workerId, workspaceId) => execution?.reserve?.(workerId, workspaceId),
       settle: (workerId) => execution?.settle?.(workerId) ?? false,
     }
     if (loaded !== undefined) platform(loaded)
     return {
       execution: delegating,
+      /** The worker port's door for a worker that came through Althar's relay: none until the port is open. */
+      inject: () => listener?.inject ?? null,
       listen: (id: string) =>
         Effect.gen(function* () {
           homeId = id

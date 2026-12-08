@@ -19,7 +19,11 @@ export const LINKS = {
   components: `${REPO}/tree/main/packages/ui`,
   releases: `${REPO}/releases`,
   acp: 'https://agentclientprotocol.com',
-  /** The community's Discord: the invite the desktop app's About links to (apps/desktop/src/renderer/shared/links.ts). */
+  /**
+   * The community's Discord. Not the invite the desktop app links to, from About, What's New and the Althar page
+   * (apps/desktop/src/renderer/shared/window/links.ts): the site moved to this one in #1230 and the app didn't. They
+   * differ until the founder confirms which is current.
+   */
   discord: 'https://discord.gg/dWJd3qpyTR',
   /** Office hours with Balazs and Niko: twenty minutes, booked on Cal.com (Balazs's booking page). */
   officeHours: 'https://cal.com/balazs-althar/20min',

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { useTheme } from '../../lib/dom/theme'
 import s from './Pixels.module.css'
 
 /*

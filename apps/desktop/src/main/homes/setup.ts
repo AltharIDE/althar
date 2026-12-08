@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream/promises'
 import { sshArguments, sshEnvironment } from '@althar/transport-node'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
-import { SETUP_STEPS, type HomeSetup, type SetupAction, type SetupStep, type SshHomeTarget } from '../../homes'
+import { SETUP_STEPS, type HomeSetup, type SetupAction, type SetupStep, type SshHomeTarget } from '../../homes/homes'
 import { ReleaseProblem, type HostRelease } from './release'
 
 /*

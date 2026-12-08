@@ -19,13 +19,13 @@ import { useEffect, useRef, useState } from 'react'
 
 import { messageOf, type RunRef } from '../../data/client'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { addressOf, onOf } from '../../shared/running'
-import { useWorkToward } from '../../shared/useWorkToward'
-import { ago, running } from '../../shared/time'
-import { openCoordinator } from '../../shared/openCoordinator'
+import { useServices } from '../../data/Services'
+import { addressOf, onOf } from '../../shared/tasks/running'
+import { useWorkToward } from '../../shared/repositories/useWorkToward'
+import { ago, running } from '../../shared/words/time'
+import { openCoordinator } from '../../shared/composer/openCoordinator'
 import { askInDraft, type RunsModel, useRuns } from './useRuns'
-import { usePageOpener } from '../browser/opener'
+import { runOpenedOf, usePageOpener } from '../browser/opener'
 import { footStoreOf } from '../foot/store'
 
 /*
@@ -56,7 +56,7 @@ const runOf = (launch: Launch, now: string): RunTargetRun =>
   launch.ended !== null
     ? { state: 'ended', code: launch.ended.code, since: ago(launch.ended.at, new Date(now)) }
     : launch.url !== null
-      ? { state: 'running', url: addressOf(launch.url), ...onOf(launch.workerId), since: running(launch.startedAt, now) }
+      ? { state: 'running', url: addressOf(launch.url, launch.shown), ...onOf(launch.workerId), since: running(launch.startedAt, now) }
       : Date.parse(now) - Date.parse(launch.startedAt) < STARTING_FOR
         ? { state: 'starting' }
         : { state: 'running', ...onOf(launch.workerId), since: running(launch.startedAt, now) }
@@ -764,9 +764,9 @@ export function Runs({
           if (launch !== undefined) onStop(launch.id)
         }}
         onOpen={(id) => {
-          const url = live(id)?.url
+          const launch = live(id)
           // Beside the conversation on screen, where it has one; else in the person's browser.
-          if (url != null) opener.run(url)
+          if (launch?.url != null) opener.run(launch.url, runOpenedOf(launch))
         }}
         onClear={(id) => {
           const key = attemptKey(place, id)

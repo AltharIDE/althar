@@ -502,6 +502,14 @@ in two layers:
    - Codex: app-server's `account/rateLimits/read` and
      `account/rateLimits/updated` (`usage.ts`), started in the account's
      home; ChatGPT's `wham/usage` where it can't answer.
+   - Copilot CLI: the server its SDK drives (`copilot --headless --stdio`),
+     started in the account's home, asked `account.getQuota` for its premium
+     requests, a month's (`usage.ts`); on a timer, only while the account
+     works, as the server is large and signs in each time. Built from the
+     SDK's types and not yet seen against a real account: where it can't
+     answer, whatever it says instead, Copilot says why it has no reading,
+     calmly, as before it was asked. Copilot works on past its month, so the
+     month is shown and never steers work (`soft`).
    - Kimi Code and Grok Build: their providers' usage URLs.
    - OpenCode: plan or key is told per provider from its own
      `opencode auth list --standalone --format json` (2.x; 1.x can't say).
@@ -510,8 +518,8 @@ in two layers:
      home, through its OpenCode Console sign-in; Althar reads the answer,
      never the sign-in. With Go's key alone it is connected, unread. Its
      other plan sign-ins are kept in its own database, and not read.
-   - Copilot, Junie, Mistral Vibe, Qwen Code and Antigravity give their usage
-     to no other app; each says why, calmly, rather than as a fault.
+   - Althar's own Copilot, Junie, Mistral Vibe, Qwen Code and Antigravity give
+     their usage to no other app; each says why, calmly, rather than as a fault.
 
    Errors (layer 1) stay under all of it: they say a limit was reached, not
    how much is left.
@@ -1134,7 +1142,7 @@ it:
   servers, the others by their own per-tool asks. Today Althar's adapter
   keeps a request's title, kind, input and paths, and drops the `_meta`
   where claude-agent-acp names the tool and its server
-  (`AgentConnection.ts`), so a foreign MCP call is read as a command,
+  (`agentConnection.ts`), so a foreign MCP call is read as a command,
   matches no kind and goes ahead. The rules will read a call by server,
   tool and arguments; what is plainly a merge, a publish, a forced or
   deleted ref, or a post to someone else asks on a card, as a command on the

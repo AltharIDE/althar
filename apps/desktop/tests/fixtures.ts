@@ -1,4 +1,5 @@
 import { isoAfter } from '@althar/testing'
+import { ALL_OFF, type FeatureFlag, type FeatureFlags } from '../src/main/preferences/featureFlags'
 import type {
   HostReach,
   HostRepository,
@@ -7,20 +8,21 @@ import type {
   AgentModels,
   AgentStatus,
   AgentTools,
-  AutomationCard,
   AutomationDefinition,
   AutomationRun,
   AutomationsSnapshot,
-  AutomationSummary,
-  AutomationView,
   ChangeSummary,
   ConnectGuide,
   ConnectionCheck,
   ConnectionList,
   ConnectionSummary,
   CoordinatorSnapshot,
+  HeardAutomationCard,
+  HeardAutomationSummary,
+  HeardAutomationView,
   HomeSnapshot,
   InstalledSkill,
+  Instructions,
   Load,
   PlanUsage,
   Picture,
@@ -47,11 +49,11 @@ import type {
 import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
-import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/appPreferences'
+import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/preferences/appPreferences'
 import { type Client, type ProjectRulesChange, refusedHere } from '../src/renderer/data/client'
 import { withChange } from '../src/renderer/features/rules/useRules'
-import type { Host, PagesHost } from '../src/renderer/data/services'
-import type { HomeState, HomesHost } from '../src/homes'
+import type { Host, PagesHost } from '../src/renderer/data/Services'
+import type { HomeState, HomesHost } from '../src/homes/homes'
 
 /* What the runtime would say, as plain values, and a client that says it. */
 
@@ -210,16 +212,16 @@ export const models: ReadonlyArray<AgentModels> = [
 export const repositories: ReadonlyArray<ProjectRepository> = [
   {
     id: 'repo_api',
-    name: 'meridian-api',
-    path: '/Users/me/code/meridian-api',
+    name: 'kestrel-api',
+    path: '/Users/me/code/kestrel-api',
     folder: null,
     branch: 'main',
     host: {
       product: 'github',
       name: 'GitHub',
       instance: null,
-      path: 'meridian/api',
-      url: 'https://github.com/meridian/api',
+      path: 'kestrel/api',
+      url: 'https://github.com/kestrel/api',
       account: { login: 'you', state: 'ready' },
     },
     role: 'service',
@@ -229,22 +231,22 @@ export const repositories: ReadonlyArray<ProjectRepository> = [
   },
   {
     id: 'repo_web',
-    name: 'meridian-web',
-    path: '/Users/me/code/meridian-web',
+    name: 'kestrel-web',
+    path: '/Users/me/code/kestrel-web',
     folder: null,
     branch: 'main',
     host: {
       product: 'github',
       name: 'GitHub',
       instance: null,
-      path: 'you/meridian-web',
-      url: 'https://github.com/you/meridian-web',
+      path: 'you/kestrel-web',
+      url: 'https://github.com/you/kestrel-web',
       account: { login: 'you', state: 'ready' },
     },
     role: 'frontend',
     fork: {
-      fork: 'you/meridian-web',
-      upstream: 'meridian/web',
+      fork: 'you/kestrel-web',
+      upstream: 'kestrel/web',
       remote: 'upstream',
       by: 'names',
       target: 'fork',
@@ -256,16 +258,16 @@ export const repositories: ReadonlyArray<ProjectRepository> = [
   },
   {
     id: 'repo_infra',
-    name: 'meridian-infra',
-    path: '/Users/me/code/meridian-infra',
+    name: 'kestrel-infra',
+    path: '/Users/me/code/kestrel-infra',
     folder: null,
     branch: 'trunk',
     host: {
       product: 'gitlab',
       name: 'GitLab',
       instance: null,
-      path: 'meridian-ops/infra',
-      url: 'https://gitlab.com/meridian-ops/infra',
+      path: 'kestrel-ops/infra',
+      url: 'https://gitlab.com/kestrel-ops/infra',
       account: null,
     },
     role: 'infrastructure',
@@ -275,41 +277,41 @@ export const repositories: ReadonlyArray<ProjectRepository> = [
   },
 ]
 
-/** What meridian runs: its repository's own way, worked out from it, and Storybook, which the person added. */
+/** What kestrel runs: its repository's own way, worked out from it, and Storybook, which the person added. */
 export const runnables: ReadonlyArray<Runnable> = [
-  { id: 'rnbl_dev', name: null, command: 'bun run dev', repository: 'meridian-api', own: true, from: 'repository' },
+  { id: 'rnbl_dev', name: null, command: 'bun run dev', repository: 'kestrel-api', own: true, from: 'repository' },
   {
     id: 'rnbl_storybook',
     name: 'Storybook',
-    command: 'bun --filter @meridian/ui storybook',
-    repository: 'meridian-api',
+    command: 'bun --filter @kestrel/ui storybook',
+    repository: 'kestrel-api',
     own: false,
     from: 'person',
   },
 ]
 
-/** meridian's package.json scripts, the root's and a workspace's. */
+/** kestrel's package.json scripts, the root's and a workspace's. */
 export const scripts: ReadonlyArray<RepositoryScript> = [
-  { repository: 'meridian-api', package: 'meridian', name: 'dev', body: 'vite', command: 'bun run dev' },
-  { repository: 'meridian-api', package: 'meridian', name: 'test:watch', body: 'vitest', command: 'bun run test:watch' },
+  { repository: 'kestrel-api', package: 'kestrel', name: 'dev', body: 'vite', command: 'bun run dev' },
+  { repository: 'kestrel-api', package: 'kestrel', name: 'test:watch', body: 'vitest', command: 'bun run test:watch' },
   {
-    repository: 'meridian-api',
-    package: '@meridian/ui',
+    repository: 'kestrel-api',
+    package: '@kestrel/ui',
     name: 'storybook',
     body: 'storybook dev',
-    command: 'bun --filter @meridian/ui storybook',
+    command: 'bun --filter @kestrel/ui storybook',
   },
 ]
 
 export const project: ProjectSummary = {
   id: 'p1',
-  name: 'meridian',
-  slug: 'meridian',
+  name: 'kestrel',
+  slug: 'kestrel',
   ink: 'teal',
   lastWorkAt: '2026-10-05T09:00:00.000Z',
-  repository: '/code/meridian',
-  repositories: ['meridian'],
-  worktrees: '/Users/me/Althar/meridian',
+  repository: '/code/kestrel',
+  repositories: ['kestrel'],
+  worktrees: '/Users/me/Althar/kestrel',
   tasks: 1,
   running: 1,
   yours: 0,
@@ -335,7 +337,7 @@ export const task: TaskSummary = {
 const GiB = 1024 ** 3
 const MiB = 1024 ** 2
 
-/** This Mac a moment ago, 32 GB of it: the task's lead running its suite, meridian's coordinator, its default branch running, and Althar itself. */
+/** This Mac a moment ago, 32 GB of it: the task's lead running its suite, kestrel's coordinator, its default branch running, and Althar itself. */
 export const load: Load = {
   cpu: 0.42,
   memoryUsed: 12.5 * GiB,
@@ -345,7 +347,7 @@ export const load: Load = {
     {
       kind: 'task',
       projectId: 'p1',
-      project: 'meridian',
+      project: 'kestrel',
       taskId: 't1',
       threadId: 'th1',
       title: 'Add a retry',
@@ -357,7 +359,7 @@ export const load: Load = {
     {
       kind: 'coordinator',
       projectId: 'p1',
-      project: 'meridian',
+      project: 'kestrel',
       taskId: null,
       threadId: null,
       title: null,
@@ -369,7 +371,7 @@ export const load: Load = {
     {
       kind: 'run',
       projectId: 'p1',
-      project: 'meridian',
+      project: 'kestrel',
       taskId: null,
       threadId: null,
       title: null,
@@ -488,13 +490,13 @@ export const items = {
     agentId: null,
     kind: 'merge_line',
     content: {
-      key: 'github:meridian/api main',
+      key: 'github:kestrel/api main',
       branch: null,
       rows: [
-        { number: 778, title: 'Follow-up PRs say what they do', url: 'https://github.com/meridian/api/pull/778', state: 'merged' },
-        { number: 783, title: 'The model picker shows a change at once', url: 'https://github.com/meridian/api/pull/783', state: 'queued' },
-        { number: 773, title: 'Board cards show handed-back pictures', url: 'https://github.com/meridian/api/pull/773', state: 'checks' },
-        { number: 779, title: 'A queued task can be held', url: 'https://github.com/meridian/api/pull/779', state: 'waiting' },
+        { number: 778, title: 'Follow-up PRs say what they do', url: 'https://github.com/kestrel/api/pull/778', state: 'merged' },
+        { number: 783, title: 'The model picker shows a change at once', url: 'https://github.com/kestrel/api/pull/783', state: 'queued' },
+        { number: 773, title: 'Board cards show handed-back pictures', url: 'https://github.com/kestrel/api/pull/773', state: 'checks' },
+        { number: 779, title: 'A queued task can be held', url: 'https://github.com/kestrel/api/pull/779', state: 'waiting' },
       ],
       ...content,
     },
@@ -565,7 +567,7 @@ export const items = {
       draftId: 'idr_1',
       product: 'linear',
       tracker: 'Linear',
-      container: 'Meridian',
+      container: 'Kestrel',
       title: 'Refunds skip the rate limiter',
       body: 'Charges go through it; **refunds** don’t.',
       labels: ['payments'],
@@ -620,9 +622,9 @@ export const items = {
     content: {
       draftId: 'rdr_1',
       product: 'github',
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1212,
-      url: 'https://github.com/meridian/api/pull/1212',
+      url: 'https://github.com/kestrel/api/pull/1212',
       title: 'Honour Retry-After on refund webhooks',
       author: 'ninemate',
       outside: true,
@@ -663,7 +665,7 @@ export const items = {
     agentId: null,
     kind: 'setup',
     content: {
-      repository: 'meridian',
+      repository: 'kestrel',
       command: 'bun install --frozen-lockfile',
       kept: false,
       startedAt: NOW,
@@ -676,7 +678,7 @@ export const items = {
     agentId: null,
     kind: 'push_request',
     content: {
-      url: 'https://github.com/meridian/api/pull/12',
+      url: 'https://github.com/kestrel/api/pull/12',
       where: 'PR #12',
       product: 'github',
       head: 'def4567890',
@@ -693,7 +695,7 @@ export const items = {
     },
   }),
   /** An automation's card in the coordinator's thread: proposed, as the coordinator made it, by default. */
-  automation: (content: Partial<AutomationCard> = {}, id?: string): ThreadItem => ({
+  automation: (content: Partial<HeardAutomationCard> = {}, id?: string): ThreadItem => ({
     ...next(),
     ...(id === undefined ? {} : { id }),
     agentId: null,
@@ -777,7 +779,7 @@ export const automationRun = (overrides: Partial<AutomationRun> = {}): Automatio
 })
 
 /** The morning review as the Automations tab lists it: on, next tomorrow at 9:00. */
-export const automationSummary = (overrides: Partial<AutomationSummary> = {}): AutomationSummary => ({
+export const automationSummary = (overrides: Partial<HeardAutomationSummary> = {}): HeardAutomationSummary => ({
   id: 'auto1',
   projectId: 'p1',
   name: 'Morning review',
@@ -801,7 +803,7 @@ export const automationsSnapshot = (overrides: Partial<AutomationsSnapshot> = {}
 })
 
 /** The morning review as its page shows it. */
-export const automationView = (overrides: Partial<AutomationView> = {}): AutomationView => ({
+export const automationView = (overrides: Partial<HeardAutomationView> = {}): HeardAutomationView => ({
   ...automationSummary(),
   definition: definition(),
   postsReviews: false,
@@ -860,7 +862,7 @@ export const card = (overrides: Partial<TaskCardContent> = {}): TaskCardContent 
 export const coordinatorSnapshot = (overrides: Partial<CoordinatorSnapshot> = {}): CoordinatorSnapshot => ({
   threadId: 'thc',
   cursor: 5,
-  project: { id: 'p1', name: 'meridian' },
+  project: { id: 'p1', name: 'kestrel' },
   session: null,
   suggested: { agentId: 'claude-code', agentName: 'Claude Code', model: null, effort: null, available: true },
   items: [],
@@ -877,13 +879,13 @@ export const change = (overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
   product: 'github',
   number: 12,
   title: 'Add a retry',
-  url: 'https://github.com/meridian/api/pull/12',
+  url: 'https://github.com/kestrel/api/pull/12',
   state: 'open',
   draft: true,
   noun: 'pull request',
   short: 'PR',
   prefix: '#',
-  repository: 'meridian/api',
+  repository: 'kestrel/api',
   slug: null,
   additions: 12,
   deletions: 3,
@@ -911,7 +913,7 @@ export const change = (overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
 export const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot => ({
   threadId: 'th1',
   cursor: 10,
-  project: { id: 'p1', name: 'meridian' },
+  project: { id: 'p1', name: 'kestrel' },
   host: { product: 'github', name: 'GitHub', webUrl: 'https://github.com', connected: true },
   task: {
     id: 't1',
@@ -921,7 +923,7 @@ export const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapsho
     slug: 'add-a-retry',
     state: 'active',
     branch: 'althar/add-a-retry',
-    worktree: '/w/meridian',
+    worktree: '/w/kestrel',
     baseRef: 'main',
     phase: 'running',
     waits: null,
@@ -978,7 +980,7 @@ export const githubConnection: ConnectionSummary = {
   state: 'ready',
 }
 
-/** What can be connected here, and what is: GitHub and Linear take a token; nothing connected yet; meridian's code is on GitHub. */
+/** What can be connected here, and what is: GitHub and Linear take a token; nothing connected yet; kestrel's code is on GitHub. */
 export const connectionList: ConnectionList = {
   cursor: 2,
   connections: [],
@@ -1013,20 +1015,18 @@ export const connectionList: ConnectionList = {
       keyChecks: [],
     },
   ],
-  places: [
-    { product: 'github', webUrl: 'https://github.com', project: 'meridian', remote: null, repositories: ['northwind/meridian-api'] },
-  ],
+  places: [{ product: 'github', webUrl: 'https://github.com', project: 'kestrel', remote: null, repositories: ['northwind/kestrel-api'] }],
 }
 
-/** Where a GitHub token is made for meridian, filled in. */
+/** Where a GitHub token is made for kestrel, filled in. */
 export const GITHUB_TOKEN_PAGE =
-  'https://github.com/settings/personal-access-tokens/new?name=Althar+for+meridian&target_name=northwind&expires_in=90&contents=write'
+  'https://github.com/settings/personal-access-tokens/new?name=Althar+for+kestrel&target_name=northwind&expires_in=90&contents=write'
 
-/** What connecting GitHub starts from: meridian's repository on it, and gh signed in to it as you. */
+/** What connecting GitHub starts from: kestrel's repository on it, and gh signed in to it as you. */
 export const githubGuide: ConnectGuide = {
   service: 'github',
   places: [
-    { product: 'github', webUrl: 'https://github.com', project: 'meridian', remote: 'origin', repositories: ['northwind/meridian-api'] },
+    { product: 'github', webUrl: 'https://github.com', project: 'kestrel', remote: 'origin', repositories: ['northwind/kestrel-api'] },
   ],
   clis: [{ product: 'github', webUrl: 'https://github.com', tool: 'gh', account: 'you', scopes: ['repo', 'workflow', 'read:org'] }],
   email: null,
@@ -1135,7 +1135,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     status: vi.fn(async () => status),
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     openProject: vi.fn(async () => project),
-    readFolder: vi.fn(async () => ({ kind: 'repository' as const, name: 'meridian', repositories: [], project: null })),
+    readFolder: vi.fn(async () => ({ kind: 'repository' as const, name: 'kestrel', repositories: [], project: null })),
     lookElsewhere: vi.fn(async () => ({ worktrees: [], setups: [], conversations: [] })),
     findHomeFolders: vi.fn(async () => homeFolders),
     getMachine: vi.fn(async () => ({
@@ -1197,6 +1197,18 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       bytes: 42,
       lines: 3,
     })),
+    // A small table, read whole in its first page.
+    readTable: vi.fn(async ({ path }: { path: string }) => ({
+      path,
+      bytes: 2048,
+      head: ['day', 'refunds'],
+      rows: [
+        ['2026-11-02', '14'],
+        ['2026-11-03', '9'],
+      ],
+      next: null,
+    })),
+    countTableRows: vi.fn(async () => ({ rows: 2 })),
     listCanvases: vi.fn(async () => []),
     listArtifactsDrawing: vi.fn(async () => []),
     seeCanvas: vi.fn(async () => {}),
@@ -1227,9 +1239,11 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getMissedReports: vi.fn(async () => []),
     openInEditor: vi.fn(async () => true),
     openCode: vi.fn(async () => true),
+    placeInTask: vi.fn(async () => null),
+    placeOfCode: vi.fn(async () => null),
     // Names no code, unless a test says what they name.
     findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
-      place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/retry-the-checkout' }] },
+      place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/retry-the-checkout' }] },
       messages: messages.map(() => ({ found: [] })),
     })),
     readCode: vi.fn(async ({ path }: { path: string }) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
@@ -1341,6 +1355,11 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
     getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
+    // The person's instructions: none, for every project and the project.
+    getInstructions: vi.fn(async ({ projectId }: { readonly projectId?: string } = {}): Promise<ReadonlyArray<Instructions>> => [
+      { scope: 'everywhere', body: '', changedAt: null },
+      ...(projectId === undefined ? [] : [{ scope: 'project' as const, body: '', changedAt: null }]),
+    ]),
     getVocabulary: vi.fn(async () => ['RefundLedger', 'useEffect']),
     setProjectRules: vi.fn(async ({ projectId, ...change }: ProjectRulesChange) => ({
       ...withChange(projectRules, change),
@@ -1454,6 +1473,32 @@ export const fakePagesHost = (overrides: Partial<PagesHost> = {}): PagesHost => 
   onClosed: () => () => {},
   ...overrides,
 })
+
+/** The feature flags as a host hands them, each off unless given: `set` only where it is a build from source's (`dev`). */
+export const featuresHost = (flags: Partial<FeatureFlags> = {}, dev = false): NonNullable<Host['features']> => {
+  let now: FeatureFlags = { ...ALL_OFF, ...flags }
+  const listeners = new Set<(flags: FeatureFlags) => void>()
+  return {
+    // Copied each time, as the preload's contextBridge hands it over.
+    now: () => ({ ...now }),
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    ...(dev
+      ? {
+          set: vi.fn(async (flag: FeatureFlag, on: boolean) => {
+            now = { ...now, [flag]: on }
+            for (const listener of listeners) listener(now)
+            return now
+          }),
+        }
+      : {}),
+  }
+}
+
+/** A host with the person's Althar account on, as a build from source with its feature flag on hands it. */
+export const accountsOn = (): Partial<Host> => ({ features: featuresHost({ accounts: true }) })
 
 export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   ...keptPreferences(),
@@ -1590,6 +1635,11 @@ export const onLinuxHome = (name = 'studio') => {
     onOpen: vi.fn(off),
     onProject: vi.fn(off),
     onNewProject: vi.fn(off),
+    editors: vi.fn(async () => [
+      { id: 'cursor', name: 'Cursor' },
+      { id: 'zed', name: 'Zed' },
+    ]),
+    openInEditor: vi.fn(async () => true),
   }
   return {
     homes,

@@ -2,24 +2,25 @@ import { TitleBar } from '@althar/ui/chrome'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Problem } from '@althar/ui/primitives'
 
-import type { HomesHost, RemoteHome } from '../../../homes'
-import type { Host } from '../../data/services'
-import { useHostChrome } from '../../shared/useWindowChrome'
+import type { HomesHost, RemoteHome } from '../../../homes/homes'
+import type { Host } from '../../data/Services'
+import { useHostChrome } from '../../shared/window/useWindowChrome'
 import { Chip } from './HomeConnections'
 import { Working } from './ConnectHome'
 import s from './Homes.module.css'
 
 /*
  * A home's window before it first connects: the home's name and host, and
- * how it is going; where it couldn't connect, why, with Try again, or Close
- * window. The chip is in its bar, as it is once the window is open.
+ * how it is going; where it couldn't connect, why, with Try again, or Go back
+ * to the window it took the place of (closing it where it opened apart). The
+ * home leads its bar, as it does once the window is open.
  */
 export function HomeOpening({ host, homes, home, problem }: { host: Host; homes: HomesHost; home: RemoteHome; problem: string | null }) {
   const chrome = useHostChrome(host)
   return (
     <div className={s.opening}>
       <TitleBar {...chrome} end={<Chip homes={homes} />}>
-        {null}
+        <Chip homes={homes} place="start" />
       </TitleBar>
       <main className={s.openingBody}>
         <Icon name={problem === null ? 'home' : 'unlinked'} size={28} className={s.openingGlyph} />
@@ -32,7 +33,7 @@ export function HomeOpening({ host, homes, home, problem }: { host: Host; homes:
             <>
               <Problem size="small">{problem}</Problem>
               <span className={s.openingActions}>
-                <Button onClick={() => host.window('close')}>Close window</Button>
+                <Button onClick={() => host.window('back')}>Go back</Button>
                 <Button variant="signal" onClick={() => void homes.reconnect().catch(() => undefined)}>
                   Try again
                 </Button>

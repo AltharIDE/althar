@@ -1,4 +1,5 @@
 import type { LineComment } from '@althar/contracts'
+import { quoteInto } from '@althar/ui/composer'
 
 import {
   canvasCommentsOf,
@@ -9,11 +10,11 @@ import {
   takeComments,
   toLineComment,
   withComments,
-} from '../comments'
-import { draftOf, setDraftDictated, useSetDraft } from '../drafts'
-import { withQueued } from '../items'
-import type { Choice } from '../models'
-import { type Attachments, type Outgoing, outgoingOf, type Receiver, type Said } from '../useAttachments'
+} from '../composer/comments'
+import { draftHistory, draftOf, focusDraft, setDraftDictated, useSetDraft } from '../composer/drafts'
+import { withQueued } from '../items/items'
+import type { Choice } from '../models/models'
+import { type Attachments, type Outgoing, outgoingOf, type Receiver, type Said } from '../composer/useAttachments'
 import type { Lead } from './useLead'
 
 /*
@@ -23,7 +24,8 @@ import type { Lead } from './useLead'
  * over where one is (useLead), else as its screen sends it; and a message
  * waiting its turn, taken back to change, or sent now. What Althar doesn't
  * take goes back in the composer as it was: words, images, comments, and the
- * agent picked.
+ * agent picked. Words an agent said, quoted from its thread, go in at the
+ * caret, unsent.
  */
 
 /** What a composer holds, taken from it as one message. */
@@ -111,6 +113,11 @@ export interface Composer {
    * taken back to change does.
    */
   readonly sendQueuedNow: (id: string, queued: ReadonlyArray<Queued>) => void
+  /**
+   * Puts words an agent said in the composer at once, quoted, ahead of where its caret was, and gives it the focus with the
+   * caret under them: a step Undo takes back whole. Nothing is sent.
+   */
+  readonly quote: (words: string) => void
 }
 
 /** The composer of a conversation: its draft's key (drafts.ts), its images and files, who leads it, and its conversation. */
@@ -189,5 +196,11 @@ export const useComposer = (
     })
   }
 
-  return { submit, edit, sendQueuedNow }
+  const quote = (words: string) => {
+    const put = quoteInto(draftHistory(draft), draftOf(draft).text, words)
+    setDraft(put.text)
+    focusDraft(draft, put.start)
+  }
+
+  return { submit, edit, sendQueuedNow, quote }
 }

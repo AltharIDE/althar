@@ -1,8 +1,8 @@
-import { MessageMotion } from '../../shared/MessageMotion'
+import { MessageMotion } from '../../shared/thread/MessageMotion'
 import { useSearchReveal } from '../finder/revealSearch'
-import { useCoordinatorWanted } from '../../shared/openCoordinator'
-import { reveal } from '../task/reveal'
-import { EarlierTurns } from '../../shared/EarlierTurns'
+import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
+import { reveal } from '../task/thread/reveal'
+import { EarlierTurns } from '../../shared/thread/EarlierTurns'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -15,7 +15,7 @@ import { Room, keys, modKey } from '@althar/ui/foundations'
 import { LinkButton, ResizeHandle, Problem } from '@althar/ui/primitives'
 import { TaskFace, Thread, ThreadMeasure, ThreadShellProvider, ThreadSkeleton } from '@althar/ui/thread'
 
-import { contextMeter } from '../../shared/ContextMeter'
+import { contextMeter } from '../../shared/models/contextMeter'
 import {
   asideCommandOf,
   commandsOf,
@@ -25,34 +25,35 @@ import {
   interruptCommandOf,
   modelCommandOf,
   pressOf,
-} from '../../shared/composerCommands'
+} from '../../shared/composer/composerCommands'
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
-import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
+import { setsGoals as goalsSet } from '../../data/client'
+import { useServices } from '../../data/Services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/drafts'
-import { DraftComposer } from '../../shared/DraftComposer'
-import { pillOf, runIdOf } from '../../shared/running'
-import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items'
-import { ModelChoice } from '../../shared/ModelChoice'
-import { useModelNames } from '../../shared/modelNames'
-import { PartPending, pendingText } from '../../shared/Pending'
-import type { Choice } from '../../shared/models'
+import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
+import { DraftComposer } from '../../shared/composer/DraftComposer'
+import { pillOf, runIdOf } from '../../shared/tasks/running'
+import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items/items'
+import { ModelChoice } from '../../shared/models/ModelChoice'
+import { useModelNames } from '../../shared/models/modelNames'
+import { PartPending, pendingText } from '../../shared/window/Pending'
+import type { Choice } from '../../shared/models/models'
 import { usualLead } from '../automations/lead'
-import { RunOf } from '../../shared/RunOf'
-import { useHelpMeFix } from '../../shared/helpMeFix'
+import { RunOf } from '../../shared/cards/RunOf'
+import { useHelpMeFix } from '../../shared/composer/helpMeFix'
 import { Runs } from '../runs/Runs'
-import { LiveBlocks } from '../../shared/LiveBlocks'
-import { NOTHING_HEARD } from '../../shared/heard'
-import { Now } from '../../shared/Now'
-import { useEdge, usePinnedMerges } from '../../shared/PinnedMerges'
-import { MINUTE, SECOND } from '../../shared/time'
+import { LiveBlocks } from '../../shared/thread/LiveBlocks'
+import { NOTHING_HEARD } from '../../shared/items/heard'
+import { Now } from '../../shared/words/Now'
+import { useEdge, usePinnedMerges } from '../../shared/merges/pinnedMerges'
+import { MINUTE, SECOND } from '../../shared/words/time'
 import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
-import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/ThreadHost'
-import { takesImages, useAttachments } from '../../shared/useAttachments'
+import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
+import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
@@ -61,16 +62,17 @@ import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
-import { composerComment, drop, useComments } from '../../shared/comments'
+import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
+import { QuoteSelected } from '../../shared/conversation/QuoteSelected'
 import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
 import { AutomationsView } from '../automations/AutomationsView'
 import { useAutomationActions, useAutomations } from '../automations/useAutomations'
 import { BoardView } from '../board/BoardView'
 import { TeamOf } from '../team/Team'
-import type { SettingsWays } from '../settings/open'
-import { useSendMidTurn } from '../settings/useSendMidTurn'
+import type { SettingsWays } from '../settings/setting/open'
+import { useSendMidTurn } from '../settings/tasks/useSendMidTurn'
 import { useFolds } from '../board/folds'
 import { useClosePullRequests } from '../board/useClosePullRequests'
 import { lanesOf, yoursOf } from '../board/lanes'
@@ -82,11 +84,11 @@ import { FIRST_PROJECT_SECTION, type ProjectSection } from '../projectSettings/s
 import { connectionsNeedYou } from '../projectSettings/standing'
 import { ForkOffer, useForkOffer } from '../repositories/ForkOffer'
 import type { ProjectSettingsModel } from '../projectSettings/useProjectSettings'
-import { kitInk } from '../../shared/inks'
+import { kitInk } from '../../shared/words/inks'
 import { Card, type CardActions } from './Card'
 import { DraftingCard, useDraftingCards } from './DraftingCard'
-import { planIt, usePlansAsked } from '../../shared/planIt'
-import { useClearChat } from './ClearChat'
+import { planIt, usePlansAsked } from '../../shared/composer/planIt'
+import { useClearChat } from './clearChat'
 import { TaskAskOf } from './TaskAskOf'
 import { FirstConnectionsView } from './FirstConnectionsView'
 import {
@@ -95,7 +97,6 @@ import {
   AsideQuote,
   AsidesBar,
   passagesOf,
-  AskInAside,
   asidesText,
   COORDINATOR,
   opensInPlace,
@@ -104,17 +105,17 @@ import {
   withOpenAside,
 } from './Asides'
 import { showingAside } from './asked'
-import { coordinatorSigned } from '../../shared/signed'
-import { ChangesCard, type ChangesActions } from '../../shared/ChangesCard'
-import { DraftCard, type DraftActions } from '../../shared/DraftCard'
+import { coordinatorSigned } from '../../shared/thread/signed'
+import { ChangesCard, type ChangesActions } from '../../shared/cards/ChangesCard'
+import { DraftCard, type DraftActions } from '../../shared/cards/DraftCard'
 import { partsOf, tasksOf, trackersOf, trackersWithBinding } from './front'
 import { type HomeRoom, isHome, shownOf, toggled } from './rooms'
 import s from './Project.module.css'
 import type { ProjectModel } from './useProject'
-import { turnsById } from '../../shared/turnTime'
-import { ReadFailed } from '../../shared/ReadFailed'
-import { setLoadPeek } from '../../shared/loadPeek'
-import { usePreferences } from '../../shared/usePreferences'
+import { turnsById } from '../../shared/thread/turnTime'
+import { ReadFailed } from '../../shared/window/ReadFailed'
+import { setLoadPeek } from '../../shared/window/loadPeek'
+import { usePreferences } from '../../shared/window/usePreferences'
 
 /*
  * A project: its header across the top, the bar a task has, then its home:
@@ -295,6 +296,8 @@ export interface ProjectSettingsActions {
   readonly section?: ProjectSection
   /** Althar's own settings, at its code hosts and trackers, where connections are managed. */
   readonly onConnections: () => void
+  /** Althar's own settings, at the person's instructions for every project. */
+  readonly onInstructions?: () => void
 }
 
 /** The thread of the newest task card waiting for a free agent, if any. */
@@ -311,6 +314,7 @@ export function ProjectView({
   board,
   connections,
   onTask,
+  onTaskRefused = () => {},
   settings,
   room: asked,
   onRoomChange,
@@ -323,6 +327,8 @@ export function ProjectView({
   board: BoardModel
   connections: ConnectionsModel
   onTask: (threadId: string) => void
+  /** The person was taken to a task that wasn't made after all: back to this project, where they are still on it. */
+  onTaskRefused?: (threadId: string) => void
   /** The project's settings: its name and colour, its code and issues, its rules, what it runs, its notes, removing it. */
   settings: ProjectSettingsActions
   /** The view it opens on: the one a task's bar chose, or the one the person was last on. */
@@ -453,7 +459,14 @@ export function ProjectView({
       return true
     })
   })
-  const opener = useOpener(about, showTalkForPage)
+  // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
+  const pageRuns = useMemo(
+    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
+    [model.coordinator?.launches, runAgain],
+  )
+  const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
   const wasBeside = useRef(false)
   useEffect(() => {
@@ -599,6 +612,8 @@ export function ProjectView({
     scratch: lanes?.scratch ?? NO_TASKS,
     tasks: seen?.tasks ?? NO_TASKS,
     moves: asideMoves,
+    onTask,
+    onTaskRefused,
   })
   const aside = asides.open
   // Its prompts (a computer-use permission) show here while the conversation does, so the window need not go to the thread.
@@ -675,7 +690,7 @@ export function ProjectView({
         }),
   }
   const draftActions: DraftActions = {
-    onFile: (draftId) => void model.fileIssueDraft(draftId),
+    onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
     onChange: (draftId, edit) => model.changeIssueDraft(draftId, edit),
     onDiscard: (draftId) => void model.discardIssueDraft(draftId),
     onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
@@ -692,7 +707,7 @@ export function ProjectView({
   /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go. */
   const startAside = (body: string) => {
     if (body.trim() === '') return
-    setDraft('')
+    draftSent(draftOf)
     void asides.say(body).then(
       (went) => {
         if (!went) setDraft((current) => (current === '' ? body : current))
@@ -723,7 +738,7 @@ export function ProjectView({
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator.
     if (clearing.command(body)) {
-      setDraft('')
+      draftSent(draftOf)
       return
     }
     // A new aside: the coordinator's composer starts it, with what it quotes, and it opens.
@@ -767,8 +782,8 @@ export function ProjectView({
     ) : null
 
   // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task,
-  // on the person's word, which a window on another computer doesn't give: its home takes no goal from it.
-  const setsGoals = canCall(catalogClient, 'SetThreadGoal')
+  // where its home takes goals from this window: one of an older release on another computer took none from it.
+  const setsGoals = goalsSet(catalogClient)
   const commands =
     talkingTo.kind === 'new'
       ? []
@@ -862,7 +877,7 @@ export function ProjectView({
             pages.reopen(about, id)
           }
         }}
-        onRemoveComment={(id) => drop(draftOf, id)}
+        onRemoveComment={(id) => takeOff(draftOf, id)}
         {...(busy && talkingTo.kind !== 'new' ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy && talkingTo.kind !== 'new'}
         queued={queued}
@@ -1072,6 +1087,7 @@ export function ProjectView({
               connectionsNeedYou={settingsNeedYou}
               runnables={coordinator?.runnables ?? null}
               onConnections={settings.onConnections}
+              {...(settings.onInstructions === undefined ? {} : { onInstructions: settings.onInstructions })}
             />
           </div>
         ) : (
@@ -1105,6 +1121,7 @@ export function ProjectView({
                             onNew={() => asides.begin(null)}
                             onClear={asides.clear}
                             board={seen?.tasks ?? []}
+                            moving={asideMoves.moving}
                             now={Date.parse(now)}
                             passages={passages}
                             onSearch={setAsideSearch}
@@ -1119,6 +1136,7 @@ export function ProjectView({
                         onBack={asides.back}
                         onOpenTask={onTask}
                         onMakeTask={asides.makeTask}
+                        movable={asides.movable}
                         failed={asideMoves.failed === null ? null : <AsideMoveFailed moves={asideMoves} className={s.failure} />}
                       />
                     ) : aside.kind === 'new' ? (
@@ -1226,7 +1244,7 @@ export function ProjectView({
                             </ThreadShellProvider>
                           </Thread>
                         </ConversationFace>
-                        <AskInAside within={coordinatorFace} onAsk={asides.begin} />
+                        <QuoteSelected within={coordinatorFace} composer={composing} dictation={voice.dictation} onAsk={asides.begin} />
                       </div>
                     )}
                   </>

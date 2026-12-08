@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/models'
+import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/world/models'
 import {
   CHANGE_BRANCH,
   CHANGE_DRAFT,
@@ -14,7 +14,7 @@ import {
   CHANGE_READY,
   CHANGE_REDIRECTS,
   PR_416,
-} from '../../fixtures/outputs'
+} from '../../fixtures/work/outputs'
 import { States, statesParameters } from '../../storybook/States'
 import { ChangeState, CheckState, ShipFar } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
@@ -127,6 +127,43 @@ export const PathsInANarrowCard: Story = {
     ],
   },
 }
+/** Its checks passed on the push that opened it: said after them, quieter, on its one checks' line (DEV-200). */
+export const PassedOnTheFirstPush: Story = {
+  args: { ...ONE_REPO, went: { pushes: 1, fixes: 0 } },
+  play: async ({ canvasElement }) => {
+    const line = within(canvasElement).getByRole('button', { name: 'Its checks: 2 checks passed, on the first push' })
+    await expect(line).toBeVisible()
+  },
+}
+/** They passed after two fixes, said on the line of what merging needs on its host. */
+export const PassedAfterFixes: Story = {
+  args: {
+    ...ONE_REPO,
+    went: { pushes: 3, fixes: 2 },
+    needs: [
+      { kind: 'checks', state: 'met', have: 2, need: 2 },
+      { kind: 'approvals', state: 'met', have: 1, need: 1, who: ['ana'] },
+      { kind: 'conflicts', state: 'met' },
+      { kind: 'draft', state: 'met' },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('after 2 fixes')).toBeVisible()
+  },
+}
+/** Merged, having passed on every push: how it went stays said. */
+export const MergedPassedEveryPush: Story = {
+  args: { ...ONE_REPO, state: ChangeState.Merged, actions: undefined, went: { pushes: 2, fixes: 0 } },
+}
+/** No checks have run: nothing to say of how they went, though Althar knows how its pushes went. */
+export const NoChecksToSayOf: Story = {
+  args: { ...ONE_REPO, checks: [], went: { pushes: 1, fixes: 0 } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('No checks have run yet')).toBeVisible()
+    await expect(c.queryByText(/push|fix/)).not.toBeInTheDocument()
+  },
+}
 /** A draft: its checks still running, said in a line. */
 export const Draft: Story = { args: { ...CHANGE_DRAFT, actions: <Button>Mark ready for review</Button> } }
 /** Just opened: its checks haven't started, and it says so rather than counting none. */
@@ -187,7 +224,7 @@ export const OneRepository: Story = {
   args: ONE_REPO,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('link', { name: 'Open stripe-internal/meridian-api #1191 on GitHub' })).toHaveTextContent('PR #1191')
+    await expect(c.getByRole('link', { name: 'Open stripe-internal/kestrel-api #1191 on GitHub' })).toHaveTextContent('PR #1191')
     await expect(c.getAllByRole('link')).toHaveLength(1)
   },
 }
@@ -350,9 +387,9 @@ export const BranchPushed: Story = {
     ...CHANGE_BRANCH,
     prs: [
       {
-        repo: 'meridian-api',
+        repo: 'kestrel-api',
         files: PR_416[0]?.files ?? [],
-        newPullRequest: { url: 'https://github.com/meridian/api/compare/main...althar/return-409-on-reuse?expand=1', host: 'GitHub' },
+        newPullRequest: { url: 'https://github.com/kestrel/api/compare/main...althar/return-409-on-reuse?expand=1', host: 'GitHub' },
       },
     ],
     remote: { name: 'origin', pushed: true, ahead: 0 },
@@ -370,7 +407,7 @@ export const BranchPushed: Story = {
     await expect(c.getByRole('button', { name: 'Connect GitHub' })).toBeInTheDocument()
     await expect(c.getByRole('link', { name: /Open a pull request on GitHub/ })).toHaveAttribute(
       'href',
-      'https://github.com/meridian/api/compare/main...althar/return-409-on-reuse?expand=1',
+      'https://github.com/kestrel/api/compare/main...althar/return-409-on-reuse?expand=1',
     )
   },
 }
@@ -421,14 +458,14 @@ export const BranchPushedSeveral: Story = {
     ...CHANGE_BRANCH,
     prs: [
       {
-        repo: 'meridian-api',
+        repo: 'kestrel-api',
         files: PR_416[0]?.files ?? [],
-        newPullRequest: { url: 'https://github.com/meridian/api/compare/main...x', host: 'GitHub' },
+        newPullRequest: { url: 'https://github.com/kestrel/api/compare/main...x', host: 'GitHub' },
       },
       {
-        repo: 'meridian-web',
-        files: [{ path: 'meridian-web/src/refund.tsx', add: 12, del: 3 }],
-        newPullRequest: { url: 'https://github.com/meridian/web/compare/main...x' },
+        repo: 'kestrel-web',
+        files: [{ path: 'kestrel-web/src/refund.tsx', add: 12, del: 3 }],
+        newPullRequest: { url: 'https://github.com/kestrel/web/compare/main...x' },
       },
     ],
     remote: { name: 'origin', pushed: true, ahead: 0 },
@@ -450,13 +487,13 @@ export const SeveralActing: Story = {
     ...CHANGE_DRAFT,
     actions: [
       <Button key="push-api" variant="signal">
-        Push 2 commits to meridian-api
+        Push 2 commits to kestrel-api
       </Button>,
       <Button key="push-web" variant="signal">
-        Push 1 commit to meridian-web
+        Push 1 commit to kestrel-web
       </Button>,
-      <Button key="ready-api">Mark meridian-api ready for review</Button>,
-      <Button key="ready-web">Mark meridian-web ready for review</Button>,
+      <Button key="ready-api">Mark kestrel-api ready for review</Button>,
+      <Button key="ready-web">Mark kestrel-web ready for review</Button>,
       <Button key="open">Open a new draft pull request</Button>,
     ],
   },
@@ -502,7 +539,7 @@ export const GroupedFiles: Story = {
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
     await expect(groupsOf(GROUPED)?.map((folder) => folder.path)).toEqual(['', 'src/refunds', 'test/refunds'])
-    await expect(c.getByText('meridian-api')).toBeInTheDocument()
+    await expect(c.getByText('kestrel-api')).toBeInTheDocument()
     await expect(c.getByText('src/refunds')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Open the diff of test/refunds/limits.test.ts' }))
     await expect(args.onOpenFile).toHaveBeenCalledWith('test/refunds/limits.test.ts')
@@ -533,12 +570,12 @@ export const ManyFiles: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('116 files')).toBeInTheDocument()
-    const folders = c.getAllByRole('button', { name: /^(apps|packages|docs|scripts|meridian-api)/ })
+    const folders = c.getAllByRole('button', { name: /^(apps|packages|docs|scripts|kestrel-api)/ })
     await expect(folders[0]).toHaveTextContent(/^apps\/desktop.*56 files$/)
     await expect(folders).toHaveLength(6)
     await userEvent.click(c.getByRole('button', { name: '4 more folders' }))
     // The top of the repository is under its name.
-    await expect(c.getByRole('button', { name: /^meridian-api/ })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: /^kestrel-api/ })).toBeInTheDocument()
     await expect(foldersOf(MANY).map((folder) => folder.path)).toEqual([
       'apps/desktop',
       'packages/ui',
@@ -575,7 +612,7 @@ export const AllStates: Story = {
         { state: 'on its branch, pushed, not connected', node: <ChangeSet {...args} {...BranchPushed.args} /> },
         { state: 'on its branch, uncommitted', node: <ChangeSet {...args} {...Uncommitted.args} /> },
         { state: 'merged here, not pushed', node: <ChangeSet {...args} {...MergedHere.args} /> },
-        { state: 'accept failed', node: <ChangeSet {...args} error="GitHub refused the merge: meridian-web is behind main." /> },
+        { state: 'accept failed', node: <ChangeSet {...args} error="GitHub refused the merge: kestrel-web is behind main." /> },
         { state: 'a host without a mark', node: <ChangeSet {...args} host={{ name: 'Gitea' }} /> },
       ]}
     />

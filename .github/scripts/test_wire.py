@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('wire', '.github/scripts/wire.py')
 wire = importlib.util.module_from_spec(spec)
@@ -14,6 +15,9 @@ spec.loader.exec_module(wire)
 
 SCRIPT = os.path.abspath('.github/scripts/wire.py')
 FOLDERS = []
+# A rule taken from a call, acknowledged as ACKNOWLEDGED would have it: the tests' own, so they hold its machinery while
+# main has none.
+FIXTURE = {('SetThing', 'socket'): 'no socket could ever make it: its handler refused every socket.'}
 
 
 def tearDownModule():
@@ -65,6 +69,16 @@ def array(items, **limits):
 
 def record(values):
     return {'additionalProperties': values, 'type': 'object'}
+
+
+def strict(**fields):
+    """A struct that takes no field it doesn't know."""
+    return {**struct(**fields), 'additionalProperties': False}
+
+
+def indexed(values, **fields):
+    """A struct with an index: any other field, of `values`."""
+    return {**struct(**fields), 'additionalProperties': values}
 
 
 def ref(name):
@@ -170,18 +184,24 @@ class Calls(unittest.TestCase):
     def test_lets_a_call_change_its_lane(self):
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(lane='background'))), [])
 
+    @mock.patch.dict(wire.ACKNOWLEDGED, FIXTURE)
     def test_lets_through_only_the_rule_acknowledged_taken_from_the_call_it_names(self):
         def judged(before, after):
             passed, kept = wire.acknowledged(wire.check(before, after))
             return [problem.message for problem in passed], [problem.message for problem in kept]
-        taken = "SetThreadGoal: a socket can't make it now, and an older phone, which calls through one, can't make this call."
-        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False))), ([taken], []))
+        taken = "SetThing: a socket can't make it now, and an older phone, which calls through one, can't make this call."
+        self.assertEqual(judged(snapshot(SetThing=call(socket=True)), snapshot(SetThing=call(socket=False))), ([taken], []))
         # Another rule taken from it, or the same rule taken from another call, is refused as ever.
-        self.assertEqual(judged(snapshot(SetThreadGoal=call(admin=False)), snapshot(SetThreadGoal=call(admin=True)))[0], [])
+        self.assertEqual(judged(snapshot(SetThing=call(admin=False)), snapshot(SetThing=call(admin=True)))[0], [])
         self.assertEqual(judged(snapshot(SetThread=call(socket=True)), snapshot(SetThread=call(socket=False)))[0], [])
         # And so is any other break of its own.
-        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False, kind='stream'))),
-                         ([taken], ['SetThreadGoal streams now, where it answered once: an older desktop or phone fails to read its answer.']))
+        self.assertEqual(judged(snapshot(SetThing=call(socket=True)), snapshot(SetThing=call(socket=False, kind='stream'))),
+                         ([taken], ['SetThing streams now, where it answered once: an older desktop or phone fails to read its answer.']))
+
+    def test_lets_through_nothing_acknowledged_where_none_is(self):
+        passed, kept = wire.acknowledged(wire.check(snapshot(SetThing=call(socket=True)), snapshot(SetThing=call(socket=False))))
+        self.assertEqual((passed, [problem.message for problem in kept]),
+                         ([], ["SetThing: a socket can't make it now, and an older phone, which calls through one, can't make this call."]))
 
 
 class Payloads(unittest.TestCase):
@@ -241,6 +261,63 @@ class Payloads(unittest.TestCase):
                          [f'{CALLS} at ids: the home refuses more than 10 items now, which an older client may send.'])
         self.assertEqual(payloads(struct(slug=STRING), struct(slug={'pattern': '^[a-z]+$', 'type': 'string'})),
                          [f"{CALLS} at slug: the home refuses a string that doesn't match ^[a-z]+$ now, which an older client may send."])
+        self.assertEqual(payloads(struct(note=STRING), struct(note={'minLength': 1, 'type': 'string'})),
+                         [f'{CALLS} at note: the home refuses shorter than 1 characters now, which an older client may send.'])
+        self.assertEqual(payloads(struct(ids=array(STRING)), struct(ids=array(STRING, minItems=1))),
+                         [f'{CALLS} at ids: the home refuses fewer than 1 items now, which an older client may send.'])
+        # A bound the older client's schema didn't say is none.
+        self.assertEqual(payloads(struct(limit={'type': 'integer'}), struct(limit={'minimum': 0, 'type': 'integer'})),
+                         [f'{CALLS} at limit: the home refuses below 0 now, which an older client may send.'])
+
+    def test_refuses_a_limit_the_home_requires_besides_its_type(self):
+        also = lambda kind, **limits: {'allOf': [{'type': kind, **limits}], 'type': kind}
+        self.assertEqual(payloads(struct(note=STRING), struct(note=also('string', maxLength=10))),
+                         [f'{CALLS} at note: the home refuses longer than 10 characters now, which an older client may send.'])
+        self.assertEqual(payloads(struct(limit=INTEGER), struct(limit=also('integer', minimum=0))),
+                         [f'{CALLS} at limit: the home refuses below 0 now, which an older client may send.'])
+        self.assertEqual(payloads(struct(mode=literals('a', 'abc')), struct(mode=also('string', maxLength=2))),
+                         [f'{CALLS} at mode: the home refuses "abc" now, which an older client may send.'])
+
+    def test_judges_each_value_an_older_client_may_send(self):
+        sends = lambda *values: struct(mode=literals(*values))
+        self.assertEqual(payloads(sends('fast'), struct(mode=NOTHING)), [])
+        self.assertEqual(payloads(sends('careful'), struct(mode={'maxLength': 4, 'type': 'string'})),
+                         [f'{CALLS} at mode: the home refuses "careful" now, which an older client may send.'])
+        self.assertEqual(payloads(sends('Fast'), struct(mode={'pattern': '^[a-z]+$', 'type': 'string'})),
+                         [f'{CALLS} at mode: the home refuses "Fast" now, which an older client may send.'])
+        # A pattern Python can't read, as JavaScript's \p, takes nothing it could be sure of.
+        self.assertEqual(payloads(sends('fast'), struct(mode={'pattern': '^\\p{Ll}+$', 'type': 'string'})),
+                         [f'{CALLS} at mode: the home refuses "fast" now, which an older client may send.'])
+        self.assertEqual(payloads(struct(limit={'enum': [5], 'type': 'integer'}), struct(limit={'minimum': 10, 'type': 'integer'})),
+                         [f'{CALLS} at limit: the home refuses 5 now, which an older client may send.'])
+        self.assertEqual(payloads(struct(level=INTEGER), struct(level={'enum': [1, 2], 'type': 'integer'})),
+                         [f'{CALLS} at level: the home takes only 1 or 2 now, where an older client sends any value.'])
+        self.assertEqual(payloads(sends('today'), struct(mode={'format': 'date', 'type': 'string'})),
+                         [f"{CALLS} at mode: this check can't judge what format takes: compare it by hand, and teach .github/scripts/wire.py to read it."])
+
+    def test_refuses_a_string_the_home_takes_now_as_any_but_a_few(self):
+        self.assertEqual(payloads(struct(note=STRING), struct(note=NOTHING)), [])
+        self.assertEqual(payloads(struct(mode=STRING), struct(mode=none_of(['auto']))),
+                         [f'{CALLS} at mode: the home refuses "auto" now, which an older client may send.'])
+        # Unless the older client's can't be that one.
+        self.assertEqual(payloads(struct(mode={'minLength': 5, 'type': 'string'}), struct(mode=none_of(['auto']))), [])
+        self.assertEqual(payloads(struct(mode={'pattern': '^[0-9]+$', 'type': 'string'}), struct(mode=none_of(['auto']))), [])
+
+    def test_refuses_a_field_the_home_doesnt_know_where_it_takes_none_or_takes_them_by_a_schema(self):
+        self.assertEqual(payloads(struct(id=STRING, note=STRING), strict(id=STRING)),
+                         [f'{CALLS} at note: the home refuses it now, and an older client sends it.'])
+        self.assertEqual(payloads(struct(id=STRING, count=INTEGER), indexed(STRING, id=STRING)),
+                         [f'{CALLS} at count: the home takes only a string now, where an older client sends a whole number.'])
+
+    def test_judges_what_a_payload_with_an_index_sends_by_each_field_the_home_takes(self):
+        self.assertEqual(payloads(indexed(STRING, id=STRING), struct(id=STRING, count=maybe(INTEGER))),
+                         [f'{CALLS} at count: the home takes only a whole number now, where an older client sends a string.'])
+        self.assertEqual(payloads(indexed(STRING, id=STRING), strict(id=STRING)),
+                         [f'{CALLS} at [*]: the home refuses it now, and an older client sends it.'])
+
+    def test_says_a_break_once_where_a_union_sends_it_twice(self):
+        self.assertEqual(payloads(union(STRING, {'maxLength': 5, 'type': 'string'}), INTEGER),
+                         ["SetThing: an older desktop or phone can't make this call. Its payload: the home takes only a whole number now, where an older client sends a string."])
 
 
 class Answers(unittest.TestCase):
@@ -330,6 +407,29 @@ class Answers(unittest.TestCase):
         self.assertEqual(breaks(snapshot(GetThing=call(), defs=closed), snapshot(GetThing=call(), defs=wider)),
                          ['GetThing: an older desktop or phone fails to read its error at reason, in ApiErrorEncoded: "Gone" is new there, and the union it reads isn\'t open.'])
 
+    def test_refuses_a_field_added_where_an_older_client_takes_none_it_doesnt_know(self):
+        self.assertEqual(answers(strict(id=STRING), strict(id=STRING, note=maybe(STRING))),
+                         [f"{READS} at note: it is new, and an older client takes no field it doesn't know there."])
+
+    def test_refuses_anything_where_it_read_a_string_and_lets_it_read_anything(self):
+        for anything in (True, {}, {'title': 'Anything'}):
+            with self.subTest(anything=anything):
+                self.assertEqual(answers(STRING, anything), [f'{READS}: it can be anything now, where it reads only a string.'])
+
+    def test_reads_a_value_said_alone_or_values_of_several_types(self):
+        self.assertEqual(answers({'const': 'a', 'type': 'string'}, literals('a', 'b')),
+                         [f'{READS}: "b" is new there, and the union it reads isn\'t open.'])
+        self.assertEqual(answers({'enum': ['a', 1]}, {'enum': ['a', 1, 1.5, None]}), [
+            f'{READS}: it can be null now, where it reads only 1 or "a".',
+            f'{READS}: it can be 1.5 now, where it reads only 1 or "a".',
+        ])
+
+    def test_says_a_break_once_where_an_answer_could_be_it_twice(self):
+        self.assertEqual(answers(INTEGER, union(STRING, {'maxLength': 5, 'type': 'string'})), [
+            f'{READS}: it can be a string now, where it reads only a whole number.',
+            f'{BEHIND}: it reads only a string now, where an older home sends a whole number.',
+        ])
+
 
 class OlderHomes(unittest.TestCase):
     """What an older home sends, as success, each element of a stream and error, which a newer client must read, for a call both have."""
@@ -385,6 +485,18 @@ class OlderHomes(unittest.TestCase):
         self.assertEqual(answers(struct(count=INTEGER), struct(count=NUMBER))[-1],
                          f'{READS} at count: it can be "NaN" now, where it reads only a whole number.')
 
+    def test_refuses_a_newer_client_that_takes_no_field_it_doesnt_know(self):
+        self.assertEqual(answers(struct(id=STRING, note=maybe(STRING)), strict(id=STRING)),
+                         [f"{BEHIND} at note: it takes no field it doesn't know there now, and an older home sends it."])
+
+    def test_refuses_a_type_an_older_home_may_send_of_those_it_said(self):
+        self.assertEqual(answers({'type': ['string', 'null']}, STRING),
+                         [f'{BEHIND}: it reads only a string now, where an older home sends null.'])
+        self.assertEqual(answers(union(STRING, {'maxLength': 5, 'type': 'string'}), INTEGER), [
+            f'{READS}: it can be a whole number now, where it reads only a string.',
+            f'{BEHIND}: it reads only a whole number now, where an older home sends a string.',
+        ])
+
 
 class Definitions(unittest.TestCase):
     def test_reads_a_definition_by_its_shape_not_its_name(self):
@@ -410,6 +522,20 @@ class Definitions(unittest.TestCase):
                          [f"{READS} at at: this check can't judge what format takes: compare it by hand, and teach .github/scripts/wire.py to read it."])
         self.assertEqual(answers(struct(at={'format': 'date', 'type': 'string'}), struct(at={'format': 'date', 'type': 'string'})), [])
 
+    def test_judges_a_definition_alike_in_both_that_refers_to_one_that_changed(self):
+        defs = lambda *roles: {'Item': struct(role=ref('Role')), 'Role': literals(*roles)}
+        self.assertEqual(breaks(snapshot(GetThing=call(success=ref('Item')), defs=defs('aside')),
+                                snapshot(GetThing=call(success=ref('Item')), defs=defs('aside', 'relayed'))),
+                         [f'{READS} at role, in Item: "relayed" is new there, and the union it reads isn\'t open.'])
+
+    def test_refuses_a_reference_outside_the_snapshot(self):
+        with self.assertRaisesRegex(ValueError, 'other.json#/Thing names no definition of the snapshot'):
+            answers({'$ref': 'other.json#/Thing'}, STRING)
+
+    def test_names_each_type_of_a_value_as_a_schema_does(self):
+        self.assertEqual([wire.typed(value) for value in (None, True, 3, 3.0, 1.5, 'a', [1], {'a': 1})],
+                         ['null', 'boolean', 'integer', 'integer', 'number', 'string', 'array', 'object'])
+
 
 class Output(unittest.TestCase):
     def test_says_a_break_that_calls_share_once_naming_them(self):
@@ -419,6 +545,15 @@ class Output(unittest.TestCase):
             wire.Problem('E', 'E is gone.'),
         ])
         self.assertEqual(wire.grouped(problems), [wire.Problem('4 calls', 'A, B and 2 more calls: an older desktop or phone fails to read its error.')])
+
+    def test_says_on_the_jobs_summary_what_breaks_and_whether_it_passes(self):
+        problems = [wire.Problem('GetThing', 'GetThing: it breaks.')]
+        self.assertEqual(wire.summary(problems, 1, 1, False),
+                         f'### The wire\n\nThese break a client of another release. {wire.ADVICE}\n\n- GetThing: it breaks.\n')
+        self.assertEqual(wire.summary(problems, 1, 2, True),
+                         '### The wire\n\nAPI_VERSION goes from 1 to 2, so these breaks pass:\n\n- GetThing: it breaks.\n')
+        self.assertEqual(wire.summary([], 1, 1, False), '### The wire\n\nNo change breaks a client of another release (API_VERSION 1).\n\n')
+        self.assertEqual(wire.summary([], 1, 2, True), f'### The wire\n\n{wire.UNNEEDED.format(was=1, now=2)}\n\n')
 
 
 class Contract(unittest.TestCase):
@@ -455,8 +590,18 @@ class Run(unittest.TestCase):
         with open(path, 'w', encoding='utf-8') as handle:
             json.dump(document, handle)
 
-    def run_script(self, *args):
-        return subprocess.run([sys.executable, SCRIPT, *args], cwd=self.root, capture_output=True, text=True)
+    def run_script(self, *args, acknowledged=None, summary=''):
+        if acknowledged is None:
+            environment = {**os.environ, 'GITHUB_STEP_SUMMARY': summary}
+            return subprocess.run([sys.executable, SCRIPT, *args], cwd=self.root, capture_output=True, text=True, env=environment)
+        # The script as CI runs it, with what a test acknowledges in ACKNOWLEDGED.
+        run = (f'import importlib.util, sys\n'
+               f'spec = importlib.util.spec_from_file_location("wire", {SCRIPT!r})\n'
+               f'wire = importlib.util.module_from_spec(spec)\n'
+               f'spec.loader.exec_module(wire)\n'
+               f'wire.ACKNOWLEDGED.update({acknowledged!r})\n'
+               f'sys.exit(wire.main())\n')
+        return subprocess.run([sys.executable, '-c', run, *args], cwd=self.root, capture_output=True, text=True)
 
     def test_passes_where_main_has_no_snapshot(self):
         with open(os.path.join(self.root, 'README.md'), 'w', encoding='utf-8') as handle:
@@ -502,15 +647,19 @@ class Run(unittest.TestCase):
         self.assertEqual(self.run_script('--base', 'HEAD').returncode, 0)
 
     def test_passes_an_acknowledged_change_with_a_notice_and_why(self):
-        self.write(snapshot(SetThreadGoal=call(socket=True)))
+        self.write(snapshot(SetThing=call(socket=True)))
         self.git('add', '.')
         self.git('commit', '--quiet', '-m', 'main')
-        self.write(snapshot(SetThreadGoal=call(socket=False)))
-        passed = self.run_script('--base', 'HEAD')
+        self.write(snapshot(SetThing=call(socket=False)))
+        passed = self.run_script('--base', 'HEAD', acknowledged=FIXTURE)
         self.assertEqual(passed.returncode, 0)
-        self.assertIn("::notice file=packages/contracts/api.schema.json,title=SetThreadGoal::SetThreadGoal: a socket can't make it now", passed.stdout)
+        self.assertIn("::notice file=packages/contracts/api.schema.json,title=SetThing::SetThing: a socket can't make it now", passed.stdout)
         self.assertIn('It passes: no socket could ever make it', passed.stdout)
         self.assertNotIn('::error', passed.stdout)
+        # Unacknowledged, as the script stands, it is refused.
+        refused = self.run_script('--base', 'HEAD')
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("::error file=packages/contracts/api.schema.json,title=SetThing::SetThing: a socket can't make it now", refused.stdout)
 
     def test_warns_of_api_version_raised_with_no_break(self):
         self.write(thread(literals(*ROLES)))
@@ -534,6 +683,32 @@ class Run(unittest.TestCase):
         fell = self.run_script('--before', before)
         self.assertEqual(fell.returncode, 1)
         self.assertIn('API_VERSION falls from 2 to 1 here: it only goes up.', fell.stdout)
+
+    def test_says_what_to_compare_with_where_it_is_told_nothing(self):
+        told = self.run_script()
+        self.assertEqual(told.returncode, 2)
+        self.assertIn('say what to compare with: --base REV or --before FILE', told.stderr)
+
+    def test_refuses_a_tree_whose_snapshot_is_gone(self):
+        before = os.path.join(self.root, 'before.json')
+        with open(before, 'w', encoding='utf-8') as handle:
+            json.dump(thread(literals(*ROLES)), handle)
+        gone = self.run_script('--before', before)
+        self.assertEqual(gone.returncode, 1)
+        self.assertEqual(gone.stdout, '::error file=packages/contracts/api.schema.json,title=The wire::packages/contracts/api.schema.json '
+                                      'is gone: write it with `bun run snapshot` in packages/contracts.\n')
+
+    def test_says_on_the_jobs_summary_what_it_found(self):
+        before = os.path.join(self.root, 'before.json')
+        with open(before, 'w', encoding='utf-8') as handle:
+            json.dump(thread(literals(*ROLES)), handle)
+        self.write(thread(literals(*ROLES, 'compacted')))
+        summary = os.path.join(self.root, 'summary.md')
+        self.assertEqual(self.run_script('--before', before, summary=summary).returncode, 1)
+        with open(summary, encoding='utf-8') as handle:
+            said = handle.read()
+        self.assertTrue(said.startswith('### The wire\n\nThese break a client of another release.'), said)
+        self.assertIn('- GetThread: an older desktop or phone fails to read its answer at items[kind=notice].content.role', said)
 
 
 if __name__ == '__main__':

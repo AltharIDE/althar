@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { PROJECT_LIST, RUNNING, SINCE, DECISION, PUBLISH, READY } from '../src/fixtures/home'
-import { MARKED } from '../src/fixtures/marks'
+import { PROJECT_LIST, RUNNING, SINCE, DECISION, PUBLISH, READY } from '../src/fixtures/home/home'
+import { MARKED } from '../src/fixtures/world/marks'
 import { ProjectInk } from '../src/foundations/ProjectMark/drawing'
 import { TaskStatus } from '../src/foundations/vocabulary'
 import type { ProjectRef } from '../src/home/ProjectWord/ProjectWord'
@@ -111,8 +111,8 @@ const here = (crowded: boolean): Computer => ({
   since: SINCE,
   looked: '3 h ago',
   open: crowded
-    ? ['meridian', 'halyard', 'tessera', 'ferrous', 'billing-web', 'design-system', 'notifications']
-    : ['meridian', 'halyard', 'tessera'],
+    ? ['kestrel', 'halyard', 'tessera', 'ferrous', 'billing-web', 'design-system', 'notifications']
+    : ['kestrel', 'halyard', 'tessera'],
 })
 
 /* ---- runner-1: a Linux home over SSH, where the long work runs ---- */

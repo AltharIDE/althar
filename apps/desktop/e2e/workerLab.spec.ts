@@ -102,8 +102,8 @@ test('adds a fresh Linux machine as a worker over SSH, picks its project and sig
     // A task on it: planned, set to run on build-box, started; its lead answers from the worker.
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await planTask(page, 'Say hello from the worker')
     const plan = page
       .locator('[data-rhythm="card"]')

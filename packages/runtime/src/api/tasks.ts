@@ -1,24 +1,25 @@
 import type { ApiHandlers } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect } from 'effect'
+import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Changes } from '../Changes'
-import type { Instance } from '../Instance'
-import { Issues } from '../Issues'
-import { Permissions } from '../Permissions'
-import { Projects } from '../Projects'
-import { Queries } from '../Queries'
-import { Busy } from '../Busy'
-import { Setups } from '../Setups'
-import { TaskActions } from '../TaskActions'
-import { shelve } from '../scratch'
-import { FastLane } from '../fastLane'
-import { Plans } from '../Plans'
-import { Runs } from '../Runs'
-import { Tasks } from '../Tasks'
-import { upNextMove } from '../upNextMoves'
+import { Changes } from '../workflow/changes/changes'
+import type { Instance } from '../store/instance/instance'
+import { Issues } from '../connections/issues/issues'
+import { Permissions } from '../policy/permissions/permissions'
+import { Projects } from '../workspace/projects/projects'
+import { Queries } from '../read/queries/queries'
+import { Busy } from '../workflow/busy/busy'
+import { Setups } from '../workspace/launches/setups'
+import { TaskActions } from '../coordinator/taskActions'
+import { Shelves } from '../workflow/tasks/shelves'
+import { FastLane } from '../workflow/reviews/fastLane'
+import { Plans } from '../workflow/plans/plans'
+import { Runs } from '../workflow/runs/runs'
+import { Tasks } from '../workflow/tasks/tasks'
+import { upNextMove } from '../workflow/busy/upNextMoves'
 import { issuesOf, requestOf, type ApiKit } from './kit'
 
 /**
@@ -33,10 +34,11 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
     const plans = yield* Plans
     const fastLane = yield* FastLane
     const runs = yield* Runs
+    const shelves = yield* Shelves
     const tasks = yield* Tasks
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     const setups = yield* Setups
     const issues = yield* Issues
     const pullRequests = yield* Changes
@@ -136,7 +138,7 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
       ShelveTask: ({ commandId, taskId, shelf }) =>
         api(
           Effect.flatMap(envelope('task.shelve', { taskId, shelf }, commandId), (said) =>
-            Effect.provideContext(shelve(taskId, shelf, said.actorId), folderStore).pipe(
+            shelves.shelve({ taskId, shelf, envelope: said }).pipe(
               // An aside made a task is work now: its copy, never set up as an aside, is set up behind, before its next turn.
               Effect.andThen(shelf === null ? setups.begin(taskId) : Effect.void),
             ),

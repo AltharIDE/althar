@@ -26,7 +26,7 @@ test('a task merged in its task view settles on the board as soon as GitHub merg
   // The fake GitHub's merge waits for this file, which the spec writes once the board has shown it merging.
   const merged = join(home, 'merge-goes-on')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
   const { electronApp, page } = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
@@ -36,7 +36,7 @@ test('a task merged in its task view settles on the board as soon as GitHub merg
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     await say(page, `${title}. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]`)
@@ -47,7 +47,7 @@ test('a task merged in its task view settles on the board as soon as GitHub merg
 
     // Merge, then Back at once, to the board.
     await page.getByRole('button', { name: 'Accept and merge' }).click()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const lane = (name: string) => page.getByRole('region', { name })
     const merging = lane('Running').getByRole('article').filter({ hasText: title })

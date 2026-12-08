@@ -6,7 +6,7 @@ import type { ConnectionList } from '@althar/contracts'
 import { messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The connections view model (docs/architecture/06): the code hosts and

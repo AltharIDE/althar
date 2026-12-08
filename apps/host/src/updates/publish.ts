@@ -3,10 +3,11 @@ import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { WORKER_PROTOCOL_VERSION } from '@althar/worker-protocol'
 import { c } from 'tar'
 
-import type { HostOptions } from '../options'
-import { privateDirectory, writePrivate } from '../privateFiles'
+import type { HostOptions } from '../config/options'
+import { privateDirectory, writePrivate } from '../config/privateFiles'
 import { assembleBundle, assembleWorkerBundle, type BundleSource, type WorkerPart } from './bundle'
 import { releaseInfo } from './info'
 import { httpsURL, releaseIdentity, verifyRelease, type ReleaseManifest } from './release'
@@ -160,7 +161,8 @@ export const packageRelease = async (options: HostOptions, dependencies: Publish
         files: counts.files,
         unpackedBytes: counts.bytes,
         // A home's manifest says nothing of what it is, as before workers had their own: older verifiers take it as one.
-        ...(product === 'worker' ? { product } : {}),
+        // A worker's says the protocol it speaks, which its updater holds to its home's.
+        ...(product === 'worker' ? { product, workerProtocol: WORKER_PROTOCOL_VERSION } : {}),
       }
       const payload = Buffer.from(JSON.stringify(manifest))
       const envelope = Buffer.from(

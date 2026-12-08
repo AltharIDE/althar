@@ -2,15 +2,16 @@ import { useId } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { ComputerPhase, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { Rhythm } from '../../lib/rhythm'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { AskAnswered, AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Problem } from '../../primitives/Problem/Problem'
 import { ImageView } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { type ImageRef, useThreadShell } from '../Shell/Shell'
 import s from './ComputerUse.module.css'
 
@@ -290,6 +291,7 @@ function Session({
                 <ImageView image={image} className={s.shot} />
               </span>
             )}
+            <SavePicture image={image} className={s.save} />
             <figcaption className={s.caption}>{t.latest(latest.of)}</figcaption>
           </figure>
         )}

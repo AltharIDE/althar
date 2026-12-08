@@ -81,16 +81,13 @@ jobs:
         with:
           # Measured for coverage: a lapsed test runs here, failing nothing, so what it covers still counts.
           lapsed: run
-      # @althar/testing has no coverage gate of its own: its tests run plain.
       - env:
           PACKAGES: packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/persistence-sqlite packages/provider-adapters packages/skills packages/testing apps/cli
         run: |
           failed=''
           for package in $PACKAGES; do
             echo "::group::$package"
-            tests='test:coverage'
-            [ "$package" = packages/testing ] && tests='test'
-            (cd "$package" && bun run check && bun run "$tests") || failed="$failed $package"
+            (cd "$package" && bun run check && bun run test:coverage) || failed="$failed $package"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
@@ -107,8 +104,10 @@ jobs:
     name: harness (packages/runtime ${{ matrix.shard }})
     needs: plan
     runs-on: ubuntu-24.04
-    # A few times a part's usual run, so a hang fails here, not at the limit.
-    timeout-minutes: 15
+    # Twice a part's usual run (twelve or thirteen minutes): its heaviest files slow one another where they land on the
+    # same part, and a part that took fifteen minutes so was cancelled, its coverage left out. A test that hangs fails
+    # at its own budget long before.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -127,7 +126,7 @@ jobs:
       - uses: ./.github/actions/electron
         with:
           binary: 'false'
-      # Each part takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # Each part takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - uses: ./.github/actions/durations
         with:
           run: ${{ needs.plan.outputs.durations }}
@@ -180,6 +179,18 @@ jobs:
           pattern: runtime-blob-*
           path: packages/runtime/.vitest/blob
           merge-multiple: true
+      # A part that stopped before writing its report (cancelled at its limit) leaves out its tests: merged without it,
+      # the rest would measure as a dip in coverage that isn't one. So that is said here, and nothing is merged or kept
+      # as main's measurement. A part whose tests failed kept its report, and is merged, to say all that broke.
+      - id: parts
+        run: |
+          for part in 0 1 2 3; do
+            if [ ! -f ".vitest/blob/part-$part.json" ]; then
+              echo "::error::Part $((part + 1))/4 of the runtime's tests didn't finish, so the runtime's coverage isn't measured: see harness (packages/runtime $((part + 1))/4)"
+              missing=1
+            fi
+          done
+          [ -z "$missing" ]
       # Tests with an open flaky issue run, but don't fail this job (packages/testing).
       - uses: ./.github/actions/flaky/quarantine
         with:
@@ -193,14 +204,15 @@ jobs:
           --coverage.reporter=text --coverage.reporter=json-summary
       # Main's measurement, gated or not, for a pull request's coverage to be held to (harness.yml): below the gate, a
       # pull request fails only where it is below main too.
-      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+      # Only a whole measurement: one missing a part would hold pull requests to a dip that isn't there.
+      - if: ${{ !cancelled() && steps.parts.outcome == 'success' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@v6
         with:
           name: runtime-coverage-summary
           path: packages/runtime/coverage/coverage-summary.json
           if-no-files-found: ignore
           retention-days: 30
-      # A part that stopped before writing its report leaves out its tests, and the merge alone wouldn't say so.
+      # A part whose tests failed is red here too, whatever the merge measured.
       - env:
           PARTS: ${{ needs.runtime.result }}
         run: |
@@ -337,7 +349,7 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/electron
-      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - if: matrix.shard != ''
         uses: ./.github/actions/durations
         with:
@@ -448,7 +460,7 @@ jobs:
         with:
           pattern: test-timings-*
           path: ${{ runner.temp }}/timings
-      - run: bun packages/testing/src/timingHistory.ts "$RUNNER_TEMP/timings" "post-merge run $GITHUB_RUN_ID"
+      - run: bun packages/testing/src/shards/timingHistory.ts "$RUNNER_TEMP/timings" "post-merge run $GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v6
         with:
           name: test-durations

@@ -9,6 +9,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -34,37 +35,46 @@ use crate::{
     agent_history,
     agent_managed::ManagedCommands,
     agent_readiness::readiness_from,
+    agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, reserve},
     agent_setup::{
-        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup,
-        install_given_tools, tools_of, worker_environment,
+        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
+        check_again_after, check_agents, install_given_tools, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::AgentSlots,
     agent_tools::forward_tools,
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet},
+    althar_relay::{PreviewPace, RelayNames, relayed_channel},
     cleanup::forget_run,
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
+    home_addresses::HomeAddresses,
     project::{cgroup_empty, cgroup_path, monotonic_ms},
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHomeFrame, AgentRunAccepted, AgentRunBytes, AgentRunExit, AgentRunOutcome,
-        AgentRunReady, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest,
-        AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat,
-        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
-        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
-        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
-        agent_worker_frame::Payload as WorkerMessage,
+        AgentHelperResume, AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes,
+        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles,
+        AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability,
+        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
+        AgentWorkerReadiness, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
+        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
 pub(crate) const CHUNK_BYTES: usize = 2048;
 const MAX_CAPABILITIES: usize = 32;
 const MAX_MCP_COMMANDS: usize = 16;
+/// The most of a run's file work at once: its home has one of each kind going at a time (a file read, a folder listed,
+/// a file put, refs brought; packages/worker-protocol's agentFiles.ts), each in its own way, side by side.
+const MAX_FILE_WORK: usize = 4;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Through Althar's relay a stream's connection is a TCP and a TLS handshake to the home by way of its region's nodes,
+/// and its hello the home's answer from there: twice the time.
+const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(4);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(1);
 pub(crate) const MAX_LEASE: Duration = Duration::from_secs(8);
@@ -73,6 +83,18 @@ pub(crate) const NO_AGENT: &str = "--no-agent";
 pub(crate) const READY_MARKER: u8 = 1;
 pub(crate) const LOST_LEASE: u8 = 243;
 pub(crate) const COULD_NOT_START: u8 = 244;
+const NOT_PERMITTED_TO_START: u8 = 245;
+const NOTHING_TO_START: u8 = 246;
+
+/// Why a unit's launcher couldn't start its program, by the code it left with: its exit is all the worker hears of it.
+pub(crate) fn launch_failure(code: u8) -> Option<&'static str> {
+    match code {
+        COULD_NOT_START => Some("Could not start the configured agent."),
+        NOT_PERMITTED_TO_START => Some("Could not start the configured agent: permission denied."),
+        NOTHING_TO_START => Some("Could not start the configured agent: no such program."),
+        _ => None,
+    }
+}
 pub(crate) const UNIT_LEASE: u8 = 0;
 pub(crate) const UNIT_INPUT: u8 = 1;
 
@@ -204,6 +226,8 @@ impl AgentConfig {
                     terminals: true,
                     folder_files: true,
                     folder_runs: true,
+                    ref_puts: true,
+                    kept_helpers: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),
@@ -497,7 +521,11 @@ async fn prepared_provider(
         Ok(child) => child,
         Err(error) => {
             eprintln!("Could not start the configured agent ({})", error.kind());
-            return Ok(ExitCode::from(COULD_NOT_START));
+            return Ok(ExitCode::from(match error.kind() {
+                io::ErrorKind::PermissionDenied => NOT_PERMITTED_TO_START,
+                io::ErrorKind::NotFound => NOTHING_TO_START,
+                _ => COULD_NOT_START,
+            }));
         }
     };
     let mut stdin = child
@@ -510,7 +538,9 @@ async fn prepared_provider(
     };
     tokio::select! {
         exit = child.wait() => {
-            let code = exit?.code().filter(|code| *code != i32::from(LOST_LEASE) && *code != i32::from(COULD_NOT_START));
+            let code = exit?.code().filter(|code| {
+                *code != i32::from(LOST_LEASE) && u8::try_from(*code).ok().and_then(launch_failure).is_none()
+            });
             Ok(ExitCode::from(code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1)))
         },
         copied = copy => {
@@ -529,6 +559,76 @@ pub(crate) async fn send(sender: &Sender, payload: WorkerMessage) -> io::Result<
         .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
 }
 
+/// All the worker's streams share one check, even when a task opens another stream.
+#[derive(Clone, Default)]
+pub(crate) struct Provisioning(Arc<Mutex<ProvisioningState>>);
+
+#[derive(Default)]
+struct ProvisioningState {
+    checking: bool,
+    /// The agents last checked, when, and how many checks of them have failed in a row since.
+    last: Option<(Vec<String>, Instant, u32)>,
+    /// When a run's failed start last asked for the worker's own check.
+    rechecked: Option<Instant>,
+}
+
+impl Provisioning {
+    fn request(&self, mut agents: Vec<String>) {
+        if agents.is_empty()
+            || agents.len() > MAX_CAPABILITIES
+            || !agents.iter().all(|id| provider_id(id))
+        {
+            return;
+        }
+        agents.sort_unstable();
+        agents.dedup();
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state.checking
+                || state.last.as_ref().is_some_and(|(previous, at, failures)| {
+                    previous == &agents && at.elapsed() < check_again_after(*failures)
+                })
+            {
+                return;
+            }
+            state.checking = true;
+        }
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            let success = match check_agents(&agents).await {
+                Ok(ok) => ok,
+                Err(error) => {
+                    eprintln!("Could not check the home's agents: {error}");
+                    false
+                }
+            };
+            let mut state = state.lock().expect("provisioning state");
+            state.checking = false;
+            let failures = match &state.last {
+                _ if success => 0,
+                Some((previous, _, failures)) if previous == &agents => failures.saturating_add(1),
+                _ => 1,
+            };
+            state.last = Some((agents, Instant::now(), failures));
+        });
+    }
+
+    /// A run's start failed here: its own check runs again, at most once a minute, for whatever changed under it.
+    fn start_failed(&self) {
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state
+                .rechecked
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+            {
+                return;
+            }
+            state.rechecked = Some(Instant::now());
+        }
+        tokio::spawn(check_again());
+    }
+}
+
 struct Slot {
     channel: Channel,
     incoming: Streaming<AgentHomeFrame>,
@@ -544,8 +644,17 @@ struct Slot {
     checkpoint_limits: CheckpointLimits,
     /// Why its last start failed, in words for the home, where it knows them.
     problem: Option<String>,
+    /// Its home takes up a kept run's helpers again (agent_said.rs): they go on through its stream ending.
+    keeps_helpers: bool,
     /// Where it keeps which agents are signed in, and the agents it has: said again with its capacity.
     sign_ins: Option<(PathBuf, Vec<String>)>,
+    provisioning: Option<Provisioning>,
+    /// Where the worker keeps the home's names at Althar's relay, which each heartbeat's reply says again.
+    relays: Option<RelayNames>,
+    /// Where it keeps the home's addresses, which each heartbeat's reply says again.
+    addresses: Option<HomeAddresses>,
+    /// Through Althar's relay: what its previews take of the stream, shared by all the worker's previews there.
+    previews: Option<Arc<PreviewPace>>,
 }
 
 impl Slot {
@@ -574,6 +683,9 @@ impl Slot {
                         }
                         _ => Vec::new(),
                     },
+                    wanted_agents: Vec::new(),
+                    relay_names: Vec::new(),
+                    home_addresses: Vec::new(),
                     readiness: match &self.sign_ins {
                         Some((path, providers)) if self.sequence.is_multiple_of(4) => {
                             readiness_from(&path.with_file_name("readiness"), providers)
@@ -595,6 +707,15 @@ impl Slot {
             return Err(invalid("The home sent an invalid agent heartbeat"));
         }
         self.until = sent + self.lease;
+        if let Some(relays) = &self.relays {
+            relays.hear(&heartbeat.relay_names);
+        }
+        if let Some(addresses) = &self.addresses {
+            addresses.hear(&heartbeat.home_addresses);
+        }
+        if let Some(provisioning) = &self.provisioning {
+            provisioning.request(heartbeat.wanted_agents);
+        }
         Ok(())
     }
 
@@ -834,11 +955,12 @@ async fn wait_for_setup(
     }
 }
 
-/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again, with
+/// the helpers its home takes up with it.
+#[derive(PartialEq, Eq)]
 enum Serving {
     Started,
-    Resumed,
+    Resumed(Vec<AgentHelperResume>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -850,8 +972,8 @@ async fn serve_agent(
     workspace: &AgentWorkspace,
     tools_port: u16,
     skills_path: &str,
-    tools: &[String],
-    serving: Serving,
+    managed: &mut ManagedCommands,
+    serving: &Serving,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let workspace_path = workspace
         .root
@@ -860,7 +982,7 @@ async fn serve_agent(
     // A kept run's lease is the worker's own, renewed each second whatever its home does: once its home is gone, it is
     // kept going (agent_slots.rs). Any other run's is its home's.
     let own_lease = || Instant::now() + MAX_LEASE;
-    let setup = if serving == Serving::Started {
+    let setup = if *serving == Serving::Started {
         let first = if run.keep { own_lease() } else { slot.until };
         timeout_at(slot.until, unit.input.write_u64_le(local_deadline(first))).await??;
         if run.setup.is_some() {
@@ -874,6 +996,11 @@ async fn serve_agent(
     } else {
         None
     };
+    // Taken up again: the helpers its home names go on here, from what it has of each; any other stops.
+    let helpers = match serving {
+        Serving::Resumed(wanted) => managed.resume(slot.outgoing.clone(), wanted),
+        Serving::Started => Vec::new(),
+    };
     let ready = AgentRunReady {
         run_id: run.run_id.clone(),
         workspace_path: workspace_path.into(),
@@ -881,6 +1008,7 @@ async fn serve_agent(
         setup,
         skills_path: skills_path.into(),
         mcp_commands: config.mcp_for(&run.project_id),
+        helpers: helpers.clone(),
     };
     timeout_at(
         slot.until,
@@ -888,24 +1016,20 @@ async fn serve_agent(
             &slot.outgoing,
             match serving {
                 Serving::Started => WorkerMessage::Ready(ready),
-                Serving::Resumed => WorkerMessage::Resumed(ready),
+                Serving::Resumed(_) => WorkerMessage::Resumed(ready),
             },
         ),
     )
     .await??;
+    // What each said meanwhile follows its taking up.
+    managed.attach(&helpers);
     let mut buffer = [0; CHUNK_BYTES];
     let mut checkpoints = JoinSet::new();
     let mut files = JoinSet::new();
     // A file the home is putting in the checkout, as its bytes arrive: one at a time.
     let mut putting: Option<FilePut> = None;
-    let mut managed = ManagedCommands::new(
-        &run.run_id,
-        &workspace.root,
-        &unit.name,
-        tools,
-        slot.outgoing.clone(),
-        slot.until,
-    );
+    // Refs the home is bringing into the checkout, as their bundle arrives: one bring at a time.
+    let mut bringing: Option<RefsTransfer> = None;
     loop {
         tokio::select! {
             biased;
@@ -913,6 +1037,7 @@ async fn serve_agent(
             _ = slot.send_heartbeat.tick() => {
                 if run.keep {
                     update_unit_lease(&mut unit.input, own_lease()).await?;
+                    managed.renew(own_lease());
                 }
                 slot.heartbeat().await?;
             }
@@ -933,8 +1058,8 @@ async fn serve_agent(
                         slot.acknowledge(heartbeat)?;
                     } else {
                         renew_unit(slot, &mut unit.input, heartbeat).await?;
+                        managed.renew(slot.until);
                     }
-                    managed.renew(slot.until);
                 }
                 Some(HomeMessage::Input(input)) if input.run_id == run.run_id && !input.data.is_empty() && input.data.len() <= CHUNK_BYTES => {
                     timeout_at(slot.until, unit_write(&mut unit.input, &input.data)).await??;
@@ -945,7 +1070,7 @@ async fn serve_agent(
                         .or_else(|| managed.checkout(&request.workspace_id)).map(Path::to_owned);
                     checkpoints.spawn(send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits));
                 }
-                Some(HomeMessage::FileRequest(request)) if files.len() < 2 => {
+                Some(HomeMessage::FileRequest(request)) if files.len() < MAX_FILE_WORK => {
                     let file = request.file.as_ref().ok_or_else(|| invalid("No worker file identity"))?;
                     if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
                         return Err(invalid("This run does not own the requested file").into());
@@ -953,7 +1078,7 @@ async fn serve_agent(
                     let root = workspace.folder(&request.workspace_id).map(Path::to_owned);
                     files.spawn(send_file(slot.outgoing.clone(), root, request));
                 }
-                Some(HomeMessage::FileList(request)) if files.len() < 2 => {
+                Some(HomeMessage::FileList(request)) if files.len() < MAX_FILE_WORK => {
                     let file = request.file.as_ref().ok_or_else(|| invalid("No worker file identity"))?;
                     if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
                         return Err(invalid("This run does not own the requested folder").into());
@@ -981,6 +1106,26 @@ async fn serve_agent(
                         files.spawn(finish_put(slot.outgoing.clone(), done));
                     }
                 }
+                Some(HomeMessage::RefsPut(request)) if bringing.is_none() => {
+                    let file = request.file.as_ref().ok_or_else(|| invalid("No worker file identity"))?;
+                    if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
+                        return Err(invalid("This run does not own the refs it was given").into());
+                    }
+                    let checkout = workspace.checkout(&request.workspace_id).map(Path::to_owned);
+                    let transfer = RefsTransfer::new(checkout, request);
+                    if transfer.complete() {
+                        files.spawn(finish_refs(slot.outgoing.clone(), transfer));
+                    } else {
+                        bringing = Some(transfer);
+                    }
+                }
+                Some(HomeMessage::RefsChunk(chunk)) if bringing.as_ref().is_some_and(|refs| refs.is(chunk.file.as_ref())) => {
+                    let transfer = bringing.as_mut().ok_or_else(|| invalid("No refs are being brought"))?;
+                    if transfer.take(&chunk.data)? {
+                        let done = bringing.take().ok_or_else(|| invalid("No refs are being brought"))?;
+                        files.spawn(finish_refs(slot.outgoing.clone(), done));
+                    }
+                }
                 Some(HomeMessage::ManagedStart(request)) => managed.start(request)?,
                 Some(HomeMessage::TerminalStart(request)) => managed.terminal(request)?,
                 Some(HomeMessage::TerminalSize(request)) => managed.terminal_size(request)?,
@@ -993,7 +1138,7 @@ async fn serve_agent(
                 Some(HomeMessage::HelperSkillsChunk(frame)) => managed.receive_upload(frame, true).await?,
                 Some(HomeMessage::HelperCheckoutChunk(frame)) => managed.receive_upload(frame, false).await?,
                 Some(HomeMessage::ManagedStop(request)) => managed.stop(request).await?,
-                Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone()),
+                Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone(), slot.previews.clone()),
                 _ => return Err(invalid("The home sent an invalid agent run message").into()),
             },
             count = unit.output.read(&mut buffer) => {
@@ -1001,7 +1146,10 @@ async fn serve_agent(
                 if count == 0 {
                     let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                     return Ok(match result.code().and_then(|code| u32::try_from(code).ok()).filter(|code| *code <= 255) {
-                        Some(code) if code == u32::from(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                        Some(code) if u8::try_from(code).ok().and_then(launch_failure).is_some() => {
+                            slot.problem = u8::try_from(code).ok().and_then(launch_failure).map(String::from);
+                            (AgentRunOutcome::StartFailed, None)
+                        }
                         Some(code) if code != u32::from(LOST_LEASE) => (AgentRunOutcome::Exited, Some(code)),
                         _ => (AgentRunOutcome::Unconfirmed, None),
                     });
@@ -1013,6 +1161,24 @@ async fn serve_agent(
             }
         }
     }
+}
+
+/// Sets the refs the home brought, once their bundle has all come, and tells it whether they are there.
+async fn finish_refs(outgoing: Sender, transfer: RefsTransfer) -> io::Result<()> {
+    let file = transfer.file();
+    let set = transfer.finish().await;
+    if let Err(problem) = &set {
+        eprintln!("Could not set the refs the home brought: {problem}");
+    }
+    send(
+        &outgoing,
+        WorkerMessage::RefsResult(AgentRefsResult {
+            file,
+            unavailable: set.is_err(),
+            problem: set.err().unwrap_or_default(),
+        }),
+    )
+    .await
 }
 
 /// How a checkpoint part's bytes go to the home: as a patch, a staged patch or commits.
@@ -1183,25 +1349,86 @@ pub enum SlotEnd {
     Removed,
 }
 
+/// How a stream reaches its home.
+#[derive(Clone, Copy)]
+pub enum Route<'a> {
+    /// At one of its addresses (`https://host:port`): straight there, or through its operator's own worker relay
+    /// (relay.rs).
+    Address(&'a str, Option<&'a WorkerRelay<'a>>),
+    /// Through Althar's relay, by one of the home's names for its workers there (`w-…`, althar_relay.rs).
+    Relayed(&'a str),
+}
+
+/// Whether the home answers at `address` now, in the time a stream has to: a TLS handshake, both sides' certificates, and
+/// HTTP/2's, with no call made, so the home sees no stream come and go.
+pub async fn answers_at(address: &str, enrollment: &WorkerEnrollment<'_>) -> bool {
+    matches!(
+        timeout(REPLY_TIMEOUT, async {
+            Ok::<_, Failure>(endpoint(address, enrollment)?.connect().await?)
+        })
+        .await,
+        Ok(Ok(_))
+    )
+}
+
 /// One stream to the home: it waits for work, says so once it takes some (`took`, for another to open beside it), and
 /// serves it.
 pub async fn watch_agent_slot(
-    address: &str,
+    route: Route<'_>,
     enrollment: &WorkerEnrollment<'_>,
-    relay: Option<&WorkerRelay<'_>>,
     config: &AgentConfig,
     journal: &DiagnosticJournal,
     slots: &AgentSlots,
     took: &Cell<bool>,
 ) -> Result<SlotEnd, Failure> {
+    let dialled = Cell::new(None);
+    let result = watch_slot(route, enrollment, config, journal, slots, took, &dialled).await;
+    // Through the relay, an error may be the connection its streams share gone, closed or stalled (its heartbeats
+    // unanswered, its lease run out): the next stream there dials a new one. The others on it end with it, or go on
+    // where it still carries them.
+    if result.is_err()
+        && let Some(dialled) = dialled.get()
+    {
+        slots.forget_relayed(dialled);
+    }
+    result
+}
+
+/// A stream as `watch_agent_slot` says, through the relay on the connection `dialled` names.
+async fn watch_slot(
+    route: Route<'_>,
+    enrollment: &WorkerEnrollment<'_>,
+    config: &AgentConfig,
+    journal: &DiagnosticJournal,
+    slots: &AgentSlots,
+    took: &Cell<bool>,
+    dialled: &Cell<Option<u64>>,
+) -> Result<SlotEnd, Failure> {
     let journal_id = journal.agent_identity()?;
     // What its hello names of the runs kept: one kept after it, it says again.
     let named = slots.kept_so_far();
-    let Some(mut slot) = timeout(REPLY_TIMEOUT, async {
-        let endpoint = endpoint(address, enrollment)?;
-        let channel = match relay {
-            Some(relay) => relay_channel(endpoint, relay).await?,
-            None => endpoint.connect().await?,
+    let relayed = matches!(route, Route::Relayed(_));
+    // Through the relay, until its home answers at one of its addresses again.
+    let direct = slots.direct_so_far();
+    let within = if relayed {
+        RELAYED_REPLY_TIMEOUT
+    } else {
+        REPLY_TIMEOUT
+    };
+    let Some(mut slot) = timeout(within, async {
+        let channel = match route {
+            Route::Address(address, None) => endpoint(address, enrollment)?.connect().await?,
+            Route::Address(address, Some(relay)) => {
+                relay_channel(endpoint(address, enrollment)?, relay).await?
+            }
+            // One connection for all its streams there, each its calls on it.
+            Route::Relayed(name) => {
+                let (channel, shared) = slots
+                    .relayed(name, || relayed_channel(name, enrollment))
+                    .await?;
+                dialled.set(Some(shared));
+                channel
+            }
         };
         let (outgoing, receiver) = mpsc::channel(4);
         let mut hello = AgentWorkerHello {
@@ -1254,6 +1481,13 @@ pub async fn watch_agent_slot(
         {
             return Err(invalid("The home returned an invalid agent worker lease").into());
         }
+        // The protocol its home speaks, for its updater: no release past it (update.rs).
+        if let Some(signed_in) = &config.signed_in {
+            update::keep_home_protocol(
+                &signed_in.with_file_name(update::HOME_PROTOCOL),
+                hello.home_version,
+            );
+        }
         let mut send_heartbeat = interval(HEARTBEAT_EVERY);
         send_heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
         Ok::<_, Failure>(Some(Slot {
@@ -1276,9 +1510,17 @@ pub async fn watch_agent_slot(
                         .collect(),
                 )
             }),
+            provisioning: config
+                .signed_in
+                .as_ref()
+                .map(|_| slots.provisioning.clone()),
+            relays: slots.relays.clone(),
+            addresses: slots.addresses.clone(),
+            previews: relayed.then(|| slots.relayed_previews.clone()),
             reserve_before_transfer: hello.reserve_before_transfer,
             checkpoint_limits: CheckpointLimits::of(hello.takes_large_checkpoints),
             problem: None,
+            keeps_helpers: hello.keeps_helpers,
         }))
     })
     .await??
@@ -1291,6 +1533,8 @@ pub async fn watch_agent_slot(
             message = slot.message() => message?,
             // A run kept since its hello, as when another stream of it ended: it says its hello again, naming that one.
             () = slots.kept_since(named) => return Ok(SlotEnd::Served),
+            // Waiting through the relay, its home answers at one of its addresses again: the next stream opens there.
+            () = slots.direct_since(direct), if relayed => return Ok(SlotEnd::Served),
         };
         break match message {
             // Only ever sent between runs, to a worker whose hello says it can: then the next instruction, on this stream.
@@ -1318,11 +1562,24 @@ pub async fn watch_agent_slot(
             }
             HomeMessage::Resume(resume) => {
                 slots.took(took);
-                if !valid_id(&resume.run_id, "war_") {
+                if !valid_id(&resume.run_id, "war_")
+                    || resume.helpers.len() > 64
+                    || resume
+                        .helpers
+                        .iter()
+                        .any(|helper| !valid_id(&helper.command_id, "proc_"))
+                {
                     return Err(invalid("The home sent an invalid run to take up").into());
                 }
-                let (outcome, exit_code) =
-                    resume_run(&mut slot, config, journal, slots, &resume.run_id).await?;
+                let (outcome, exit_code) = resume_run(
+                    &mut slot,
+                    config,
+                    journal,
+                    slots,
+                    &resume.run_id,
+                    resume.helpers,
+                )
+                .await?;
                 AgentRunExit {
                     run_id: resume.run_id,
                     outcome: outcome.into(),
@@ -1371,42 +1628,59 @@ pub async fn watch_agent_slot(
     };
     let run_id = reply.run_id.clone();
     let start_failed = reply.outcome() == AgentRunOutcome::StartFailed;
+    // Failed here, not held by an older worker's run: a worker its home set up checks itself again.
+    if start_failed
+        && !reply.worker_busy
+        && let Some(provisioning) = &slot.provisioning
+    {
+        provisioning.start_failed();
+    }
     let confirmed = reply.outcome() != AgentRunOutcome::Unconfirmed;
-    timeout(
-        REPLY_TIMEOUT,
-        send(&slot.outgoing, WorkerMessage::Exit(reply)),
-    )
-    .await??;
-    // A successful end follows the home recording the outcome.
-    timeout(REPLY_TIMEOUT, async {
-        while let Some(frame) = slot.incoming.message().await? {
-            match frame.payload {
-                Some(HomeMessage::Heartbeat(_)) => {}
-                Some(HomeMessage::Stop(stop)) if stop.run_id == run_id => {}
-                // Older homes can have already sent workspace bytes when a start fails.
-                Some(
-                    HomeMessage::Checkout(data)
-                    | HomeMessage::SetupChunk(data)
-                    | HomeMessage::SkillsChunk(data),
-                ) if start_failed && data.run_id == run_id && data.data.len() <= CHUNK_BYTES => {}
-                _ => {
-                    return Err(invalid(
-                        "The home sent an unexpected frame after the agent outcome",
-                    )
-                    .into());
+    let said = async {
+        timeout(
+            REPLY_TIMEOUT,
+            send(&slot.outgoing, WorkerMessage::Exit(reply)),
+        )
+        .await??;
+        // A successful end follows the home recording the outcome.
+        timeout(REPLY_TIMEOUT, async {
+            while let Some(frame) = slot.incoming.message().await? {
+                match frame.payload {
+                    Some(HomeMessage::Heartbeat(_)) => {}
+                    Some(HomeMessage::Stop(stop)) if stop.run_id == run_id => {}
+                    // Older homes can have already sent workspace bytes when a start fails.
+                    Some(
+                        HomeMessage::Checkout(data)
+                        | HomeMessage::SetupChunk(data)
+                        | HomeMessage::SkillsChunk(data),
+                    ) if start_failed
+                        && data.run_id == run_id
+                        && data.data.len() <= CHUNK_BYTES => {}
+                    _ => {
+                        return Err(invalid(
+                            "The home sent an unexpected frame after the agent outcome",
+                        )
+                        .into());
+                    }
                 }
             }
-        }
+            Ok::<(), Failure>(())
+        })
+        .await??;
         Ok::<(), Failure>(())
-    })
-    .await??;
+    }
+    .await;
+    // Seen to end here, it ended, whether or not its home heard that before the stream broke: what it made goes
+    // (cleanup.rs). Nothing reads it once it ended, and a home that didn't hear reconciles it, which reads the journal
+    // alone and, with no group there, says it stopped, as it would of the group. Kept, an error just after its end would
+    // leave it here for good, its group keeping the sweep at start from it.
     if confirmed {
         journal.forget_agent_group(&run_id)?;
-        // Recorded and confirmed: nothing will ask for the run again, so what it made goes (cleanup.rs).
         if let Err(error) = forget_run(&config.root, &run_id) {
             eprintln!("Couldn't clean up after agent run {run_id}: {error}");
         }
     }
+    said?;
     Ok(SlotEnd::Served)
 }
 
@@ -1433,6 +1707,16 @@ impl std::fmt::Display for WorkerBusy {
 
 impl std::error::Error for WorkerBusy {}
 
+/// Why a start failed: in the worker's log, and in one bounded line for its home's, as `problem` takes it.
+fn failure(what: &str, error: &dyn std::fmt::Display) -> String {
+    let said = format!("{what}: {error}");
+    eprintln!("{said}");
+    said.chars()
+        .map(|one| if one.is_control() { ' ' } else { one })
+        .take(300)
+        .collect()
+}
+
 async fn execute(
     slot: &mut Slot,
     config: &AgentConfig,
@@ -1443,14 +1727,14 @@ async fn execute(
     let (provider, path) = match config.resolve(run) {
         Ok(placement) => placement,
         Err(error) => {
-            eprintln!("Could not prepare the worker workspace: {error}");
+            slot.problem = Some(failure("Could not prepare the worker workspace", &error));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
     let reservation = match reserve(&run.run_id) {
         Ok(reserved) => reserved,
         Err(error) => {
-            eprintln!("Could not reserve this worker: {error}");
+            slot.problem = Some(failure("Could not reserve this worker", &error));
             if error.kind() == io::ErrorKind::ResourceBusy {
                 return Err(Box::new(WorkerBusy));
             }
@@ -1481,7 +1765,7 @@ async fn execute(
             Ok(Some(setup)) => Some(setup),
             Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
             Err(error) => {
-                eprintln!("Could not receive the worker setup: {error}");
+                slot.problem = Some(failure("Could not receive the worker setup", &error));
                 return Ok((AgentRunOutcome::StartFailed, None));
             }
         }
@@ -1501,7 +1785,10 @@ async fn execute(
                 Ok(Some(files)) => Some(files),
                 Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
                 Err(error) => {
-                    eprintln!("Could not receive the selected worker skills: {error}");
+                    slot.problem = Some(failure(
+                        "Could not receive the selected worker skills",
+                        &error,
+                    ));
                     return Ok((AgentRunOutcome::StartFailed, None));
                 }
             }
@@ -1512,7 +1799,7 @@ async fn execute(
         Ok(Some(path)) => path,
         Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
         Err(error) => {
-            eprintln!("Could not stage the agent checkout: {error}");
+            let said = failure("Could not stage the agent checkout", &error);
             // What the home shows: a disk without room, or a send too large, in words that say what to do.
             slot.problem = error
                 .downcast_ref::<io::Error>()
@@ -1522,7 +1809,8 @@ async fn execute(
                         io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
                     )
                 })
-                .map(ToString::to_string);
+                .map(ToString::to_string)
+                .or(Some(said));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1533,7 +1821,7 @@ async fn execute(
     {
         Ok(setup) => setup,
         Err(error) => {
-            eprintln!("Could not prepare the worker setup: {error}");
+            slot.problem = Some(failure("Could not prepare the worker setup", &error));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1543,7 +1831,10 @@ async fn execute(
     {
         Ok(directory) => directory,
         Err(error) => {
-            eprintln!("Could not prepare the selected worker skills: {error}");
+            slot.problem = Some(failure(
+                "Could not prepare the selected worker skills",
+                &error,
+            ));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1566,7 +1857,7 @@ async fn execute(
     {
         Ok(unit) => unit,
         Err(error) => {
-            eprintln!("Could not prepare the agent unit: {error}");
+            slot.problem = Some(failure("Could not prepare the agent unit", &error));
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1581,6 +1872,8 @@ async fn execute(
             skills: skill_directory,
             tools,
             reservation,
+            managed: None,
+            listener: None,
         },
         Serving::Started,
     )
@@ -1595,10 +1888,15 @@ struct Running {
     skills: Option<SkillDirectory>,
     tools: Vec<String>,
     reservation: Reservation,
+    /// Its commands and helpers, where a kept run brings them back with it.
+    managed: Option<ManagedCommands>,
+    /// Where its agents reach the home's tools: the same port through its stream ending, as they were told it.
+    listener: Option<TcpListener>,
 }
 
 /// Serves a run on this stream until it ends: stopped, its agent gone, or its home's stream lost. A kept run whose home's
-/// stream is lost goes on, its lease renewed here, for its home to take up again on a later stream.
+/// stream is lost goes on, its lease renewed here, for its home to take up again on a later stream: this stream ends in
+/// error, saying no end of it.
 async fn serve_run(
     slot: &mut Slot,
     config: &AgentConfig,
@@ -1617,23 +1915,42 @@ async fn serve_run(
         .transpose()?
         .unwrap_or_default()
         .to_owned();
+    // The listener stays on worker loopback. The home checks both the current run and the MCP session token.
+    if running.run.tools && running.listener.is_none() {
+        running.listener = Some(TcpListener::bind(("127.0.0.1", 0)).await?);
+    }
+    // A kept run's lease is its own (serve_agent): so are its commands'.
+    let first = if running.run.keep {
+        Instant::now() + MAX_LEASE
+    } else {
+        slot.until
+    };
+    let mut managed = match running.managed.take() {
+        Some(managed) => managed,
+        None => ManagedCommands::new(
+            &running.run.run_id,
+            &running.workspace.root,
+            &running.unit.name,
+            &running.tools,
+            slot.outgoing.clone(),
+            first,
+            running.run.keep && slot.keeps_helpers,
+        ),
+    };
     let run = &running.run;
-    let result = match run.tools {
-        true => {
-            // The listener stays on worker loopback. The home checks both
-            // the current run and the MCP session token.
-            let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let result = match &running.listener {
+        Some(listener) => {
             let tools_port = listener.local_addr()?.port();
             let channel = slot.channel.clone();
             tokio::select! {
-                result = serve_agent(slot, &mut running.unit, run, config, &running.workspace, tools_port, &skills_path, &running.tools, serving) => result,
+                result = serve_agent(slot, &mut running.unit, run, config, &running.workspace, tools_port, &skills_path, &mut managed, &serving) => result,
                 bridge = forward_tools(listener, channel, &run.run_id) => {
                     bridge?;
                     Err(invalid("The worker tool bridge stopped").into())
                 }
             }
         }
-        false => {
+        None => {
             serve_agent(
                 slot,
                 &mut running.unit,
@@ -1642,14 +1959,16 @@ async fn serve_run(
                 &running.workspace,
                 0,
                 &skills_path,
-                &running.tools,
-                serving,
+                &mut managed,
+                &serving,
             )
             .await
         }
     };
     let lost = matches!(result, Err(_) | Ok((AgentRunOutcome::Unconfirmed, _)));
     if running.run.keep && lost && !cgroup_empty(&running.unit.group) {
+        // Its helpers go on, where its home takes them up again; anything else of it stops.
+        managed.detach();
         let Running {
             run,
             unit,
@@ -1657,10 +1976,27 @@ async fn serve_run(
             skills,
             tools,
             reservation,
+            listener,
+            ..
         } = running;
-        slots.detach(run, unit, workspace, skills, tools, reservation);
-        return result;
+        slots.detach(
+            run,
+            unit,
+            workspace,
+            skills,
+            tools,
+            reservation,
+            managed,
+            listener,
+        );
+        // Kept going, it has no end to say: its stream ends with none, and its home holds it for the next stream, whose
+        // hello names it kept. An end said here would wait in the connection for a home asleep while its lease ran out,
+        // which would read it as the run's as it woke, and close the lead still at work in it.
+        return Err(result.err().unwrap_or_else(|| {
+            invalid("The home stopped renewing the agent lease: the run is kept going").into()
+        }));
     }
+    drop(managed);
     if !stop_group(&running.unit.name, &running.unit.group).await {
         return Ok((AgentRunOutcome::Unconfirmed, None));
     }
@@ -1675,6 +2011,7 @@ async fn resume_run(
     journal: &DiagnosticJournal,
     slots: &AgentSlots,
     run_id: &str,
+    helpers: Vec<AgentHelperResume>,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let Some(kept) = slots.take(run_id) else {
         if slots.serve(run_id).is_none() {
@@ -1713,8 +2050,10 @@ async fn resume_run(
             skills: kept.skills,
             tools: kept.tools,
             reservation: kept.reservation,
+            managed: kept.managed,
+            listener: kept.listener,
         },
-        Serving::Resumed,
+        Serving::Resumed(helpers),
     )
     .await
 }
@@ -1874,6 +2213,135 @@ mod config_tests {
     }
 
     #[test]
+    fn a_run_resolves_to_its_projects_agent_and_a_folder_a_new_attempt_never_shares()
+    -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("workspaces");
+        crate::agent_workspace::private_directory(&root)?;
+        let binary = std::env::current_exe()?.canonicalize()?;
+        let project = format!("proj_{}", "1".repeat(32));
+        let config = temp.path().join("agents.conf");
+        let agent = |provider: &str| format!("{project}\t{provider}\t{}\n", binary.display());
+        fs::write(&config, format!("{}\n{}", root.display(), agent("codex")))?;
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+        let loaded = AgentConfig::read(&config)?;
+        let root = root.canonicalize()?;
+        assert_eq!(loaded.workspaces(), root);
+        let run = AgentRunStart {
+            run_id: format!("war_{}", "a".repeat(32)),
+            workspace_id: format!("ws_{}", "b".repeat(32)),
+            project_id: project.clone(),
+            provider_id: "codex".into(),
+            ..Default::default()
+        };
+        let (provider, folder) = loaded.resolve(&run)?;
+        assert_eq!(provider.map(|one| &one.executable), Some(&binary));
+        assert_eq!(folder, root.join(&project).join(&run.workspace_id));
+        // A run that brings its checkout has a folder of its own, beside any an interrupted agent left.
+        let sent = AgentRunStart {
+            source: Some(crate::wire::AgentWorkspaceSource::default()),
+            ..run.clone()
+        };
+        assert_eq!(
+            loaded.resolve(&sent)?.1,
+            root.join(&project)
+                .join(format!("{}-{}", run.workspace_id, run.run_id))
+        );
+        // A folder with no agent of its own opens for any agent of its project, and may be kept.
+        let folder_alone = AgentRunStart {
+            provider_id: String::new(),
+            keep: true,
+            ..run.clone()
+        };
+        assert!(loaded.resolve(&folder_alone)?.0.is_none());
+        for refused in [
+            AgentRunStart {
+                run_id: "war_1".into(),
+                ..run.clone()
+            },
+            AgentRunStart {
+                workspace_id: "ws_1".into(),
+                ..run.clone()
+            },
+            AgentRunStart {
+                keep: true,
+                ..run.clone()
+            },
+            AgentRunStart {
+                provider_id: "claude".into(),
+                ..run.clone()
+            },
+            AgentRunStart {
+                project_id: format!("proj_{}", "2".repeat(32)),
+                ..folder_alone.clone()
+            },
+        ] {
+            assert!(loaded.resolve(&refused).is_err(), "{refused:?}");
+        }
+        // Not set up by its home: nothing is said of who is signed in or ready, and it has no MCP servers.
+        assert!(loaded.signed_in().is_empty());
+        assert!(loaded.readiness().is_none());
+        assert!(loaded.mcp_for(&project).is_empty());
+        // No agent, a root that isn't a path, an agent twice or with no name, or one inside the workspaces.
+        let inside = root.join("agent");
+        fs::copy(&binary, &inside)?;
+        for text in [
+            format!("{}\n", root.display()),
+            format!("workspaces\n{}", agent("codex")),
+            format!("{}\n{}{}", root.display(), agent("codex"), agent("codex")),
+            format!("{}\n{}", root.display(), agent("")),
+            format!(
+                "{}\n{project}\tcodex\t{}\n",
+                root.display(),
+                inside.display()
+            ),
+            format!("{}\n{}\0", root.display(), agent("codex")),
+        ] {
+            fs::write(&config, &text)?;
+            assert!(AgentConfig::read(&config).is_err(), "{text}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_unit_passes_its_agent_input_on_and_takes_a_later_lease_until_a_frame_it_cant_read()
+    -> io::Result<()> {
+        let later = monotonic_ms() + 120_000;
+        let (mut control, mut permit) = tokio::net::unix::pipe::pipe()?;
+        let (deadline, lease) = watch::channel(monotonic_ms() + 60_000);
+        let (mut stdin, mut agent) = duplex(64);
+        unit_write(&mut control, b"hello, ").await?;
+        control.write_u8(UNIT_LEASE).await?;
+        control.write_u64_le(later).await?;
+        unit_write(&mut control, b"again").await?;
+        control.write_u8(9).await?;
+        let ended = control_input(&mut permit, &mut stdin, deadline).await;
+        assert!(ended.is_err_and(|error| error.to_string() == "Invalid agent unit control frame"));
+        assert_eq!(*lease.borrow(), later);
+        drop(stdin);
+        let mut written = String::new();
+        agent.read_to_string(&mut written).await?;
+        assert_eq!(written, "hello, again");
+        // A lease that has run out, or input of nothing, ends it.
+        for (kind, rest) in [
+            (UNIT_LEASE, monotonic_ms().to_le_bytes().to_vec()),
+            (UNIT_INPUT, vec![0, 0]),
+        ] {
+            let (mut control, mut permit) = tokio::net::unix::pipe::pipe()?;
+            control.write_u8(kind).await?;
+            control.write_all(&rest).await?;
+            let deadline = watch::channel(monotonic_ms() + 60_000).0;
+            let (mut stdin, _agent) = duplex(64);
+            assert!(
+                control_input(&mut permit, &mut stdin, deadline)
+                    .await
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn an_agent_for_any_project_runs_for_each_the_home_sends_and_says_who_is_signed_in()
     -> io::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -1904,5 +2372,23 @@ mod config_tests {
         assert_eq!(loaded.signed_in(), vec!["codex".to_owned()]);
         assert_eq!(loaded.release, "0.11.0");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod start_failure_tests {
+    #[test]
+    fn keeps_why_the_launcher_failed_in_its_exit() {
+        let said = super::launch_failure(super::NOT_PERMITTED_TO_START);
+        assert!(said.is_some_and(|why| why.ends_with("permission denied.")));
+        assert_eq!(super::launch_failure(1), None);
+    }
+
+    #[test]
+    fn says_why_in_one_bounded_line() {
+        let said = super::failure("Could not prepare the agent unit", &"no\nbus");
+        assert_eq!(said, "Could not prepare the agent unit: no bus");
+        let long = super::failure("Could not reserve this worker", &"x".repeat(900));
+        assert_eq!(long.chars().count(), 300);
     }
 }

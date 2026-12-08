@@ -70,7 +70,7 @@ test('a home’s window opens a terminal on the home, which runs what is typed',
     daemon.once('error', () => done())
   })
   const repo = repository(root)
-  const { electronApp, page } = await launch(root, { ALTHAR_API_SOCKET: '1' }).catch(async (error: unknown) => {
+  const { electronApp, page } = await launch(root).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     throw error
@@ -119,14 +119,15 @@ test('a home’s window opens a terminal on the home, which runs what is typed',
     await expect(remote.getByRole('button', { name: 'runner-1, over SSH. Computers', exact: true })).toBeVisible()
     await remote
       .getByRole('complementary', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
-    await expect(remote.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
 
     // Ctrl+`: the status line, with a terminal on the home in its drawer, the keys its.
     await expect(async () => {
-      if ((await line(remote).count()) === 0) await remote.keyboard.press('Control+Backquote')
-      await expect(line(remote).getByRole('button', { name: 'meridian', exact: true })).toBeVisible({ timeout: budget.small })
+      if ((await line(remote).getByRole('button', { name: 'kestrel', exact: true }).count()) === 0)
+        await remote.keyboard.press('Control+Backquote')
+      await expect(line(remote).getByRole('button', { name: 'kestrel', exact: true })).toBeVisible({ timeout: budget.small })
     }).toPass()
     await expect(drawer(remote)).toBeVisible()
     await expect(drawer(remote).locator('.xterm-helper-textarea')).toBeFocused()

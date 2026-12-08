@@ -107,7 +107,7 @@ jobs:
       - run: bun run check
       - run: bun run test --maxWorkers=1
       # A worker installs from a release of its own, signed beside the home's; the home's carries the native worker too,
-      # for workers installed from it before they had their own, until they move (apps/host/src/workerSetup.ts update).
+      # for workers installed from it before they had their own, until they move (apps/host/src/setup/workerSetup.ts update).
       - name: Build the native worker
         working-directory: .
         run: |

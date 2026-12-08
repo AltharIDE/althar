@@ -28,15 +28,22 @@ export type Act =
   | { readonly uses: string }
   /**
    * Calls one of Althar's tools with this input; or, where the call Althar tells the agent to make is what the test is
-   * about, with what the test reads in the prompt the turn was given. `refused` where Althar is to refuse it.
+   * about, with what the test reads in the prompt the turn was given. `refused` where Althar is to refuse it. `asks`, it
+   * asks for the call first as that agent's bridge does, and makes it only where Althar allows it: `codex`, as codex-acp
+   * 2.13.0 asks for an MCP tool, kind `execute`, titled `althar: report_review`, its input `{ server, tool, arguments }`.
    */
   | {
       readonly call: string
       readonly input?: ToolInput | ((given: string) => ToolInput)
       readonly refused?: true
+      readonly asks?: 'codex'
     }
+  /** Leaves `bun dev` running in the background, as Claude Code reports a command it sends there, saying where it serves: stopping it ends it. */
+  | { readonly serve: true }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
+  /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */
+  | { readonly merge: string }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**

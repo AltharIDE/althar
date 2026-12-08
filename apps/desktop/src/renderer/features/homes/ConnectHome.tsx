@@ -2,10 +2,10 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui/primitives'
 
-import type { CheckedHome, HomesHost, SshHomeTarget } from '../../../homes'
-import { device } from '../../shared/device'
+import type { CheckedHome, HomesHost, SshHomeTarget } from '../../../homes/homes'
+import { device } from '../../shared/words/device'
 import { Board, CodeField, HostField, LaterProblem, MethodSwitch, NameField, Options, Routes, type Route, type View } from './Drawing'
-import { type ExperimentalStore, useExperimental } from './Experimental'
+import { type ExperimentalStore, useExperimental } from './experimental'
 import { InstallDone, installActions, InstallSteps, useSetup } from './SetUp'
 import { useFlow } from './useFlow'
 import { homeProblem, nameFrom } from './useHomes'
@@ -221,10 +221,13 @@ export function ConnectHome({
   onClose,
   onHide = onClose,
   said,
+  accounts = false,
 }: {
   homes: HomesHost
   /** Where Homes being experimental is kept as said, once for every window. Without it, it isn't said. */
   said?: ExperimentalStore | undefined
+  /** Whether the person's Althar account is on (its feature flag, off until accounts ship): only then is the relay said. */
+  accounts?: boolean
   /** The person's first home: it opens on what a home is. */
   first?: boolean
   onClose: () => void
@@ -234,6 +237,8 @@ export function ConnectHome({
   const finished = useRef(() => {})
   const experimental = useExperimental(said, c.experimental)
   const flow = useFlow(homes, () => finished.current())
+  // Said only while the person's Althar account is on (its feature flag), as the relay's other offers are.
+  const relayed = accounts && flow.pair.info?.relayed === true
   const install = useSetup(homes, flow)
   useEffect(() => {
     finished.current = () => {
@@ -414,7 +419,10 @@ export function ConnectHome({
                         On the host, <Code>althar-host status</Code> prints the same identity. Connect only if it does.
                       </>
                     ) : (
-                      'Tasks and conversations are available. Approvals need a trusted device.'
+                      <>
+                        Tasks and conversations are available. Approvals need a trusted device.
+                        {relayed && ' Away from its network, it’s reached through Althar’s relay.'}
+                      </>
                     )}
                   </p>
                 )}

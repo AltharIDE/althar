@@ -1,6 +1,6 @@
 name: harness
 
-# On a pull request: the checks and unit tests its change reaches (packages/testing/src/select.ts). Once it is ready
+# On a pull request: the checks and unit tests its change reaches (packages/testing/src/ci/select.ts). Once it is ready
 # for review, every package it reaches that gates on its coverage measures its whole suite with it: the runtime in four
 # parts and a job that gates the whole, each other package (connectors, contracts, transport-node, domain,
 # persistence-sqlite, provider-adapters, skills and the CLI) in a job of its own, which runs its selected tests too. So a
@@ -31,6 +31,7 @@ on:
         '.node-version',
         'lint/**',
         'patches/**',
+        'scripts/**/*.ts',
         'packages/testing/**',
         '.github/actions/flaky/**',
         '.github/actions/electron/**',
@@ -99,7 +100,7 @@ jobs:
         env:
           COVERAGE: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true }}
           QUEUE_ENTRIES: ${{ github.event_name == 'merge_group' && format('{0}/queue/entries.json', runner.temp) || '' }}
-        run: bun packages/testing/src/select.ts plan harness "$RUNNER_TEMP/changed"
+        run: bun packages/testing/src/ci/select.ts plan harness "$RUNNER_TEMP/changed"
       - id: durations
         uses: ./.github/actions/durations
         with:
@@ -130,7 +131,7 @@ jobs:
       - uses: ./.github/actions/electron
         with:
           binary: 'false'
-      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - if: contains(toJSON(matrix), '"shard"')
         uses: ./.github/actions/durations
         with:
@@ -139,7 +140,7 @@ jobs:
       - uses: ./.github/actions/flaky/quarantine
       - env:
           PLAN: ${{ toJSON(matrix) }}
-        run: bun packages/testing/src/select.ts run
+        run: bun packages/testing/src/ci/select.ts run
       # Tests that failed, then passed on their retry, filed as issues (packages/testing).
       - if: always()
         uses: ./.github/actions/flaky
@@ -188,8 +189,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.runtime == 'true' && github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    # A few times a part's usual run, so a hang fails here, not at the limit.
-    timeout-minutes: 15
+    # Twice a part's usual run, as post-merge's parts: its heaviest files slow one another where they land on the same
+    # part. A test that hangs fails at its own budget long before.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -208,7 +210,7 @@ jobs:
       - uses: ./.github/actions/electron
         with:
           binary: 'false'
-      # Each part takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # Each part takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - uses: ./.github/actions/durations
         with:
           run: ${{ needs.plan.outputs.durations }}
@@ -290,7 +292,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          for run in $(gh run list --workflow post-merge.yml --branch main --status completed --limit 10 --json databaseId --jq '.[].databaseId'); do
+          # A cancelled run's may have been measured without a part that ran out of time.
+          for run in $(gh run list --workflow post-merge.yml --branch main --status completed --limit 10 --json databaseId,conclusion --jq '.[] | select(.conclusion != "cancelled") | .databaseId'); do
             if gh run download "$run" --name runtime-coverage-summary --dir "$RUNNER_TEMP/main-coverage"; then
               echo "Main's runtime coverage, from post-merge run $run"
               break

@@ -27,7 +27,7 @@
 .both .line {
   grid-template-columns: 42px 42px 18px 1fr;
 }
-/* a long diff's rows, a chunk at a time (lib/chunks.ts): one away from the screen isn't laid out or painted, and holds the
+/* a long diff's rows, a chunk at a time (lib/code/chunks.ts): one away from the screen isn't laid out or painted, and holds the
    size its rows take, a line's height each (a fold's with its padding, a note's a guess) and as wide as its longest line
    with its numbers and sign, so the scrollbar is right before it is drawn; once drawn, the size it was */
 .chunk {

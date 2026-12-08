@@ -1,32 +1,33 @@
 import { type ApiHandlers, codedError } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect, Option } from 'effect'
+import { Effect, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { pauseGoal } from '../threadGoals'
-import { Automations } from '../Automations'
-import { Changes } from '../Changes'
-import { RetryRefused } from '../errors'
-import type { Instance } from '../Instance'
-import { Permissions } from '../Permissions'
-import { Questions } from '../Questions'
-import { Busy } from '../Busy'
-import * as Runtime from '../Runtime'
-import { Coordinator } from '../Coordinator'
-import { Runs } from '../Runs'
-import { Tasks } from '../Tasks'
-import { Sessions } from '../Sessions'
-import { askToFix } from '../startCause'
-import { cancelWaitingTurn } from '../upNextMoves'
+import { pauseGoal } from '../sessions/threadGoals'
+import { Automations } from '../workflow/tasks/automations'
+import { Changes } from '../workflow/changes/changes'
+import { RetryRefused } from '../kit/errors/errors'
+import type { Instance } from '../store/instance/instance'
+import { Permissions } from '../policy/permissions/permissions'
+import { Questions } from '../policy/permissions/questions'
+import { Busy } from '../workflow/busy/busy'
+import * as Runtime from '../runtime'
+import { Coordinator } from '../coordinator/coordinator'
+import { Runs } from '../workflow/runs/runs'
+import { Tasks } from '../workflow/tasks/tasks'
+import { Sessions } from '../sessions/sessions'
+import { askToFix } from '../agents/installs/startCause'
+import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
 
 /**
  * A thread's agent session and its turns: starting and stopping it, interrupting, trying again, compacting, undoing a turn.
  * The answers the person gives an agent: permissions, questions, a stuck step, a held step, a checkout.
  */
-export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: ApiKit) =>
+export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, identity }: ApiKit) =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<Instance | Crypto.Crypto>()
+    const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const sessions = yield* Sessions
     const permissions = yield* Permissions
     const questions = yield* Questions
@@ -35,9 +36,9 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
     const coordinator = yield* Coordinator
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
-    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     // What asking the coordinator to fix a step's local cause reads, as the services have it.
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     const pullRequests = yield* Changes
     const busy = yield* Busy
     const automations = yield* Automations
@@ -70,10 +71,12 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
       TryAgain: ({ threadId }) =>
         api(
           Effect.gen(function* () {
-            // What goes again counts as the person's word: a socket tries again only the latest turn, which failed, with nothing said since.
-            if (identity.role === 'socket' && !(yield* sessions.retriesLastFailedAlone(threadId)))
+            // What goes again at a press counts as the person's word: a socket tries again only a failed turn with none of theirs
+            // in it or waiting. Only the person's own Try again lets go what was held for them.
+            if (identity.role === 'socket' && !(yield* sessions.retriesNothingOfTheirs(threadId)))
               return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
-            if (!(yield* sessions.tryAgain(threadId))) return yield* new RetryRefused()
+            if (!(yield* sessions.tryAgain(threadId, sender.kind === 'window' || sender.kind === 'paired_device')))
+              return yield* new RetryRefused()
           }),
         ),
       CompactContext: ({ commandId, threadId }) =>
@@ -96,6 +99,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
               attentionId,
               answer,
               sender,
+              from: answersFrom,
             })
           }),
         ),
@@ -153,10 +157,10 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
                       // starts is the record of that answer, and takes the call back; "Leave it" answers it.
                       if (on.state !== 'open') return
                       if (answers.next?.values.includes('run') === true) return yield* automations.runNow(on.automationId, actorId)
-                      yield* questions.answer({ envelope: said, attentionId, answers })
+                      yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                       return
                     }
-                    const answered = yield* questions.answer({ envelope: said, attentionId, answers })
+                    const answered = yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                     if (answered.told) return
                     // The coordinator that asked has gone: the answer is told to the one on its thread next.
                     yield* coordinator.say({
@@ -170,7 +174,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
                       quiet: true,
                     })
                   })
-                : runs.answer({ envelope: said, attentionId, answers })
+                : runs.answer({ envelope: said, sender: answersFrom, attentionId, answers })
             // A task's question is answered in the task's turn: stopping it comes first, and the question is withdrawn, or
             // after, and the agent the answer started stops.
             const [asked] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM attention_requests WHERE id = ${attentionId}`
@@ -182,6 +186,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
           Effect.gen(function* () {
             yield* permissions.answer({
               envelope: yield* envelope('attention.answer', { attentionId, decision, reason, always }, commandId),
+              sender: answersFrom,
               attentionId,
               decision,
               ...(reason === undefined ? {} : { reason }),

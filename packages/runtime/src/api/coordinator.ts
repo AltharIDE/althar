@@ -1,21 +1,22 @@
 import type { ApiHandlers } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect } from 'effect'
+import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Agents } from '../Config'
-import { modelNamer } from '../coordinatorNews'
-import { teamChanges, teamLine } from '../teamWords'
-import { addItem } from '../threads'
-import type { Instance } from '../Instance'
-import { Models } from '../Models'
-import { Queries } from '../Queries'
-import { TaskActions } from '../TaskActions'
-import { Helpers } from '../Helpers'
-import { Runs } from '../Runs'
-import { Sessions } from '../Sessions'
-import { stopWaiting } from '../waits'
+import { Agents } from '../store/instance/config'
+import { modelNamer } from '../sessions/briefs/coordinatorNews'
+import { teamChanges, teamLine } from '../workflow/plans/teamWords'
+import { addItem } from '../store/threads/threads'
+import type { Instance } from '../store/instance/instance'
+import { Models } from '../agents/models/models'
+import { Queries } from '../read/queries/queries'
+import { TaskActions } from '../coordinator/taskActions'
+import { Helpers } from '../coordinator/helpers'
+import { Runs } from '../workflow/runs/runs'
+import { Sessions } from '../sessions/sessions'
+import { stopWaiting } from '../workspace/tasks/waits'
 import type { ApiKit } from './kit'
 
 /**
@@ -31,7 +32,7 @@ export const coordinatorHandlers = ({ actorId, api, envelope, identity }: ApiKit
     const runs = yield* Runs
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     const agents = yield* Agents
     const taskActions = yield* TaskActions
     return {

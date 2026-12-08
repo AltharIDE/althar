@@ -1,13 +1,17 @@
 import { CURRENT, isOut, RELEASES, releaseUrl } from '../content/changelog'
+import { comparisonAt } from '../content/compare'
+import type { DocPath } from '../content/docs'
 import { LINKS } from '../content/facts'
 import { PAGE_META, type PagePath } from '../content/pages'
+import { postAt } from '../content/posts'
 import { SHIFTS } from '../content/shifts'
 import { newestFirst } from '../shifts/group'
 import { urlOf } from './meta'
 
 /*
  * What each page is, in schema.org terms, for search engines and AI
- * assistants: the product, the shifts with their sources, the releases, the thesis. Only
+ * assistants: the product, the shifts with their sources, the releases, the
+ * thesis, the comparisons and the guides. Only
  * what the site itself says: the app's description is the home page's, its
  * systems are the ones the page names, and each shift is its line, its day
  * and its source. Pure, so the prerender and the tests share it.
@@ -177,7 +181,7 @@ function thesis(origin: string): object[] {
 
 /** A plain page: its name, description and preview, and its place in the site. */
 const webPage =
-  (path: '/wallpaper' | '/office-hours' | '/privacy' | '/docs') =>
+  (path: '/wallpaper' | '/office-hours' | '/privacy' | DocPath) =>
   (origin: string): object[] => {
     const page = PAGE_META[path]
     const url = urlOf(origin, page.path)
@@ -196,6 +200,62 @@ const webPage =
     ]
   }
 
+/** A comparison: a page about Althar and another tool, as of the day the other's facts were checked. */
+const comparison =
+  (path: '/compare/t3-code') =>
+  (origin: string): object[] => {
+    const page = PAGE_META[path]
+    const url = urlOf(origin, page.path)
+    const c = comparisonAt(path)
+    return [
+      {
+        '@context': CONTEXT,
+        '@type': 'WebPage',
+        '@id': url,
+        url,
+        name: page.name,
+        description: page.description,
+        image: urlOf(origin, page.image),
+        ...(c
+          ? {
+              dateModified: c.checked,
+              about: [{ '@id': ids(origin).app }, { '@type': 'SoftwareApplication', name: c.rival.name, url: c.rival.site }],
+            }
+          : {}),
+        isPartOf: { '@id': ids(origin).site },
+      },
+      breadcrumbs(origin, path),
+    ]
+  }
+
+/** A guide: an article by Althar, as of the day its facts were checked. */
+const guide =
+  (path: '/compare/conductor-alternatives') =>
+  (origin: string): object[] => {
+    const page = PAGE_META[path]
+    const url = urlOf(origin, page.path)
+    const org = { '@id': ids(origin).org }
+    const post = postAt(path)
+    return [
+      {
+        '@context': CONTEXT,
+        '@type': 'Article',
+        '@id': url,
+        url,
+        mainEntityOfPage: url,
+        headline: page.name,
+        description: page.description,
+        image: urlOf(origin, page.image),
+        inLanguage: 'en',
+        ...(post ? { dateModified: post.updated } : {}),
+        author: org,
+        publisher: org,
+        isPartOf: { '@id': ids(origin).site },
+      },
+      breadcrumbs(origin, path),
+    ]
+  }
+
 const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/': home,
   '/shifts': shifts,
@@ -205,6 +265,14 @@ const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/office-hours': webPage('/office-hours'),
   '/privacy': webPage('/privacy'),
   '/docs': webPage('/docs'),
+  '/docs/agents': webPage('/docs/agents'),
+  '/docs/projects': webPage('/docs/projects'),
+  '/docs/coordinator': webPage('/docs/coordinator'),
+  '/docs/tasks': webPage('/docs/tasks'),
+  '/docs/homes': webPage('/docs/homes'),
+  '/docs/workers': webPage('/docs/workers'),
+  '/compare/t3-code': comparison('/compare/t3-code'),
+  '/compare/conductor-alternatives': guide('/compare/conductor-alternatives'),
 }
 
 /** A page's schema.org data, with absolute addresses from `origin`. None for a page kept out of search. */

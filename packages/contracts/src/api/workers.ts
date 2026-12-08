@@ -1,13 +1,12 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { OpenLiterals } from '../open'
 import {
   WorkerPreviewRequest,
   WorkerPreviewResponse,
   WorkerPreviewRun,
   WorkerPreviewSocketData,
   WorkerPreviewSocketId,
-} from '../workerPreview'
+} from '../workers/workerPreview'
 import {
   WorkerFile,
   WorkerFileRequest,
@@ -16,7 +15,9 @@ import {
   WorkerSnapshotChunkRequest,
   WorkerSnapshotId,
   WorkerSnapshotRequest,
-} from '../workerSnapshot'
+} from '../workers/workerSnapshot'
+import { RelayWorkerName } from '../homes/relayNames'
+import { OpenLiterals } from '../versions/open'
 import { call, ClientAuthority, command, stream } from './rpc'
 import { AgentsAtOnce, AtOnceCount } from './settings'
 
@@ -167,6 +168,12 @@ export const HomeWorker = Schema.Struct({
   release: Schema.optionalKey(Schema.String),
   /** It updates when its home asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
   updatesOnRequest: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Of it and its home, the one to update for the protocol they speak, where one is: connected, the worker, a version
+   * behind its home, which serves it all the same; not, the one whose version keeps it from connecting. None from an
+   * older home; `unknown`, one a newer home names that this client doesn't.
+   */
+  behind: Schema.optionalKey(OpenLiterals(['worker', 'home'], 'unknown')),
   /** Where an update the person asked of it stands, where one was. */
   update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */
@@ -217,6 +224,11 @@ export const WorkerGrant = Schema.Struct({
   port: Schema.Int,
   /** Where the worker may reach the home, `host:port`, best first. */
   addresses: Schema.Array(Schema.String),
+  /**
+   * Where it reaches the home where none of those answers: the home's names for its workers at Althar's relay, in order,
+   * where its relay is on as it signs the worker. A home without one, or an older home, gives none.
+   */
+  relays: Schema.optional(Schema.Array(RelayWorkerName).check(Schema.isMaxLength(8))),
 })
 export type WorkerGrant = typeof WorkerGrant.Type
 const WorkerId = Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))

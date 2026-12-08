@@ -1,13 +1,14 @@
 import { Dialog } from 'radix-ui'
 import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useControlled } from '../../lib/controlled'
+import { cx } from '../../lib/dom/cx'
+import { useControlled } from '../../lib/dom/controlled'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
-import type { ImageRef } from '../Shell/Shell'
+import type { ImageRef, PictureSaved } from '../Shell/Shell'
 import s from './Lightbox.module.css'
 import { recordingPoster } from './poster'
+import { savable, type SavePictureText, savePictureText, savingLooks, useSaving } from './SavePicture'
 
 export interface ImageViewText {
   /** Said in the picture's place when it couldn't be shown. */
@@ -147,6 +148,7 @@ export interface LightboxText {
   /** Announced as another one shows. */
   moved: (name: string, n: number, of: number) => string
   image: Partial<ImageViewText>
+  save: Partial<SavePictureText>
 }
 
 export const lightboxText: LightboxText = {
@@ -160,6 +162,7 @@ export const lightboxText: LightboxText = {
   position: (n, of) => `${n} of ${of}`,
   moved: (name, n, of) => `${name}, ${n} of ${of}`,
   image: {},
+  save: {},
 }
 
 export interface LightboxProps {
@@ -173,6 +176,8 @@ export interface LightboxProps {
   onClose: () => void
   /** Open the image in the system's viewer. Without it, there is no such button. */
   onOpen?: (image: ImageRef) => void
+  /** Saves the one showing, its full-size original, where the person chooses. Without it, there is no such button. */
+  onSave?: (image: ImageRef) => Promise<PictureSaved>
   text?: Partial<LightboxText>
 }
 
@@ -184,7 +189,7 @@ export interface LightboxProps {
  * shows the picture at its actual size, scrolling where it is larger than the screen. Mount it to
  * open it.
  */
-export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClose, onOpen, text }: LightboxProps) {
+export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClose, onOpen, onSave, text }: LightboxProps) {
   const t = { ...lightboxText, ...text }
   const [at, setAt] = useControlled(index, defaultIndex, onIndexChange)
   /* what had focus when it opened, which gets it back when it closes */
@@ -299,6 +304,7 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
                     <ActionButton tone="onDark" icon="chevron" aria-label={t.next} onClick={() => move(1)} />
                   </>
                 )}
+                {onSave && savable(image) && <SaveShown key={image.src} image={image} save={onSave} text={t.save} />}
                 {onOpen && (
                   <ActionButton tone="onDark" icon="external" onClick={() => onOpen(image)}>
                     {t.open}
@@ -321,5 +327,25 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  )
+}
+
+/** Download, beside the picture's name: the one showing, each picture's save its own, so moving on starts afresh. Where it
+ * wasn't kept it says why, and a press tries again. */
+function SaveShown({
+  image,
+  save,
+  text,
+}: {
+  image: ImageRef
+  save: (image: ImageRef) => Promise<PictureSaved>
+  text: Partial<SavePictureText>
+}) {
+  const { saving, start } = useSaving(save)
+  const { icon, label } = savingLooks(saving, { ...savePictureText, ...text })
+  return (
+    <ActionButton tone="onDark" icon={icon} aria-busy={saving.kind === 'busy' || undefined} onClick={() => start(image)}>
+      {saving.kind === 'failed' ? saving.why : label}
+    </ActionButton>
   )
 }
