@@ -165,6 +165,8 @@ const PullAnswer = Schema.Struct({
   // Worked out in the background: null until GitHub has, and said only when one pull request is read.
   mergeable: Schema.optional(Schema.NullOr(Schema.Boolean)),
   mergeable_state: Schema.optional(Schema.NullOr(Schema.String)),
+  // Auto-merge as it stands: null where it is off, said only when one pull request is read.
+  auto_merge: Schema.optional(Schema.NullOr(Schema.Unknown)),
   updated_at: Schema.String,
 })
 type PullAnswer = typeof PullAnswer.Type
@@ -299,6 +301,7 @@ const changeOf = (pull: PullAnswer): ChangeRequest => ({
   updatedAt: pull.updated_at,
   ...(headRepositoryOf(pull) === undefined ? {} : { headRepository: headRepositoryOf(pull) }),
   ...(pull.maintainer_can_modify === undefined ? {} : { maintainerEdits: pull.maintainer_can_modify }),
+  ...(pull.auto_merge === undefined ? {} : { autoMerge: pull.auto_merge !== null }),
   // Not mergeable, or `dirty`, is GitHub's way of saying the merge conflicts.
   ...(pull.mergeable === false || pull.mergeable_state === 'dirty'
     ? { conflicts: true }
@@ -517,14 +520,61 @@ const DEQUEUE = `mutation($id: ID!) {
   dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { id } }
 }`
 
-/** Whether a branch merges through a merge queue, which GraphQL alone says. */
+/** Whether a branch merges through a merge queue, which GraphQL alone says, and whether its repository allows auto-merge. */
 const BRANCH_QUEUE = `query($owner: String!, $name: String!, $branch: String!) {
-  repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { id } }
+  repository(owner: $owner, name: $name) { autoMergeAllowed mergeQueue(branch: $branch) { id } }
 }`
 
 const BranchQueueAnswer = Schema.Struct({
-  repository: Schema.NullOr(Schema.Struct({ mergeQueue: Schema.NullOr(Schema.Struct({ id: Schema.String })) })),
+  repository: Schema.NullOr(
+    Schema.Struct({
+      autoMergeAllowed: Schema.optional(Schema.Boolean),
+      mergeQueue: Schema.NullOr(Schema.Struct({ id: Schema.String })),
+    }),
+  ),
 })
+
+/** Where a pull request stands for merging, as GitHub sums it up, and whether its auto-merge is on. */
+const AUTO_MERGE_STATE = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    autoMergeAllowed
+    pullRequest(number: $number) { mergeStateStatus autoMergeRequest { enabledAt } }
+  }
+}`
+
+const AutoMergeStateAnswer = Schema.Struct({
+  repository: Schema.NullOr(
+    Schema.Struct({
+      autoMergeAllowed: Schema.optional(Schema.Boolean),
+      pullRequest: Schema.NullOr(
+        Schema.Struct({
+          mergeStateStatus: Schema.optional(Schema.String),
+          autoMergeRequest: Schema.optional(Schema.NullOr(Schema.Unknown)),
+        }),
+      ),
+    }),
+  ),
+})
+
+/**
+ * Where GitHub would merge a pull request now, its hooks and its optional checks aside: `gh pr merge --auto` merges these
+ * at once rather than turning auto-merge on, which GitHub refuses for them, and so do T3 Code and Orca.
+ */
+const MERGEABLE_NOW: ReadonlySet<string> = new Set(['CLEAN', 'HAS_HOOKS', 'UNSTABLE'])
+
+/** Turns GitHub's auto-merge on, only at the head Althar read: it merges once the branch's rules are met. */
+const ENABLE_AUTO_MERGE = `mutation($id: ID!, $head: GitObjectID, $method: PullRequestMergeMethod) {
+  enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method }) {
+    pullRequest { autoMergeRequest { enabledAt } }
+  }
+}`
+
+/** Turns it off before it merges. */
+const DISABLE_AUTO_MERGE = `mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { id } }
+}`
+
+const GRAPHQL_METHODS: Readonly<Record<MergeMethod, string>> = { merge: 'MERGE', squash: 'SQUASH', rebase: 'REBASE' }
 
 const BranchAnswer = Schema.Struct({ commit: Schema.Struct({ sha: Schema.String }) })
 const CompareAnswer = Schema.Struct({ behind_by: Schema.Number })
@@ -1073,6 +1123,44 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         })
       queues.set(queueKey(repository, target), { at: yield* Clock.currentTimeMillis, enabled: pull.isMergeQueueEnabled })
       return pull
+    })
+
+  /** Where a pull request stands for merging, as GitHub sums it up, and its auto-merge. */
+  const mergeStateOf = (repository: Repository, number: number) =>
+    Effect.gen(function* () {
+      const answer = yield* http.graphql(AutoMergeStateAnswer, graphqlUrl, AUTO_MERGE_STATE, {
+        owner: repository.path[0],
+        name: repository.path[1],
+        number,
+      })
+      const pull = answer.repository?.pullRequest
+      if (pull == null)
+        return yield* new ConnectorFailed({
+          product,
+          reason: 'not_found',
+          message: `No pull request #${number} in ${repository.path.join('/')}`,
+        })
+      return { ...pull, autoMergeAllowed: answer.repository?.autoMergeAllowed === true }
+    })
+
+  /**
+   * GitHub's auto-merge, as `gh pr merge --auto` asks it (and T3 Code and Orca): one GitHub would merge now merges at once,
+   * at the head read; any other has auto-merge turned on at that head, and GitHub merges it once the branch's rules are met.
+   */
+  const autoMerge = (repository: Repository, change: ChangeRequest, method?: MergeMethod) =>
+    Effect.gen(function* () {
+      const state = yield* mergeStateOf(repository, change.number)
+      // Asked only where `mergeWays` said it may: one turned off since is refused, never merged plainly instead.
+      if (!state.autoMergeAllowed)
+        return yield* new ConnectorFailed({ product, reason: 'rejected', message: `${repository.path.join('/')} doesn’t allow auto-merge` })
+      if (MERGEABLE_NOW.has(state.mergeStateStatus ?? '')) return yield* mergePlain(repository, change, method)
+      yield* http.graphql(Schema.Unknown, graphqlUrl, ENABLE_AUTO_MERGE, {
+        id: change.id,
+        head: change.headSha,
+        method: GRAPHQL_METHODS[method ?? repository.merges[0] ?? 'merge'],
+      })
+      const { conflicts: _, ...seen } = change
+      return { ...seen, state: 'open', autoMerge: true, updatedAt: new Date(yield* Clock.currentTimeMillis).toISOString() } as const
     })
 
   /** A direct merge, pinned to the head the person saw. GitHub remains the authority on every branch rule. */
@@ -1862,9 +1950,9 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     // Merged, as GitHub answers, it is: read back at once, it can still say open for a moment, and reading it takes as long again.
     merge: (repository, change, how) =>
       Effect.gen(function* () {
-        // GitHub's auto-merge isn't Althar's merge: without a queue, Althar's own line merges each in turn (ADR-081).
-        if (how?.auto === true)
-          return yield* new ConnectorFailed({ product, reason: 'rejected', message: 'Althar doesn’t turn on GitHub’s auto-merge' })
+        // GitHub's own auto-merge, as Althar's line's merge where the repository allows it (ADR-081): GitHub has the last
+        // word on its rules, the required checks it expects included, and merges with this Mac asleep.
+        if (how?.auto === true) return yield* autoMerge(repository, change, how.method)
         const { conflicts: _, ...seen } = change
         // A merge queue is the branch's normal way to merge, even where this account may bypass it. Ask before trying a
         // direct merge: an admin's successful merge would otherwise skip the queue. Never use a listening turn's cached no.
@@ -1934,7 +2022,12 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           )
         const enabled = answer?.repository?.mergeQueue != null
         queues.set(queueKey(repository, target), { at: yield* Clock.currentTimeMillis, enabled })
-        return { queue: enabled ? 'merge_queue' : null, autoMerge: false, server: null } as const
+        // A queue merges each in turn by itself; elsewhere GitHub's auto-merge is the line's merge where the repository allows it.
+        return {
+          queue: enabled ? 'merge_queue' : null,
+          autoMerge: !enabled && answer?.repository?.autoMergeAllowed === true,
+          server: null,
+        } as const
       }),
     // Only at the head Althar read: GitHub refuses to queue a head that moved since.
     enqueue: (repository, change) =>
@@ -1949,7 +2042,10 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       Effect.gen(function* () {
         const queue = yield* queueOf(repository, change.number, change.target)
         if (queue.isInMergeQueue) yield* http.graphql(Schema.Unknown, graphqlUrl, DEQUEUE, { id: change.id })
-        return { ...change, queued: false }
+        // Auto-merge on, as Althar's line or anyone turned it on: off, so it doesn't merge.
+        if ((yield* mergeStateOf(repository, change.number)).autoMergeRequest != null)
+          yield* http.graphql(Schema.Unknown, graphqlUrl, DISABLE_AUTO_MERGE, { id: change.id })
+        return { ...change, queued: false, autoMerge: false }
       }),
     branchHead: (repository, branch) =>
       Effect.map(http.json(BranchAnswer, 'GET', `${repo(repository)}/branches/${branchPath(branch)}`), (answer) => answer.commit.sha),

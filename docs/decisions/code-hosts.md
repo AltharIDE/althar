@@ -674,8 +674,13 @@ named pull request, never every repository in a stack.
   together and turn main red, and auto-merge alone merges each as soon as
   it's green. So the errand that holds the slot is brought up to date with
   the branch's head, by a merge, and waits for green there. Then it merges,
-  with auto-merge as its merge where the host has it (GitLab, Bitbucket
-  Data Center). It holds the slot until a read shows the merge landed, and
+  with auto-merge as its merge where the host has it (GitHub where the
+  repository allows auto-merge, GitLab, Bitbucket Data Center), so the host
+  has the last word on its own rules, required checks that haven't reported
+  yet included, and merges while this Mac sleeps. On GitHub that is
+  `gh pr merge --auto`'s rule, as T3 Code and Orca use it: a pull request
+  GitHub would merge now merges at once, any other gets auto-merge at the
+  head read. It holds the slot until a read shows the merge landed, and
   the next starts again from the new head. An accepted merge keeps its slot
   even when its row moves or its errand is paused. A pause starts nothing
   more, but the accepted operation is read until it ends. If its result is

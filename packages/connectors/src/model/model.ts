@@ -445,7 +445,7 @@ export interface ChangeWords {
 export interface MergeWays {
   /** GitHub's or Bitbucket Cloud's merge queue on the branch, or GitLab's merge trains on the project; null where it has none. */
   readonly queue: 'merge_queue' | 'merge_train' | null
-  /** The host merges a change itself once its checks pass, as Althar asks: GitLab's, and Data Center's from 8.15. */
+  /** The host merges a change itself once its checks pass, as Althar asks: GitHub's where the repository allows it, GitLab's, and Data Center's from 8.15. */
   readonly autoMerge: boolean
   /** What the server said it is, where that decided the above: GitLab's version and tier, Data Center's version. */
   readonly server: string | null

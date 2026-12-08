@@ -129,6 +129,11 @@ export interface FakeServiceOptions {
   readonly waitsFor?: (method: string) => Effect.Effect<void>
   /** Whether the host merges a change by itself once asked to and its checks pass: as GitLab and Data Center do, unless said. */
   readonly autoMerge?: boolean
+  /**
+   * GitHub's: whether its rules still wait on something for a change (a required check that hasn't reported, a review), so
+   * auto-merge turns on for it. Where nothing waits, GitHub merges it at once, as `gh pr merge --auto` does: unless said.
+   */
+  readonly rulesWait?: (number: number) => boolean
 }
 
 /** What each product's adapter changes of an issue, as the fake takes them. */
@@ -887,6 +892,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         if (change.headSha !== (options.headOf?.(change.number) ?? now.headSha))
           return Effect.fail(new ConnectorFailed({ product, reason: 'rejected', status: 409, message: 'Head branch was modified' }))
         const method = how?.method ?? repository.merges[0] ?? null
+        // GitHub turns auto-merge on only where its rules still wait on something: a change it would merge now, it merges.
+        if (how?.auto === true && product === 'github' && options.rulesWait?.(change.number) !== true) {
+          mergesAsked.push({ number: change.number, how: 'merge', method, head: change.headSha })
+          if (!landsLater) land(change.number)
+          return Effect.succeed(changeNumbered(change.number))
+        }
         if (how?.auto === true) {
           mergesAsked.push({ number: change.number, how: 'auto', method, head: change.headSha })
           autoMerging.add(change.number)
