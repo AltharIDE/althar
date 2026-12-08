@@ -156,7 +156,10 @@ describe('the log of a start that failed', () => {
       ...entry,
       transport: (cwd) => ({
         _tag: 'Process',
-        spec: { command: '/bin/sh', args: ['-c', 'echo "fatal: no config for OPENAI_API_KEY=sk-test1234567890" >&2; exit 3'] },
+        spec: {
+          command: process.execPath,
+          args: ['-e', 'process.stderr.write("fatal: no config for OPENAI_API_KEY=sk-test1234567890\\n"); process.exit(3)'],
+        },
         cwd,
       }),
     }))
