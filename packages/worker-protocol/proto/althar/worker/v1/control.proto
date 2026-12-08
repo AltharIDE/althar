@@ -242,6 +242,10 @@ message AgentHomeHello {
   // It takes up a kept run's helper agents again after its stream for them ends (AgentRunResume.helpers), so a worker
   // that keeps them (kept_helpers) keeps them going meanwhile. An older home doesn't: theirs stop with the stream.
   bool keeps_helpers = 7;
+  // The protocol version it speaks itself, which `version` is where it serves a worker a version behind. A worker's
+  // updater takes no release speaking a newer one, so it never gets ahead of its home. None from an older home: the
+  // worker takes it to speak its own.
+  uint32 home_version = 8;
 }
 
 // Provider executable, provider arguments, and account credentials stay on the worker.
@@ -524,6 +528,10 @@ message AgentWorkerHeartbeat {
   // them once none of its own addresses answers (apps/relay/PROTOCOL.md, section 9). None from an older home, or one with
   // no relay: a worker keeps the names it heard last.
   repeated string relay_names = 7;
+  // In the home’s reply, where the home may be reached now (`host:port`), best first: a worker connected at one keeps
+  // them for when it no longer answers there, as an address the home has taken since (a new network, Tailscale) would
+  // otherwise reach it only by setting it up again. None from an older home: a worker keeps the addresses it has.
+  repeated string home_addresses = 8;
 }
 
 message AgentFileRef {

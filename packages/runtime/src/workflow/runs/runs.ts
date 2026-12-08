@@ -21,7 +21,7 @@ import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
 import { type DecisionSender, envelope } from '../../store/records/envelope'
-import { NoChangeToOpen, NotFound, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
+import { NoChangeToOpen, NotFound, NotHome, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from '../../store/instance/failures'
@@ -85,6 +85,7 @@ import {
   waitingOf,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
+import { homeFirst } from '../../store/plans/workerExecution'
 import { type Placed, makeRunRecovery } from './recovery'
 import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
@@ -815,6 +816,8 @@ export class Runs extends Context.Service<
             if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
             // An abandoned task's branch stays as it is; so does a merged one's, but for commits after its pull requests.
             if (task.state === 'abandoned') return yield* new NoChangeToOpen({ taskId, why: 'settled' })
+            // What its lead did on its worker comes home first: what it opens is read from the home's copy, and goes up.
+            yield* provide(homeFirst(taskId))
             // A plain task that hasn't changed the repository has no branch: there is nothing to open one for.
             if (yield* unbranched(taskId)) return yield* new NoChangeToOpen({ taskId, why: 'nothing' })
             const opened = yield* changes.ofTask(taskId)
@@ -887,6 +890,8 @@ export class Runs extends Context.Service<
                 if (attempt?.state !== 'running') return yield* new RunStopped({ runId: run.runId })
               }),
             )
+            // What its lead did on its worker comes home first, as for the person's Ship: what goes up is all of it.
+            yield* provide(homeFirst(run.taskId))
             return yield* changes.publish(input)
           }),
         )
@@ -3536,9 +3541,11 @@ export class Runs extends Context.Service<
               // Refused before anything went up (a write that admitted it rolled back with the refusal): not under way.
               entry.claimed = false
               const error = Cause.findErrorOption(sent.cause)
-              const working = Option.isSome(error) && error.value instanceof ShipRefused && error.value.why === 'working'
-              // Still at work after the turn: it waits for that too, rather than being dropped as the lead's turn ends. Not
-              // past the person's Stop, which a request made before it keeps intact.
+              const working =
+                Option.isSome(error) &&
+                ((error.value instanceof ShipRefused && error.value.why === 'working') || error.value instanceof NotHome)
+              // Still at work after the turn, or its last work still on its worker: it waits for that too, rather than being
+              // dropped as the lead's turn ends. Not past the person's Stop, which a request made before it keeps intact.
               if (!working || (yield* stoppedNow(input.taskId)) || (yield* Clock.currentTimeMillis) >= over)
                 return yield* Effect.failCause(sent.cause)
               yield* unlessDropped(Effect.sleep(every))

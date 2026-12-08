@@ -18,6 +18,7 @@ import type {
   WorkerAdmin,
   WorkerExecution,
   WorkerExecutionPlatform,
+  WorkerAway,
   WorkerOpening,
   WorkerSetupOutcome,
 } from '../../store/plans/workerExecution'
@@ -86,6 +87,11 @@ interface FolderRecord {
     /** Its last changes kept beside its checkout as its worker came back without the folder (`bringHome`): none to ask for. */
     readonly settled?: boolean
   }>
+  /**
+   * Let go while its worker was away, as when its task stopped or settled then: its run owes a stop. As the worker comes
+   * back it is stopped there, not taken up, so what its lead did after its last checkpoint doesn't come into the task.
+   */
+  readonly letGo?: true
 }
 const recordOf = (text: string | undefined): FolderRecord | undefined => {
   if (text === undefined) return undefined
@@ -214,6 +220,8 @@ export const workerExecution = (
     closed: boolean
     /** Why its last sync didn't land: it stays open, the worker's copy with it, until a sync does. */
     problem?: string
+    /** Why its last steady sync, while open, didn't land: what the home's copy lacks, until one does. */
+    unsynced?: string
     scope?: Scope.Closeable
   }
   /** A repository of an open folder: its worktree here, its folder there, and what the home last took of it. */
@@ -229,8 +237,17 @@ export const workerExecution = (
   const workspaces = new Map<string, { readonly hold: Hold; readonly directory: string; readonly workspaceId: string | undefined }>()
   /** Holds closing, by the task's own worktree: the task opening again there waits for it. */
   const closing = new Map<string, Promise<void>>()
-  /** Where a folder closed without its last changes coming home, by worktree: what to say of the home's copy. */
-  const behindAt = new Map<string, string>()
+  /** Where a folder closed without its last changes coming home, by worktree: whose, why, and what to say of the home's copy. */
+  const behindAt = new Map<
+    string,
+    { readonly workerId: string; readonly why: 'offline' | 'kept' | 'lost' | 'stopped'; readonly words: string }
+  >()
+  const fellBehind = (
+    worktree: string,
+    workerId: string,
+    why: 'offline' | 'kept' | 'lost' | 'stopped',
+    words = behindWords(workerId, why),
+  ) => behindAt.set(worktree, { workerId, why, words })
   /** Runs whose folder's last changes come home as their worker reconciles them (`kept.bringHome`): not lost unless they don't. */
   const bringing = new Set<string>()
   /**
@@ -288,14 +305,20 @@ export const workerExecution = (
   let homeToolPort: number | undefined
   /** The worker as the person named it, or in words that start a sentence (`start`) or go in one. */
   const nameOf = (workerId: string, start = false) => named().get(workerId) ?? (start ? 'The worker' : 'the worker')
-  const behindWords = (workerId: string, why: 'offline' | 'unsent' | 'kept' | 'lost') =>
-    why === 'offline'
-      ? `${nameOf(workerId, true)} went offline before the task’s last changes there came home, so the home’s copy is from its last checkpoint.`
-      : why === 'kept'
-        ? `${nameOf(workerId, true)} isn’t connected. It keeps the task’s folder there, with its changes since the home’s copy’s last checkpoint, and they come home once it’s back.`
-        : why === 'lost'
-          ? `${nameOf(workerId, true)} stopped keeping the task’s folder before the home could take it up again, so the home’s copy is from its last checkpoint.`
-          : `${nameOf(workerId, true)} couldn’t send the task’s last changes home as its folder closed, so the home’s copy is from its last checkpoint.`
+  const behindWords = (workerId: string, why: 'offline' | 'unsent' | 'unsynced' | 'kept' | 'lost' | 'stopping' | 'stopped') =>
+    why === 'unsynced'
+      ? `${nameOf(workerId, true)} couldn’t send the task’s latest changes home just now, so the home’s copy is from its last checkpoint.`
+      : why === 'offline'
+        ? `${nameOf(workerId, true)} went offline before the task’s last changes there came home, so the home’s copy is from its last checkpoint.`
+        : why === 'stopping'
+          ? `${nameOf(workerId, true)} isn’t connected, so what runs in the task’s folder there stops once it’s back. What it did after the home’s copy’s last checkpoint doesn’t come home.`
+          : why === 'stopped'
+            ? `${nameOf(workerId, true)} wasn’t connected as the task’s folder there was let go, so what it did after the home’s copy’s last checkpoint didn’t come home.`
+            : why === 'kept'
+              ? `${nameOf(workerId, true)} isn’t connected. It keeps the task’s folder there, with its changes since the home’s copy’s last checkpoint, and they come home once it’s back.`
+              : why === 'lost'
+                ? `${nameOf(workerId, true)} stopped keeping the task’s folder before the home could take it up again, so the home’s copy is from its last checkpoint.`
+                : `${nameOf(workerId, true)} couldn’t send the task’s last changes home as its folder closed, so the home’s copy is from its last checkpoint.`
   /** A task's last changes on its worker that haven't come home yet, and why: they stay there until they do. */
   const shortWords = (workerId: string, why: string) =>
     `${nameOf(workerId, true)} came back without the task’s folder, and its last changes there haven’t come home yet: ${why} They stay on ${nameOf(workerId)}, and come home as it reconnects.`
@@ -344,43 +367,81 @@ export const workerExecution = (
     folders.keep(hold.agent.runId, JSON.stringify(record))
   }
   /**
+   * A kept folder let go while its worker is away: its stop can't reach the worker, which keeps its run going, so the stop
+   * is owed, kept with the folder's record. As the worker comes back, its run is stopped there rather than taken up
+   * (`kept.wants`), through a restart of the home too, so what its lead did after the stop doesn't come into the task.
+   * Whether it was: one whose worker has it now is stopped as asked.
+   */
+  const oweStop = (hold: Hold) => {
+    const folders = ledger?.()?.folders
+    if (!hold.kept || folders === undefined || hold.agent.ownsRun()) return false
+    const record = recordOf(folders.of(hold.workerId, hold.agent.runId))
+    if (record === undefined) return false
+    folders.keep(hold.agent.runId, JSON.stringify({ ...record, letGo: true } satisfies FolderRecord))
+    for (const entry of hold.entries) fellBehind(entry.worktree, hold.workerId, 'stopped')
+    return true
+  }
+  /**
    * A worktree's folder that a worker keeps for the home, by its durable record, where nothing has it open here now: its
    * worker's id, and whether the worker has since stopped keeping it before the home took it up (`lost`).
    */
-  const keptAt = (worktree: string): { readonly workerId: string; readonly lost: boolean } | undefined => {
+  const keptAt = (worktree: string): { readonly workerId: string; readonly lost: boolean; readonly stopping?: true } | undefined => {
     const listing = ledger?.()
     const folders = listing?.folders
     if (listing === undefined || folders === undefined || workspaces.has(worktree)) return undefined
     for (const { workerId } of listing.workers())
-      for (const run of listing.outstanding?.(workerId) ?? [])
-        if (recordOf(folders.of(workerId, run.runId))?.entries.some((entry) => entry.worktree === worktree) === true)
-          return { workerId, lost: false }
+      for (const run of listing.outstanding?.(workerId) ?? []) {
+        const record = recordOf(folders.of(workerId, run.runId))
+        if (record?.entries.some((entry) => entry.worktree === worktree) === true)
+          return { workerId, lost: false, ...(record.letGo === true ? { stopping: true as const } : {}) }
+      }
     for (const lost of folders.lost?.() ?? [])
       if (recordOf(lost.record)?.entries.some((entry) => entry.worktree === worktree) === true)
         return { workerId: lost.workerId, lost: true }
     return undefined
   }
   /**
-   * A task's folder its worker stopped keeping before the home took it up, as after it restarted, without its last changes
-   * (`home`, the worktrees they came home to, aside): kept past its run's end to say so, through a restart too, until it
-   * opens again.
+   * A task's folder its worker stopped keeping before the home took it up, as after it restarted, without its last changes:
+   * kept past its run's end to say so, through a restart too, until it opens again. One let go while its worker was away,
+   * and gone from it since, stopped all the same, its work there not come home.
    */
-  const lostFolder = (workerId: string, runId: string, home: ReadonlySet<string> = new Set()) => {
+  const lostFolder = (workerId: string, runId: string) => {
     const folders = ledger?.()?.folders
     const record = recordOf(folders?.of(workerId, runId))
-    if (record === undefined || !record.entries.some((entry) => existsSync(entry.worktree) && !home.has(entry.worktree))) return
+    // Its worktree still here: what it says of the home's copy is kept, through a restart too, until it opens again.
+    if (record === undefined || !record.entries.some((entry) => existsSync(entry.worktree))) return
+    if (record.letGo === true) {
+      for (const entry of record.entries) if (!workspaces.has(entry.worktree)) fellBehind(entry.worktree, workerId, 'stopped')
+      return
+    }
     folders?.lose?.(runId)
-    for (const entry of record.entries)
-      if (!workspaces.has(entry.worktree) && !home.has(entry.worktree)) behindAt.set(entry.worktree, behindWords(workerId, 'lost'))
+    for (const entry of record.entries) if (!workspaces.has(entry.worktree)) fellBehind(entry.worktree, workerId, 'lost')
   }
   /** What to say of a worktree's home copy: behind its open folder, or one its worker keeps or stopped keeping. */
   const behindOf = (worktree: string) => {
     const open = workspaces.get(worktree)
-    if (open !== undefined) return open.hold.problem
-    const recorded = behindAt.get(worktree)
-    if (recorded !== undefined) return recorded
+    if (open !== undefined) return open.hold.problem ?? open.hold.unsynced
     const kept = keptAt(worktree)
+    // Let go while its worker was away: what runs there stops once it's back, which is said until it has.
+    if (kept?.stopping === true) return behindWords(kept.workerId, 'stopping')
+    const recorded = behindAt.get(worktree)
+    if (recorded !== undefined) return recorded.words
     return kept === undefined ? undefined : behindWords(kept.workerId, kept.lost ? 'lost' : 'kept')
+  }
+  /** Whose work of a worktree's task the home's copy may not have, and why: what `behindOf` says, as what it is. */
+  const awayOf = (worktree: string): WorkerAway | undefined => {
+    const open = workspaces.get(worktree)
+    if (open !== undefined)
+      return {
+        workerId: open.hold.workerId,
+        why: open.hold.problem === undefined && open.hold.unsynced === undefined ? 'open' : 'unsent',
+      }
+    const recorded = behindAt.get(worktree)
+    if (recorded !== undefined) return { workerId: recorded.workerId, why: recorded.why }
+    const kept = keptAt(worktree)
+    return kept === undefined
+      ? undefined
+      : { workerId: kept.workerId, why: kept.stopping === true ? 'stopped' : kept.lost ? 'lost' : 'kept' }
   }
   /**
    * The folder above a repository set's repositories, where its lead works and its canvases are, on the home: none for a
@@ -467,7 +528,8 @@ export const workerExecution = (
           hold.problem = `${behindWords(hold.workerId, 'unsent')} Its folder there stays open, with the work, until they do.${Option.isSome(why) ? ` ${why.value.message}` : ''}`
           return
         }
-        if (saved._tag === 'Failure') for (const entry of hold.entries) behindAt.set(entry.worktree, behindWords(hold.workerId, 'offline'))
+        if (!oweStop(hold) && saved._tag === 'Failure')
+          for (const entry of hold.entries) fellBehind(entry.worktree, hold.workerId, 'offline')
         hold.closed = true
         forget(hold)
         if (hold.scope !== undefined) yield* Scope.close(hold.scope, Exit.void)
@@ -843,20 +905,27 @@ export const workerExecution = (
         if (hold.closed) return
         hold.closed = true
         forget(hold)
-        for (const entry of hold.entries) behindAt.set(entry.worktree, behindWords(hold.workerId, hold.kept ? 'kept' : 'offline'))
+        for (const entry of hold.entries) fellBehind(entry.worktree, hold.workerId, hold.kept ? 'kept' : 'offline')
         void Effect.runPromise(Scope.close(scope, Exit.void))
       }
       void hold.agent.exit.then(gone, gone)
-      // Its work comes home as it goes, as a local task's is on its disk: what it changed reads there within moments.
+      // Its work comes home as it goes, as a local task's is on its disk: what it changed reads there within moments. One that
+      // doesn't land says the home's copy is behind, as a close that didn't says it, until one does.
       yield* Effect.forkIn(
         Effect.ignore(
           hold.checkpoint.pipe(
             // Landed at last, after a close that didn't: it closes now, where nothing uses it.
             Effect.tap(() =>
               Effect.sync(() => {
+                delete hold.unsynced
                 if (hold.problem === undefined) return
                 delete hold.problem
                 letGo(hold)
+              }),
+            ),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (!hold.closed) hold.unsynced = `${behindWords(hold.workerId, 'unsynced')} ${error.message}`.trim()
               }),
             ),
           ),
@@ -1437,6 +1506,7 @@ export const workerExecution = (
     },
     holds: (input) => holdAt(input) !== undefined,
     behind: behindOf,
+    away: awayOf,
     closeFolder: (input) =>
       // Not while the task opens there: an opening under way finishes first, and then sees it moved.
       openingOf(input.worktree).withPermits(1)(
@@ -1471,6 +1541,8 @@ export const workerExecution = (
               message: `${nameOf(input.workerId, true)} couldn’t bring the task’s last work home, so its folder stays there with it.${Option.isSome(why) ? ` ${why.value.message}` : ''}`,
             })
           }
+          // Moved from its last checkpoint while its worker is away: its run there is stopped once it's back, never taken up.
+          oweStop(hold)
           hold.closed = true
           forget(hold)
           if (hold.scope !== undefined) yield* Scope.close(hold.scope, Exit.void)
@@ -1566,7 +1638,8 @@ export const workerExecution = (
         const folders = ledger?.()?.folders
         if (folders === undefined) return 'wait'
         const record = recordOf(folders.of(workerId, run.runId))
-        if (record === undefined) return undefined
+        // None, or one let go while the worker was away, whose stop is owed: reconciled, so stopped.
+        if (record === undefined || record.letGo === true) return undefined
         // Not yet: the home's tools' port isn't known as it starts. It is taken up once it is.
         if (homeToolPort === undefined) return 'wait'
         // A folder of a task the home still has, in a worktree that is still there, and not one moving off the worker.
@@ -1586,10 +1659,12 @@ export const workerExecution = (
         const folders = ledger?.()?.folders
         const record = recordOf(folders?.of(workerId, runId))
         const [first] = record?.entries ?? []
-        // Nothing kept of it, or its task's worktree here is gone: nothing to bring home to.
+        // Nothing kept of it, its task's worktree here is gone, or it was let go while its worker was away, its stop owed:
+        // nothing to bring home to, or nothing its lead did after the stop to bring.
         if (
           folders === undefined ||
           record === undefined ||
+          record.letGo === true ||
           first === undefined ||
           record.entries.some((entry) => !existsSync(entry.worktree))
         )
@@ -1631,7 +1706,7 @@ export const workerExecution = (
                     return true
                   }
                   if (brought.kind === 'short') {
-                    for (const entry of asked) behindAt.set(entry.worktree, shortWords(workerId, brought.why))
+                    for (const entry of asked) fellBehind(entry.worktree, workerId, 'kept', shortWords(workerId, brought.why))
                     return false
                   }
                   let whole = true
@@ -1654,12 +1729,12 @@ export const workerExecution = (
                     const aside = yield* Effect.exit(keepWorkerPatchAside(entry.worktree, entry.base, one, ref))
                     if (aside._tag === 'Success') {
                       entries[at] = { ...entry, settled: true }
-                      behindAt.set(entry.worktree, asideWords(workerId, ref))
+                      fellBehind(entry.worktree, workerId, 'lost', asideWords(workerId, ref))
                       keep()
                       continue
                     }
                     whole = false
-                    behindAt.set(entry.worktree, shortWords(workerId, 'The home couldn’t keep them.'))
+                    fellBehind(entry.worktree, workerId, 'kept', shortWords(workerId, 'The home couldn’t keep them.'))
                     yield* Effect.logWarning('A task’s last changes on its worker couldn’t come home').pipe(
                       Effect.annotateLogs({ worker: workerId, run: runId, cause: Cause.pretty(aside.cause) }),
                     )
@@ -1744,7 +1819,8 @@ export const workerExecution = (
     checkpointWorktree: (input) =>
       Effect.suspend(() => {
         const found = holdAt(input)
-        if (found !== undefined) return found.hold.checkpoint
+        // Landed, the home's copy is all of it again, as the steady sync's would say.
+        if (found !== undefined) return Effect.tap(found.hold.checkpoint, () => Effect.sync(() => delete found.hold.unsynced))
         // Nothing open there: the home has all of it, unless the folder closed before its last changes came home, or its
         // worker keeps it, with work the home hasn't taken yet.
         const behind = workspaces.has(input.worktree) ? undefined : behindOf(input.worktree)

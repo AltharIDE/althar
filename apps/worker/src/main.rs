@@ -281,7 +281,8 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
 /// A worker its home set up, as its service runs it: all it needs is in its folder, as setting it up left it.
 ///
 /// - `enrollment`: the home's ID, this worker's ID, the name the home's certificate carries, then each address the
-///   home may be reached at (`host:port`), best first, a line each;
+///   home may be reached at (`host:port`), best first, a line each: read again as it tries them, and kept as its home's
+///   heartbeats say them (home_addresses.rs);
 /// - `home-ca.pem`, the home's own authority; `worker.pem` and `worker.key`, its certificate and its own key;
 /// - `agents.conf`, its agents for any project (`*`), and `signed-in`, those signed in, a provider ID a line;
 /// - `release`, the Althar release it runs; `journal`, where it keeps what it did.
@@ -300,6 +301,7 @@ async fn serve(
         cleanup::sweep,
         diagnostic::{DiagnosticJournal, read_credentials},
         grpc::WorkerEnrollment,
+        home_addresses::HomeAddresses,
         uninstall,
     };
     use std::{
@@ -323,20 +325,17 @@ async fn serve(
     let mut lines = enrollment_text
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty());
+        .filter(|line| !line.is_empty())
+        .take(3);
     let (Some(home_id), Some(worker_id), Some(server_name)) =
         (lines.next(), lines.next(), lines.next())
     else {
         return Err(bad("enrollment").into());
     };
-    let addresses: Vec<String> = lines
-        .filter(|address| address.len() <= 270 && !address.contains('/'))
-        .map(|address| format!("https://{address}"))
-        .take(16)
-        .collect();
-    if addresses.is_empty() {
+    // Read again each time it tries them: those its setup or its home's heartbeats wrote since are tried with no restart.
+    let Some(addresses) = HomeAddresses::open(folder.join("enrollment")) else {
         return Err(bad("enrollment").into());
-    }
+    };
     let ca = read_credentials(&folder.join("home-ca.pem"), false)?;
     let certificate = read_credentials(&folder.join("worker.pem"), false)?;
     let key = read_credentials(&folder.join("worker.key"), true)?;
@@ -358,13 +357,14 @@ async fn serve(
     let mut interrupt = signal(SignalKind::interrupt())?;
     // The home's names at Althar's relay, as it said them last: where none of its addresses answers, it is reached there.
     let relays = RelayNames::open(folder.join("relays"), home_id);
-    // Its addresses, then its names at the relay, in order.
+    // Its addresses as its enrollment names them now, then its names at the relay, in order; and how many are addresses.
     let routes = || {
-        addresses
-            .iter()
-            .cloned()
-            .chain(relays.names())
-            .collect::<Vec<_>>()
+        let direct = addresses.now();
+        let count = direct.len();
+        (
+            direct.into_iter().chain(relays.names()).collect::<Vec<_>>(),
+            count,
+        )
     };
     // The way that answered last time first: a restart doesn't wait on one that never answers. Through the relay too, so
     // a worker away from the home's network goes on reaching it there, until one of its addresses answers again.
@@ -377,28 +377,29 @@ async fn serve(
     );
     let at = Cell::new(
         routes()
+            .0
             .iter()
             .position(|route| *route == *kept.borrow())
             .unwrap_or(0),
     );
     let failures = Cell::new(0u32);
     // Its streams side by side, each run on one of its own, one waiting beside them for the next.
-    let slots = AgentSlots::hearing(relays.clone());
+    let slots = AgentSlots::hearing(relays.clone(), addresses.clone());
     let work = async {
         loop {
             let end = serve_streams(
                 &slots,
                 |delay, took| {
-                    let (addresses, enrollment, config, journal, slots) =
-                        (&addresses, &enrollment, &config, &journal, &slots);
+                    let (enrollment, config, journal, slots) =
+                        (&enrollment, &config, &journal, &slots);
                     let (at, kept, failures, reached, routes) =
                         (&at, &kept, &failures, &reached, &routes);
                     async move {
                         tokio::time::sleep(delay).await;
-                        let routes = routes();
+                        let (routes, direct) = routes();
                         let index = at.get() % routes.len();
                         let way = &routes[index];
-                        let (route, place) = if index < addresses.len() {
+                        let (route, place) = if index < direct {
                             (Route::Address(way, None), format!("at {way}"))
                         } else {
                             (
@@ -435,7 +436,7 @@ async fn serve(
                     // Each address once in a row, then each name at the relay; then wait, a little longer each round, up
                     // to 30 seconds: its home waits for it by these rounds (WORKER_RECONNECT_ROUND_MS, in the worker
                     // protocol's handshake.ts), so a longest round changed here changes there too.
-                    let count = routes().len();
+                    let count = routes().0.len();
                     if at.get().is_multiple_of(count) {
                         let round = failures.get() / count as u32;
                         Duration::from_secs(2u64.pow(round.min(5)).min(30))
@@ -472,7 +473,7 @@ async fn serve(
             if !relays.names().contains(&*kept.borrow()) {
                 continue;
             }
-            for (index, address) in addresses.iter().enumerate() {
+            for (index, address) in addresses.now().iter().enumerate() {
                 if answers_at(address, &enrollment).await {
                     eprintln!(
                         "The home answers at {address} again: no longer through Althar's relay."

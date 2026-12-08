@@ -414,7 +414,7 @@ Do not conflate:
 1. **Record events** — durable facts a user may inspect.
 2. **Change notifications** — compact UI invalidation messages.
 3. **Provider event capture** — diagnostic/adapter input.
-4. **Future replication messages** — cloud authority transfer.
+4. **Exports** — a project's versioned snapshot, moved to another home.
 
 They have different compatibility and retention requirements.
 

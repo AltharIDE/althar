@@ -2,7 +2,7 @@
 
 > **Status:** Working architecture baseline
 > **Date:** 2026-09-20, harness decisions added 2026-09-28
-> **Scope:** Local-first MVP with explicit seams for later cloud authority
+> **Scope:** Local-first MVP with explicit seams for homes on servers and in the cloud
 > **Audience:** Product engineers familiar with web or mobile development
 
 ## What Althar is
@@ -204,7 +204,8 @@ the concepts:
 
 7. [Persistence, security, scale, and cloud](07-persistence-security-and-cloud.md)
    explains SQLite, artifacts, trust boundaries, performance constraints,
-   local authority, and future collaboration/cloud ownership.
+   local authority, and where a project's home runs: locally, on a server or
+   in the cloud.
 
 8. [Precedents and architecture validation](08-precedents-and-validation.md)
    compares relevant systems, records required architecture decisions, and
