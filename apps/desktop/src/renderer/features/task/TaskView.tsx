@@ -552,6 +552,7 @@ export function TaskView({
   onSignIn,
   onInstall,
   onConnections,
+  onOpenWorker,
   onOpenTask,
   aside,
   drawnAhead = false,
@@ -569,6 +570,8 @@ export function TaskView({
   onInstall?: (agentId: string) => void
   /** Opens the code hosts and trackers in Settings, for one to connect or sign in to again. */
   onConnections?: () => void
+  /** Opens a worker's sheet in Settings › Computers, by its id: the one its lead runs on, where its agent couldn't start. */
+  onOpenWorker?: (workerId: string) => void
   /** Opens another task, by its thread: one this task's lead started, from its thread's line. */
   onOpenTask?: (threadId: string) => void
   /**
@@ -1518,6 +1521,7 @@ export function TaskView({
           model.error !== null ||
           goalNote !== null ||
           conflict !== null ||
+          snapshot.task.notHome != null ||
           line !== null ||
           aside?.notice != null ||
           turnUndo.notice !== null ||
@@ -1547,6 +1551,8 @@ export function TaskView({
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
                 </div>
               )}
+              {/* Its lead's last work still on its worker: why Ship and Merge wait, until it comes home. */}
+              {snapshot.task.notHome != null && <div>{snapshot.task.notHome}</div>}
               {line !== null && <div>{line}</div>}
               {pinned.back}
             </>
@@ -1677,6 +1683,11 @@ export function TaskView({
     </div>
   )
 
+  // The worker its lead runs on, as the project lists it, or by its id where it doesn't now.
+  const placedWorker =
+    snapshot.task.workerId == null
+      ? undefined
+      : (workers.find((one) => one.workerId === snapshot.task.workerId) ?? { workerId: snapshot.task.workerId })
   // A stuck step's call, answered in the conversation or where the Graph face opens it.
   const stuckCall = (request: AttentionRequest) =>
     request.stuck === null ? null : (
@@ -1691,6 +1702,9 @@ export function TaskView({
         {...(onSignIn === undefined ? {} : { onSignIn })}
         {...(onInstall === undefined ? {} : { onInstall })}
         {...(onConnections === undefined ? {} : { onConnect: onConnections })}
+        {...(onOpenWorker === undefined || placedWorker === undefined
+          ? {}
+          : { worker: { name: workerName(placedWorker), onOpen: () => onOpenWorker(placedWorker.workerId) } })}
         {...(reportProblem === undefined
           ? {}
           : {

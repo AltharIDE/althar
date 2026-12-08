@@ -707,13 +707,10 @@ export const workerSetups = (
     },
     /**
      * The worker's agents and their sign-ins, by its whole check over SSH: each signed in started once, as a task would
-     * start it, which also says its models to the home. One that can't say whether it is signed in (Junie, Qwen Code, Mistral
-     * Vibe, signed in in a terminal) is signed in only once it starts.
+     * start it, which also says its models to the home, and whether it did, with why where not. One that can't say whether
+     * it is signed in (Junie, Qwen Code, Mistral Vibe, signed in in a terminal) is signed in only once it starts.
      */
-    agents: async (ssh: string) => {
-      const check = await checkOver(ssh)
-      return (check?.agents ?? []).map(({ id, name, signedIn }) => ({ id, name, signedIn }))
-    },
+    agents: async (ssh: string) => (await checkOver(ssh))?.agents ?? [],
     /**
      * The worker's sandbox, by its check run now over SSH, as Check again runs it: said as soon as the check sees it, while
      * the rest of the check (each agent started) goes on there. Null from a release that doesn't say it; it fails where the

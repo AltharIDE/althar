@@ -84,7 +84,7 @@ export const loadPeekText: LoadPeekText = {
   running: 'Running',
   runningOn: (machine) => `Running on ${machine}`,
   workers: 'Workers',
-  workerState: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
+  workerState: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline' },
   processes: (n) => (n === 1 ? '1 process' : `${n} processes`),
   otherApps: 'Other apps',
   nothingRuns: 'Nothing running',
@@ -234,8 +234,8 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
   )
 }
 
-/** Where a worker stands, said at its row's end; offline or full, in the danger colour. */
-const troubled = (state: WorkerState) => state === 'offline' || state === 'full'
+/** Where a worker stands, said at its row's end; offline, full or not ready, in the danger colour. */
+const troubled = (state: WorkerState) => state === 'offline' || state === 'full' || state === 'unready'
 
 function WorkerRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
   return (

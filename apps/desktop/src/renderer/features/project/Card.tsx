@@ -10,7 +10,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { opens } from '../../data/intent'
 import { useServices } from '../../data/Services'
 import { openBlockers, standsOf } from '../../shared/tasks/blockers'
-import { factsOf, readyText, readyWordOf } from '../../shared/tasks/standing'
+import { factsOf, readyText, readyWordOf, waitsToComeHome } from '../../shared/tasks/standing'
 import { externalWaitWords, holdersWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/models/agents'
 import { type NameModel, type NameStepEfforts, useEffortNames, useModelNames, useStepEfforts } from '../../shared/models/modelNames'
 import { Holders } from '../../shared/cards/Holders'
@@ -527,8 +527,12 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // Ready, in the word the board, its header and Needs you say it in (`readyWordOf`), read from where its pull request stands
   // now, whatever its lead handed back or didn't.
   const word = card.phase === 'ready' ? readyWordOf(card) : null
-  // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's line.
-  const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
+  // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person, or its last work on
+  // its worker hasn't come home: why, in its lead's line.
+  const why =
+    card.phase === 'ready'
+      ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? (waitsToComeHome(card) ? card.notHome : null) ?? null)
+      : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
   // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting
   // on (checks only running, it is under way, never ready). Nothing asks a question, so its way in opens it, rather than

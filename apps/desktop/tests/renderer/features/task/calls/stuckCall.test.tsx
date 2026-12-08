@@ -342,6 +342,94 @@ describe('the ways on each card offers', () => {
     expect(onInstall).toHaveBeenCalledWith('codex')
   })
 
+  it('offers a lead whose agent couldn’t start on its worker that worker’s sheet first, with the worker’s own words', async () => {
+    const onOpen = vi.fn()
+    const onSignIn = vi.fn()
+    const { client } = fakeClient()
+    const step = stuck({
+      why: 'failed_to_start',
+      detail: 'The lead’s agent couldn’t start on hermes-box: Invalid API key · Please run /login',
+    })
+    withServices(
+      <StuckCall
+        request={request(step)}
+        stuck={step}
+        agents={agents}
+        agentName={() => 'Codex'}
+        onAnswer={vi.fn()}
+        onSignIn={onSignIn}
+        worker={{ name: 'hermes-box', onOpen }}
+      />,
+      client,
+    )
+    expect(
+      await screen.findByText("Codex couldn't start. The lead’s agent couldn’t start on hermes-box: Invalid API key · Please run /login"),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Settings › Computers/)).toBeNull()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Open hermes-box',
+      'Try again',
+      'Continue with another model',
+      'Abandon this step',
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'Open hermes-box' }))
+    expect(onOpen).toHaveBeenCalled()
+    expect(onSignIn).not.toHaveBeenCalled()
+  })
+
+  it('signs in, or installs, an agent on its worker from that worker’s sheet, not this computer’s Settings', async () => {
+    const onOpen = vi.fn()
+    const { client } = fakeClient()
+    const signedOut = stuck({ why: 'signed_out' })
+    const { unmount } = withServices(
+      <StuckCall
+        request={request(signedOut)}
+        stuck={signedOut}
+        agents={agents}
+        agentName={() => 'Codex'}
+        onAnswer={vi.fn()}
+        onSignIn={vi.fn()}
+        worker={{ name: 'hermes-box', onOpen }}
+      />,
+      client,
+    )
+    expect((await screen.findAllByRole('button'))[0]?.textContent).toBe('Open hermes-box')
+    unmount()
+    const missing = stuck({ why: 'not_installed' })
+    withServices(
+      <StuckCall
+        request={request(missing)}
+        stuck={missing}
+        agents={agents}
+        agentName={() => 'Codex'}
+        onAnswer={vi.fn()}
+        onInstall={vi.fn()}
+        worker={{ name: 'hermes-box', onOpen }}
+      />,
+      client,
+    )
+    expect(await screen.findByText("Codex isn't installed, or isn't on hermes-box's PATH.")).toBeTruthy()
+    expect(screen.getAllByRole('button')[0]?.textContent).toBe('Open hermes-box')
+  })
+
+  it('keeps a review’s ways on the home, wherever its task runs', async () => {
+    const { client } = fakeClient()
+    const step = stuck({ step: 'review', why: 'failed_to_start' })
+    withServices(
+      <StuckCall
+        request={request(step)}
+        stuck={step}
+        agents={agents}
+        agentName={() => 'Codex'}
+        onAnswer={vi.fn()}
+        worker={{ name: 'hermes-box', onOpen: vi.fn() }}
+      />,
+      client,
+    )
+    await screen.findAllByRole('button')
+    expect(screen.queryByRole('button', { name: 'Open hermes-box' })).toBeNull()
+  })
+
   it('offers the pull request only trying again or going on without it', async () => {
     expect(await buttonsOf(stuck({ step: 'publish', why: 'failed_to_start', agentId: null }))).toEqual([
       'Try again',
