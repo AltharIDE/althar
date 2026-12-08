@@ -82,7 +82,28 @@ describe('the repositories’ setups', () => {
     await userEvent.click(files)
     await userEvent.type(files, '{Enter}  config/local.yml  {Enter}{Enter}')
     await userEvent.tab()
-    expect(onChange).toHaveBeenCalledWith('api', { copy: ['.env', 'config/local.yml'], commands: ['bun install'] })
+    expect(onChange).toHaveBeenCalledWith('api', { copy: ['.env', 'config/local.yml'], commands: ['bun install'], teardown: [] })
+  })
+
+  it('keeps the teardown as the person leaves it, with the rest as it stands', async () => {
+    const onChange = vi.fn()
+    render(
+      <RepositorySetups
+        repositories={[repository('api', { setup: { by: 'agent', copy: ['.env'], commands: ['docker compose up -d'], teardown: [] } })]}
+        onChange={onChange}
+        onClear={vi.fn()}
+      />,
+    )
+    const teardown = screen.getByRole('textbox', { name: 'api: teardown' })
+    expect(teardown.getAttribute('placeholder')).toBe('Nothing to undo.')
+    await userEvent.click(teardown)
+    await userEvent.type(teardown, '  docker compose down --volumes  {Enter}{Enter}')
+    await userEvent.tab()
+    expect(onChange).toHaveBeenCalledWith('api', {
+      copy: ['.env'],
+      commands: ['docker compose up -d'],
+      teardown: ['docker compose down --volumes'],
+    })
   })
 
   it('says only that new tasks use a setup no one is named as having, and why the last change didn’t hold', () => {
@@ -94,7 +115,7 @@ describe('the repositories’ setups', () => {
         error="Couldn’t save the setup."
       />,
     )
-    expect(screen.getByText('New tasks use this; existing worktrees keep theirs.')).toBeTruthy()
+    expect(screen.getByText('New tasks use this; existing worktrees keep their setup.')).toBeTruthy()
     expect(screen.getByText('Couldn’t save the setup.')).toBeTruthy()
   })
 

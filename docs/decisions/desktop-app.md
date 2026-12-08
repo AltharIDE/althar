@@ -89,6 +89,35 @@ where people keep code. Each is read as it is added, and what reading found
   (`inkFor`) on both sides.
 - **A project made on purpose is new,** even where its first folder is
   already another project's. A repository may be in several projects.
+- **A folder that was a removed project brings that project back,** made on
+  purpose or not, from a new project's tab or the welcome alike, where no
+  project has the folder now. Nothing asks first: the person chose
+  the folder, and the project is theirs as they left it. It comes back under
+  its own id, name, ink and settings, with its conversation, its tasks and
+  their threads and worktrees; the tab opens on it. The tab says so before
+  Create, where the folders chosen are that project's and nothing else (the
+  reading says which removed project a folder was, `removed`): its folder
+  says "kestrel was removed from Althar. It comes back as it was, with its
+  own name, colour and settings.", Create reads "Bring back kestrel", and where its code
+  lives and its issues aren't asked, since nothing is put on a host or given
+  a tracker for it. What was typed for a new one (its name, its ink) goes
+  unused. Its folder chosen beside another makes the new project the tab
+  says, and the removed one lets go of the folder. What
+  removing it ended stays ended: its runs, plans and calls. What was held
+  back only while it was gone starts again: its automations that were on
+  run, and its finished tasks' folders go on the wait the person chose. A
+  Local task whose checkout went back as it was removed carries on in a
+  worktree of its own on its branch as its lead next starts, or in the
+  checkout where that is still on its branch. Its conversation
+  says so once, in a line across it, as Althar's own lines are: "Back in
+  Althar: you added its folder again." "Back in Althar" answers "Remove from
+  Althar", the words removing it used, and "back" is what a task's folder
+  coming back says ("Folder back from its branch"); the rest says why it is
+  back rather than what came back, which the board and the conversation
+  show (DEV-108). A project made on purpose comes back only where the window
+  says it does (`bringBack`), which it sends only where it said so: an
+  earlier release's window, on a newer home, gets the new project it asked
+  for, as it always did.
 - **The draft is the window's, for this launch,** never stored. Closing the
   tab or Escape makes nothing; once made, the tab becomes the project's.
 
@@ -821,6 +850,59 @@ A slash at the start of a composer opens its commands on the composer's top edge
 
 Each screen offers what it can already do with a press, at the moment, and does it as that press does: nothing new happens through a command that couldn't happen without it. A task's composer (an aside's and an artifact's chat are tasks) offers `/goal`, `/model`, `/compact`, `/interrupt` while its lead works, `/ship` while it is held for Ship, `/done` and `/keep` where it finished, `/change` where it can be made one, `/board` or `/scratch` for a chat, `/run` where it has a worktree, and `/rename`. The coordinator's offers `/aside` (its words the aside's first), `/model`, `/compact`, `/interrupt`, `/clear`, and `/goal`, which says the objective to the coordinator for a task toward it ([A goal is a task's](coordinator.md#a-goal-is-a-tasks)). A slash that names none of them is sent as words, as is any slash inside ordinary words. The kit's `Composer` takes the commands as data (`commands`), and draws, filters and does them; the screens build them (`shared/composer/composerCommands.ts`).
 
+## Homes in one window
+
+A person with several homes (this computer, another computer, a server, a
+WSL distro) moves between them in the window they're in, rather than in a
+window for each. Projects in Althar Cloud aren't one more home here: the
+window reaches them through Althar Cloud, an organization at a time
+([the shape](../plans/shape.md)). The person found a window per home a poor
+way to work and asked to swap in place. Of three directions prototyped
+(switching the window, Home as every home's, one window holding every home),
+they picked switching the window, with what waits in the other homes said on
+Home.
+
+- **The home leads the bar.** Where the window has another home to go to, the
+  home it's on is the first thing in its bar, before its tabs: its glyph and
+  name, a dropped connection said in it with Reconnect beside it, and a violet
+  dot while something waits on the person in another home. With one home the
+  bar is as before, the plug at its end for connecting the first.
+- **Its menu goes to another home where the window is.** The menu (Computers,
+  ⌘⇧H or Ctrl+Shift+H) lists every home with how many calls wait there, else
+  how many tasks run there, else when it was last opened. Picking one shows
+  at once: the menu closes and the chip names where the window is going
+  until the home's window has come.
+- **Each home keeps its own window underneath.** The home's window takes the
+  place of the one the person was in, at its size and where it was,
+  maximized or full screen as it was, and the window it was on is parked:
+  hidden, still on its home and connected, its tabs, drafts and scroll as they
+  were, so going back is as quick. Each home keeps its storage partition,
+  connection and cache apart, as before; one page holding every home would
+  have had to give that up. Closing the window closes every home parked
+  behind it; a home's window that can't connect offers Go back instead, which
+  gives the place back to the window it came from. A home's new window takes
+  the place once it has drawn, so the place never shows an empty page, and
+  only while it's still the person's latest pick there: one overtaken by a
+  quicker pick waits parked, drawn, and Go back returns to where the person
+  was, never to a home they didn't stay on. On macOS, a window taking a
+  full-screen window's place goes full screen, and the one it replaced leaves
+  full screen before it hides, as a hidden window can't leave its own space,
+  unless the person has come back to it by then.
+- **Two side by side is still a press away.** Picked with ⌘, Ctrl or Shift
+  held, or with Open in a new window in Manage homes, a home opens in a window
+  of its own beside this one.
+- **What waits elsewhere is on Home.** Over Home, a line names each other home
+  where something waits on the person, with how many, each a press from going
+  there. The counts are what main hears from the windows on those homes,
+  parked ones included, so a home no window is on says nothing until it's
+  opened.
+- **Connecting a home goes there.** Connecting or pairing a home from a window
+  takes that window to it, on its welcome.
+- **A notification goes where its thread is.** One on this computer's thread
+  brings a window on this computer forward, a parked one taking its place
+  back; one on a home's thread, that home's. A second launch of Althar brings
+  forward the window as it is, on whichever home it's on.
+
 ## A link drafts a task
 
 A link can open Althar on a project with a task written in its composer, waiting for the person to send it: from an issue, a README, a chat or a script, `althar://new?project=acme/api&text=Fix%20the%20flaky%20checkout%20test`. It is the phone app's scheme and shape, but the phone doesn't follow all of it yet: its `/new` screen reads only `project`, and only as an id, so a link by id opens its new task on that project, while the link's words, and a project named by its repository, wait for the phone to read the link with `draftLinkIn` and ask `FindProjects` as the desktop does.
@@ -844,5 +926,7 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 22 Nov 2026: Althar's own tab shows what's new after an update, and what's coming next, from the site's notes and roadmap; the version line opens it in the window ([Althar's own tab](#althars-own-tab)).
 - 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
 - 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.
+- 7 Dec 2026: homes switch in place: the home a window is on leads its bar, its menu takes the window to another home where it is, each home's window parked behind the one shown, and Home names the other homes where something waits ([Homes in one window](#homes-in-one-window)).
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
+- 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).

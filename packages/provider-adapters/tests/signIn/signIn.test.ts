@@ -371,6 +371,43 @@ console.log(JSON.stringify([{ id: 'opencode-go', name: 'OpenCode Go', connection
     }),
   )
 
+  it.live('falls back only where the first command was rejected: exit 1 with no JSON, or its help', () =>
+    Effect.gen(function* () {
+      const plain = { command: 'bun', args: ['-e', "console.log('2 credentials')"] }
+      const asked = (first: string): AgentDefinition => ({
+        ...agents.opencode,
+        signIn: { ...agents.opencode.signIn, status: () => ({ command: 'bun', args: ['-e', first] }), statusFallback: () => plain },
+      })
+      // 1.18.31 and 1.19.5: the command's help on stderr, exit 1.
+      assert.strictEqual(
+        (yield* signInCheck(asked("console.error('opencode auth list\\n\\nOptions:\\n  -h, --help  show help'); process.exit(1)"))).status,
+        'signed_in',
+      )
+      // Exit 1 and no JSON, whatever it says.
+      assert.strictEqual((yield* signInCheck(asked("console.error('Unknown argument: standalone'); process.exit(1)"))).status, 'signed_in')
+      // Not a rejection: another exit, 2.x's own failure, a missing command and a timeout stay unknown.
+      assert.strictEqual((yield* signInCheck(asked("console.error('boom'); process.exit(2)"))).status, 'unknown')
+      assert.strictEqual(
+        (yield* signInCheck(asked("console.error('Location plugins did not finish activating'); process.exit(1)"))).status,
+        'unknown',
+      )
+      const missing: AgentDefinition = {
+        ...agents.opencode,
+        signIn: { ...agents.opencode.signIn, status: () => ({ command: 'althar-no-such-command', args: [] }), statusFallback: () => plain },
+      }
+      assert.strictEqual((yield* signInCheck(missing)).status, 'unknown')
+      // The real one: only OpenCode 1.x's help or an exit 1 with no JSON.
+      const rejected = agents.opencode.signIn.statusRejected
+      assert.isTrue(rejected?.('opencode auth list\n  --help  show help', 1))
+      assert.isTrue(rejected?.('Unknown argument', 1))
+      assert.isFalse(rejected?.('[]', 0))
+      assert.isFalse(rejected?.('[]', 1))
+      assert.isFalse(rejected?.('opencode auth list\n  --help  show help', 2))
+      assert.isFalse(rejected?.('Location plugins did not finish activating', 1))
+      assert.isFalse(rejected?.('', null))
+    }),
+  )
+
   it.live('doesn’t fall back where 2.x answered with no sign-ins: the plain command answers for another home', () =>
     Effect.gen(function* () {
       // An account's own home with nothing in it yet; without --standalone the background service would list the usual home's.

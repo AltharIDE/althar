@@ -207,6 +207,11 @@ export const LAST_WITHOUT_HOME_SETTINGS = '0.2.1'
  * is out.
  */
 export const LAST_WITHOUT_PROJECT_SETTINGS = '0.3.3'
+/**
+ * The newest host release without the person's instructions: a home on it, or older, is offered its update for them
+ * once a release past it is out.
+ */
+export const LAST_WITHOUT_INSTRUCTIONS = '0.3.4'
 
 /** Whether release `left` is newer than `right`, by their major, minor and patch. */
 export const newer = (left: string, right: string) => {
@@ -251,9 +256,14 @@ export interface HomesHost {
   readonly connect: (checkId: string, name: string) => Promise<void>
   /** A checked home saved beside the others, without opening it. */
   readonly save: (checkId: string, name: string) => Promise<void>
-  /** Its window, opened or brought forward; on one of its projects, where one is given. */
+  /**
+   * The home, in this window's place: its own window takes it, the window it was on parked behind, still on its home;
+   * on one of its projects, where one is given. Where it's shown in another window already, that window comes forward.
+   */
   readonly open: (id: string, projectId?: string) => Promise<void>
-  /** Its window, opened or brought forward, on New project. */
+  /** The home in a window of its own, beside this one: opened, or brought forward. */
+  readonly openApart?: (id: string) => Promise<void>
+  /** The home in this window's place, on New project. */
   readonly openNew: (id: string) => Promise<void>
   readonly rename: (id: string, name: string) => Promise<void>
   /** The window's home's relay names, as it said them connecting: kept with it, so it's reached from anywhere next time. */

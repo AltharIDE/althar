@@ -64,7 +64,7 @@ export const planPeekText: PlanPeekText = {
     nearly: (agent) => `${agent} is nearly out`,
     out: (agent) => `${agent} is out`,
     stopped: (agent) => `${agent} can’t start work`,
-    unread: (agent) => `${agent} not read since reset`,
+    unread: (agent) => `${agent} reset since last check`,
   },
   left: (n) => `${n}% left`,
   out: 'Out',
@@ -132,7 +132,7 @@ function Window({ window, quiet, t }: { window: PlanWindow; quiet: boolean; t: P
     return (
       <li className={cx(s.window, s.windowUnread)}>
         <span className={s.windowLabel}>{window.label}</span>
-        {/* Reset since it was read: when, and that it wasn't read since, with no figure that could read as an empty limit. */}
+        {/* Reset since it was read: when, and that it wasn't checked since, with no figure that could read as an empty limit. */}
         <span className={s.windowUnknown} title={window.resetsTitle}>
           {[window.resets ?? window.until, window.note].filter((part) => part !== undefined && part !== null).join(', ')}
         </span>
@@ -286,7 +286,7 @@ function AgentRow({ agent, t, onSignIn }: { agent: PlanAgent; t: PlanPeekText; o
         <span className={s.agentName}>
           <Icon name="chevron" size={9} className={s.chev} />
           {agent.brand !== undefined && <BrandMark brand={agent.brand} size={13} />}
-          {agent.name}
+          <span className={s.agentText}>{agent.name}</span>
         </span>
         {instead === undefined ? (
           <>

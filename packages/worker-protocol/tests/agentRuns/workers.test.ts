@@ -199,6 +199,32 @@ describe('a worker’s stream', () => {
     expect(last(call, 'heartbeat').value.relayNames).toEqual(Array.from({ length: 8 }, (_, n) => name(n + 1)))
   })
 
+  it('tells every worker where the home may be reached now, each address once and only an address, read again in a while', () => {
+    const { pool } = home()
+    let addresses = ['192.168.1.2:6770', '192.168.1.2:6770', 'not/an address:1', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770']
+    let reads = 0
+    pool.homeAddresses(() => {
+      reads += 1
+      return addresses
+    })
+    const call = connect(pool)
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(last(call, 'heartbeat').value.homeAddresses).toEqual(['192.168.1.2:6770', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770'])
+    // Its networks aren't read each second: the next heartbeat hears what was read.
+    addresses = ['10.0.0.9:6770']
+    send(call, { case: 'heartbeat', value: { sequence: 2 } })
+    expect([last(call, 'heartbeat').value.homeAddresses, reads]).toEqual([
+      ['192.168.1.2:6770', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770'],
+      1,
+    ])
+    // Given anew, they're read anew; where they can't be read, none are said, and a worker keeps those it has.
+    pool.homeAddresses(() => {
+      throw new Error('no networks')
+    })
+    send(call, { case: 'heartbeat', value: { sequence: 3 } })
+    expect(last(call, 'heartbeat').value.homeAddresses).toEqual([])
+  })
+
   it('ends when its lease runs out between heartbeats', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -292,7 +318,11 @@ describe('whether a worker is ready for an agent', () => {
     expect(unreadyOf({ ...readiness, sandbox: { starts: false, problem: 'NoBubblewrap' } }, 'codex')).toBe(
       'The worker’s agents’ sandbox can’t start there.',
     )
-    expect(unreadyOf(readiness, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
+    // In the agent's own words where its check said them, never sending the person back to where they came from.
+    expect(unreadyOf(readiness, 'claude-code')).toBe('The worker hasn’t started this agent once yet.')
+    expect(
+      unreadyOf({ ...readiness, agents: [{ providerId: 'claude-code', starts: false, problem: 'Not logged in.' }] }, 'claude-code'),
+    ).toBe('This agent couldn’t start on the worker: Not logged in.')
     expect(unreadyOf(readiness, 'codex')).toBeUndefined()
   })
 })

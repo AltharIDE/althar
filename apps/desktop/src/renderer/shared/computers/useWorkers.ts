@@ -6,7 +6,7 @@ import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
 import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
 
-import type { WorkerReachFound, WorkerSignInEvent } from '../../../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../homes/workers'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
@@ -30,6 +30,9 @@ export const text = {
   notConnected: 'Not connected',
   readyForATask: 'Ready for a task',
   outOfRoom: 'Out of memory or disk space',
+  /** Why it takes no task yet: its sandbox, or each agent signed in there, none of which could start. */
+  sandboxStops: 'Its agents’ sandbox can’t start',
+  couldNotStart: (names: ReadonlyArray<string>) => `${new Intl.ListFormat(undefined).format(names)} couldn’t start`,
   free: (memory: string) => `${memory} memory free`,
   /** How busy it is against its number: 2 of 3 at work. */
   atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
@@ -109,7 +112,10 @@ export const tasksOf = (worker: HomeWorker) => worker.tasks ?? (worker.task === 
 /** How many tasks a worker runs at once: its number, or one for an older release. */
 export const atOnceOf = (worker: HomeWorker) => worker.atOnce?.count ?? 1
 
-/** Where a worker stands: offline; at work, on as many tasks as its number lets; out of memory or disk; or free. */
+/**
+ * Where a worker stands: offline; at work, on as many tasks as its number lets; out of memory or disk; not ready, where
+ * its check found its sandbox can't start or none of the agents signed in there could; or free.
+ */
 export const workerStateOf = (worker: HomeWorker): WorkerState =>
   !worker.connected
     ? 'offline'
@@ -117,7 +123,30 @@ export const workerStateOf = (worker: HomeWorker): WorkerState =>
       ? 'working'
       : worker.capacity?.freeMemoryMib === 0 || worker.capacity?.freeDiskMib === 0
         ? 'full'
-        : 'free'
+        : unreadyOf(worker) !== undefined || failedStartsOf(worker) !== undefined
+          ? 'unready'
+          : 'free'
+
+/**
+ * The agents signed in on a worker, each its check couldn't start, with why where it said: a task placed there finds no
+ * agent to run it. None where any of them starts, none is signed in, or its check hasn't said of one yet. Where the home
+ * doesn't say who is signed in there, as for a worker it didn't set up, each its check started.
+ */
+export const failedStartsOf = (
+  worker: Pick<HomeWorker, 'readiness' | 'signedIn' | 'providers'>,
+): ReadonlyArray<{ readonly providerId: string; readonly problem?: string }> | undefined => {
+  const started = worker.readiness?.agents
+  if (started === undefined) return undefined
+  const signedIn =
+    worker.signedIn === undefined ? started.map((agent) => agent.providerId) : worker.signedIn.filter((id) => worker.providers.includes(id))
+  const failed = signedIn.flatMap((id) => {
+    const checked = started.find((agent) => agent.providerId === id)
+    return checked === undefined || checked.starts
+      ? []
+      : [{ providerId: id, ...(checked.problem === undefined ? {} : { problem: checked.problem }) }]
+  })
+  return failed.length === 0 || failed.length < signedIn.length ? undefined : failed
+}
 
 const GIB = 1024
 
@@ -168,7 +197,10 @@ export const computerWorkerOf = (
         name: agentName(id),
         ...(mark === undefined ? {} : { mark }),
         ...(signedIn === undefined ? {} : { signedIn: signedIn.includes(id) }),
-        ...(checked === undefined ? {} : { started: checked.starts }),
+        // Whether its check started it, and where not, why in its own words.
+        ...(checked === undefined
+          ? {}
+          : { started: checked.starts, ...(checked.starts || checked.problem === undefined ? {} : { problem: checked.problem }) }),
         ...(unsupported.some((agent) => agent.id === id) ? { unsupported: true } : {}),
         ...(providerNames.length === 0 ? {} : { providerNames }),
       }
@@ -212,9 +244,10 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
 
 /**
  * A worker as the load popover lists it, under the home's readings: where it stands, and how busy it is against its own
- * number, with what it has free. Never as one task: it runs as many as its number.
+ * number, with what it has free; not ready, with why, as its sheet in Settings › Computers says it. Never as one task: it
+ * runs as many as its number. `agentName` names an agent by its id, as this home has it.
  */
-export const loadWorkerOf = (worker: HomeWorker): LoadWorker => {
+export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => string = (id) => id): LoadWorker => {
   const state = workerStateOf(worker)
   const [held] = tasksOf(worker)
   const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
@@ -229,9 +262,13 @@ export const loadWorkerOf = (worker: HomeWorker): LoadWorker => {
           ? [text.atWork(Math.max(1, tasksOf(worker).length), atOnceOf(worker)), ...(free === undefined ? [] : [text.andFree(free)])].join(
               ' · ',
             )
-          : free === undefined
-            ? text.readyForATask
-            : text.free(free)
+          : state === 'unready'
+            ? unreadyOf(worker) !== undefined
+              ? text.sandboxStops
+              : text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
+            : free === undefined
+              ? text.readyForATask
+              : text.free(free)
   return { id: worker.workerId, name: workerName(worker), state, detail }
 }
 
@@ -375,10 +412,14 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
   return { set, shown, failed }
 }
 
-/** A worker's check run from here, by Check again: under way, what it found, or that it couldn't run. */
+/**
+ * A worker's check run from here, by Check again: under way, what it found of its sandbox, or of each agent signed in
+ * there, or that it couldn't run.
+ */
 export type WorkerCheckView =
   | { readonly kind: 'checking' }
   | { readonly kind: 'checked'; readonly sandbox: NonNullable<HomeWorker['readiness']>['sandbox'] }
+  | { readonly kind: 'agents'; readonly agents: WorkerCheck['agents'] }
   | { readonly kind: 'failed' }
   /** Its release ran its check without saying what it found: an older one. */
   | { readonly kind: 'unsaid' }
@@ -398,9 +439,10 @@ export interface WorkerCheckModel {
 }
 
 /**
- * Check again on a worker's sandbox problem: the worker's whole check, run now over the SSH address it was set up at, as
- * after a sign-in. What it found shows at once, over the home's reads, until the worker's next heartbeats tell its home
- * the same: a sandbox an administrator let start clears within seconds of the press, not at the next hourly check.
+ * Check again on a worker's sandbox problem, or on an agent signed in there that couldn't start: the worker's whole check,
+ * run now over the SSH address it was set up at, as after a sign-in. What it found shows at once, over the home's reads,
+ * until the worker's next heartbeats tell its home the same: a sandbox an administrator let start, or an agent put right
+ * there, clears within seconds of the press, not at the worker's next check of its own.
  */
 export const useWorkerCheck = (): WorkerCheckModel => {
   const { host } = useServices()
@@ -414,6 +456,15 @@ export const useWorkerCheck = (): WorkerCheckModel => {
       const settle = (view: WorkerCheckView) =>
         setChecks((before) => (before.get(id)?.kind === 'checking' ? new Map(before).set(id, view) : before))
       setChecks((before) => new Map(before).set(id, { kind: 'checking' }))
+      // Its sandbox, said as soon as the check sees it, where the home says it fails; else its agents, each started once.
+      if (worker.readiness?.sandbox.starts !== false) {
+        bridge.agents(ssh).then(
+          // A release that doesn't say its check says no agent: the home's reads stand, with why nothing changed.
+          (agents) => settle(agents.length === 0 ? { kind: 'unsaid' } : { kind: 'agents', agents }),
+          () => settle({ kind: 'failed' }),
+        )
+        return
+      }
       bridge.check(ssh).then(
         (found) =>
           // A release that doesn't say its check: the home's reads stand, with why nothing changed.
@@ -432,14 +483,25 @@ export const useWorkerCheck = (): WorkerCheckModel => {
     },
     [bridge],
   )
-  // A sandbox that starts now is let go once the home says so too; one that still fails keeps its line until the next press,
-  // or until the home says it starts after all.
+  // A sandbox or an agent that starts now is let go once the home says so too; one that still fails keeps its line until the
+  // next press, or until the home says it starts after all.
   const confirmed = useCallback(
     (workers: ReadonlyArray<HomeWorker>) =>
       setChecks((before) => {
         const still = [...before].filter(([id, view]) => {
-          const sandbox = workers.find((one) => one.workerId === id)?.readiness?.sandbox
-          return sandbox === undefined || view.kind === 'checking' || !sandbox.starts
+          const worker = workers.find((one) => one.workerId === id)
+          const readiness = worker?.readiness
+          if (worker === undefined || readiness === undefined || view.kind === 'checking') return true
+          if (view.kind === 'checked') return !readiness.sandbox.starts
+          const starts = (agent: string) => readiness.agents?.find((one) => one.providerId === agent)?.starts === true
+          // Each agent as the check found it: started or not, and signed in or not, where the home says who is.
+          if (view.kind === 'agents')
+            return view.agents.some(
+              (agent) =>
+                (agent.started !== undefined && !starts(agent.id)) ||
+                (worker.signedIn !== undefined && worker.signedIn.includes(agent.id) !== agent.signedIn),
+            )
+          return !readiness.sandbox.starts || (worker.signedIn ?? []).some((agent) => !starts(agent))
         })
         return still.length === before.size ? before : new Map(still)
       }),
@@ -448,11 +510,37 @@ export const useWorkerCheck = (): WorkerCheckModel => {
   return { checks, check, confirmed }
 }
 
-/** A worker as Check again found it: its sandbox, as the check said, over the home's read. */
-export const checkedWorker = (worker: HomeWorker, view: WorkerCheckView | undefined): HomeWorker =>
-  view?.kind !== 'checked' || worker.readiness === undefined
-    ? worker
-    : { ...worker, readiness: { ...worker.readiness, sandbox: view.sandbox } }
+/**
+ * A worker as Check again found it, over the home's read: its sandbox, as the check said; or each agent it started, and
+ * who it found signed in there.
+ */
+export const checkedWorker = (worker: HomeWorker, view: WorkerCheckView | undefined): HomeWorker => {
+  if (worker.readiness === undefined) return worker
+  if (view?.kind === 'checked') return { ...worker, readiness: { ...worker.readiness, sandbox: view.sandbox } }
+  if (view?.kind !== 'agents') return worker
+  const started = view.agents.flatMap(({ id, started, message }) =>
+    started === undefined ? [] : [{ providerId: id, starts: started, ...(started || message === undefined ? {} : { problem: message }) }],
+  )
+  const signedIn = worker.signedIn?.filter((id) => !view.agents.some((agent) => agent.id === id && !agent.signedIn))
+  return {
+    ...worker,
+    readiness: {
+      ...worker.readiness,
+      agents: [
+        ...(worker.readiness.agents ?? []).filter((agent) => !started.some((one) => one.providerId === agent.providerId)),
+        ...started,
+      ],
+    },
+    ...(signedIn === undefined
+      ? {}
+      : {
+          signedIn: [
+            ...signedIn,
+            ...view.agents.filter((agent) => agent.signedIn && !signedIn.includes(agent.id)).map((agent) => agent.id),
+          ],
+        }),
+  }
+}
 
 /** Its problem, with Check again's press as it stands: under way, or what it found where that is no change. */
 export const checkedUnready = (
@@ -468,6 +556,29 @@ export const checkedUnready = (
           ...unready,
           note: view.kind === 'failed' ? checkText.failed(name) : view.kind === 'unsaid' ? checkText.unsaid(name) : checkText.stillFails,
         }
+
+/**
+ * Its agents, each signed in that couldn't start with Check again's press as it stands: under way, or what it found where
+ * that is no change.
+ */
+export const checkedAgents = (
+  agents: ComputerWorker['agents'],
+  view: WorkerCheckView | undefined,
+  name: string,
+): ComputerWorker['agents'] =>
+  view === undefined || view.kind === 'checked'
+    ? agents
+    : agents.map((agent) =>
+        agent.signedIn !== true || agent.started !== false
+          ? agent
+          : view.kind === 'checking'
+            ? { ...agent, checking: true }
+            : {
+                ...agent,
+                note:
+                  view.kind === 'failed' ? checkText.failed(name) : view.kind === 'unsaid' ? checkText.unsaid(name) : checkText.stillFails,
+              },
+      )
 
 /** A worker asked over SSH whether it reaches its home: what it found, when, and whether it is being asked now. */
 export interface WorkerReachAsked {

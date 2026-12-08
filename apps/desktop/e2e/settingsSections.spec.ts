@@ -6,7 +6,7 @@ import { expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { seedClaude, seedCodex, seedHealth, seedOpenCode, seedSkill } from './agentHome'
-import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWork } from './support'
+import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWork, withFeatures } from './support'
 
 /*
  * Every section of Althar's Settings and of a project's, as a person finds them with their agents set up: tiles of MCP
@@ -108,6 +108,8 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
     '---\nname: run\ndescription: Launch and drive the app to see a change working.\n---\n',
   )
 
+  // Accounts on, so Your account is drawn too (main/preferences/featureFlags.ts).
+  withFeatures(home, { accounts: true })
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)

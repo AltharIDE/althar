@@ -173,8 +173,10 @@ export interface AgentDefinition<Id extends string = string> {
   readonly signIn: {
     /** Without one (the agent has no status command), Althar can't tell, and the first session says. */
     readonly status?: (node: string) => LaunchSpec
-    /** Run when `status` failed and read nothing (an older version that rejects its flags); read the same way. */
+    /** Run when `statusRejected` says an older version rejected `status`'s flags, and for nothing else; read the same way. */
     readonly statusFallback?: (node: string) => LaunchSpec
+    /** Whether what `status` printed is an older version rejecting its flags. */
+    readonly statusRejected?: (output: string, exitCode: number | null) => boolean
     /** True when signed in, false when not, undefined when the output can't tell. */
     readonly read: (output: string, exitCode: number | null) => boolean | undefined
     /**
@@ -1545,6 +1547,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       status: () => ({ command: 'opencode', args: ['auth', 'list', '--standalone', '--format', 'json'] }),
       // 1.x rejects --standalone and --format json (exit 1), and prints a count line instead. Run only where the first failed: on 2.x, without `--standalone`, the background service would answer for another home.
       statusFallback: () => ({ command: 'opencode', args: ['auth', 'list'] }),
+      // Its help on stderr and exit 1, no line that names the flag (seen 3 November 2026, 1.18.31 and 1.19.5); 2.x's own failures (its server not started) are not this.
+      statusRejected: (output, exitCode) =>
+        exitCode === 1 && !/did not finish activating/i.test(output) && (output.includes('show help') || !/\[[\s\S]*\]/.test(output)),
       /* OpenCode runs its free models without signing in, so no credentials means "can't tell", not "signed out". */
       read: (output) => {
         const first = output.indexOf('[')

@@ -307,6 +307,8 @@ export const ThreadSnapshot = Schema.Struct({
     conflictUnsent: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why Althar couldn't look for a conflict with its default branch, as its card says, beside Look again. */
     conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Why its lead's last work on its worker hasn't come home, the worker still having it, as its card says. */
+    notHome: Schema.optional(Schema.NullOr(Schema.String)),
     /** When its lead made it a change, where it began as a quick task: what it showed before was a prototype's, not the change's. */
     madeChangeAt: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its step held until an agent's usage limit resets: which agent, and when it is back. */

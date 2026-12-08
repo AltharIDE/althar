@@ -221,6 +221,13 @@ export interface ConnectionsConfig {
   readonly connectivity?: ConnectivityOptions
   /** Althar Cloud, where this computer signs in to the person's Althar account (`connections/cloudAccount.ts`): its origin. Without it, https://althar.ai. */
   readonly cloudOrigin?: string
+  /**
+   * Whether the person's Althar account is on as the runtime starts: a feature flag, off until accounts ship, which only a
+   * development build of the desktop turns on. Off, nothing reaches Althar Cloud (no sign-in, no account read, no session
+   * renewed or ended) and a session kept from before stays as it is (`connections/cloudAccount.ts`). The host switches it
+   * while the runtime runs (`Host.accounts`).
+   */
+  readonly accounts?: boolean
 }
 
 /** The rules and what they keep for the person (the policy's area). */
@@ -451,6 +458,8 @@ export interface BusyOptions {
 export interface SetupOptions {
   /** How long a setup may run before it is stopped and counts as failed: ten minutes unless a test says otherwise. */
   readonly within?: Duration.Duration
+  /** How long a task's folder's teardown may run before it is stopped and the folder goes all the same (`teardowns.ts`): two minutes unless a test says otherwise. */
+  readonly teardownWithin?: Duration.Duration
   /** The shell it runs in, as a login shell: the person's own (`SHELL`) unless a test says otherwise. */
   readonly shell?: string
 }

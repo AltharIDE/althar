@@ -74,15 +74,16 @@ describe('a worker’s protocol, as its home takes it', () => {
   it('serves a worker a version behind it in that worker’s version, and says the worker is the one to update', () => {
     const { pool, call, answer } = hello(2, 1)
     expect(call.errors).toEqual([])
-    // Its home's hello names the version they speak, which the worker checks is its own.
-    expect(answer?.value).toMatchObject({ workerId, version: 1 })
+    // Its home's hello names the version they speak, which the worker checks is its own, and the home's own, past which
+    // the worker's updater takes no release.
+    expect(answer?.value).toMatchObject({ workerId, version: 1, homeVersion: 2 })
     expect(pool.connected()).toMatchObject([{ workerId, behind: true }])
     expect(pool.refusedFor(workerId)).toBeUndefined()
   })
 
   it('serves its own version as it always did, behind nothing', () => {
     const { pool, answer } = hello(undefined, 1)
-    expect(answer?.value).toMatchObject({ version: 1 })
+    expect(answer?.value).toMatchObject({ version: 1, homeVersion: 1 })
     expect(pool.connected()[0]).not.toHaveProperty('behind')
   })
 

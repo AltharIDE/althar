@@ -28,6 +28,7 @@ use crate::{
     agent_skills::SkillDirectory,
     agent_workspace_set::AgentWorkspace,
     althar_relay::{PreviewPace, RelayNames},
+    home_addresses::HomeAddresses,
     wire::AgentRunStart,
 };
 
@@ -124,6 +125,8 @@ pub struct AgentSlots {
     pub(crate) provisioning: crate::agent::Provisioning,
     /// The home's names for its workers at Althar's relay, as its heartbeats say them, where the worker keeps them.
     pub(crate) relays: Option<RelayNames>,
+    /// Its addresses, as its heartbeats say them, where the worker keeps them: its enrollment.
+    pub(crate) addresses: Option<HomeAddresses>,
     /// What its previews through Althar's relay take of their streams, all of them together.
     pub(crate) relayed_previews: Arc<PreviewPace>,
     /// Its one connection through Althar's relay, which its streams there share, by the name it was dialled by and which
@@ -161,10 +164,12 @@ impl Drop for Serving<'_> {
 const MAX_NAMED: usize = 64;
 
 impl AgentSlots {
-    /// Streams that keep the names the home's heartbeats give them at Althar's relay in `relays`.
-    pub fn hearing(relays: RelayNames) -> Self {
+    /// Streams that keep the names the home's heartbeats give them at Althar's relay in `relays`, and the addresses they
+    /// give in `addresses`.
+    pub fn hearing(relays: RelayNames, addresses: HomeAddresses) -> Self {
         Self {
             relays: Some(relays),
+            addresses: Some(addresses),
             ..Self::default()
         }
     }

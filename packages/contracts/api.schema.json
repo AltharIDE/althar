@@ -3912,6 +3912,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -8742,6 +8755,38 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NotHome"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsent", "kept"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsent", "kept"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["NoChangeToOpen"],
               "type": "string"
             },
@@ -10574,6 +10619,47 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["InstructionsRefused"],
+              "type": "string"
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["long"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["long"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["PresetRefused"],
               "type": "string"
             },
@@ -11719,6 +11805,7 @@
                       "TaskRefused",
                       "ShipRefused",
                       "CantMerge",
+                      "NotHome",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
@@ -11788,6 +11875,7 @@
                       "AgentConnectionRefused",
                       "GoalRefused",
                       "CloudRefused",
+                      "InstructionsRefused",
                       "PresetRefused",
                       "ChangeRefused",
                       "MergeReviewRefused",
@@ -12327,6 +12415,26 @@
           ]
         },
         "project": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
           "anyOf": [
             {
               "additionalProperties": true,
@@ -15240,6 +15348,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -16284,6 +16405,47 @@
       ],
       "type": "object"
     },
+    "Instructions": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "changedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/InstructionsScope"
+        }
+      },
+      "required": ["scope", "body", "changedAt"],
+      "type": "object"
+    },
+    "InstructionsScope": {
+      "anyOf": [
+        {
+          "enum": ["everywhere", "project"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["everywhere", "project"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "Irreversible": {
       "additionalProperties": true,
       "properties": {
@@ -16926,6 +17088,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands", "by"],
@@ -21389,6 +21564,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands"],
@@ -25595,6 +25783,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -27961,6 +28162,19 @@
                   },
                   "required": ["to", "why"],
                   "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notHome": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -33203,6 +33417,37 @@
         "$ref": "#/$defs/HomeSnapshot"
       }
     },
+    "GetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/Instructions"
+        },
+        "type": "array"
+      }
+    },
     "GetLineComments": {
       "admin": false,
       "error": {
@@ -35936,6 +36181,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "bringBack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
@@ -38812,6 +39067,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId", "body"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }

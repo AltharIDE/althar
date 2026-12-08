@@ -35,6 +35,7 @@ import {
   NoRoom,
   NoChangeToOpen,
   NoSession,
+  NotHome,
   NotFound,
   NothingToClear,
   NothingToWaitFor,
@@ -125,6 +126,7 @@ const MADE = new Set([
   'AgentConnectionRefused',
   'GoalRefused',
   'PresetRefused',
+  'InstructionsRefused',
   'SkillRefused',
   'PlacementRefused',
   // Made by the account's handlers, of what Althar Cloud refused or couldn't be asked.
@@ -174,6 +176,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           ...(code.into === undefined ? {} : { into: code.into }),
         }),
       ]
+    case 'NotHome':
+      return [new NotHome({ taskId: 't', why: code.why, name: code.name })]
     case 'NoChangeToOpen':
       return [
         new NoChangeToOpen({

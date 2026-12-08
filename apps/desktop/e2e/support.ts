@@ -1,10 +1,12 @@
 import type { ChildProcess } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { budget } from '@althar/testing/budget'
 import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+
+import { ALL_OFF, type FeatureFlags } from '../src/main/preferences/featureFlags'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
 
@@ -213,6 +215,18 @@ export const launch = async (
   return { electronApp, child, page: await mainWindow(electronApp) }
 }
 
+/**
+ * Turns feature flags on in the profile's desktop.json before the app launches, as the Feature flags menu of a build
+ * from source keeps them (main/preferences/featureFlags.ts): every spec's app is one, and has them all off otherwise.
+ */
+export const withFeatures = (home: string, flags: Partial<FeatureFlags>) => {
+  const profile = join(home, 'profile')
+  mkdirSync(profile, { recursive: true })
+  const file = join(profile, 'desktop.json')
+  const kept = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+  writeFileSync(file, JSON.stringify({ ...kept, featureFlags: { ...ALL_OFF, ...flags } }))
+}
+
 /** Answers the folder picker with `path`, or several, as if the person chose them. */
 export const chooseFolder = (electronApp: ElectronApplication, path: string | ReadonlyArray<string>) =>
   electronApp.evaluate(
@@ -301,6 +315,19 @@ export const reveal = async (page: Page, what: Locator) => {
     await expect(what).toBeInViewport({ timeout: budget.small })
   }).toPass({ timeout: budget.medium })
 }
+
+/** Althar's own windows shown now, by their ids: a home's window parked behind another isn't (main/windows/windowPlaces.ts). */
+export const shownWindows = (electronApp: ElectronApplication) =>
+  electronApp.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((one) => !one.isDestroyed() && one.isVisible() && one.webContents.getURL().split(/[?#]/)[0]?.endsWith('/renderer/index.html'))
+      .map((one) => one.id)
+      .toSorted((a, b) => a - b),
+  )
+
+/** The id of the window a page is in. */
+export const windowIdOf = async (electronApp: ElectronApplication, page: Page) =>
+  (await electronApp.browserWindow(page)).evaluate((one) => one.id)
 
 /** Sizes Althar's window, and waits until its page is laid out at the new width. */
 export const sizeWindow = async (electronApp: ElectronApplication, page: Page, width: number, height: number) => {
@@ -406,6 +433,8 @@ export const toBoard = async (page: Page, title: string) => {
   if ((await asides.count()) > 0) {
     await asides.getByRole('tab', { name: title }).click()
     await page.getByRole('button', { name: 'Make it a task' }).click()
+    // It opens as the task it is now.
+    await page.getByRole('button', { name: /^Back to / }).click()
     await expect(asides.getByRole('tab', { name: title })).toHaveCount(0)
     return
   }
@@ -434,7 +463,13 @@ export const planTask = (page: Page, title: string, lead = '[lead:finish]') => s
 export const startTask = async (page: Page, title: string, lead = '[lead:finish]') => {
   await planTask(page, title, lead)
   const plan = page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
-  await plan.getByRole('button', { name: 'Start now', exact: true }).click()
+  const start = plan.getByRole('button', { name: 'Start now', exact: true })
+  // Pressed once the card has come in and folded what it folds, as the person presses it. Pressed while the thread still
+  // moves under it, Playwright finds the button unstable and retries, scrolling it to the middle of the view: the thread,
+  // scrolled up from its bottom, rightly stops following it, and a reply said after is drawn nowhere (#453).
+  await start.waitFor()
+  await still(page)
+  await start.click()
 }
 
 /** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
