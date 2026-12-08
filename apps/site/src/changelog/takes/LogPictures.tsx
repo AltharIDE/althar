@@ -1347,7 +1347,8 @@ function Design() {
  * check waiting on another, a Codex review, the merge queue, Up next. One by
  * one each goes on through it: the check runs again and passes, the review's
  * findings come in and are fixed, a send-back names the test that failed and
- * the task goes back in the queue and merges, the task in Up next starts.
+ * the lead fixes it and asks, and on the person's word the task goes back in
+ * the queue and merges; the task in Up next starts.
  * Then it holds, and clears. It rests with every one through.
  */
 const THROUGH: Timeline = { beats: [0, 1500, 3000, 4500, 6000, 7500, 11500], loop: 12300, rest: 5 }
@@ -1382,7 +1383,8 @@ const STEADY: readonly { title: string; steps: readonly [Step, ...Step[]] }[] = 
     steps: [
       { at: 0, mark: 'live', text: 'In the merge queue' },
       { at: 1, mark: 'held', text: 'Sent back · ledger.test.ts failed' },
-      { at: 3, mark: 'live', text: 'Fixed · back in the queue' },
+      { at: 2, mark: 'held', text: 'Fixed · put it back?' },
+      { at: 3, mark: 'live', text: 'Back in the queue, on your word' },
       { at: 5, mark: 'ok', text: 'Merged' },
     ],
   },
@@ -1401,7 +1403,7 @@ function Steady() {
   const out = beat === THROUGH.beats.length - 1
   return (
     <Frame
-      label="A project’s tasks go on through what used to hold them up: a check waiting on another runs again and passes, a Codex review’s findings come in and are fixed, a merge queue send-back names the failed test and the task merges, and a task in Up next starts"
+      label="A project’s tasks go on through what used to hold them up: a check waiting on another runs again and passes, a Codex review’s findings come in and are fixed, a merge queue send-back names the failed test, and once it’s fixed and you say so, the task goes back in the queue and merges, and a task in Up next starts"
       w={52}
       n={32}
     >

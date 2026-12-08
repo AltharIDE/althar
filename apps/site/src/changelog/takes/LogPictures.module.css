@@ -845,7 +845,7 @@
 
 /* ---- 0.12.0: polish and fixes ---- */
 
-/* A project's tasks, a hairline between them, each with its line: lit while it goes, ringed while it waits, green once through. */
+/* A project's tasks, a hairline between them, each with its line: lit while it goes, ringed while it waits, green once through. The dots hold still: only the beats move the picture. */
 .stList { display: grid; grid-auto-rows: 4.2em; align-content: start; padding: 0.8em 1.4em; transition: opacity 0.6s; }
 .stList[data-out='true'] { opacity: 0; }
 .stTask { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1em; border-bottom: 1px solid var(--line); }
@@ -854,7 +854,7 @@
 .stLine { display: inline-flex; align-items: center; gap: 0.55em; font-size: 0.86em; color: var(--t2); white-space: nowrap; animation: rvIn 0.45s var(--ease-out) both; }
 .stLine i { flex: none; width: 0.5em; height: 0.5em; border-radius: 50%; }
 .stLine[data-mark='live'] { color: var(--live); }
-.stLine[data-mark='live'] i { background: var(--live); box-shadow: 0 0 0.8em var(--live); animation: brBreathe 1.4s ease-in-out infinite; }
+.stLine[data-mark='live'] i { background: var(--live); box-shadow: 0 0 0.8em var(--live); }
 .stLine[data-mark='held'] { color: var(--t3); }
 .stLine[data-mark='held'] i { box-shadow: inset 0 0 0 1px var(--t3); }
 .stLine[data-mark='ok'] i { background: var(--ok); }
@@ -865,5 +865,5 @@
   .stTask { grid-template-columns: minmax(0, 1fr); align-content: center; gap: 0.3em; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stLine, .stLine[data-mark='live'] i { animation: none; }
+  .stLine { animation: none; }
 }
