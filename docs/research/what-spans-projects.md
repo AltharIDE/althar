@@ -16,52 +16,48 @@ other documents still call a home (`runtime_homes`, `HomeId`).
 
 ## In short
 
-- **The store has 107 tables** (and 2 full-text indexes, their 8 shadow
-  tables, and 63 vocabulary tables). **67 have a `project_id`.** Of the 40
-  that don't, one is `projects` itself, so **39 have no project column**.
-- **The plan's "47 of 114" counts something else.** It is the `CREATE TABLE`
-  statements in `schema.sql`, which include the full-text indexes' 8 shadow
-  tables, less `schema_migrations`. Counted as tables a person would name,
-  it is 39 of 106 besides `projects`.
-- **Of the 39:**
-  - 15 belong to a project through a parent, or a key the code keeps (13 by
-    foreign key; `instructions` and `credited_commits` by what they hold).
-  - 6 are the runtime's own bookkeeping and indexes, rebuilt from the
-    project tables.
-  - **20 genuinely span projects or belong to none.** One of them,
-    `agent_installations`, is never read or written.
-- **9 tables with a `project_id` allow it to be null.** 6 of them get rows
-  with no project today: `change_log`, `record_events`, `command_receipts`
-  and `processes`, and `presets` and `setting_changes` by design.
-- **The plan's guesses hold, with corrections.** Accounts, usage, settings,
-  connections, devices and model preferences do span projects. **The
-  finder's index doesn't:** every row of it has a project; only its
-  bookkeeping doesn't. **The plan missed** the person and Althar as actors,
-  the paired devices, the runtime's launches and command receipts, presets
-  and their tunings, the person's instructions for every project, and the
-  one workflow every run points to.
-- **About 200 statements in 54 modules touch the tables in this census.**
-  56 of them are the `settings` table, a key and a value for about 30
-  kinds of key with four different owners; 23 are joins to `actors` to tell
-  a person from an agent.
-- **The hot ones run on every press or every turn:** `api_commands` on every
-  command from every client; `client_devices` on every call from a phone or
-  another computer; agents' accounts, usage readings and model preferences
-  on every session start and every turn.
-- **49 foreign keys point from project rows into spanning tables:** 26 to
-  `actors`, 9 to `devices`, 5 to `connections`, 3 to `workflow_versions`, 3
-  to `runtime_instances`, and 3 from `provider_sessions` to an agent's
-  account, principal and installation. A project moved to another workspace
-  takes them with it, and each must resolve there.
-- **The change log has 39 kinds of record.** 35 are written today. 30 always
-  carry their own project. **3 never do:** `connection`, `agent_account` and
-  `skill`. **`setting` does only when it is a project's.** `account_status`
-  carries the project of the session that hit the limit, though the account
-  is every project's. 4 kinds are never written any more.
-- **For 1.1:** the 3 kinds with no project and `setting`'s other half go to
-  the person's scope. `account_status` moves there too. A project's creation,
-  name, ink and removal also go on a log of the workspace's own, since a
-  client can't learn of a project from that project's log.
+- **Counts.** The store has 107 tables. 67 have a `project_id`; of the 40
+  that don't, one is `projects` itself. The other 39:
+  - 15 belong to a project through a parent, or by what they hold;
+  - 4 are the runtime's own bookkeeping;
+  - **20 span projects or belong to none**, one of them unused.
+
+  Two full-text indexes over project rows sit outside the 107. 6 tables
+  with a `project_id` get rows with none. About 200 statements in 54
+  modules touch these tables.
+- **Corrections to the plan.**
+  - Its "47 of 114" counts the `CREATE TABLE` statements in `schema.sql`,
+    with the full-text indexes' 8 shadow tables and less
+    `schema_migrations`. Without the shadow tables it is 39 of 106.
+  - The finder's index doesn't span projects: each of its rows has one.
+  - It missed the actors, paired devices, the runtime's launches and
+    command receipts, presets, the person's instructions for every project,
+    and the one workflow every run points to.
+  - Usage isn't the organization's: the stored readings are of a person's
+    own agent subscription. An organization's spend would come from its
+    projects' sessions.
+- **What 1.1 takes from it.**
+  - 1.1 adds **one log with no project, the workspace's own**, beside the
+    projects' logs: the sync plan's "the home's own" scope. On it go a
+    project's creation, renames, ink and removal; `connection`,
+    `agent_account`, `skill`, `account_status`, and the settings that
+    aren't a project's; and, for now, agents' usage readings.
+  - The 1.1 migration puts the `change_log` and `record_events` rows with no
+    project on that log.
+  - **Most writes to these tables reach no log at all**: settings, model
+    preferences, presets and paired devices among them. Each needs a kind
+    on the workspace's log, or the live lane
+    ([Written but logged nowhere](#written-but-logged-nowhere)).
+- **What 3.1 takes from it.** An owner for each table, from the plan's three
+  (the person's, the organization's, the project's) and two more: **the
+  runtime's own**, for what is this computer's and never synced, and
+  **constants**, the same in every workspace. 44 foreign keys from project
+  rows point into these tables, and a project that moves must find them
+  where it goes.
+- **What runs hot:** `api_commands` on every press from every client;
+  `client_devices` twice on each command from a phone or another computer;
+  and, on every turn, the person's instructions, the agent's account and
+  its latest status, and whether the agent is off.
 
 ## How it was counted
 
@@ -109,16 +105,18 @@ other documents still call a home (`runtime_homes`, `HomeId`).
 | `instructions` | Two layers ([instructions.ts](../../packages/runtime/src/policy/instructions.ts)): `scope = 'project'` keyed by the project's id in `scope_id`, with no foreign key; `scope = 'everywhere'` for every project, the person's |
 | `credited_commits` | A commit Althar made again without agents' credit lines, original to credited ([credit.ts](../../packages/runtime/src/connections/codeHosts/credit.ts)). Each is a commit of one project's repository, but nothing says which |
 
-**The runtime's own bookkeeping and indexes (6)**
+**The runtime's own bookkeeping (4)**
 
 | Table | What it is |
 |---|---|
-| `finder_dirty` | The finder's queue: rows changed since it last indexed, filled by triggers on `tasks`, `threads`, `thread_items`, `external_links`, `project_notes` and `projects` |
+| `finder_dirty` | The finder's queue: rows changed since it last indexed, filled by triggers on `tasks`, `threads`, `thread_items`, `user_inputs`, `external_links`, `project_notes` and `projects` |
 | `finder_progress` | How far the finder's first indexing has got, by source |
-| `finder_match` | Full-text index over `finder_rows`, which has `project_id` |
-| `task_search` | Full-text index over `task_search_rows`, which has `project_id` |
 | `change_log_history` | Where filling in `change_log_of` for older changes has got (`Ledger.fillHistory`) |
 | `schema_migrations` | Which migrations ran |
+
+Outside the 107, the two full-text indexes, `finder_match` and
+`task_search`, index `finder_rows` and `task_search_rows`, which both have a
+`project_id`. They are the runtime's own too.
 
 **Spanning projects, or of none (20)**
 
@@ -137,7 +135,7 @@ other documents still call a home (`runtime_homes`, `HomeId`).
 | Table | Rows with no project today |
 |---|---|
 | `change_log`, `record_events` | Yes: `connection`, `agent_account`, `skill`, and some `setting` changes ([The change log](#the-change-log)) |
-| `command_receipts` | Yes, a few: the person's instructions for every project, and retries the runtime can't place yet (`permissions.ts`, `undo.ts`). Most commands go through `api_commands` instead |
+| `command_receipts` | Yes: opening a project and bringing back a removed one (`projects.ts`, before the project's row is there), the person's instructions for every project, and retries the runtime can't place yet (`permissions.ts`, `undo.ts`). These are a second layer: every API command keeps an `api_commands` receipt (`api/api.ts`), and about 20 domain commands also keep a `command_receipts` row inside it |
 | `processes` | Yes: probes of an agent's catalog and models (`agentCatalog.ts`, `models.ts`) |
 | `presets` | Yes, by design: the person's presets for every project |
 | `setting_changes` | Yes, by design: an agent's change to Althar's own settings |
@@ -151,16 +149,20 @@ tables also keep which computer a row is on, in a `device_id` (`workspaces`, `re
 ### Project rows that point into spanning tables
 
 A project moved to another workspace or runtime carries these, and each must
-resolve there.
+resolve there. Counted from the tables with a `project_id`, there are 44.
+Counting `projects` itself (`created_by_actor_id`, `tracker_connection_id`)
+and the canvas tables that reach their project through a parent
+(`canvas_comments`, `canvas_resolutions`, `canvas_versions`, each to
+`actors`), there are 49.
 
-| Points to | Count | From |
-|---|---:|---|
-| `actors` | 26 | Every "by whom": `tasks.created_by_actor_id`, `user_inputs.author_actor_id`, `decisions.decided_by_actor_id`, `record_events.actor_id`, `threads.owner_actor_id`, and 21 more |
-| `devices` | 9 | `workspaces`, `repository_locations`, `project_folders`, `device_project_settings`, `run_attempts`, `automations`, `processes`, `command_receipts`, `decisions.sender_device_id` |
-| `connections` | 5 | `projects.tracker_connection_id`, `external_links`, `followed_pulls`, `issue_drafts`, `review_drafts` |
-| `workflow_versions` | 3 | `runs`, `task_plans`, `workflow_executions` |
-| `runtime_instances` | 3 | `processes`, `run_attempts.controller_instance_id`, `work_items.claimed_by_instance_id` |
-| An agent's account | 3 | `provider_sessions.account_id`, `.principal_id`, `.installation_id` (the last never set) |
+| Points to | From tables with a `project_id` | From | With `projects` and the canvas tables |
+|---|---:|---|---:|
+| `actors` | 22 | Every "by whom": `tasks.created_by_actor_id`, `user_inputs.author_actor_id`, `decisions.decided_by_actor_id`, `record_events.actor_id`, `threads.owner_actor_id`, and 17 more | 26 |
+| `devices` | 9 | `workspaces`, `repository_locations`, `project_folders`, `device_project_settings`, `run_attempts`, `automations`, `processes`, `command_receipts`, `decisions.sender_device_id` | 9 |
+| `connections` | 4 | `external_links`, `followed_pulls`, `issue_drafts`, `review_drafts` | 5, with `projects.tracker_connection_id` |
+| `workflow_versions` | 3 | `runs`, `task_plans`, `workflow_executions` | 3 |
+| `runtime_instances` | 3 | `processes`, `run_attempts.controller_instance_id`, `work_items.claimed_by_instance_id` | 3 |
+| An agent's account | 3 | `provider_sessions.account_id`, `.principal_id`, `.installation_id` (the last never set) | 3 |
 
 Today `actors` holds three rows: the person, Althar and the coordinator,
 made at start ([instance.ts](../../packages/runtime/src/store/instance/instance.ts)).
@@ -184,7 +186,7 @@ agent starts.
 | `devices` | [read/queries/home.ts](../../packages/runtime/src/read/queries/home.ts) `home` | R | `GetHome` | Each Home read |
 | `devices` | [read/queries/kit.ts](../../packages/runtime/src/read/queries/kit.ts) thread items' `answered_from` | R | `GetThreadItems` | Each thread read |
 | `devices` | [agents/tools/agentTools.ts](../../packages/runtime/src/agents/tools/agentTools.ts) `repositoryRoots` | R (the first device) | Tools and skills found in a project's repositories | Per session start |
-| `client_devices` | `api/clients/identities.ts` `check`, `authenticate`, `challenge` | R | [api/api.ts](../../packages/runtime/src/api/api.ts) `ClientAuthority`, `networkApi.ts` | **Every call from a phone or another computer's socket** (on the readers); none for the window |
+| `client_devices` | `api/clients/identities.ts` `check`, `authenticate`, `challenge` | R | [api/api.ts](../../packages/runtime/src/api/api.ts) `ClientAuthority`, `networkApi.ts` | **Every call from a phone or another computer's socket**, on the readers, and twice for a command (before it, and again as it runs); none for the window |
 | `client_devices` | `identities.ts` `register`, `revoke` | W | `RegisterClientDevice`, `RevokeClientDevice`, `RevokeConnectionDevice`, pairing | Rare |
 | `runtime_homes` | `store/instance/instance.ts` | R, W | `Instance.layer` | Once at start |
 | `runtime_homes` | [apps/host/src/updates/prepare.ts](../../apps/host/src/updates/prepare.ts), [store.ts](../../apps/host/src/updates/store.ts) | R | An update being prepared | Per update |
@@ -192,6 +194,7 @@ agent starts.
 | `api_commands` | [api/clients/apiCommands.ts](../../packages/runtime/src/api/clients/apiCommands.ts) `execute` | R, W (a select, an insert, an update) | Every command, through `ClientAuthority` | **Every press, from every client**, under one admission lock |
 | `api_commands` | `apiCommands.ts` layer | W | Marks the last launch's pending commands uncertain | Once at start |
 | `api_commands` | [api/clients/networkPermissionApprovals.ts](../../packages/runtime/src/api/clients/networkPermissionApprovals.ts) | R | A permission approved from the phone's page | Per approval |
+| `schema_migrations` | [packages/persistence-sqlite/src/database/database.ts](../../packages/persistence-sqlite/src/database/database.ts) | R, W | `Database.layer`, which runs the migrations | Once at start |
 | `schema_migrations` | [read/host/hostReads.ts](../../packages/runtime/src/read/host/hostReads.ts), [apps/desktop/src/main/report/mainFacts.ts](../../apps/desktop/src/main/report/mainFacts.ts) | R | A report the person sends | Rare |
 | `change_log_history` | [packages/persistence-sqlite/src/writes/ledger.ts](../../packages/persistence-sqlite/src/writes/ledger.ts) `fillHistory` | R, W | `Feed.history` loop ([feedHistory.ts](../../packages/runtime/src/read/queries/feedHistory.ts)) | In the background after start, until the history is filled |
 
@@ -203,17 +206,19 @@ on disk and sealed secrets, never in the store.
 
 | Table | Module and function | Reads, writes | Reached by | Rate |
 |---|---|---|---|---|
-| `agent_accounts` | [agents/accounts/accounts.ts](../../packages/runtime/src/agents/accounts/accounts.ts) `of`, `get`, `rows` | R | `Limits.allowed`, `pick`, `route`, `choices` ([limits.ts](../../packages/runtime/src/agents/accounts/limits.ts)); `SignIns`; `PlanUsage`; `usableModels`; `modelRooms`; `Status` | **Every session start and lead chosen**, each capacity check, each usage round |
+| `agent_accounts` | [agents/accounts/accounts.ts](../../packages/runtime/src/agents/accounts/accounts.ts) `get`, joined to `settings` for its Copilot host | R | `Limits.outAccount` ([limits.ts](../../packages/runtime/src/agents/accounts/limits.ts)), from [turns.ts](../../packages/runtime/src/sessions/turns/turns.ts) as each turn is delivered | **Every turn** |
+| `agent_accounts` | `accounts.ts` `of`, `get`, `rows` | R | `Limits.allowed`, `pick`, `route`, `choices`; `SignIns`; `PlanUsage`; `usableModels`; `modelRooms`; `Status` | Every session start and lead chosen, each capacity check, each usage round |
 | `agent_accounts` | `accounts.ts` `insert`, `add`, `rename`, `remove`, `signOut`, `order`, `restoreUsual`, `ofNow` | W | `AddAccount`, `RenameAccount`, `RemoveAccount`, `SignOutAccount`, `OrderAccounts`; an agent's usual account made on first use | Rare |
 | `agent_accounts` | [read/queries/thread.ts](../../packages/runtime/src/read/queries/thread.ts) (the lead's account), [read/usage/spending.ts](../../packages/runtime/src/read/usage/spending.ts) | R | `GetThread` | Each thread read |
 | `agent_accounts` | [workflow/runs/recovery.ts](../../packages/runtime/src/workflow/runs/recovery.ts) | R | An answer to a usage limit naming an account | Per answer |
 | `principals` | [sessions/sessions.ts](../../packages/runtime/src/sessions/sessions.ts) `accountLimited` | R, W | A turn ending on a usage limit | Rare, in bursts |
 | `principals` | `accounts.ts` `ofNow` | W | An agent's usual account made | Once per agent |
-| `principals` | `limits.ts`, [planUsage.ts](../../packages/runtime/src/agents/accounts/planUsage.ts) (joined to `account_statuses`) | R | Account choice; usage | Every session start |
+| `principals` | `limits.ts` `outOf`, [planUsage.ts](../../packages/runtime/src/agents/accounts/planUsage.ts) `limited` (joined to `account_statuses`) | R | `Limits.outAccount` from `turns.ts`; account choice; usage | **Every turn** |
 | `account_statuses` | `sessions.ts` `accountLimited` | W | A turn ending on a usage limit | Rare, in bursts |
-| `account_statuses` | `limits.ts` (an account's latest limit), `planUsage.ts` `limited` | R | Account choice; usage | Every session start; every usage round |
+| `account_statuses` | `limits.ts` `outOf` (an account's latest status), `planUsage.ts` `limited` | R | `Limits.outAccount` from `turns.ts`; account choice; usage | **Every turn**; every usage round |
 | `plan_usage_readings` | `planUsage.ts` `keepUsage` | W | `PlanUsage.read` loop; `GetPlanUsage` with `refresh`; after a limit | Per account every 5 minutes at most |
-| `plan_usage_readings` | `limits.ts` `roomOf`, `recovered`, `outOf`; [signIns.ts](../../packages/runtime/src/agents/accounts/signIns.ts); `planUsage.ts` `rows` | R | Account choice, `Limits.outAccount` in each turn, `GetPlanUsage` | **Every session start and turn** |
+| `plan_usage_readings` | `limits.ts` `roomOf`, `recovered`; [signIns.ts](../../packages/runtime/src/agents/accounts/signIns.ts); `planUsage.ts` `rows` | R | Account choice, capacity, `GetPlanUsage` | Every session start and lead chosen |
+| `plan_usage_readings` | `limits.ts` `outOf` | R | `Limits.outAccount` from `turns.ts` | Each turn, only while the account's latest status is `limited` and it named no reset |
 | `plan_usage_weeks` | `planUsage.ts` | R, W | `PlanUsage.read` | Every 5 minutes |
 | `plan_usage_weeks` | `read/usage/spending.ts` | R | `GetThread` (what a task spent) | Each thread read |
 | `agent_installations` | none | none | Listed in `revisionedTables`; `provider_sessions.installation_id` is never set | Never |
@@ -224,7 +229,7 @@ on disk and sealed secrets, never in the store.
 |---|---|---|---|---|
 | `agent_blocks` | [agents/models/preferences.ts](../../packages/runtime/src/agents/models/preferences.ts) `isAgentOff`, `agentsOff` | R | `turns.ts`, `sessions.ts`, `limits.ts`, `capacity.ts`, `runs.ts`, `recovery.ts`, `plans.ts`, `stepPick.ts`, `planUsage.ts`, the coordinator, `GetSettings`, `ListPresets` | **Every turn**, every session start, every plan proposed |
 | `agent_blocks` | `preferences.ts` `setAgentOff` | W | `SetAgentOff`; the coordinator's settings tool | Rare |
-| `model_blocks` | `preferences.ts` `blockedModelsOf`; `limits.ts` | R | Session start ([sessions/state.ts](../../packages/runtime/src/sessions/state.ts)), `stepPick.ts`, account choice | Every session start |
+| `model_blocks` | `preferences.ts` `blockedModelsOf`; `limits.ts` | R | Session start ([sessions/state.ts](../../packages/runtime/src/sessions/state.ts)), `stepPick.ts`, account choice, `GetModels` ([models.ts](../../packages/runtime/src/agents/models/models.ts)), the coordinator's lead ([coordinatorChoice.ts](../../packages/runtime/src/agents/models/coordinatorChoice.ts)) | Every session start; each models read |
 | `model_blocks` | `preferences.ts` `setModelBlocked` | W | `SetModelBlocked`; the coordinator's settings tool | Rare |
 | `model_preferences` | `preferences.ts` `defaultEffortOf`, `defaultEffortsOf` | R | Session start (`sessions/state.ts`), `GetModels` | Every session start |
 | `model_preferences` | `preferences.ts` `setDefaultEffort`, `clearDefaultEffort` | W | `SetDefaultEffort`; the coordinator's settings tool | Rare |
@@ -271,12 +276,12 @@ functions.
 
 | Table | Module and function | Reads, writes | Reached by | Rate |
 |---|---|---|---|---|
-| `instructions` | [policy/instructions.ts](../../packages/runtime/src/policy/instructions.ts) `instructionsFor` | R | Every brief: each session start | Every session start |
+| `instructions` | [policy/instructions.ts](../../packages/runtime/src/policy/instructions.ts) `instructionsFor`, through `instructionsInBrief` | R (both layers) | `turns.ts`, as each turn of the coordinator or a task's lead is made | **Every such turn**, twice |
 | `instructions` | `instructions.ts` `setInstructions`, `instructionsOf` | R, W | `SetInstructions`, `GetInstructions` | Rare |
 | `workflow_definitions`, `workflow_versions` | [workflow/runs/runs.ts](../../packages/runtime/src/workflow/runs/runs.ts) `workflowVersion` | R; W once | Each run and plan made | Per run; written once per profile |
 | `credited_commits` | `credit.ts` `recallMade`, `rememberMade` | R, W | `creditBranch`, before a task's branch is pushed or merged | Per push and merge |
 | `credited_commits` | [read/queries/worktrees.ts](../../packages/runtime/src/read/queries/worktrees.ts), [workflow/changes/changeHost.ts](../../packages/runtime/src/workflow/changes/changeHost.ts) | R | A worktree's state; listening to a change | Each worktree read; per listen round |
-| `finder_dirty`, `finder_progress` | [read/finder/finderIndex.ts](../../packages/runtime/src/read/finder/finderIndex.ts) | R, W | The `Finder.index` loop; `finder_dirty` is also written by triggers on every message, task and thread written | Every 300 ms while there is work, and on every message |
+| `finder_dirty`, `finder_progress` | [read/finder/finderIndex.ts](../../packages/runtime/src/read/finder/finderIndex.ts) | R, W | The `Finder.index` loop; `finder_dirty` is also written by triggers on every message, input, task and thread written | Every 300 ms while there is work, and on every message |
 
 ## The change log
 
@@ -301,31 +306,73 @@ card the watcher worked out.
 
 **The rest:**
 
-| Kind | Project today | Where | Rate | Propose for 1.1 |
+| Kind | Project today | Where | Rate | In 1.1 |
 |---|---|---|---|---|
-| `connection` | Never | `connections.ts`: added, renewed, state moved, workspace learned | Rare | The person's scope. An organization's connection (an app installed for it) would be the workspace's log |
-| `agent_account` | Never | `accounts.ts` `record` | Rare | The person's scope |
-| `skill` | Never | [api/kit.ts](../../packages/runtime/src/api/kit.ts) `skillAct`; the settings tool. Its revision is the highest in `record_events` plus one | Rare | The person's scope |
-| `setting` | Only a project's | A project's instructions and a project's setting changed by an agent carry it. With none: instructions for every project (`instructions.ts`), Althar's own settings changed by an agent (`settingsTools.ts`), the ACP catalog's revision (`agentCatalog.ts`, `acp-catalog:<device>`) | Rare | A project's stays on its log. The rest to the person's scope |
-| `account_status` | **The session's**, though the account is every project's | `sessions.ts` `accountLimited` | When a turn hits a usage limit | The person's scope, with the account. Every project the account serves needs to hear it |
+| `connection` | Never | `connections.ts`: added, renewed, state moved, workspace learned | Rare | The workspace's log |
+| `agent_account` | Never | `accounts.ts` `record` | Rare | The workspace's log |
+| `skill` | Never | [api/kit.ts](../../packages/runtime/src/api/kit.ts) `skillAct`; the settings tool. Its revision is the highest in `record_events` plus one | Rare | The workspace's log |
+| `setting` | Only a project's | A project's instructions and a project's setting changed by an agent carry it. With none: instructions for every project (`instructions.ts`), Althar's own settings changed by an agent (`settingsTools.ts`), the ACP catalog's revision (`agentCatalog.ts`, `acp-catalog:<device>`) | Rare | A project's on its log; the rest on the workspace's log |
+| `account_status` | **The session's**, though the account is every project's | `sessions.ts` `accountLimited` | When a turn hits a usage limit | The workspace's log, with the account. Every project the account serves needs to hear it |
 | `run_attempt`, `workflow_execution`, `node`, `agent_installation` | Never written now | Still named in `changeOf.ts` for older rows | Never | Nothing. Older rows keep their project, or none for `agent_installation` |
 
-**`project` also needs the workspace's log.** Its changes go on the
-project's own log, as now. But a client learns that a project exists, was
-renamed or was removed before it subscribes to it: the sync plan already
-puts "the projects as listed" in the workspace's own scope. So 1.1 should
-put a project's creation, name, ink, archiving and removal on a log of the
-workspace's own as well.
+**1.1 adds one log with no project: the workspace's own,** beside the
+projects' logs. It is the sync plan's "the home's own" scope
+([Scopes](../plans/sync.md#scopes-who-gets-what)), which already holds the
+projects as listed, plan usage and this device. Once there are many people,
+the person's own things on it (preferences, devices, agents' accounts) move
+to the person, as Phase 3.1 decides.
+
+**`project` goes on both.** Its changes go on the project's own log, as now.
+But a client learns that a project exists, was renamed or was removed before
+it subscribes to it. So a project's creation, name, ink, archiving and
+removal go on the workspace's log as well.
+
+**The migration.** The rows of `change_log` and `record_events` with a null
+`project_id` (the kinds above, and `agent_installation` from before) go on
+the workspace's log in 1.1's migration.
 
 **What the live lane carries with no project** (never logged, for 1.3):
 `PlanUsage`, `CloudAccount` and `Connection` (online or not)
 ([live.ts](../../packages/runtime/src/store/instance/live.ts)).
 
+## Written but logged nowhere
+
+Most writes to these tables put nothing on the change log. A window sees
+them because it made them and reads again, or hears of them on the live
+lane; another window, a phone, or a client catching up from a position
+never does. Each needs a kind of its own on the workspace's log, or the
+live lane where it changes too often to keep.
+
+| What is written | Where | Reached by | Propose |
+|---|---|---|---|
+| Co-author | [credit.ts](../../packages/runtime/src/connections/codeHosts/credit.ts) `setCoAuthor` | `SetCoAuthor` ([api/settings.ts](../../packages/runtime/src/api/settings.ts)) | `setting` on the workspace's log |
+| Plans and reviews; new projects' defaults | [plansAndReviews.ts](../../packages/runtime/src/policy/plansAndReviews.ts) `keep` | `SetPlansAndReviews`, `SetNewProjectDefaults`; the settings tool | `setting` on the workspace's log |
+| Ship route | [shipRoute.ts](../../packages/runtime/src/workflow/runs/shipRoute.ts) `setShipRoute` | `SetShipRoute` | `setting` on the workspace's log |
+| Team reviews, reviews outside, sending mid-turn | [reviews.ts](../../packages/runtime/src/workflow/reviews/reviews.ts) `setPostTeamReviews`, `setRunOutside`, `setSendMidTurn` | `SetPostTeamReviews`, `SetRunOutside`, `SetSendMidTurn` | `setting` on the workspace's log |
+| The review seal and its style | [pullRequestReview.ts](../../packages/runtime/src/workflow/changes/pullRequestReview.ts) `setReviewSeal`, `setReviewSealStyle` | `SetReviewSeal`, `SetReviewSealStyle` | `setting` on the workspace's log |
+| Agents at once, here and per worker | [busy.ts](../../packages/runtime/src/workflow/busy/busy.ts) `set`, `setWorker` | `SetAgentsAtOnce` | `setting` on the workspace's log |
+| How long folders wait | [folderCleanup.ts](../../packages/runtime/src/workflow/tasks/folderCleanup.ts) `setWait` | `SetFolderWait` ([api/folders.ts](../../packages/runtime/src/api/folders.ts)) | `setting` on the workspace's log |
+| Every automation paused | [automations.ts](../../packages/runtime/src/workflow/tasks/automations.ts) `setAllPaused` | `SetAutomationsPaused` | `setting` on the workspace's log. Today only each automation's card says it, on its project's log |
+| An agent turned off, a model turned off, a model's default effort | [preferences.ts](../../packages/runtime/src/agents/models/preferences.ts) `setAgentOff`, `setModelBlocked`, `setDefaultEffort`, `clearDefaultEffort` | `SetAgentOff`, `SetModelBlocked`, `SetDefaultEffort`; the settings tool | A kind for model preferences on the workspace's log |
+| A built-in preset tuned or reset | [presets.ts](../../packages/runtime/src/agents/models/presets.ts) `tunePreset`, `resetPreset` | `TunePreset`, `ResetPreset` | A kind for presets on the workspace's log |
+| A preset saved, edited or removed | `presets.ts` `savePreset`, `editPreset`, `removePreset` | `SavePreset`, `EditPreset`, `RemovePreset` | The same kind: on the workspace's log with no project, on its project's log with one. Neither is logged today |
+| Which roles get an MCP server or skill | [agentTools.ts](../../packages/runtime/src/agents/tools/agentTools.ts) `setToolRoles`, `setSkillRoles`, `setToolInProject` (`agent_tools`) | `SetToolRoles`, `SetToolInProject` ([api/tools.ts](../../packages/runtime/src/api/tools.ts)) | `setting` on the workspace's log. Its per-project choices are a project's, kept in the same value |
+| A device paired or revoked | [identities.ts](../../packages/runtime/src/api/clients/identities.ts) `register`, `revoke` | `RegisterClientDevice`, `RevokeClientDevice`, `RevokeConnectionDevice`, pairing | A kind for devices on the workspace's log. A revocation is also told at once, to close its connections, as now |
+| A Copilot account's host | `accounts.ts` `login` (`copilot.cli.host:<account>`) | `SignInAccount` with a host | `agent_account` on the workspace's log |
+| A sign-in's ending dismissed | `planUsage.ts` `dismiss` (`sign_in_ending:<account>`) | `DismissSignInEnding` | With usage, below |
+| Agents' usage readings and weeks | `planUsage.ts` `keepUsage` | `PlanUsage.read`, every 5 minutes; `GetPlanUsage` | Today only on the live lane (`PlanUsage`). By the decision above, a kind for usage on the workspace's log, written when a reading the person sees changes |
+| When this device last left Home | [api/home.ts](../../packages/runtime/src/api/home.ts) `LeftHome` | `LeftHome` | Nothing: a field of the device, read with its own id ([What screens show](../plans/shape.md#what-screens-show)) |
+| A token's new expiry | `connections.ts` renewal | A token renewed | Nothing: no one shows it |
+| Commands' receipts, launches, the finder's queue, credited commits | `apiCommands.ts`, `instance.ts`, `finderIndex.ts`, `credit.ts` | | Nothing: the runtime's own |
+
 ## An owner for each
 
-Owners as Phase 3.1 puts them. On a person's own computer, all of these
-stay in the one store, as now; the owner says where each goes in Althar
-Cloud, and which log or scope its changes take.
+Owners as Phase 3.1 puts them, the person's, the organization's or the
+project's, with two more it doesn't name: **the runtime's own**, for what is
+this computer's and never synced, and **none, a constant**, for what is the
+same in every workspace. On a person's own computer all of these stay in the
+one store, as now, and their changes go on the workspace's log; the owner
+says where each goes once there are many people, and in Althar Cloud.
 
 | Table | Owner | Why |
 |---|---|---|
@@ -368,12 +415,11 @@ Not tables, but spanning projects all the same, for 3.1 to place:
 
 ## What I wasn't sure of
 
-- **What the plan's 47 and 114 counted.** The reading above
-  (`CREATE TABLE` statements, less `schema_migrations`) gives exactly 47 and
-  114, but it was inferred, not found written down.
 - **Rates are read from code, not measured.** "Every turn" and "every
   session start" are what reaches the statement; how many statements a turn
   makes wasn't counted.
+- **The plan's 47 and 114** match `CREATE TABLE` less `schema_migrations`
+  exactly, but that reading is inferred.
 - **The 23 joins to `actors`** were found by searching; a join written
   across lines in an unusual way could be missed. The same goes for every
   table, though a search for a table name on the line after `FROM` or `JOIN`
@@ -381,10 +427,10 @@ Not tables, but spanning projects all the same, for 3.1 to place:
 - **Whose `automations_paused` and `new_project_*` are** depends on whether
   a workspace in the cloud has settings of its own apart from its
   organization's. The plan doesn't say.
-- **Usage is "the organization's" in the shape plan and "the home's own"
-  in the sync plan.** The readings in the store are of a person's own
-  subscription, so this note says the person's. An organization's spend
-  would be worked out from its projects' sessions, which carry a project.
+- **Where usage goes once there are many people.** The readings are of a
+  person's own agent subscription, so the person's; for now they sit on the
+  workspace's log. Whether an organization's budgets read them, or only its
+  projects' sessions, is the cloud's question.
 - **`api_commands` across a move.** A command retried after its project
   moved to another runtime would find no receipt there. Whether receipts
   move with a project is a protocol question this census doesn't settle.
