@@ -32,16 +32,16 @@ export const text = {
   /** An agent all of whose accounts read are signed out: no work starts on it. */
   signedOut: 'Signed out',
   /** An agent every window read of which has reset since: how much is used no one has said yet. */
-  unread: 'Not read since reset',
+  unread: 'Reset since last check',
   /** A plan signed in and able to run, whose usage nothing reads (OpenCode Go without a Console sign-in). */
   connected: 'Connected',
   /** Hover on it: when the window resets, and the time left. */
   resetsAt: (at: string, left: string | null) => (left === null ? `Resets ${at}` : `Resets ${at} · ${left}`),
   /** Where a bar would be, for a window that has reset since it was read and not been read again. */
-  notRead: 'not read since',
+  notRead: 'not checked since',
   /** The end of such a row: when it reset, short; and in full on hover. */
   resetAt: (at: string) => `reset ${at}`,
-  resetAtFull: (at: string) => `Reset at ${at} · not read since`,
+  resetAtFull: (at: string) => `Reset at ${at} · not checked since`,
   /** The provider gave no reset time for the window. */
   noReset: 'no reset time',
   noResetFull: 'The provider gave no reset time for this window.',
@@ -153,7 +153,7 @@ const resetsOf = (window: UsageWindow, now: Date, reset: boolean): Pick<PlanWind
   return { resets: left ?? at, resetsTitle: text.resetsAt(at, left) }
 }
 
-/** `account` has only the windows not reset since; `read` is as it was read, to show those that have, as not read since. */
+/** `account` has only the windows not reset since; `read` is as it was read, to show those that have, as not checked since. */
 const accountOf = (account: AccountUsage, several: boolean, now: Date, read: AccountUsage = account): PlanAccount => {
   // Numbers a failed read left are the last good ones, not now's: they say how old, drawn quieter, with no tick for the time.
   const stale = account.fault !== null
@@ -258,7 +258,7 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
     const detail = collapsed(each)
     if (route === undefined) {
       // None read can run. One reset since, or never read, that can is where the runtime starts work: no figure, and the
-      // row says why (not read since reset, or connected). Only where none can is it signed out, with its saved numbers.
+      // row says why (reset since last check, or connected). Only where none can is it signed out, with its saved numbers.
       const instead = reset.some(runs)
         ? { unread: text.unread }
         : named.some(runs)

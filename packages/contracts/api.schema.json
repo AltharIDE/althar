@@ -3875,6 +3875,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -8705,6 +8718,38 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NotHome"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsent", "kept"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsent", "kept"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["NoChangeToOpen"],
               "type": "string"
             },
@@ -11723,6 +11768,7 @@
                       "TaskRefused",
                       "ShipRefused",
                       "CantMerge",
+                      "NotHome",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
@@ -15233,6 +15279,19 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
             },
             {
               "type": "null"
@@ -25635,6 +25694,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -27975,6 +28047,19 @@
                   },
                   "required": ["to", "why"],
                   "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notHome": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"

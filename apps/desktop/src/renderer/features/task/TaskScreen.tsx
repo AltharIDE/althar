@@ -65,6 +65,9 @@ export const TaskScreen = memo(function TaskScreen({ threadId, drawnAhead = fals
       onSignIn={ways.signIn}
       onInstall={ways.agents}
       onConnections={ways.connections}
+      onOpenWorker={(workerId) =>
+        void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: workerId } })
+      }
       onOpenTask={(other) => void navigate({ to: '/threads/$threadId', params: { threadId: other } })}
       drawnAhead={drawnAhead}
     />

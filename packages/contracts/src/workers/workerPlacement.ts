@@ -207,14 +207,15 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
     case 'agent':
       // Pinned: the words clients released before codes say it in (`PINNED_SENTENCES`).
       return `${name} doesn’t have the lead’s agent.`
+    // As a refusal's code says it (`placementRefused`): where it's put right, and the agent's own words where it said why.
     case 'signedOut':
-      return `The agent is signed out on ${name}. See Settings › Computers.`
+      return `The lead’s agent isn’t signed in on ${name}. Sign it in from its sheet in Settings › Computers.`
     case 'unchecked':
       return `${name} hasn’t checked it can run a task yet. A worker checks itself as it starts, and an older one updates itself within the hour.`
     case 'agentStarts':
       return unfit.problem === undefined
-        ? `This agent isn’t ready on ${name}. See Settings › Computers.`
-        : `The agent couldn’t start on ${name}. See Settings › Computers for details.`
+        ? `${name} hasn’t started the lead’s agent once yet: it does as the agent signs in there.`
+        : `The lead’s agent couldn’t start on ${name}: ${unfit.problem}`
     case 'sandbox':
       return unfit.problem === 'NoUserNamespaces'
         ? `${name} can’t start its agents’ sandbox until its administrator allows it once: Settings › Computers has the command.`

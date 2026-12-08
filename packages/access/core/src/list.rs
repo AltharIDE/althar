@@ -1,6 +1,7 @@
 //! The access list Althar Cloud compiles for one home: who may act there, through which teams and grants, on which
 //! projects. The cloud signs it (`sign.rs`); the home keeps the newest one it has verified and checks every call against
-//! it, so members keep working while the cloud is out of reach, until the list expires.
+//! it, so members keep working while the cloud is out of reach, until the list expires. Althar Cloud's sync service
+//! applies the same list to calls for projects in the cloud.
 //!
 //! Ids follow the identities every client already uses: a kind's prefix, an underscore and 32 lowercase hex digits.
 

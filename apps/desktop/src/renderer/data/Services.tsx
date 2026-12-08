@@ -14,6 +14,7 @@ import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '..
 import type { CanvasGroundNews, CanvasPointed } from '../../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../../overlay/ground'
 import type { DesktopChrome } from '../../main/windows/desktop'
+import type { PictureSaved } from '../../main/places/savePicture'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../../main/report/bundle'
 import type { UpdateGlance } from '../../main/updates/updates'
 
@@ -289,6 +290,8 @@ export interface Host {
   readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */
   readonly editorPicture: (id: string) => Promise<string | null>
+  /** Saves a picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), where the person chooses on this computer. */
+  readonly savePicture?: (address: string, name: string) => Promise<PictureSaved>
   /** The Mac's alert sounds a notification can play, by name; none off a Mac. */
   readonly sounds: () => Promise<ReadonlyArray<string>>
   /** Plays one of them once, so the person hears it. */

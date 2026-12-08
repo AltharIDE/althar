@@ -406,6 +406,7 @@ contextBridge.exposeInMainWorld('althar', {
   saveWorkerSnapshot: (request: { readonly projectId: string; readonly taskId: string }): Promise<void> =>
     ask('althar:save-worker-snapshot', request),
   editorPicture: (id: string): Promise<string | null> => ask('althar:editor-picture', id),
+  savePicture: (address: string, name: string) => ask('althar:save-picture', address, name),
   findRepositories: () => ask('althar:find-repositories'),
   clonePlace: () => ask('althar:clone-place'),
   openFolderAccess: (): Promise<boolean> => ask('althar:open-folder-access'),

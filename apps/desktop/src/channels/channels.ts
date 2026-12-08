@@ -9,6 +9,7 @@ import type { Rect, Viewport } from '../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { CanvasTarget } from '../main/canvases/views'
+import type { PictureSaved } from '../main/places/savePicture'
 import type { DesktopChrome } from '../main/windows/desktop'
 import type { SpeechMessage } from '../main/system/dictation'
 import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
@@ -20,7 +21,7 @@ import type { WelcomeMilestone, WindowAction, WindowError } from '../renderer/da
 import type { Attached } from '../renderer/shared/items/files'
 import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { StartupStage } from '../startup/startup'
-import type { WorkerAgent, WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
 import type { WorkerSignInEvent } from '../homes/workers'
 
 /*
@@ -42,7 +43,7 @@ export interface Asks {
   'althar:workers-setup': () => WorkerSetup | null
   'althar:workers-set-up': (target: SshHomeTarget, here: boolean) => void
   'althar:workers-setup-act': (action: WorkerSetupAction) => void
-  'althar:workers-agents': (ssh: string) => ReadonlyArray<WorkerAgent>
+  'althar:workers-agents': (ssh: string) => WorkerCheck['agents']
   'althar:workers-check': (ssh: string) => WorkerCheck['sandbox'] | null
   'althar:workers-reach': (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => WorkerReachFound
   'althar:workers-sign-in': (ssh: string, agent: string, way: 'browser' | 'device') => void
@@ -111,6 +112,8 @@ export interface Asks {
   'althar:clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:pick-clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:open-folder-access': () => boolean
+  /** A picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), saved where the person chooses, on a name made from `name` (places/savePicture.ts). */
+  'althar:save-picture': (address: string, name: string) => PictureSaved
 
   // A store the runtime can't serve, and where Althar keeps its data and new tasks' folders.
   'althar:try-again': () => void

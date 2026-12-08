@@ -2,6 +2,7 @@ import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { ImageView } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './Gallery.module.css'
 
@@ -134,6 +135,7 @@ export function Gallery({ shots, retaken = [], text, className, ...rest }: Galle
                         <Picture shot={shot} />
                       </span>
                     )}
+                    <SavePicture image={shot} />
                     <figcaption className={s.caption}>
                       {caption}
                       {shot.note !== undefined && <span className={s.note}>{shot.note}</span>}

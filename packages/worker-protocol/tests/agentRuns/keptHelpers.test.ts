@@ -218,3 +218,29 @@ it('lets a kept lead go where it is stopped while the worker is away, for the wo
   // Taken up without it: the worker stops it.
   expect(last(second, 'resume').value.helpers).toEqual([])
 })
+
+it('keeps a lead going where its worker can’t confirm its folder ended, as one whose lease ran out while the home slept says', async () => {
+  const { pool, folder, agent, runId, first, outstanding } = await openFolder()
+  let ended = false
+  for (const exit of [agent.exit, folder.exit])
+    void exit.then(
+      () => (ended = true),
+      () => (ended = true),
+    )
+  // An older worker kept the folder going as its lease ran out, and said an end it couldn't confirm, which the home
+  // reads as it wakes: its stream lost, nothing of the run ended.
+  send(first, { case: 'exit', value: { runId, outcome: AgentRunOutcome.UNCONFIRMED } })
+  await Promise.resolve()
+  expect([ended, folder.away?.(), outstanding.map((run) => run.runId)]).toEqual([false, true, [runId]])
+  // Its next stream names the run kept: taken up again with its lead, which carries on.
+  const second = new Call()
+  pool.connect(second as never, `home_${'5'.repeat(32)}`, () => workerId)
+  hello(second, [runId])
+  expect(last(second, 'resume').value.helpers).toMatchObject([{ commandId: lead }])
+  send(second, {
+    case: 'resumed',
+    value: { runId, workspacePath: '/private/worker/workspace', helpers: [{ commandId: lead, inputReceived: 0n }] },
+  })
+  await vi.waitFor(() => expect(folder.away?.()).toBe(false))
+  expect(ended).toBe(false)
+})

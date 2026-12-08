@@ -10,6 +10,7 @@ import {
   WORKER_FREE,
   WORKER_FULL,
   WORKER_NEVER,
+  WORKER_NOT_READY,
   WORKER_OFFLINE,
   WORKERS,
 } from '../../fixtures/setup/computers'
@@ -393,7 +394,7 @@ export const WorkerJustAdded: Story = {
   },
 }
 
-/** A worker's failed check, provider sign-in and unavailable home agent. */
+/** A worker's failed check, with why, provider sign-in and unavailable home agent. */
 export const WorkerAgentStatus: Story = {
   args: {
     opened: ADDED.id,
@@ -403,7 +404,7 @@ export const WorkerAgentStatus: Story = {
         {
           ...ADDED,
           agents: [
-            { ...ADDED.agents[0]!, started: false },
+            { ...ADDED.agents[0]!, started: false, problem: 'Invalid API key · Please run /login' },
             { id: 'opencode', name: 'OpenCode', signedIn: false, providerNames: ['OpenCode Go'] },
             { id: 'copilot-direct', name: 'Copilot', unsupported: true },
           ],
@@ -411,6 +412,7 @@ export const WorkerAgentStatus: Story = {
       ],
     },
     onSignIn: fn(),
+    onCheckWorker: fn(),
   },
 }
 
@@ -505,6 +507,7 @@ export const WorkerNotReady: Story = {
       list: [
         {
           ...ADDED,
+          state: 'unready',
           reachable: false,
           projects: ['kestrel'],
           projectIds: ['proj_kestrel'],
@@ -530,6 +533,7 @@ const SANDBOX_FIX =
 const BLOCKED: ComputerWorker = {
   ...ADDED,
   name: 'cloud-ubuntu',
+  state: 'unready',
   projects: ['kestrel'],
   projectIds: ['proj_kestrel'],
   unready: {
@@ -554,7 +558,7 @@ function CheckAgain(props: Parameters<typeof Held>[0]) {
         setWorker((was) => (was.unready === undefined ? was : { ...was, unready: { ...was.unready, checking: true } }))
         setTimeout(() => {
           const { unready: _cleared, ...ready } = BLOCKED
-          setWorker(ready)
+          setWorker({ ...ready, state: 'free' })
         }, 400)
       }}
     />
@@ -593,6 +597,95 @@ export const SandboxStillFails: Story = {
 }
 
 export const SandboxStillFailsDark: Story = { ...SandboxStillFails, globals: { theme: 'dark' } }
+
+/** Its one agent signed in there couldn't start: it takes no task, which its tile says, in the danger colour, and why. */
+export const AgentCantStartWorker: Story = {
+  args: { workers: { enabled: true, list: [WORKER_AT_WORK, WORKER_NOT_READY, WORKER_FULL, WORKER_OFFLINE] } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Not ready')).toBeInTheDocument()
+    await expect(c.getByText('Claude Code couldn’t start')).toBeInTheDocument()
+    await expect(c.queryByText('Takes 3 tasks at once')).not.toBeInTheDocument()
+  },
+}
+
+/**
+ * Opened: why it couldn't start, in the agent's own words, under it; Sign in again, for a sign-in that ended, and Check
+ * again, for one put right on the worker itself, each from its row.
+ */
+export const AgentCouldNotStart: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: { enabled: true, list: [WORKER_NOT_READY] },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Couldn’t start')).toBeInTheDocument()
+    await expect(c.getByText('Invalid API key · Please run /login')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Sign in again' }))
+    await expect(args.onSignIn).toHaveBeenCalledWith(WORKER_NOT_READY.id, 'claude-code')
+    await userEvent.click(c.getByRole('button', { name: 'Check again' }))
+    await expect(args.onCheckWorker).toHaveBeenCalledWith(WORKER_NOT_READY.id)
+  },
+}
+
+export const AgentCouldNotStartDark: Story = { ...AgentCouldNotStart, play: undefined, globals: { theme: 'dark' } }
+
+/** Checked again, and it still couldn't start: said beside Check again, its words as the check found them. */
+export const AgentStillCouldNotStart: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_NOT_READY,
+          agents: [{ ...WORKER_NOT_READY.agents[0]!, note: 'Checked again: it still can’t start.' }],
+        },
+      ],
+    },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+}
+
+/** Checking it now: Checking… at once, held until the check says. */
+export const AgentChecking: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: {
+      enabled: true,
+      list: [{ ...WORKER_NOT_READY, agents: [{ ...WORKER_NOT_READY.agents[0]!, checking: true }] }],
+    },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'Checking…' })).toBeDisabled()
+  },
+}
+
+/**
+ * Added with a code, out of this window's reach over SSH: it signs in on the worker itself, and checks again by itself,
+ * or now with the line it shows to run there.
+ */
+export const AgentCouldNotStartOutOfReach: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: { enabled: true, list: [{ ...WORKER_NOT_READY, reachable: false }] },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument()
+    await expect(c.getByText(/It checks again by itself within 15 minutes/u)).toBeInTheDocument()
+    await expect(c.getByText('systemctl --user start althar-worker-check.service')).toBeInTheDocument()
+    await expect(c.getByText('Sign in on the worker itself: this window can’t reach it over SSH.')).toBeInTheDocument()
+  },
+}
 
 const behind = (worker: ComputerWorker, update: NonNullable<ComputerWorker['update']>): ComputerWorker => ({
   ...worker,
