@@ -24,14 +24,14 @@ import { type AgentEntry, Agents, type RuntimeOptions } from '../../src/store/in
 import { ClientIdentities } from '../../src/api/clients/identities'
 import { Instance } from '../../src/store/instance/instance'
 import { Folders } from '../../src/workspace/projects/folders'
-import { git as gitOf, treeOf, untouched } from '../../src/kit/git/git'
 import { Helpers } from '../../src/coordinator/helpers'
 import { Secrets } from '../../src/connections/secrets'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
-import type { WorkerExecution, WorkerOpening } from '../../src/store/plans/workerExecution'
+import { type WorkerExecution, type WorkerOpening, WorkerPushFailed } from '../../src/store/plans/workerExecution'
 import { WorkerTaken } from '../../src/store/plans/workerWait'
 
 import { callTool, fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
+import { checkoutThere, commitThere, pushedFrom, withOrigin, type WorkerPush } from '../support/workerPushes'
 
 /*
  * More of the API, as the app's window has it: an agent Althar can download
@@ -483,6 +483,7 @@ describe('a normal task assigned to a worker', () => {
         )
         assert.strictEqual(openings, 1)
         assert.include(JSON.stringify(awaiting.items), 'Installed API dependencies on the worker.')
+        // A helper's copy is of the change as its worker pushes it: one whose release can't push copies nothing stale.
         assert.strictEqual(
           yield* helpers.start({
             taskId: task.id,
@@ -493,7 +494,7 @@ describe('a normal task assigned to a worker', () => {
             modelName: 'Codex',
             inCopy: true,
           }),
-          'This worker cannot make a separate helper checkout yet.',
+          "Althar couldn't copy the task’s change for the helper: Linux worker 777777 runs an older release that can’t push the task’s branch. Update it in Settings › Computers.",
         )
         assert.isEmpty(yield* helpers.working(task.id))
         const approval = awaiting.attention.find((attention) => attention.kind === 'permission') ?? assert.fail('The lead did not ask.')
@@ -1242,7 +1243,7 @@ describe('a normal task assigned to a worker', () => {
     ),
   )
 
-  it.live('starts its lead in the worker checkout and lands its edits before the task sees the turn finish', () =>
+  it.live('starts its lead in the worker checkout, where its edits stay until the worker pushes them', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const workerId = 'wrk_' + '4'.repeat(32)
@@ -1264,13 +1265,15 @@ describe('a normal task assigned to a worker', () => {
           },
           { workerId, providers: ['codex'], busy: false, capacity, readiness: READY },
         ]
-        const homePath = repository()
+        // Its branch goes to the project's remote, where the worker pushes it.
+        const homePath = withOrigin().working
         writeFileSync(join(homePath, 'package.json'), JSON.stringify({ name: 'worker-task', dependencies: { fixture: 'file:./fixture' } }))
         writeFileSync(join(homePath, 'bun.lock'), '')
         const git = (...args: string[]) =>
           execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: homePath })
         git('add', 'package.json', 'bun.lock')
         git('commit', '--quiet', '-m', 'Add the project setup')
+        git('push', '--quiet', 'origin', 'main')
         const workerPath = join(mkdtempSync(join(tmpdir(), 'althar-placed-checkout-')), 'worker')
         git('clone', '--quiet', homePath, workerPath)
         let expectedProject: string | undefined
@@ -1283,7 +1286,6 @@ describe('a normal task assigned to a worker', () => {
         let workerAvailable = true
         let previewMode: 'live' | 'refuse' | 'closed' = 'live'
         let announcesPort = true
-        let stageState: 'valid' | 'missing' | 'changed' = 'valid'
         const homeAgents = Layer.effect(
           Agents,
           Effect.gen(function* () {
@@ -1320,30 +1322,12 @@ describe('a normal task assigned to a worker', () => {
                 const bytes = Buffer.from('from the worker setup')
                 return { bytes, sha256: createHash('sha256').update(bytes).digest('hex') }
               }),
-            captureCheckouts: (input) =>
-              Effect.gen(function* () {
-                assert.deepStrictEqual(input, { workerId, projectId: expectedProject, worktree: placed[0]?.site })
-                if (!workerAvailable)
-                  return yield* new AgentRequestFailed({
-                    method: 'workspace/checkpoint',
-                    failure: 'transient',
-                    message: 'Worker disconnected.',
-                  })
-                const tree = yield* treeOf(input.worktree).pipe(Effect.orDie)
-                const head = yield* gitOf(input.worktree, 'rev-parse', 'HEAD').pipe(Effect.orDie)
-                const index = yield* untouched(
-                  input.worktree,
-                  Effect.gen(function* () {
-                    yield* gitOf(input.worktree, 'read-tree', tree)
-                    yield* gitOf(input.worktree, 'update-index', '--force-remove', '--', 'change.txt')
-                    return yield* gitOf(input.worktree, 'write-tree')
-                  }),
-                ).pipe(Effect.orDie)
-                return new Map(
-                  stageState === 'missing'
-                    ? []
-                    : [[input.worktree, { head: stageState === 'changed' ? 'a'.repeat(40) : head, tree, index }]],
-                )
+            // The task's branch pushed from its checkout there, where its lead worked, with the worker's own sign-in.
+            pushFrom: (input) =>
+              Effect.suspend(() => {
+                assert.deepStrictEqual([input.workerId, input.projectId, input.worktree], [workerId, expectedProject, placed[0]?.site])
+                if (!workerAvailable) return Effect.fail(new WorkerPushFailed({ why: 'away', said: 'Worker disconnected.' }))
+                return pushedFrom(workerPath, input)
               }),
             openTerminal: (terminal) =>
               Effect.gen(function* () {
@@ -1419,16 +1403,8 @@ describe('a normal task assigned to a worker', () => {
                   path: workerPath,
                   toolPort: request.toolPort,
                   setup: { code: 0, timedOut: false, output: 'Setup completed on the worker.' },
-                  checkpoint: Effect.sync(() => {
-                    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workerPath }).toString().trim()
-                    const home = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: request.worktree }).toString().trim()
-                    if (head === home) return
-                    execFileSync('git', ['-c', 'protocol.file.allow=always', 'fetch', '--no-tags', workerPath, head], {
-                      cwd: request.worktree,
-                      stdio: 'ignore',
-                    })
-                    execFileSync('git', ['merge', '--ff-only', 'FETCH_HEAD'], { cwd: request.worktree, stdio: 'ignore' })
-                  }),
+                  // What a lead's tool reads first of the folder is its canvases, as the worker's real one: none of its work.
+                  checkpoint: Effect.void,
                 }
               }),
           },
@@ -1537,17 +1513,17 @@ describe('a normal task assigned to a worker', () => {
         const refused = yield* Effect.flip(socket.Answer({ ...decision, commandId: commandId() }))
         assert.strictEqual(refused.reason, 'PersonRequired')
         yield* client.Answer({ ...decision, commandId: commandId() })
-        const snapshot = yield* until(
-          client.GetThread({ threadId: task.threadId, fresh: true }),
-          (view) =>
-            view.task.files.some((file) => file.path === 'change.txt') &&
-            view.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        const snapshot = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (view) =>
+          view.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
         )
         assert.lengthOf(placed, 1)
         assert.strictEqual(homeSandboxProbes, 0)
         assert.strictEqual(snapshot.task.worktree, placed[0]?.site)
         assert.strictEqual(snapshot.task.workerId, workerId)
+        // Its edit is on the worker, the task's own copy of its work, and not in the home's until the worker pushes it.
         assert.isTrue(existsSync(join(workerPath, 'change.txt')))
+        assert.isFalse(existsSync(join(placed[0]!.site, 'change.txt')))
+        assert.isFalse(snapshot.task.files.some((file) => file.path === 'change.txt'))
         assert.isFalse(existsSync(join(placed[0]!.site, 'node_modules')))
         const setup = snapshot.items.filter((item) => item.kind === 'setup')
         assert.lengthOf(setup, 1)
@@ -1566,18 +1542,17 @@ describe('a normal task assigned to a worker', () => {
         assert.deepStrictEqual(terminals.at(-1), { cols: 100, rows: 30 })
         const requested = { projectId: project.id, taskId: task.id, source: 'worker' as const }
         yield* Effect.flip(client.PrepareWorkerSnapshot({ ...requested, projectId: 'proj_' + '0'.repeat(32) }))
+        // A copy of its work on the worker: the worker pushes its branch first, the home's copy takes it, and that goes.
         const copy = yield* client.PrepareWorkerSnapshot(requested)
         const [repo] = copy.repositories
         assert.isDefined(repo)
         if (repo === undefined) return
-        assert.notStrictEqual(repo.index, repo.tree)
-        assert.notStrictEqual(repo.index, yield* gitOf(placed[0]!.site, 'write-tree'))
-        for (const state of ['missing', 'changed'] as const) {
-          stageState = state
-          const rejected = yield* Effect.flip(client.PrepareWorkerSnapshot(requested))
-          assert.include(rejected.message, state === 'missing' ? 'staged files for every repository' : 'changed while the snapshot')
-        }
-        stageState = 'valid'
+        const pushedHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workerPath }).toString().trim()
+        assert.strictEqual(repo.head, pushedHead)
+        assert.strictEqual(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: placed[0]!.site }).toString().trim(), pushedHead)
+        assert.isTrue(
+          (yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.files.some((file) => file.path === 'change.txt'),
+        )
         const request = { id: copy.id, workspaceId: repo.workspaceId, offset: 0 }
         const workerFile = { projectId: project.id, taskId: task.id, workspaceId: repo.workspaceId, relativePath: 'staged' }
         const output = yield* client.ReadWorkerFile(workerFile)
@@ -1587,9 +1562,10 @@ describe('a normal task assigned to a worker', () => {
         yield* Effect.flip(client.ReadWorkerFile({ ...workerFile, workspaceId: 'ws_' + '0'.repeat(32) }))
         workerAvailable = false
         assert.strictEqual((yield* Effect.flip(client.ReadWorkerFile(workerFile))).message, 'Worker disconnected.')
+        // Not connected, it can't push: no copy of its work there is made of the home's behind it.
         const unavailable = yield* Effect.flip(client.PrepareWorkerSnapshot(requested))
         assert.strictEqual(unavailable.reason, 'WorkerUnavailable')
-        assert.strictEqual(unavailable.message, 'Worker disconnected.')
+        assert.include(unavailable.message, 'isn’t connected, so it can’t push the task’s branch now.')
         const homeCopy = yield* client.PrepareWorkerSnapshot({ ...requested, source: 'home_copy' })
         assert.strictEqual(homeCopy.source, 'home_copy')
         assert.strictEqual((yield* Effect.flip(client.PrepareWorkerSnapshot(requested))).reason, 'WorkerUnavailable')
@@ -1641,7 +1617,8 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           const runner1 = 'wrk_' + '5'.repeat(32)
           const runner2 = 'wrk_' + '6'.repeat(32)
           const unready = 'wrk_' + '8'.repeat(32)
-          const homePath = repository()
+          // Its branch goes to the project's remote, where a worker pushes it.
+          const homePath = withOrigin().working
           const capacity = { platform: 'linux', architecture: 'x64', cpuCores: 8, freeMemoryMib: 16_000, freeDiskMib: 80_000 } as const
           const checked = (models: ReadonlyArray<string>) => ({
             sandbox: { starts: true as const },
@@ -1666,9 +1643,11 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           })
           // What each worker has of the task's work, as its checkout came: the files in the home's worktree as it opened there.
           const opened: Array<{ workerId: string; files: ReadonlyArray<string> }> = []
-          // A checkpoint brings what the worker changed home, as the real one lands its patch (api/workerHome/workerWorkspace.ts); one may fail.
-          let checkpointFails = false
+          // What a worker's lead committed there, by worker, in its checkout, made from the home's copy as the task got there:
+          // pushed from there as a move asks, and taken into the home's copy (workspace/workers/workerPush.ts). A push may fail.
+          let pushFails = false
           const changedOn = new Map<string, string>()
+          const checkouts = new Map<string, string>()
           const { client, grant, context } = yield* connected({
             workers: {
               list: () => [
@@ -1676,15 +1655,17 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                 listed(runner2, 'runner-2', checked(['small'])),
                 listed(unready, 'runner-3', { ...checked([]), sandbox: { starts: false, problem: 'NoUserNamespaces' } }),
               ],
-              checkpointWorktree: (input) =>
-                checkpointFails
-                  ? Effect.fail(
-                      new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }),
-                    )
-                  : Effect.sync(() => {
-                      const file = changedOn.get(input.workerId)
-                      if (file !== undefined) writeFileSync(join(input.worktree, file), `written on ${input.workerId}\n`)
-                    }),
+              pushFrom: (input) =>
+                Effect.suspend((): WorkerPush => {
+                  if (pushFails) return Effect.fail(new WorkerPushFailed({ why: 'refused', said: '! [rejected] HEAD (fetch first)' }))
+                  const file = changedOn.get(input.workerId)
+                  if (file === undefined) return Effect.succeed('here' as const)
+                  const there = checkouts.get(input.workerId) ?? checkoutThere(input.worktree)
+                  checkouts.set(input.workerId, there)
+                  commitThere(there, file, `written on ${input.workerId}\n`, `Made on ${input.workerId}`)
+                  changedOn.delete(input.workerId)
+                  return pushedFrom(there, input)
+                }),
               open: (request) =>
                 Effect.gen(function* () {
                   opened.push({ workerId: request.workerId, files: readdirSync(request.worktree).filter((file) => !file.startsWith('.')) })
@@ -1759,7 +1740,8 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.deepStrictEqual(opened[0]?.workerId, runner1)
           assert.include(opened[0]?.files ?? [], 'made-at-home.txt')
           yield* answered('On runner-1 now.')
-          // Worker to worker, on the small model runner-2 offers: what runner-1 changed comes home first, then goes on to runner-2.
+          // Worker to worker, on the small model runner-2 offers: what runner-1 changed goes up from there and into the home's
+          // copy first, then goes on to runner-2.
           changedOn.set(runner1, 'made-on-runner-1.txt')
           assert.match(yield* runsOn({ runs_on: 'Runner-2', model: 'small' }), /: Moved to runner-2: its lead carries on there\.$/u)
           assert.strictEqual(readFileSync(join(worktree, 'made-on-runner-1.txt'), 'utf8'), `written on ${runner1}\n`)
@@ -1778,9 +1760,9 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.includeMembers([...(opened[1]?.files ?? [])], ['made-at-home.txt', 'made-on-runner-1.txt'])
           // On the small model picked for runner-2, as its handover started it.
           assert.strictEqual((yield* answered('On runner-2 now.')).session?.model, 'small')
-          // runner-2 can't bring its work home just now: the task stays on it.
+          // runner-2 can't push its work just now: the task stays on it.
           changedOn.set(runner2, 'made-on-runner-2.txt')
-          checkpointFails = true
+          pushFails = true
           // Connected, its work there is the task's newest: it stays with it.
           assert.include(
             (yield* Effect.flip(move('home'))).message,
@@ -1795,7 +1777,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.strictEqual(yield* cardWorker, runner2)
           assert.isFalse(existsSync(join(worktree, 'made-on-runner-2.txt')))
           // Once it can, home it comes, with what runner-2 changed.
-          checkpointFails = false
+          pushFails = false
           assert.match(yield* runsOn({ runs_on: 'This Mac' }), /: Moved to this home: its lead carries on there\.$/u)
           yield* placedOn(null)
           // On the home, its card names no worker.
@@ -1822,7 +1804,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           })
           const release = yield* Deferred.make<void>()
           let opening = 0
-          let checkpointFails = false
+          let pushFails = false
           // Its folder there can't close, as where what ran in it isn't confirmed stopped: the move is refused.
           let closeFails = false
           // Gone from the home, as where its connection dropped: known still, by its name.
@@ -1859,12 +1841,12 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                 runner2Away
                   ? [{ workerId: runner2, name: 'runner-2', connected: false, busy: false, providers: ['codex'], projectIds: [] }]
                   : null,
-              checkpointWorktree: () =>
-                checkpointFails
+              pushFrom: () =>
+                pushFails
                   ? Effect.fail(
-                      new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }),
+                      new WorkerPushFailed({ why: 'away', said: 'runner-2 isn’t connected, so it can’t push the task’s branch now.' }),
                     )
-                  : Effect.void,
+                  : Effect.succeed('here' as const),
               closeFolder: (input) =>
                 closeFails && input.fromLastCheckpoint !== true
                   ? Effect.fail(
@@ -1892,7 +1874,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                 }),
             },
           })
-          const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+          const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(withOrigin().working) })
           const task = yield* client.StartTask({
             commandId: commandId(),
             projectId: project.id,
@@ -1938,7 +1920,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
             client.GetThread({ threadId: task.threadId, fresh: true }),
             (thread) => thread.task.workerId === runner2 && thread.task.placing === undefined,
           )
-          // runner-2 can't bring its work home: the person said to move from what its last turn brought home.
+          // runner-2 can't push its work: the person said to move from its branch as it was last pushed.
           yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
           // Where each move put it, said before its old folder could open again.
           assert.include(placed, runner2)
@@ -1948,7 +1930,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.include(stays.message, 'couldn’t confirm that what ran in the task’s folder stopped')
           assert.include(unbarred, runner2)
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
-          checkpointFails = true
+          pushFails = true
           runner2Away = true
           const lead: ToolAccess = { role: 'lead', projectId: project.id, threadId: task.threadId, sessionId: 'none', taskId: task.id }
           assert.match(

@@ -50,6 +50,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { makeTaskPlaces, placesWaiting, placingOf } from '../../../src/workspace/workers/taskPlaces'
+import { WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { repository, runtime, task, until } from '../../support/support'
 import {
   changeOf,
@@ -580,11 +581,14 @@ const workerOf = (workerId: string, name: string, models: ReadonlyArray<string>)
   readiness: READY(models),
 })
 
-/** What the fake workers do as a task is moved: their checkpoints and closings fail as a test says, and what they were told is kept. */
+/**
+ * What the fake workers do as a task is moved: their pushes of its branch and closings fail as a test says, and what they
+ * were told is kept.
+ */
 const wandering = {
   placedOn: [] as Array<string | null>,
   unbarred: [] as Array<string>,
-  checkpointFails: true,
+  pushFails: true,
   closing: 'stops' as 'stops' | 'fails' | 'dies',
   /** Not connected to the home now, as where its connection dropped. */
   away: false,
@@ -592,10 +596,10 @@ const wandering = {
 const workers = {
   open: () => Effect.die('No worker opens here.'),
   list: () => [...(wandering.away ? [] : [workerOf(RUNNER_1, 'runner-1', ['small', 'large'])]), workerOf(RUNNER_2, 'runner-2', ['small'])],
-  checkpointWorktree: () =>
-    wandering.checkpointFails
-      ? Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }))
-      : Effect.void,
+  pushFrom: () =>
+    wandering.pushFails
+      ? Effect.fail(new WorkerPushFailed({ why: 'refused', said: 'The worker is gone.' }))
+      : Effect.succeed('here' as const),
   closeFolder: () =>
     wandering.closing === 'stops'
       ? Effect.succeed({ stopped: 2 })
@@ -605,6 +609,17 @@ const workers = {
   placed: (input: { readonly workerId: string | null }) => void wandering.placedOn.push(input.workerId),
   unbar: (input: { readonly workerId: string }) => void wandering.unbarred.push(input.workerId),
 }
+/** Gives a project's repository a remote of its own, on disk: where its task's worker pushes the task's branch. */
+const withRemote = (projectId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [root] = yield* sql<{ path: string }>`
+      SELECT l.path FROM repository_locations l JOIN repository_bindings b ON b.id = l.binding_id WHERE b.project_id = ${projectId}`
+    const origin = mkdtempSync(join(tmpdir(), 'althar-origin-'))
+    execFileSync('git', ['clone', '-q', '--bare', '--', root?.path ?? '', origin])
+    execFileSync('git', ['remote', 'add', 'origin', origin], { cwd: root?.path })
+  })
+
 /** The same, with what the home knows of each worker it enrolled, connected now or not. */
 const enrolledToo = {
   ...workers,
@@ -617,12 +632,13 @@ describe('moving a task to and from workers', () => {
   it.live('moves it out, refuses a model the worker lacks and a worker not listed, and brings its work home as asked', () =>
     Effect.gen(function* () {
       // Each run starts from a fresh worker, as a repeated run does too.
-      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops', away: false })
+      Object.assign(wandering, { placedOn: [], unbarred: [], pushFails: true, closing: 'stops', away: false })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const sql = yield* SqlClient.SqlClient
       const places = makeTaskPlaces({ sessions })
-      const { task: made } = yield* task('Wander')
+      const { project, task: made } = yield* task('Wander')
+      yield* withRemote(project.projectId)
       yield* accepted(made.taskId, { steps: STEPS })
       const move = (more: Partial<Parameters<typeof places.place>[0]> & { to: string }) =>
         places.place({ taskId: made.taskId, actorId: instance.personId, ...more })
@@ -644,8 +660,8 @@ describe('moving a task to and from workers', () => {
       assert.strictEqual(kept.steps[0]?.model, 'large')
       assert.strictEqual(kept.steps[0]?.effort, 'high')
 
-      // Back home, its checkpoint failing while it is connected: its work there is the task's newest, so it stays, whatever
-      // is said of its last turn.
+      // Back home, its push failing while it is connected: its work there is the task's newest, so it stays, whatever is
+      // said of its last turn.
       assert.include(yield* refusal({ to: 'home' }), 'runner-1 has work that hasn’t come home yet')
       assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'runner-1 has work that hasn’t come home yet')
       // Gone from the home, it stays unless asked to move from its last turn.
@@ -655,7 +671,7 @@ describe('moving a task to and from workers', () => {
       wandering.closing = 'fails'
       assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'It was busy writing.')
       wandering.closing = 'dies'
-      assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'runner-1 couldn’t bring its work home.')
+      assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'runner-1 couldn’t push its work.')
       assert.isAbove(wandering.unbarred.length, 0)
       wandering.closing = 'stops'
       const home = yield* move({ to: 'home', fromLastTurn: true })
@@ -671,7 +687,7 @@ describe('moving a task to and from workers', () => {
 
   it.live('ends the session of a helper kept to be asked more, which starts again where it runs now', () =>
     Effect.gen(function* () {
-      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: false, closing: 'stops' })
+      Object.assign(wandering, { placedOn: [], unbarred: [], pushFails: false, closing: 'stops' })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const projects = yield* Projects
@@ -882,38 +898,50 @@ describe('a plan once it has started', () => {
 })
 
 describe('a helper copied from a task on a worker', () => {
-  const onWorker = Effect.gen(function* () {
-    const one = yield* planned('Helped')
-    const sql = yield* SqlClient.SqlClient
-    assert.strictEqual(yield* one.plans.start(one.planId, one.person), 'running')
-    yield* until(
-      sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${one.taskId}`,
-      (rows) => rows.length > 0 && rows.every((row) => row.state === 'ready'),
-    )
-    yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.workerId', ${RUNNER_1}) WHERE task_id = ${one.taskId}`
-    const helpers = yield* Helpers
-    const asked = helpers.start({
-      taskId: one.taskId,
-      name: 'Copier',
-      brief: 'Look at it.',
-      agentId: 'claude-code',
-      model: null,
-      modelName: 'Fake model',
-      inCopy: true,
-    })
-    return yield* asked
-  })
-
-  it.live('says where its worker cannot make a copy of the change', () =>
+  /** A helper asked for a copy of a task's change on its worker, its project's repository with a remote (`remote`) or not. */
+  const onWorker = (remote = false) =>
     Effect.gen(function* () {
-      assert.strictEqual(yield* onWorker, 'This worker cannot make a separate helper checkout yet.')
+      const one = yield* planned('Helped')
+      const sql = yield* SqlClient.SqlClient
+      if (remote) {
+        const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${one.taskId}`
+        yield* withRemote(task?.projectId ?? '')
+      }
+      assert.strictEqual(yield* one.plans.start(one.planId, one.person), 'running')
+      yield* until(
+        sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${one.taskId}`,
+        (rows) => rows.length > 0 && rows.every((row) => row.state === 'ready'),
+      )
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.workerId', ${RUNNER_1}) WHERE task_id = ${one.taskId}`
+      const helpers = yield* Helpers
+      const asked = helpers.start({
+        taskId: one.taskId,
+        name: 'Copier',
+        brief: 'Look at it.',
+        agentId: 'claude-code',
+        model: null,
+        modelName: 'Fake model',
+        inCopy: true,
+      })
+      return yield* asked
+    })
+
+  it.live('says where its worker’s release can’t push the change for a copy', () =>
+    Effect.gen(function* () {
+      assert.strictEqual(
+        yield* onWorker(),
+        "Althar couldn't copy the task’s change for the helper: runner-1 runs an older release that can’t push the task’s branch. Update it in Settings › Computers.",
+      )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } }))),
   )
 
-  it.live('says where it could not save the worker’s work first', () =>
+  it.live('says where its worker couldn’t push the change first, in what it said', () =>
     Effect.gen(function* () {
-      wandering.checkpointFails = true
-      assert.include(yield* onWorker, "couldn't save the task’s change from the worker before copying it")
+      wandering.pushFails = true
+      assert.include(
+        yield* onWorker(true),
+        "Althar couldn't copy the task’s change for the helper: runner-1 couldn’t push the task’s branch. The worker is gone.",
+      )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 })
@@ -1176,7 +1204,7 @@ describe('where waiting work stands', () => {
   })
 })
 
-describe('moving a task whose worker cannot checkpoint, or whose plan stays home', () => {
+describe('moving a task whose worker cannot push, or whose plan stays home', () => {
   it.live('refuses a plan that runs only at home, wherever it is asked to go', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions
@@ -1190,16 +1218,24 @@ describe('moving a task whose worker cannot checkpoint, or whose plan stays home
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 
-  it.live('stays on a worker that has no way to bring its work home, unless asked to move from its last turn', () =>
+  it.live('stays on a connected worker that can’t push its work, and moves from its last push off one that isn’t connected', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions
       const instance = yield* Instance
       const places = makeTaskPlaces({ sessions })
-      const { task: made } = yield* task('No checkpoints')
+      const { task: made } = yield* task('No pushes')
       yield* accepted(made.taskId, {
         steps: [...STEPS, { key: 'review', agentId: 'claude-code', model: null, skipped: false }],
         workerId: RUNNER_1,
       })
+      // Connected, its work there is the task's newest: it stays with it, whatever is said of its last turn, and says why.
+      const kept = 'runner-1 has work that hasn’t come home yet, so the task stays there with it: runner-1 runs an older release'
+      for (const fromLastTurn of [false, true]) {
+        const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', fromLastTurn, actorId: instance.personId }))
+        assert.include((stays as { message: string }).message, kept)
+      }
+      // Not connected, it stays unless asked to move from its last push.
+      wandering.away = true
       const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }))
       assert.include((stays as { message: string }).message, 'couldn’t bring its work home just now')
       const moved = yield* places.place({
@@ -1212,6 +1248,9 @@ describe('moving a task whose worker cannot checkpoint, or whose plan stays home
       assert.strictEqual(moved.kind, 'placed')
       assert.include((moved as { said: string }).said, 'Moved to this home')
       assert.isUndefined(yield* placingOf(made.taskId))
-    }).pipe(Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } }))),
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => (wandering.away = false))),
+      Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } })),
+    ),
   )
 })

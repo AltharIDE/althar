@@ -78,7 +78,8 @@ export const pushScript = (url: string, branch: string) =>
     'f=$(git rev-parse --show-object-format)',
     'o=$(git rev-parse --path-format=absolute --git-path objects)',
     'd=$(git status --porcelain | head -c 1)',
-    't=$(mktemp -d)',
+    // Where the worker's own temporary folder is, as a sandboxed or macOS login has it: not always /tmp.
+    't=$(mktemp -d "${TMPDIR:-/tmp}/althar-push.XXXXXX")',
     `trap 'rm -rf "$t"' EXIT`,
     'git init -q --bare --object-format="$f" "$t"',
     `printf '%s\\n' "$o" > "$t/objects/info/alternates"`,
@@ -1196,16 +1197,20 @@ export const workerExecution = (
       }),
     )
 
-  /** A command the person ran, in an open folder's repository, stopped with the scope it is started in. */
+  /**
+   * A command the person ran, in an open folder's repository, stopped with the scope it is started in. Not in a folder moving
+   * off its worker, but for the push its move takes the task's work by (`whileMoving`).
+   */
   const startIn = (
     found: { readonly hold: Hold; readonly directory: string },
     command: WorkerManagedCommand,
     failed: (reason: string) => AgentStartFailed,
+    whileMoving = false,
   ) =>
     startingIn(
       found.hold,
       Effect.gen(function* () {
-        if ([...workspaces].some(([worktree, open]) => open.hold === found.hold && moving(found.hold, worktree)))
+        if (!whileMoving && [...workspaces].some(([worktree, open]) => open.hold === found.hold && moving(found.hold, worktree)))
           return yield* failed(`This task is moving off ${nameOf(found.hold.workerId)}: it carries on where it goes.`)
         const process = yield* Effect.acquireRelease(
           Effect.tryPromise({
@@ -1249,6 +1254,8 @@ export const workerExecution = (
             },
           },
           (reason) => new AgentStartFailed({ command: 'git push', reason }),
+          // A move bars the folder before it pushes from there: the push is how the move takes the task's work along.
+          true,
         ).pipe(
           Effect.mapError(
             (error) =>
@@ -1521,7 +1528,11 @@ export const workerExecution = (
       for (const worktree of worktrees) {
         carried.delete(worktree)
         const found = workspaces.get(worktree)
-        if (found !== undefined) endLinger(found.hold)
+        if (found === undefined) continue
+        // Settled, it closes once nothing uses it, pushed or not (`letGo`).
+        found.hold.settled = true
+        endLinger(found.hold)
+        letGo(found.hold)
       }
     },
     bar: (input) => {
@@ -1556,7 +1567,17 @@ export const workerExecution = (
       Effect.gen(function* () {
         const failed = (reason: string) => new AgentStartFailed({ command: input.command, reason })
         const { opening, ...command } = input
-        const open = holdAt(input)
+        let open = holdAt(input)
+        // Its folder there kept while its stream comes back, as after one run's stream ended: the command waits for it, a
+        // reconnect's time, rather than failing on a worker that is only between streams.
+        for (let waited = 0; open?.hold.agent.away?.() === true && waited < Duration.toMillis(TAKING_UP_FOR); waited += 100) {
+          yield* Effect.sleep(Duration.millis(100))
+          open = holdAt(input)
+        }
+        if (open?.hold.agent.away?.() === true)
+          return yield* failed(
+            `${nameOf(input.workerId, true)} isn’t connected, so this can’t run in the task’s folder there now. Run it again once it’s back.`,
+          )
         if (open !== undefined) {
           // Open in its lead's own run on an older worker, the command lasts as long as that lead; else as long as it runs.
           if (open.hold.shared) yield* use(open.hold, 'commands')
@@ -1684,8 +1705,10 @@ export const workerExecution = (
         if (found === undefined) return keptAt(input.worktree) === undefined ? ('here' as const) : yield* away()
         if (found.hold.agent.away?.() === true) return yield* away()
         const pushed = yield* pushIn(found, input.url, input.branch)
-        // All of it there is on its host now: the folder may close once nothing uses it.
-        if (!pushed.dirty && found.hold.agents + found.hold.commands === 0 && found.hold.unpushed) {
+        // All of it there is on its host now: the folder may close once nothing uses it. Held only by its taking up after a
+        // restart (`lingering`), nothing writes there: what went up is all of it.
+        const using = found.hold.agents - (found.hold.lingering === true ? 1 : 0) + found.hold.commands
+        if (!pushed.dirty && using === 0 && found.hold.unpushed) {
           found.hold.unpushed = false
           save(found.hold)
           letGo(found.hold)

@@ -18,8 +18,11 @@ import { workerCalled } from './workerRun'
  * nothing of the work is copied home any other way (ADR-103, 8 Dec 2026).
  */
 
-/** Where the home fetches what a worker pushed into, before its worktree moves there. */
-const FROM_WORKER = 'refs/althar/worker/'
+/**
+ * Where the home fetches what a worker pushed into, before its worktree moves there: a remote's ref, as what is on the host
+ * already is someone else's, so crediting never rewrites it (connections/codeHosts/credit.ts) into commits the host hasn't.
+ */
+const FROM_WORKER = 'refs/remotes/althar-worker/'
 /** Where the home keeps what its own copy had that a worker's push moved past, so nothing of it is lost. */
 const LEFT_HERE = 'refs/althar/left/'
 
@@ -119,8 +122,12 @@ export const fromWorker = (taskId: string) =>
     for (const folder of folders) {
       if (workers?.pushFrom === undefined) return yield* said(folder.projectId, 'old')
       const target = yield* destinationOf(folder)
-      if (target === undefined)
+      if (target === undefined) {
+        // Nowhere for it to go: where its worker has nothing of it, as things stand, the home's copy is all of its work.
+        const away = workers.away?.(folder.worktree)
+        if (away === undefined || (away.why !== 'open' && away.why !== 'kept')) continue
         return yield* said(folder.projectId, 'push', `The project’s repository has no remote here for ${folder.branch} to go to.`)
+      }
       const pushed = yield* Effect.result(
         workers.pushFrom({ workerId, projectId: folder.projectId, worktree: folder.worktree, url: target.url, branch: folder.branch }),
       )

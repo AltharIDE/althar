@@ -805,6 +805,28 @@ export const makeAgentWorkerPool = (
       // Reporting must never interrupt worker execution or cleanup.
     }
   }
+  /**
+   * Workers whose last stream ended, each until it is said gone: one whose next stream says hello within a lease's time
+   * never was, as when one run's stream ended (a refusal, a timeout) and the worker opened another at once. Only a worker
+   * with no stream for longer than its lease left.
+   */
+  const leaving = new Map<string, NodeJS.Timeout>()
+  const lastStreamEnded = (workerId: string): void => {
+    clearTimeout(leaving.get(workerId))
+    const timer = setTimeout(() => {
+      leaving.delete(workerId)
+      if (!slots.has(workerId)) reportConnection('disconnected', workerId)
+    }, AGENT_WORKER_LEASE_MS)
+    timer.unref()
+    leaving.set(workerId, timer)
+  }
+  /** A worker's first stream said hello: connected, unless it never left, its last stream having ended only a moment ago. */
+  const firstStreamSaidHello = (workerId: string): void => {
+    const pending = leaving.get(workerId)
+    if (pending === undefined) return reportConnection('connected', workerId)
+    clearTimeout(pending)
+    leaving.delete(workerId)
+  }
 
   const connect = (call: ServerDuplexStream<Buffer, Buffer>, homeId: string, enrolledWorker: () => string | undefined): void => {
     let slot: Slot | undefined
@@ -859,7 +881,7 @@ export const makeAgentWorkerPool = (
         if (updatingHere) updating.delete(slot.workerId)
         if (streams?.size === 0) {
           slots.delete(slot.workerId)
-          reportConnection('disconnected', slot.workerId)
+          lastStreamEnded(slot.workerId)
         }
         // What it held is over: an update asked meanwhile is told on a stream of it waiting for work, where one is, now
         // rather than at its next stream or retry, which may never come.
@@ -1562,7 +1584,7 @@ export const makeAgentWorkerPool = (
           streams.add(slot)
           slots.set(workerId, streams)
           renew(AGENT_WORKER_LEASE_MS)
-          if (streams.size === 1) reportConnection('connected', workerId)
+          if (streams.size === 1) firstStreamSaidHello(workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {

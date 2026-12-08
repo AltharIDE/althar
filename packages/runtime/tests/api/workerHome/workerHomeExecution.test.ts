@@ -49,8 +49,6 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       let managedAvailable = true
       let stoppedHelpers = 0
       let emitOutput: ((data: Uint8Array) => void) | undefined
-      let fenceAfterPatch = false
-      let fenceChecks = 0
       const stopped: AgentRunExit = {
         $typeName: 'althar.worker.v1.AgentRunExit',
         problem: '',
@@ -123,7 +121,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
             exit: Promise.resolve(stopped),
             write: async () => undefined,
             stop: async () => stopped,
-            ownsRun: () => !fenceAfterPatch || ++fenceChecks === 1,
+            ownsRun: () => true,
             readPatch: async (tree, head, id) => {
               checkpoints.push(id)
               if (scratchId !== undefined && scratchId === id) {
@@ -189,8 +187,9 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         [input.workspaceId]: { code: 0, timedOut: false, output: 'API ready' },
         [webId]: { code: 124, timedOut: true, output: 'Web timed out' },
       })
+      // What a lead's tool reads first of the folder is its canvases: none of its repositories' work comes home.
       yield* running.checkpoint
-      assert.deepStrictEqual(checkpoints, [input.workspaceId, webId])
+      assert.deepStrictEqual(checkpoints, [])
       const readFile = service.readFile ?? assert.fail('The home can read worker files')
       const putFiles = service.putFiles ?? assert.fail('The home can mirror canvas files')
       const openTerminal = service.openTerminal ?? assert.fail('The home can open worker terminals')
@@ -260,11 +259,6 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         Buffer.from((yield* Effect.promise(() => helper.transport.stdout.getReader().read())).value ?? []).toString(),
         'helper ACP',
       )
-      const checkpoint = service.checkpointWorktree
-      if (checkpoint === undefined) return assert.fail('The worker service can checkpoint before making a helper copy')
-      // Nothing of the task open for another project there: nothing to bring home.
-      yield* checkpoint({ ...input, projectId: 'different' })
-      yield* checkpoint({ ...input, worktree: web })
       const copy = yield* openHelper({
         ...input,
         directory: '',
@@ -288,8 +282,6 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       emitOutput?.(Buffer.from('not read'))
       assert.strictEqual(stoppedHelpers, sent + 1)
       assert.deepStrictEqual(yield* copy.transport.exited, { code: null, signal: 'SIGTERM' })
-      fenceAfterPatch = true
-      assert.include((yield* Effect.flip(running.checkpoint)).message, 'no longer owns')
       yield* helper.transport.stop
       assert.deepStrictEqual(yield* helper.transport.exited, { code: null, signal: 'SIGTERM' })
     }),
@@ -310,7 +302,6 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     git('add', 'README.md')
     git('commit', '--quiet', '-m', 'Initial')
     const head = git('rev-parse', 'HEAD')
-    const tree = git('rev-parse', 'HEAD^{tree}')
     const input = request(worktree)
     const exit: AgentRunExit = {
       $typeName: 'althar.worker.v1.AgentRunExit',
@@ -321,8 +312,6 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     }
     let outcome: (exit: AgentRunExit) => void = () => undefined
     let stopping = 0
-    let reachable = true
-    let canCapture = true
     let toolsAvailable = true
     let losesConnection = false
     let launchError: Error | undefined
@@ -354,18 +343,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         return exit
       },
       ownsRun: () => true,
-      readPatch: async (baseline, parent, _workspaceId, capture) => {
-        if (!reachable) throw new Error('Worker disconnected.')
-        assert.strictEqual(baseline, tree)
-        assert.strictEqual(parent, head)
-        return {
-          tree,
-          head,
-          patch: Buffer.alloc(0),
-          commits: Buffer.alloc(0),
-          ...(capture && canCapture ? { index: { tree, patch: Buffer.alloc(0) } } : {}),
-        }
-      },
+      readPatch: async () => assert.fail('Nothing of a task’s work comes home as a patch.'),
     }
     const orphans: Array<string> = []
     const pool: AgentWorkerPool = {
@@ -443,23 +421,16 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         assert.include((yield* Effect.flip(openHelper({ ...input, directory: '' }))).reason, 'Update this worker')
         yield* Effect.promise(() => running.transport.stdin.getWriter().write(Buffer.from('prompt')))
         assert.strictEqual(Buffer.from(written[0] ?? []).toString(), 'prompt')
+        // What a lead's tool reads first of the folder is its canvases, of which a task of one repository has none apart.
         yield* running.checkpoint
-        const checkpoint = service.checkpointWorktree
         const command = service.startCommand
-        if (checkpoint === undefined || command === undefined) return assert.fail('The worker should support commands and checkpoints')
-        // Nothing of the task open there: the home's copy is all of its work, and there is nothing to bring home.
-        yield* checkpoint({ ...input, workerId: 'another worker' })
-        yield* checkpoint({ ...input, worktree: 'missing' })
+        if (command === undefined) return assert.fail('The worker should support commands')
         yield* Effect.scoped(command({ ...input, command: 'build', directory: '', id: 'proc_' + 'a'.repeat(32), output: () => undefined }))
-        const capture = service.captureCheckouts
-        if (capture === undefined) return assert.fail('No worker checkout capture service')
+        // Nothing of the task open there for another worker, project or worktree: nothing there to push, the home's copy all of it.
+        const push = service.pushFrom
+        if (push === undefined) return assert.fail('The worker should push a task’s branch')
         for (const change of [{ workerId: 'another worker' }, { projectId: 'another project' }, { worktree: 'missing' }])
-          assert.include((yield* Effect.flip(capture({ ...input, ...change }))).message, 'the home’s copy is all of its work')
-        assert.deepStrictEqual(yield* capture(input), new Map([[worktree, { head, tree, index: tree }]]))
-        canCapture = false
-        assert.include((yield* Effect.flip(capture(input))).message, 'did not return its staged files')
-        reachable = false
-        assert.strictEqual((yield* Effect.flip(running.checkpoint)).message, 'Worker disconnected.')
+          assert.strictEqual(yield* push({ ...input, ...change, url: 'https://github.test/meridian/api.git', branch: 'main' }), 'here')
         const problem = 'Could not start the configured agent: permission denied.'
         outcome({ ...exit, outcome: AgentRunOutcome.START_FAILED, problem })
         assert.deepStrictEqual(yield* running.transport.exited, { code: null, signal: null, reason: problem })
