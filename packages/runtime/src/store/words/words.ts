@@ -272,7 +272,7 @@ const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'Pu
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
-/** A disk without room for a task's folder, or a task's work its worker hasn't sent home, in the words a client says it by. */
+/** A disk without room for a task's folder, or a task's work its worker couldn't push, in the words a client says it by. */
 const noRoom = (error: unknown): string | undefined => {
   const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotHome' ? codeOf(error) : undefined
   return code === undefined ? undefined : codeWords(code)

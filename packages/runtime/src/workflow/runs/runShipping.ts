@@ -48,7 +48,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
-import { homeFirst } from '../../store/plans/workerExecution'
+import { homeFirst } from '../../workspace/workers/workerPush'
 import { moveRun, newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'

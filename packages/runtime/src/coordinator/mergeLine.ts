@@ -19,7 +19,7 @@ import { SqlClient } from 'effect/sql'
 import { Background } from '../kit/background/background'
 import { keepUpdate } from '../workflow/conflicts/branchUpdates'
 import { touchTask } from '../store/threads/cards'
-import { homeFirst, workHome } from '../store/plans/workerExecution'
+import { fromWorker, homeFirst } from '../workspace/workers/workerPush'
 import { Changes } from '../workflow/changes/changes'
 import { checksAppearing } from '../workflow/changes/checksAppear'
 import { hostName } from '../connections/codeHosts/checkLogs'
@@ -50,7 +50,6 @@ import { checksOf, nameOf } from '../connections/codeHosts/pullRequestWords'
 import { timestamp } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
-import { NotHome } from '../kit/errors/errors'
 import { ActionNotPerformed, ToolRefused } from '../kit/errors/toolErrors'
 import { refusalWords, toolRefusalOf } from '../store/tools/toolRefusal'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
@@ -983,12 +982,11 @@ export class MergeLine extends Context.Service<
                 : changes.exclusive(
                     entry.taskId,
                     Effect.gen(function* () {
+                      // Its lead's work on its worker goes up from there first, so the pull request has all of it: nor while it can't.
+                      const unpushed = yield* provide(fromWorker(entry.taskId!))
+                      if (unpushed !== null) return yield* new ActionNotPerformed({ message: refusalWords(unpushed) })
                       if (yield* changes.waitsForShip(entry.taskId!, entry.target))
                         return yield* new ActionNotPerformed({ message: 'Commits wait for Ship: ship them before merging.' })
-                      // Nor while its lead's last work on its worker hasn't come home: there may be more of it to ship.
-                      const away = yield* provide(workHome(entry.taskId!))
-                      if (away !== null)
-                        return yield* new ActionNotPerformed({ message: refusalWords(new NotHome({ taskId: entry.taskId!, ...away })) })
                       // A press is the person's word only while it stands: Don't merge may have come while this waited on the
                       // task's lock, so it is read again here, the last moment before the host is written to.
                       if (entry.pressed && !(yield* pressStands(entry)))

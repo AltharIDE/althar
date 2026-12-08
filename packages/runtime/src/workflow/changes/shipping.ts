@@ -54,7 +54,7 @@ import { moveTaskFrom } from '../../store/records/taskStates'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
-import { workHomeNow } from '../../store/plans/workerExecution'
+import { fromWorker } from '../../workspace/workers/workerPush'
 
 export interface ChangeShippingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -821,9 +821,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   /** What `pushLeftOn` does once it knows there is something to push: asks the host, then pushes or holds. */
   const pushLeftTo = (taskId: string, link: LinkRow, workspace: { readonly path: string; readonly branch: string }, sent: string | null) =>
     Effect.gen(function* () {
-      // On a worker, what its lead did comes home first: where it can't, the branch here isn't what the lead did, and nothing
-      // goes up as its turn ends. The thread said why as the turn ended; it goes up with its next turn's end, once it is home.
-      if ((yield* workHomeNow(taskId)) !== null) return
+      // On a worker, what its lead did goes up from there itself: where it can't, nothing goes up as its turn ends, and its card
+      // says why, with Try again; it goes up with its next turn's end, once it can.
+      if ((yield* fromWorker(taskId)) !== null) return
       const seen = yield* decodeSnapshot(link.snapshot)
       const { snapshot, host, repository } = yield* current(taskId, seen.url)
       // As its host has it now: one merged since Althar last asked takes nothing more (ADR-034).

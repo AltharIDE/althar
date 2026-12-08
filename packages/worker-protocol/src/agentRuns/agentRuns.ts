@@ -373,6 +373,12 @@ export interface WorkerAgentProcess {
    * home takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
    */
   readonly away?: () => boolean
+  /**
+   * Lets its stream go without stopping it: a folder its worker keeps, as through a connection that drops, taken up again as
+   * its next stream says it kept it. For a folder with nothing running in it whose worker is to update: its checkout, the
+   * task's own copy of its work, stays there through it.
+   */
+  readonly release?: () => void
 }
 
 export interface WorkerCapacity {
@@ -1332,6 +1338,15 @@ export const makeAgentWorkerPool = (
         write: (chunk) => write(current, chunk),
         stop: () => stop(current),
         ownsRun: () => ownsRun(current),
+        ...(current.kept === undefined
+          ? {}
+          : {
+              release: () => {
+                if (run !== current || current.phase !== 'running' || closed) return
+                lost()
+                call.end()
+              },
+            }),
         ...(current.fileWrites
           ? {
               writeFile: (path: string, bytes: Uint8Array, workspaceId = '') => {
