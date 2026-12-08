@@ -249,12 +249,11 @@ own folder before a task's setup; anything else its lead installs into its own
 folders, asking the person before root, and records as the project's setup for
 workers. A worker task's model picker offers that worker's models only. A
 running task moves between the home and its workers, or between workers, from
-its menu, between its lead's turns: the worker's work comes home first, its
-lead starts afresh where it runs now with a handover, and where its model
-isn't offered there the person picks one that is. Where the worker can't bring
-its work home, the task stays where it runs unless the person says to move
-from what its last turn brought home. This is the handoff above,
-between turns rather than mid-attempt.
+its menu, between its lead's turns: the worker pushes the task's branch first
+(8 Dec, below), its lead starts afresh where it runs now with a handover, and
+where its model isn't offered there the person picks one that is. Where the
+worker can't push, the task stays where it runs, its card saying the host's
+reason. This is the handoff above, between turns rather than mid-attempt.
 
 Pools express placement. Confidentiality also needs separate credentials,
 storage and caches; unrelated customers cannot share a personal host's
@@ -679,6 +678,8 @@ covers certificate and journal setup.
 What still holds, each for a reason: a worker not connected takes nothing; an older release runs one task at a time, eight commands at once and no terminal, and says so with the update that changes it; what ran in a folder stops when its home goes, as a home's own runs do, while the folder itself and all of its work stay; a folder kept for a home that hasn't come back in a week stops, and its work since its last checkpoint goes with it, as the home's copy then says; and the worker's own restart, an update say, stops its runs, their folders kept until the home reconciles them.
 
 **A worker that can't reach its home says why, 29 Nov 2026:** a worker calls its home on the addresses the home gave it, so only the worker can say which it reaches. Its release's `reach` command tries each on the home's worker port and says what came back, with its own network and whether it is on Tailscale; the window runs it over SSH (`worker-reach`). Adding a worker over SSH now ends with its connection: one that hasn't connected shortly after its check is asked why, and the step fails there with the likelier fix first, rather than ending done. The home keeps when each worker was last connected, so Computers tells a worker that never connected from one gone offline, and since when, and opens one that isn't connected on what it found. A code's `join` that reaches no address names each one and what to do, on the machine. A lead waiting on a worker that stays away gives up saying so, and where to look. The account-backed relay stays out of this.
+
+**A worker's git is the task's own copy, and it pushes its branch, 8 Dec 2026:** as T3 Code and Orca keep a remote task's worktree where it runs and push from there with that machine's git sign-in, a task on a worker keeps its work in the worker's checkout, and the worker pushes the task's branch to its code host itself (a bare repository over the checkout's objects, `git push` never forced, with the worker's own `gh` or SSH sign-in, which ADR-097 already permits). Before the home ships, merges or pushes such a task, settles a conflict round on it, or moves it, the worker pushes, and the home fetches the branch into its worktree; what the home's copy had of its own is kept under `refs/althar/left/`, never lost. Nothing is copied home as a patch any more: the 15-second sync, the checkpoint before each lead tool and at each turn's end, and the card's "hasn't sent the task's last work home yet" are gone, which ends a big change running past a fixed deadline and a case-only rename failing on a Mac's disk. A folder whose work isn't pushed stays open on its worker until a push takes it all or its task settles, so the worker never deletes the only copy. A push that fails says the host's words on the task's card, beside Try again. A worker is said gone only once no stream of it has come back within a lease's time, so one run's stream ending never marks the whole worker disconnected. The comparison this follows is in [Aligning with T3 Code and Orca](../../research/aligning-with-t3-code-and-orca.md).
 
 Client enrollment, self-hosted projects and managed worker capacity can
 advance independently where they share the existing home and execution
