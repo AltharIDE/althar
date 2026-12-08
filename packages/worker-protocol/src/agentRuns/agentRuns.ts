@@ -106,9 +106,10 @@ const MAX_UPDATE_MESSAGE = 512
 
 /**
  * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
- * home holds it for no task, or connects); started (told to the worker: it can't be taken back then); waiting (the
- * worker said something of its own runs: asked again soon, on the same stream); or how it ended: on a new release,
- * with nothing newer, or failed, and why.
+ * home holds it for no task, or connects; said as waiting while it is connected, as it then waits for what runs there);
+ * started (told to the worker: it can't be taken back then); waiting (the worker said something of its own runs: asked
+ * again soon, on the same stream); or how it ended: on a new release, with nothing newer, or failed, and why. Asked or
+ * waiting, it takes no new task: it updates before its next.
  */
 export type WorkerUpdate =
   | { readonly state: 'asked' }
@@ -781,7 +782,18 @@ export const makeAgentWorkerPool = (
   }
   /** Whether the home holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
   let held: (workerId: string) => boolean = () => false
-  /** Tells a worker asked to update, where it can be told now; else it's told on its next stream, its home's hold lifted, or on retry. */
+  /**
+   * An update asked of a worker connected now, not yet told, or one it said it waits for: it updates before its next task,
+   * so nothing new starts there (no run, no task's folder) until it has updated, failed, or the person took it back.
+   */
+  const awaitsUpdate = (workerId: string): boolean => {
+    const state = updates.get(workerId)?.update.state
+    return (state === 'asked' || state === 'waiting') && latest(workerId)?.said.updatesOnRequest === true
+  }
+  /**
+   * Tells a worker asked to update, where it can be told now; else it's told as soon as it can be: its next stream, a
+   * stream of it freed, its home's hold lifted, or on retry.
+   */
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
     if ((state === 'asked' || state === 'waiting') && !holdingAny(workerId))
@@ -853,6 +865,10 @@ export const makeAgentWorkerPool = (
           slots.delete(slot.workerId)
           reportConnection('disconnected', slot.workerId)
         }
+        // What it held is over: an update asked meanwhile is told on a stream of it waiting for work, where one is, now
+        // rather than at its next stream or retry, which may never come.
+        const freed = slot.workerId
+        queueMicrotask(() => dispatch(freed))
       }
       const keptRun = run?.kept
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting' && keptRun?.given === undefined)
@@ -980,6 +996,9 @@ export const makeAgentWorkerPool = (
       // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
       if (slot !== undefined && updating.has(slot.workerId))
         return Promise.reject(workerBusyError('The worker is updating. Its task starts once that’s done.'))
+      // Asked to update, it updates before its next task: nothing new opens there meanwhile, or its update would wait on it.
+      if (slot !== undefined && awaitsUpdate(slot.workerId))
+        return Promise.reject(workerBusyError('The worker updates before its next task. Its task starts once that’s done.'))
       if (signal?.aborted === true) return Promise.reject(new Error('The agent start was cancelled.'))
       const group = setup !== undefined && 'repositories' in setup ? setup.repositories : undefined
       if (
@@ -1008,8 +1027,17 @@ export const makeAgentWorkerPool = (
         return Promise.reject(new Error('The project setup is too large for the worker.'))
       const assets = skills === undefined ? undefined : workerSkillBundle(skills)
       const id = `war_${randomUUID().replaceAll('-', '')}`
-      if (slot === undefined || !ledger.begin(slot.workerId, { ...placement, runId: id }))
-        return Promise.reject(new Error('A previous run still owns this worker or workspace.'))
+      if (slot === undefined) return Promise.reject(new Error('The worker connection is closed.'))
+      if (!ledger.begin(slot.workerId, { ...placement, runId: id })) {
+        // Its folder's earlier run there not ended yet, as the worker last said, or a command the worker runs alone: the start
+        // waits for it as for a busy worker, and goes once it is over, rather than failing on its own predecessor and being
+        // tried again into it. Neither, the worker isn't the project's.
+        const earlier = ledger.outstanding(slot.workerId).some((one) => one.workspaceId === placement.workspaceId)
+        if (earlier) return Promise.reject(workerBusyError('An earlier run of this task there hasn’t ended yet. It starts once that has.'))
+        if (ledger.permits(slot.workerId, placement.projectId))
+          return Promise.reject(workerBusyError('The worker is running a command of its own. Its task starts once that’s done.'))
+        return Promise.reject(new Error('This worker isn’t set up for this project now.'))
+      }
       const output = new PassThrough({ highWaterMark: MAX_BUFFERED_BYTES })
       // A disconnect can arrive before a consumer has attached to either result.
       output.on('error', () => undefined)
@@ -1917,8 +1945,9 @@ export const makeAgentWorkerPool = (
     return {
       last,
       sideBySide,
-      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free.
-      busy: sideBySide ? updating.has(workerId) : streams.some((one) => one.busy()),
+      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free. Asked to update,
+      // it takes none until it has.
+      busy: awaitsUpdate(workerId) || (sideBySide ? updating.has(workerId) : streams.some((one) => one.busy())),
       running: streams.filter((one) => one.holding() !== undefined).length,
     }
   }
@@ -2108,6 +2137,9 @@ export const makeAgentWorkerPool = (
         updates.delete(workerId)
         return undefined
       }
+      // Asked of one connected now and not told: something runs there, or its home readies a task there, and it is told
+      // once that's over. It waits; nothing is being got yet.
+      if (update.state === 'asked' && slots.has(workerId)) return { state: 'waiting' }
       return update
     },
     start: async (workerId: string, placement: AgentPlacement, options: AgentRunOptions = {}): Promise<WorkerAgentProcess> => {

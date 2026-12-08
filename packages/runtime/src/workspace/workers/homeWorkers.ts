@@ -1,4 +1,4 @@
-import { type HomeWorker, type HomeWorkers, type ProjectWorker, workerName } from '@althar/contracts'
+import { type HomeWorker, type HomeWorkers, type ProjectWorker, type WorkerUpdate, workerName } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -80,6 +80,26 @@ export const homeWorkers = (
           WHERE EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state = 'running')`
       : []
     const placed = new Map(running.flatMap(({ workerId, ...task }) => (workerId === null ? [] : [[workerId, task] as const])))
+    // The tasks an update that waits waits for, by the worktree of each one's folder there.
+    const waitedOn = [...new Set(enrolled.flatMap((worker) => (worker.updateWaitsFor ?? []).map((wait) => wait.worktree)))]
+    const byWorktree =
+      waitedOn.length === 0
+        ? new Map<string, { taskId: string; title: string }>()
+        : new Map(
+            (yield* sql<{ path: string; taskId: string; title: string }>`
+              SELECT w.path, t.id AS task_id, t.title FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              WHERE w.path IN ${sql.in(waitedOn)}`).map(({ path, ...task }) => [path, task] as const),
+          )
+    /** Where its update stands, with what of the home's it waits for, where it waits for that. */
+    const updateOf = (worker: (typeof enrolled)[number]): WorkerUpdate | undefined => {
+      const update = worker.update
+      if (update?.state !== 'waiting') return update
+      const waits = (worker.updateWaitsFor ?? []).flatMap(({ worktree, why }) => {
+        const task = byWorktree.get(worktree)
+        return task === undefined ? [] : [{ ...task, why }]
+      })
+      return waits.length === 0 ? { state: 'waiting' } : { state: 'waiting', for: waits }
+    }
     const taskOf = (worker: (typeof enrolled)[number]): Task | null =>
       (worker.workspaceId === undefined ? undefined : byWorkspace.get(worker.workspaceId)) ?? placed.get(worker.workerId) ?? null
     /** What it runs: side by side, the tasks at work there, and whether it takes no more; else the one task it holds. */
@@ -113,6 +133,7 @@ export const homeWorkers = (
             : load.running.length > 0
               ? 'working'
               : 'idle'
+      const update = updateOf(worker)
       return {
         workerId: worker.workerId,
         ...(worker.name === undefined ? {} : { name: worker.name }),
@@ -121,7 +142,7 @@ export const homeWorkers = (
         ...(worker.release === undefined ? {} : { release: worker.release }),
         ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
         ...(worker.behind === undefined ? {} : { behind: worker.behind }),
-        ...(worker.update === undefined ? {} : { update: worker.update }),
+        ...(update === undefined ? {} : { update }),
         ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
         ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
         connected: worker.connected,

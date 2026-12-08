@@ -10,7 +10,7 @@ import type {
   WorkerSkillFile,
   WorkerTerminalProcess,
 } from '@althar/worker-protocol/agent-runs'
-import { Effect, type Scope } from 'effect'
+import { Cause, Effect, Option, type Scope } from 'effect'
 import type { WorkerTaken } from './workerWait'
 import { NotHome } from '../../kit/errors/errors'
 import { SqlClient } from 'effect/sql'
@@ -25,6 +25,29 @@ export const taskWorker = (taskId: string) =>
     WHERE state = 'accepted' AND task_id = ${taskId}
     ORDER BY decided_at DESC, rowid DESC LIMIT 1`
     return plan?.workerId ?? null
+  })
+
+/**
+ * Brings what a task's lead did on its worker home now, in each of its folders: null where it came, or the task works here;
+ * else why not, as the worker said. What reads or pushes the branch reads it first, so it never goes on the home's older copy.
+ */
+export const workHomeNow = (taskId: string) =>
+  Effect.gen(function* () {
+    const workerId = yield* taskWorker(taskId)
+    const checkpoint = (yield* RuntimeConfig).workers?.checkpointWorktree
+    if (workerId === null || checkpoint === undefined) return null
+    const sql = yield* SqlClient.SqlClient
+    const folders = yield* sql<{ path: string; projectId: string }>`
+      SELECT w.path, k.project_id FROM workspaces w JOIN tasks k ON k.id = w.task_id
+      WHERE w.task_id = ${taskId} AND w.access = 'write' AND w.state <> 'cleaned'`
+    for (const folder of folders) {
+      const came = yield* Effect.exit(checkpoint({ workerId, projectId: folder.projectId, worktree: folder.path }))
+      if (came._tag === 'Failure') {
+        const why = Cause.findErrorOption(came.cause)
+        return Option.isSome(why) ? why.value.message : 'The worker didn’t answer.'
+      }
+    }
+    return null
   })
 
 /**
@@ -248,7 +271,10 @@ export interface EnrolledWorkerState {
   readonly busy: boolean
   /** It runs tasks side by side: busy with one, it takes another. An older release runs one at a time. */
   readonly sideBySide?: boolean
-  /** Of one that runs tasks side by side, it updates now: it takes no task until that is done. */
+  /**
+   * Of one that runs tasks side by side, it updates now, or was asked to and updates before its next task: it takes no
+   * task until that is done (`update` says which).
+   */
   readonly updating?: boolean
   /** What it reported last, while that is current. */
   readonly capacity?: ProjectWorker['capacity']
@@ -274,6 +300,12 @@ export interface EnrolledWorkerState {
   readonly behind?: 'worker' | 'home'
   /** Where an update asked of it stands, where one was. */
   readonly update?: WorkerUpdate
+  /**
+   * Of an update that waits, what of this home's it waits for, by the task folder's worktree there: an agent's work, a
+   * command the person runs, or the folder's last changes, which haven't come home. None where nothing of the home's holds
+   * it, as when the worker said it waits for something of its own.
+   */
+  readonly updateWaitsFor?: ReadonlyArray<{ readonly worktree: string; readonly why: 'work' | 'commands' | 'unsent' }>
   /** What its own check found, where it has checked. */
   readonly readiness?: WorkerReadiness
   /** It works on whatever project it is given: the home's grants say which. */
@@ -366,6 +398,8 @@ export interface WorkerExecutionPlatform {
   ) => Effect.Effect<{ readonly stopped: number }, AgentRequestFailed>
   /** A task settled: its folders there taken up after a restart, held for a lead to join, are let go now. */
   readonly settleFolders?: (worktrees: ReadonlyArray<string>) => void
+  /** A task's folder on a worker opens there no more from now, as its task moves off it, until `unbar`. */
+  readonly bar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
   readonly unbar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
   /** A move placed a task's worktrees on a worker, or on the home (none): a start that read its place before then doesn't open it there. */
   readonly placed?: (input: { readonly worktrees: ReadonlyArray<string>; readonly workerId: string | null }) => void

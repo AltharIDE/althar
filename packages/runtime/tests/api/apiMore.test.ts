@@ -1796,7 +1796,11 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           // runner-2 can't bring its work home just now: the task stays on it.
           changedOn.set(runner2, 'made-on-runner-2.txt')
           checkpointFails = true
-          assert.include((yield* Effect.flip(move('home'))).message, 'runner-2 couldn’t bring its work home just now, so it stays there.')
+          // Connected, its work there is the task's newest: it stays with it.
+          assert.include(
+            (yield* Effect.flip(move('home'))).message,
+            'runner-2 has work that hasn’t come home yet, so the task stays there with it',
+          )
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           // Its board card says where it runs too, as its plan places it.
           const cardWorker = Effect.map(
@@ -1836,6 +1840,8 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           let checkpointFails = false
           // Its folder there can't close, as where what ran in it isn't confirmed stopped: the move is refused.
           let closeFails = false
+          // Gone from the home, as where its connection dropped: known still, by its name.
+          let runner2Away = false
           const placed: Array<string | null> = []
           const unbarred: Array<string> = []
           const { client, grant, context } = yield* connected({
@@ -1850,16 +1856,24 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                   capacity,
                   readiness: offering(['small', 'large']),
                 },
-                {
-                  workerId: runner2,
-                  name: 'runner-2',
-                  providers: ['codex'],
-                  signedIn: ['codex'],
-                  busy: false,
-                  capacity,
-                  readiness: offering(['small']),
-                },
+                ...(runner2Away
+                  ? []
+                  : [
+                      {
+                        workerId: runner2,
+                        name: 'runner-2',
+                        providers: ['codex'],
+                        signedIn: ['codex'],
+                        busy: false,
+                        capacity,
+                        readiness: offering(['small']),
+                      },
+                    ]),
               ],
+              enrolled: () =>
+                runner2Away
+                  ? [{ workerId: runner2, name: 'runner-2', connected: false, busy: false, providers: ['codex'], projectIds: [] }]
+                  : null,
               checkpointWorktree: () =>
                 checkpointFails
                   ? Effect.fail(
@@ -1950,12 +1964,13 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.include(unbarred, runner2)
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           checkpointFails = true
+          runner2Away = true
           const lead: ToolAccess = { role: 'lead', projectId: project.id, threadId: task.threadId, sessionId: 'none', taskId: task.id }
           assert.match(
             yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'home', from_last_turn: true, why: 'Home.' }).pipe(
               Effect.provideContext(context),
             ),
-            /: Moved to this home: its lead carries on there\. Its work came along as its last turn on runner-2 brought it home, as asked\.$/u,
+            /: Moved to this home: its lead carries on there\. Its work came along as its last turn on runner-2 brought it home, as asked\. What it did there after that stays on runner-2\.$/u,
           )
         }),
       ),

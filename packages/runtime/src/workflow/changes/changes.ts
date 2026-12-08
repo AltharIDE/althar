@@ -1101,6 +1101,7 @@ export class Changes extends Context.Service<
       })
       const {
         askable,
+        lookHomeAgain,
         beginRound,
         busyUpTo,
         checked,
@@ -1514,9 +1515,10 @@ export class Changes extends Context.Service<
         locked(task.taskId)(
           Effect.gen(function* () {
             const first = yield* askable(task.taskId, null, { force })
+            // Under way; one that waits for its lead's work to come home is looked at again.
+            if (first === 'resolving') return yield* lookHomeAgain(task.taskId)
             // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
-            if (first === 'off' || first === 'resolving' || first === 'checking' || (typeof first === 'object' && first.off === true))
-              return
+            if (first === 'off' || first === 'checking' || (typeof first === 'object' && first.off === true)) return
             const found: Array<Conflict> = []
             // Why a branch couldn't be looked at here: no conflict found isn't none there.
             let couldnt: string | null = null

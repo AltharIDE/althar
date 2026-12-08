@@ -143,7 +143,8 @@ describe('an update', () => {
     const { value } = await heard(call, 'start')
     expect(pool.update(workerId)).toBe(true)
     expect(kinds(call)).not.toContain('update')
-    expect(pool.updateOf(workerId)).toEqual({ state: 'asked' })
+    // Held by its run, it waits, and says so: never read as being got.
+    expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
     // The run ends its stream: the worker is told on its next.
     send(call, { case: 'exit', value: { runId: value.runId, outcome: AgentRunOutcome.START_FAILED } })
     expect([kinds(call).includes('update'), call.ended]).toEqual([false, true])

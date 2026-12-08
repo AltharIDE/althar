@@ -118,7 +118,13 @@ const KEY = 'agents_at_once'
  */
 interface WorkerSeat {
   readonly sideBySide: boolean
+  /** Told to update: it runs nothing until it says how that went. */
   readonly updating: boolean
+  /**
+   * Asked to update and not yet told, as something there keeps it from being told: it updates before its next task, so
+   * nothing new starts there, though an agent whose session there is still open goes on, as the update waits for it anyway.
+   */
+  readonly updateAsked: boolean
   readonly holds: string | null | undefined
   readonly capacity: EnrolledWorkerState['capacity']
   /** The most memory it has said free since this home started, for one that doesn't say all of it (`workerDefault`). */
@@ -510,9 +516,11 @@ export class Busy extends Context.Service<
           return new Map(
             enrolled.map((worker) => {
               const sideBySide = worker.sideBySide === true
+              const asked = worker.connected && (worker.update?.state === 'asked' || worker.update?.state === 'waiting')
               const seat: WorkerSeat = {
                 sideBySide,
-                updating: worker.updating === true,
+                updating: worker.updating === true && !asked,
+                updateAsked: asked,
                 holds:
                   sideBySide || !worker.busy
                     ? undefined
@@ -569,12 +577,14 @@ export class Busy extends Context.Service<
         at: ReadonlySet<string>,
         placed: ReadonlyMap<string, string>,
         held: ReadonlyMap<string, WorkerSeat>,
+        /** A turn of an agent whose session there is still open, its task's folder with it: no new task of the worker's. */
+        live = false,
       ) => {
         const seat = held.get(workerId)
         const there = tasksOn(workerId, at, placed)
         if (seat?.sideBySide === true) {
           if (there.has(taskId)) return false
-          return seat.updating || there.size >= seatAtOnce(seat).count
+          return seat.updating || (seat.updateAsked && !live) || there.size >= seatAtOnce(seat).count
         }
         if ([...there].some((one) => one !== taskId)) return true
         if (seat === undefined || seat.holds === undefined) return false
@@ -1114,6 +1124,8 @@ export class Busy extends Context.Service<
           readonly placed: ReadonlyMap<string, string>
         },
         asked: Order,
+        /** A turn of an agent whose session is still open (`workerTaken`). */
+        live = false,
       ) =>
         Effect.gen(function* () {
           const { at, holders } = work
@@ -1129,7 +1141,7 @@ export class Busy extends Context.Service<
           if (order === 'person') {
             const placed = yield* placedWith(work, [agent])
             const worker = workerOf(agent, placed)
-            return worker === undefined || !workerTaken(worker, agent.taskId, at, placed, yield* occupied)
+            return worker === undefined || !workerTaken(worker, agent.taskId, at, placed, yield* occupied, live)
           }
           // Offline, it waits for the computer to be back rather than start into a dead connection.
           if (!(yield* connectivity.online)) return false
@@ -1153,7 +1165,7 @@ export class Busy extends Context.Service<
           if (worker !== undefined) {
             // On the home's worker its plan placed it on: none of this computer's places, nor its memory or CPU, holds it, only
             // its worker having no room for it, and the work that waits for that worker before it.
-            if (workerTaken(worker, agent.taskId, at, placed, yield* occupied)) return false
+            if (workerTaken(worker, agent.taskId, at, placed, yield* occupied, live)) return false
             const queue = yield* rank([...others, asking])
             const mine = standing(queue)
             return !queue.some((one) => one.waiter.taskId !== agent.taskId && workerOf(one.waiter, placed) === worker && before(one, mine))
@@ -1265,7 +1277,9 @@ export class Busy extends Context.Service<
             const worker = workerOf(waiter, on)
             const taking = worker === undefined ? takenHere(busy, leftRunning, on) : 0
             const full =
-              worker === undefined ? taking >= roomUpTo(most, waiter, small) : workerTaken(worker, waiter.taskId, busy, on, onWorkers)
+              worker === undefined
+                ? taking >= roomUpTo(most, waiter, small)
+                : workerTaken(worker, waiter.taskId, busy, on, onWorkers, 'sessionId' in waiter)
             // A new place here with no agent at work, where what was left running fills every one it may have: those are lent to it.
             const filled =
               worker === undefined &&
@@ -1280,7 +1294,7 @@ export class Busy extends Context.Service<
             const waits =
               !has &&
               (order === 'person'
-                ? worker !== undefined && workerTaken(worker, waiter.taskId, busy, on, onWorkers)
+                ? worker !== undefined && workerTaken(worker, waiter.taskId, busy, on, onWorkers, 'sessionId' in waiter)
                 : kept === undefined && !back && (full || automationsFull(order, busy, tasks)))
             if (waits) {
               if (worker !== undefined) {
@@ -1390,6 +1404,46 @@ export class Busy extends Context.Service<
             else yield* loop.take(wakes)
           }
         }),
+      )
+      /* The threads whose agents at rest are being let go for their worker's update. */
+      const restingForUpdate = new Set<string>()
+      /*
+       * A worker asked to update updates before its next task, and waits for no agent at rest there: an agent of a task
+       * placed on it (its lead, a helper) between turns, with nothing left running and nothing to be said to it, lets its
+       * session go (`Sessions.retireIdle`, which looks again under its thread's lock). The task's folder there then brings
+       * its work home and closes, and the worker is told. What is said to the agent after starts it again, where its worker
+       * has room for it: once it is back on its new release.
+       */
+      const letGoForUpdates = Effect.gen(function* () {
+        const asked = new Set(
+          (config.workers?.enrolled?.() ?? []).flatMap((worker) =>
+            worker.connected && (worker.update?.state === 'asked' || worker.update?.state === 'waiting') ? [worker.workerId] : [],
+          ),
+        )
+        if (asked.size === 0) return
+        const resting = (yield* sessions.onTasks).filter(
+          (session) => !session.reviewer && !session.turnRunning && !session.background && !restingForUpdate.has(session.threadId),
+        )
+        if (resting.length === 0) return
+        const on = yield* placedOf(resting.map((session) => session.taskId))
+        for (const session of resting) {
+          const workerId = on.get(session.taskId)
+          if (workerId === undefined || !asked.has(workerId)) continue
+          restingForUpdate.add(session.threadId)
+          yield* background.fork(
+            'Busy.letGoForUpdate',
+            sessions.retireIdle(session.threadId, session.sessionId).pipe(
+              Effect.tap((went) => (went ? Effect.logInfo('Let an agent at rest go, so its worker updates') : Effect.void)),
+              Effect.ensuring(Effect.sync(() => restingForUpdate.delete(session.threadId))),
+            ),
+            scope,
+          )
+        }
+      })
+      yield* background.every(
+        'Busy.updates',
+        every,
+        letGoForUpdates.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not let what rests on an updating worker go', cause))),
       )
       // What agents left running is read for CPU as long as any is, so a server gone idle frees its place without another event.
       yield* background.every(
@@ -1564,7 +1618,7 @@ export class Busy extends Context.Service<
               const room = yield* restore(
                 lock.withPermits(1)(
                   Effect.gen(function* () {
-                    const room = yield* roomFor(agent, yield* atWork, order)
+                    const room = yield* roomFor(agent, yield* atWork, order, true)
                     if (room) {
                       if (options.letIn !== undefined) yield* options.letIn(agent.taskId)
                       yield* unplace(agent.taskId)
@@ -1638,7 +1692,10 @@ export class Busy extends Context.Service<
                   workerId: worker,
                   heldBy: takenBy(worker, taskId, work.at, placed, onWorker),
                   ...(seat?.sideBySide === true
-                    ? { full: seat.updating ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count } }
+                    ? {
+                        full:
+                          seat.updating || seat.updateAsked ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count },
+                      }
                     : {}),
                 } satisfies WorkerHeld
               }),
@@ -1856,7 +1913,7 @@ export class Busy extends Context.Service<
               const running = [...tasksOn(workerId, at, placed)]
               const atOnce = seatAtOnce(seat)
               const full = seat.sideBySide
-                ? seat.updating || running.length >= atOnce.count
+                ? seat.updating || seat.updateAsked || running.length >= atOnce.count
                 : running.length > 0 || seat.holds !== undefined
               const why = { ...(seat.updating ? { updating: true } : {}), ...(seat.holds === undefined ? {} : { holds: seat.holds }) }
               return [workerId, { running, atOnce, sideBySide: seat.sideBySide, full, ...why } satisfies WorkerLoad] as const
