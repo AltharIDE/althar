@@ -11,7 +11,7 @@ export { PUBLISHED } from '../../content/published'
 
 /** The pictures the highlights are shown with (LogPictures.tsx). */
 export type Picture =
-  | 'homes'
+  | 'steady'
   | 'design'
   | 'home'
   | 'undo'
@@ -42,12 +42,13 @@ export interface Highlight {
  * opens the page, so its entry shows the rest and keeps the lead's lines.
  */
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
+  // A quieter release: its headline is the polish, and it stands for no one line.
   '0.12.0': [
     {
-      title: 'Remote homes',
-      why: 'Run Althar’s home on a server of yours, still experimental: a window on it changes every setting of the home and its projects as this computer’s does, and opens its files in your editor where you reach it over SSH. Go between homes in place, in the same window, while its workers take several tasks at once with every agent and carry on through a dropped connection.',
-      picture: 'homes',
-      covers: [0, 1],
+      title: 'Steadier and faster',
+      why: 'A release for what you meet every day. Tasks open and switch sooner, Needs you shows only what needs you, and checks, reviews and the merge queue go on where they used to stall, or say why they stopped.',
+      picture: 'steady',
+      covers: [],
     },
   ],
   // A launch: the headline is the release's own title, said once, and it stands for no one line.

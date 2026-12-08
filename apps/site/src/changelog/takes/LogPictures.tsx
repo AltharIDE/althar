@@ -1340,186 +1340,92 @@ function Design() {
   )
 }
 
-/* ---- 0.12.0: remote homes ---- */
+/* ---- 0.12.0: polish and fixes ---- */
 
 /*
- * The beats: the window on this Mac, the home it's on leading its bar; the
- * homes' menu opens from it; build-01, a server of the person's, is picked;
- * the window is build-01's in place, its tabs and tasks the server's, two of
- * them on its worker hermes-box, and the lead's tests running there; the
- * worker's connection drops and the tests run on; it's back; the lead says
- * they pass. Then it holds, and clears. It rests on the lead's answer.
+ * The beats: a project's tasks, each at a place that used to hold it up: a
+ * check waiting on another, a Codex review, the merge queue, Up next. One by
+ * one each goes on through it: the check runs again and passes, the review's
+ * findings come in and are fixed, a send-back names the test that failed and
+ * the task goes back in the queue and merges, the task in Up next starts.
+ * Then it holds, and clears. It rests with every one through.
  */
-const SWITCHED: Timeline = { beats: [0, 1700, 3000, 3900, 6300, 8300, 9700, 14000], loop: 14800, rest: 6 }
+const THROUGH: Timeline = { beats: [0, 1500, 3000, 4500, 6000, 7500, 11500], loop: 12300, rest: 5 }
 
-/** A home's window: what its bar holds and the project it's on, by home. */
-const WINDOWS = {
-  here: {
-    home: 'This Mac',
-    icon: 'computer',
-    tabs: [
-      { name: 'Tally', ink: '#2f6f7a' },
-      { name: 'Halyard', ink: '#b4532a' },
-    ],
-    tasks: [
-      { title: 'Partial refunds', where: 'This Mac' },
-      { title: 'Refund emails', where: 'This Mac' },
-    ],
-  },
-  there: {
-    home: 'build-01',
-    icon: 'home',
-    tabs: [
-      { name: 'Payouts', ink: '#7a5bd0' },
-      { name: 'Ledger', ink: '#3f7d4e' },
-    ],
-    tasks: [
-      { title: 'Retry failed payouts', where: 'hermes-box' },
-      { title: 'Export the ledger as CSV', where: 'hermes-box' },
-      { title: 'Rate-limit webhooks', where: 'build-01' },
-    ],
-  },
-} as const
-
-/** The homes' menu, as the window's Computers menu lists them. */
-const HOMES_MENU = [
-  { name: 'This Mac', icon: 'computer', hint: 'This window', at: null },
-  { name: 'build-01', icon: 'home', hint: '3 running', at: 'dev@build-01' },
-  { name: 'studio', icon: 'home', hint: 'Yesterday', at: 'studio.local' },
-] as const
-
-/** The lead's line while its tests run on the worker, beat by beat. */
-const TESTING: Readonly<Record<number, string>> = {
-  3: 'Running bun test on hermes-box',
-  4: 'Running bun test · 212 passed',
-  5: 'Running bun test · 418 passed',
+type Mark = 'live' | 'held' | 'ok'
+interface Step {
+  at: number
+  mark: Mark
+  text: string
 }
 
-function Homes() {
+/** Each task, and its line from the beat it says it on. */
+const STEADY: readonly { title: string; steps: readonly [Step, ...Step[]] }[] = [
+  {
+    title: 'Partial refunds',
+    steps: [
+      { at: 0, mark: 'live', text: 'Checks · lint waits on build' },
+      { at: 2, mark: 'live', text: 'Build passed · lint runs again' },
+      { at: 4, mark: 'ok', text: 'Checks passed on the first push' },
+    ],
+  },
+  {
+    title: 'Retry failed payouts',
+    steps: [
+      { at: 0, mark: 'live', text: 'Codex reviewing' },
+      { at: 1, mark: 'live', text: 'Review in · 2 findings' },
+      { at: 3, mark: 'ok', text: 'Reviewed · 2 findings fixed' },
+    ],
+  },
+  {
+    title: 'Export the ledger as CSV',
+    steps: [
+      { at: 0, mark: 'live', text: 'In the merge queue' },
+      { at: 1, mark: 'held', text: 'Sent back · ledger.test.ts failed' },
+      { at: 3, mark: 'live', text: 'Fixed · back in the queue' },
+      { at: 5, mark: 'ok', text: 'Merged' },
+    ],
+  },
+  {
+    title: 'Rate-limit webhooks',
+    steps: [
+      { at: 0, mark: 'held', text: 'Up next' },
+      { at: 2, mark: 'live', text: 'Running' },
+    ],
+  },
+]
+
+function Steady() {
   const ref = useRef<HTMLDivElement>(null)
-  const beat = useBeat(ref, SWITCHED)
-  const out = beat === SWITCHED.beats.length - 1
-  const at = (from: number) => beat >= from && !out
-  const there = at(3)
-  const shown = there ? WINDOWS.there : WINDOWS.here
-  const dropped = beat === 4
+  const beat = useBeat(ref, THROUGH)
+  const out = beat === THROUGH.beats.length - 1
   return (
     <Frame
-      label="Althar’s window on this Mac goes to build-01, a home on a server, in place: its tabs and tasks are the server’s, two running on its worker hermes-box, and the lead’s tests run on through a dropped connection to pass"
-      w={64}
+      label="A project’s tasks go on through what used to hold them up: a check waiting on another runs again and passes, a Codex review’s findings come in and are fixed, a merge queue send-back names the failed test and the task merges, and a task in Up next starts"
+      w={52}
       n={32}
     >
       <div ref={ref} className={p.win}>
         <Bar>
-          <span key={shown.home} className={p.hmHome} data-open={beat === 1 || beat === 2}>
-            <Icon name={shown.icon} size={12} />
-            {shown.home}
-            <Icon name="chevronD" size={10} className={p.hmChev} />
-          </span>
           <span className={p.tab}>
             <Logo size={12} className={p.logo} />
             Home
           </span>
-          {shown.tabs.map((tab, i) => (
-            <Tab key={`${shown.home}${tab.name}`} name={tab.name} ink={tab.ink} on={i === 0} />
-          ))}
+          <Tab name="Tally" ink="#2f6f7a" on />
         </Bar>
-        <div className={p.hmBody}>
-          <div key={shown.home} className={p.hmPlace}>
-            <div className={p.hmTasks}>
-              <span className={p.hmLabel}>
-                Running <i>{shown.tasks.length}</i>
-              </span>
-              {shown.tasks.map((task, i) => (
-                <div key={task.title} className={p.hmTask} data-on={i === 0}>
-                  <span className={p.hmTaskTitle}>
-                    <i className={p.hmLive} />
-                    {task.title}
-                  </span>
-                  <span className={p.hmWhere}>
-                    <Icon name={task.where === shown.home ? shown.icon : 'worker'} size={10} />
-                    {task.where}
-                  </span>
-                </div>
-              ))}
-            </div>
-            {there ? (
-              <div className={p.hmTalk}>
-                <div className={p.brTask}>
-                  <b>Retry failed payouts</b>
-                  <span className={p.hmOn}>
-                    <code>althar/payout-retries</code>
-                    <span className={p.hmWorker} data-dropped={dropped}>
-                      <i />
-                      hermes-box
-                      <span className={p.hmState}>{dropped ? 'reconnecting' : ''}</span>
-                    </span>
-                  </span>
-                </div>
-                <div className={p.unYou}>
-                  <p>Retry a failed payout, backing off, for up to an hour.</p>
-                </div>
-                <div className={p.brLead}>
-                  <span className={p.mk}>
-                    <AgentMark agent={Agent.Claude} size={13} />
-                  </span>
-                  <p>Retries are in. Running the tests on hermes-box.</p>
-                </div>
-                <div className={p.brAfter}>
-                  <div className={p.brLive} data-shown={TESTING[beat] !== undefined}>
-                    <i />
-                    <span key={beat}>{TESTING[beat] ?? ''}</span>
-                  </div>
-                  <div className={p.brLead} data-shown={at(6)}>
-                    <span className={p.mk}>
-                      <AgentMark agent={Agent.Claude} size={13} />
-                    </span>
-                    <p>
-                      <b>All 418 tests pass.</b> A failed payout is tried again for up to an hour, then marked failed.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className={p.hmTalk}>
-                <div className={p.brTask}>
-                  <b>Partial refunds</b>
-                  <code>althar/partial-refunds</code>
-                </div>
-                <div className={p.unYou}>
-                  <p>Let a refund be for part of a payment.</p>
-                </div>
-                <div className={p.brLead}>
-                  <span className={p.mk}>
-                    <AgentMark agent={Agent.Claude} size={13} />
-                  </span>
-                  <p>A refund takes an amount now, up to what’s left on the payment.</p>
-                </div>
-              </div>
-            )}
-          </div>
-          <div className={p.hmMenu} data-shown={beat === 1 || beat === 2}>
-            <span className={p.hmGroup}>Homes</span>
-            {HOMES_MENU.map((home) => (
-              <span key={home.name} className={p.hmItem} data-picked={beat === 2 && home.name === 'build-01'}>
-                <Icon name={home.icon} size={12} />
-                <span className={p.hmName}>
-                  {home.name}
-                  {home.at !== null && <code>{home.at}</code>}
+        <div className={p.stList} data-out={out}>
+          {STEADY.map((task) => {
+            const step = [...task.steps].reverse().find((one) => one.at <= beat) ?? task.steps[0]
+            return (
+              <div key={task.title} className={p.stTask}>
+                <b>{task.title}</b>
+                <span key={step.text} className={p.stLine} data-mark={step.mark}>
+                  <i />
+                  {step.text}
                 </span>
-                <span className={p.hmHint}>{home.hint}</span>
-              </span>
-            ))}
-            <span className={p.hmRule} />
-            <span className={p.hmItem}>
-              <Icon name="plus" size={12} />
-              <span className={p.hmName}>Connect a home…</span>
-            </span>
-            <span className={p.hmItem}>
-              <Icon name="gear" size={12} />
-              <span className={p.hmName}>Manage homes…</span>
-            </span>
-          </div>
+              </div>
+            )
+          })}
         </div>
       </div>
     </Frame>
@@ -1527,7 +1433,7 @@ function Homes() {
 }
 
 const PICTURES: Record<Picture, () => ReactNode> = {
-  homes: Homes,
+  steady: Steady,
   design: Design,
   home: Home,
   undo: Undo,

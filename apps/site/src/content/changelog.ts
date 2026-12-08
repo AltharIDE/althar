@@ -37,35 +37,11 @@ const WRITTEN: readonly Release[] = [
   {
     version: '0.12.0',
     date: '2026-12-14',
-    title: 'Another computer’s home, as your own',
+    title: 'Polish and fixes',
     changes: [
       {
         kind: 'new',
-        text: 'Remote homes, still experimental: a window on a home on another computer does what this one’s does for tasks, from renaming one to every setting of the home and its projects.',
-      },
-      {
-        kind: 'new',
-        text: 'Switch homes in place: go to another home in the same window, and the one you left waits behind it as it was.',
-      },
-      {
-        kind: 'new',
-        text: 'Your editor on a home’s files: on a home you reach over SSH, open a task’s folder or file in VS Code, Cursor, Windsurf or Zed here.',
-      },
-      {
-        kind: 'new',
-        text: 'Several tasks on a worker: set how many each runs at once, as you do for a home.',
-      },
-      {
-        kind: 'new',
-        text: 'Every agent on a worker: it runs every agent this computer does, and a step that can’t start there goes to the next model ready.',
-      },
-      {
-        kind: 'new',
-        text: 'A lead on a worker carries on through a dropped connection, its conversation whole.',
-      },
-      {
-        kind: 'new',
-        text: 'Previews from workers: a run on a worker opens beside the conversation, at its address.',
+        text: 'Quote what an agent said: select its words and press Quote, or Q, to put them in the composer.',
       },
       {
         kind: 'new',
@@ -73,11 +49,19 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Quote what an agent said: select its words and press Quote, or Q, to put them in the composer.',
+        text: 'A CSV or TSV a task hands back opens as a table in the side panel.',
       },
       {
         kind: 'new',
-        text: 'A CSV or TSV a task hands back opens as a table in the side panel.',
+        text: 'Six Christmas app icons in Settings, until 15 January.',
+      },
+      {
+        kind: 'new',
+        text: 'Remote homes, further along and still experimental: a window on another computer’s home changes every setting there, switches homes in place, and opens its files in your editor over SSH.',
+      },
+      {
+        kind: 'new',
+        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection.',
       },
       {
         kind: 'new',
@@ -116,34 +100,6 @@ const WRITTEN: readonly Release[] = [
         text: 'Plan usage shows Copilot CLI’s premium requests.',
       },
       {
-        kind: 'new',
-        text: 'Six Christmas app icons in Settings, until 15 January.',
-      },
-      {
-        kind: 'improved',
-        text: 'A worker updates once its tasks are done, and a home keeps workers a version behind it.',
-      },
-      {
-        kind: 'improved',
-        text: 'A task on a worker gets main from its home to settle a conflict.',
-      },
-      {
-        kind: 'improved',
-        text: 'A task waiting for room on this computer offers Runs on, to start it on a worker.',
-      },
-      {
-        kind: 'improved',
-        text: 'A worker’s preview opens a dev server listening on every address, and says why where it can’t.',
-      },
-      {
-        kind: 'improved',
-        text: 'Agents on a Linux home run with what a terminal there has, so MCP servers started with npx or uvx work.',
-      },
-      {
-        kind: 'improved',
-        text: 'Under Smart, a finished task’s folder is cleaned up sooner, and a disk without room is said plainly.',
-      },
-      {
         kind: 'improved',
         text: 'Tasks open, switch and scroll back sooner.',
       },
@@ -154,10 +110,6 @@ const WRITTEN: readonly Release[] = [
       {
         kind: 'improved',
         text: 'A change’s card says whether its checks passed on the first push or after a few fixes.',
-      },
-      {
-        kind: 'improved',
-        text: 'Settings says which of your Claude Code and Codex skills, hooks and plugins don’t load.',
       },
       {
         kind: 'improved',
@@ -185,6 +137,14 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
+        text: 'Under Smart, a finished task’s folder is cleaned up sooner, and a disk without room is said plainly.',
+      },
+      {
+        kind: 'improved',
+        text: 'Settings says which of your Claude Code and Codex skills, hooks and plugins don’t load.',
+      },
+      {
+        kind: 'improved',
         text: 'An answer given from another device says which.',
       },
       {
@@ -193,15 +153,11 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'Connect Trello by signing in in your browser.',
-      },
-      {
-        kind: 'improved',
-        text: 'Closing the last window keeps Althar working in the tray on Windows and Linux.',
-      },
-      {
-        kind: 'improved',
         text: 'Undo in the composer brings back an attachment you took off.',
+      },
+      {
+        kind: 'improved',
+        text: 'Make it a task works every time, and opens the task.',
       },
       {
         kind: 'improved',
@@ -213,7 +169,31 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'Make it a task works every time, and opens the task.',
+        text: 'Closing the last window keeps Althar working in the tray on Windows and Linux.',
+      },
+      {
+        kind: 'improved',
+        text: 'Connect Trello by signing in in your browser.',
+      },
+      {
+        kind: 'improved',
+        text: 'A worker updates once its tasks are done, and a home keeps workers a version behind it.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task on a worker gets main from its home to settle a conflict.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task waiting for room on this computer offers Runs on, to start it on a worker.',
+      },
+      {
+        kind: 'improved',
+        text: 'A worker’s preview opens a dev server listening on every address, and says why where it can’t.',
+      },
+      {
+        kind: 'improved',
+        text: 'Agents on a Linux home run with what a terminal there has, so MCP servers started with npx or uvx work.',
       },
       {
         kind: 'fixed',
