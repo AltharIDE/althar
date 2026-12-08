@@ -10,6 +10,7 @@ import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type
 
 import { canCall, messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
+import { useAgentsOff } from '../../data/models'
 import { useServices } from '../../data/Services'
 import { shortFolder } from '../../shared/words/folders'
 import { taskStatusOf } from '../../shared/tasks/taskStatus'
@@ -128,6 +129,7 @@ export function HomeView({
   onSignIn?: (agentId: string) => void
 }) {
   const { client, cache, host } = useServices()
+  const off = useAgentsOff()
   const elsewhere = useOtherHomes(host.homes)
   // The project whose removal is being asked; those removed here, gone from the home until it is read without them.
   const [asking, setAsking] = useState<string | null>(null)
@@ -207,7 +209,7 @@ export function HomeView({
       onNext: doNext,
       doing,
       failed: (taskId) => model.failed[taskId],
-      ...(onSignIn === undefined ? {} : { onSignIn }),
+      ...(onSignIn === undefined || off.has(need.signIn ?? '') ? {} : { onSignIn }),
     }),
   }))
 

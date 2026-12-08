@@ -6,9 +6,11 @@ import type {
   CoordinatorSnapshot,
   DocumentText,
   HomeSnapshot,
+  HomeWorkers,
   LineComment,
   OutputText,
   ProjectList,
+  ProjectWorker,
   TablePage,
   TablePlace,
   TaskCard,
@@ -38,6 +40,7 @@ import { queriesKit, type Store } from './kit'
 import { linkReads } from './links'
 import { taskReads } from './tasks'
 import { threadReads } from './thread'
+import { workerReads } from './workers'
 
 /*
  * What screens show, read from the store (docs/architecture/02: queries
@@ -130,6 +133,10 @@ export class Queries extends Context.Service<
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
     /** The newest cursor in the feed. */
     readonly cursor: Effect.Effect<number, SqlError.SqlError>
+    /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
+    readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
+    /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
+    projectWorkers(projectId: string): Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
   }
 >()('@althar/runtime/Queries') {
   static readonly layer: Layer.Layer<Queries, never, Store> = Layer.effect(
@@ -152,6 +159,7 @@ export class Queries extends Context.Service<
         ...homeReads(kit, cards),
         ...linkReads(kit),
         ...feedReads(kit),
+        ...(yield* workerReads(kit)),
       })
     }),
   )

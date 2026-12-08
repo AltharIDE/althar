@@ -330,6 +330,15 @@ describe('Copilot’s quota as an account’s usage', () => {
     expect(windowOf({ ...PREMIUM, resetDate: undefined })).toEqual({ kind: 'monthly', usedPercent: 40, soft: true })
   })
 
+  it('takes no reset from a date that isn’t ahead: its server gives when it fetched the quota, or 1970', () => {
+    for (const resetDate of [NOW.toISOString(), new Date(NOW.getTime() + 60_000).toISOString(), '1970-01-01T00:00:00.000Z'])
+      expect(with_({ ...PREMIUM, resetDate }), resetDate).toMatchObject({
+        usage: { windows: [{ kind: 'monthly', usedPercent: 40, soft: true }] },
+      })
+    const read = with_({ ...PREMIUM, resetDate: NOW.toISOString() })
+    expect(read.kind === 'usage' && read.usage.windows[0]).not.toHaveProperty('resetsAt')
+  })
+
   it('has no window for a plan with no limit on premium requests, or none given', () => {
     expect(with_(UNLIMITED)).toEqual({ kind: 'none' })
     expect(with_({ ...PREMIUM, entitlementRequests: -1 })).toEqual({ kind: 'none' })

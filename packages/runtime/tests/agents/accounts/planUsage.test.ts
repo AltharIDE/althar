@@ -102,6 +102,57 @@ const logged = () => {
   return { lines, layer: Logger.layer([logger]) }
 }
 
+describe('an agent turned off', () => {
+  it.effect('has no row and is never asked, whatever its accounts last said, until it is turned on again', () => {
+    let asked = 0
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const models = yield* Models
+      assert.isDefined(accountOf(yield* usage.now(true), 'codex'))
+      const before = asked
+      yield* models.setAgentOff({ agentId: 'codex', off: true })
+      const off = yield* usage.now(true)
+      assert.isUndefined(accountOf(off, 'codex'))
+      assert.isUndefined(accountOf(yield* usage.now(), 'codex'))
+      assert.strictEqual(asked, before)
+      yield* models.setAgentOff({ agentId: 'codex', off: false })
+      assert.isDefined(accountOf(yield* usage.now(true), 'codex'))
+    }).pipe(Effect.provide(withUsage({ readAgent: async () => ((asked += 1), read(used(40))) })))
+  })
+})
+
+describe('an agent turned off while a read is under way', () => {
+  it.effect('is not started once the agents before it have answered', () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let began!: () => void
+    const begun = new Promise<void>((resolve) => (began = resolve))
+    let endpoints: string[] = []
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const reading = yield* Effect.forkChild(usage.now(true))
+      yield* Effect.promise(() => begun)
+      // Claude Code is read before Codex, and is still answering.
+      yield* (yield* Models).setAgentOff({ agentId: 'codex', off: true })
+      release()
+      yield* Fiber.join(reading)
+      assert.deepStrictEqual(endpoints, ['claude'])
+    }).pipe(
+      Effect.provide(
+        withUsage({
+          readEndpoint: async () => {
+            endpoints.push('claude')
+            began()
+            await held
+            return { kind: 'none' }
+          },
+          readAgent: async () => (endpoints.push('codex'), read(used(40))),
+        }),
+      ),
+    )
+  })
+})
+
 describe('Codex’s plan, asked of its app-server', () => {
   it.effect('shows the windows it reports, by length, with where they came from', () =>
     Effect.gen(function* () {
