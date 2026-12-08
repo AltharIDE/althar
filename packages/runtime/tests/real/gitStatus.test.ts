@@ -80,7 +80,7 @@ const timeAll = (folder: string, base: string) =>
   )
 
 describe.runIf(runs)('git on a large repository', () => {
-  it('times what a card asks git, by the repository’s size', () => {
+  it('times what a card asks git, by the repository’s size', async () => {
     const results: Array<Record<string, unknown>> = []
     for (const files of SIZES) {
       const began = performance.now()
@@ -90,8 +90,7 @@ describe.runIf(runs)('git on a large repository', () => {
         const idle = timeAll(folder, base)
         const load = stress('normal')
         // Its processes take a moment to take the cores.
-        const until = performance.now() + 2000
-        while (performance.now() < until) execFileSync('sleep', ['0.2'])
+        await new Promise((resolve) => setTimeout(resolve, 2000))
         let busy: ReturnType<typeof timeAll>
         try {
           busy = timeAll(folder, base)
