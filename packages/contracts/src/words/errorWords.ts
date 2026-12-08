@@ -183,10 +183,21 @@ const cantMerge = {
   unknown: () => undefined,
 } as const satisfies Record<Merge['why'], (merge: Merge & { readonly into: string }) => string | undefined>
 
-/** Why a task's work on its worker hasn't come home, by why, with the worker by its name. */
+/** A line git said, ending as a sentence does. */
+const asSaid = (said: string | undefined) => {
+  const line = (said ?? '').trim()
+  return line === '' ? '' : /[.!?]$/u.test(line) ? ` ${line}` : ` ${line}.`
+}
+
+/** Why a task's work on its worker didn't reach its code host, by why, with the worker by its name and what git said there. */
 const notHome = {
+  // A home of the release before, which copied a task's work home.
   unsent: (name: string) => `${name} hasn’t sent the task’s last work home yet. Try again in a moment.`,
-  kept: (name: string) => `${name} isn’t connected, so the task’s last work there hasn’t come home. Try again once it’s back.`,
+  kept: (name: string) => `${name} isn’t connected, so it can’t push the task’s branch now. Try again once it’s back.`,
+  old: (name: string) => `${name} runs an older release that can’t push the task’s branch. Update it in Settings › Computers.`,
+  sign_in: (name: string, said?: string) =>
+    `${name} isn’t signed in to the code host for git, so it can’t push the task’s branch.${asSaid(said)} Sign in there (gh auth login, then gh auth setup-git), then try again.`,
+  push: (name: string, said?: string) => `${name} couldn’t push the task’s branch.${asSaid(said)}`,
 } as const
 
 /** Why a task has no pull request to open, by why, with the files it concerns where it names them. */
@@ -239,7 +250,7 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     case 'CantMerge':
       return cantMerge[code.why]({ ...code, into: code.into ?? 'the default branch' })
     case 'NotHome':
-      return code.why === 'unknown' ? undefined : notHome[code.why](code.name)
+      return code.why === 'unknown' ? undefined : notHome[code.why](code.name, code.said)
     case 'NoChangeToOpen':
       return code.why === 'unknown'
         ? undefined
