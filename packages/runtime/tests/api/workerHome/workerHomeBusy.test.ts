@@ -277,6 +277,7 @@ it.live('answers an agent stream’s frames once the ledger is free, rather than
             $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
             wantedAgents: [],
             relayNames: [],
+            homeAddresses: [],
             sequence: 1,
             reportsSignIn: false,
             signedIn: [],

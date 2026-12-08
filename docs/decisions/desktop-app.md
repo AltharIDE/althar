@@ -852,9 +852,11 @@ Each screen offers what it can already do with a press, at the moment, and does 
 
 ## Homes in one window
 
-A person with several homes (this computer, another computer, a server,
-Althar Cloud, a WSL distro) moves between them in the window they're in,
-rather than in a window for each. The person found a window per home a poor
+A person with several homes (this computer, another computer, a server, a
+WSL distro) moves between them in the window they're in, rather than in a
+window for each. Projects in Althar Cloud aren't one more home here: the
+window reaches them through Althar Cloud, an organization at a time
+([the shape](../plans/shape.md)). The person found a window per home a poor
 way to work and asked to swap in place. Of three directions prototyped
 (switching the window, Home as every home's, one window holding every home),
 they picked switching the window, with what waits in the other homes said on

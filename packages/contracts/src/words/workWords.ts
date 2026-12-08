@@ -383,14 +383,11 @@ export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | und
       return workerUnfitWords({ kind: code.why }, name)
     case 'agent':
       return workerUnfitWords({ kind: 'agent', agentId: '' }, name)
-    // A refusal's code keeps the words clients already released say of it (`PINNED_SENTENCES`); a start that fails on a
-    // worker says the plainer ones of `workerUnfitWords`.
+    // The words clients already released say of it (`PINNED_SENTENCES`), which a start that fails on a worker says too.
     case 'signed_out':
-      return `The lead’s agent isn’t signed in on ${name}. Sign it in from its sheet in Settings › Computers.`
+      return workerUnfitWords({ kind: 'signedOut', agentId: '' }, name)
     case 'agent_starts':
-      return code.problem === undefined
-        ? `${name} hasn’t started the lead’s agent once yet: it does as the agent signs in there.`
-        : `The lead’s agent couldn’t start on ${name}: ${code.problem}`
+      return workerUnfitWords({ kind: 'agentStarts', agentId: '', ...(code.problem === undefined ? {} : { problem: code.problem }) }, name)
     case 'sandbox':
       return workerUnfitWords({ kind: 'sandbox', problem: code.problem ?? '' }, name)
     case 'disk':

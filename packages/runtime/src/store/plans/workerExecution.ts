@@ -1,4 +1,4 @@
-import type { ProjectWorker, WorkerGrant, WorkerReadiness, WorkerUpdate } from '@althar/contracts'
+import { type ProjectWorker, type WorkerGrant, type WorkerReadiness, type WorkerUpdate, workerName, workerNameOf } from '@althar/contracts'
 import type { AgentRequestFailed, AgentStartFailed, Transport } from '@althar/provider-adapters'
 import type {
   AgentKeptRuns,
@@ -12,6 +12,7 @@ import type {
 } from '@althar/worker-protocol/agent-runs'
 import { Cause, Effect, Option, type Scope } from 'effect'
 import type { WorkerTaken } from './workerWait'
+import { NotHome } from '../../kit/errors/errors'
 import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../instance/config'
 
@@ -64,6 +65,89 @@ export const bringToWorker = (taskId: string, worktree: string, refs: ReadonlyAr
     if (bring === undefined || task === undefined) return yield* Effect.fail('This home can’t reach its workers now.')
     return yield* bring({ workerId, projectId: task.projectId, worktree, refs }).pipe(Effect.mapError((error) => error.message))
   }).pipe(Effect.mapError((error) => (typeof error === 'string' ? error : 'Althar couldn’t read where the task works.')))
+
+/**
+ * A task's work its worker still has and hasn't sent home, by the worker's name: its folder open there and its last
+ * changes not sent (`unsent`), or kept there while the worker isn't connected (`kept`).
+ */
+export interface NotHomeYet {
+  readonly name: string
+  readonly why: 'unsent' | 'kept'
+}
+
+/**
+ * What a worker still has of a task's work that hasn't come home, by the worker's name: null where it all came, or what
+ * didn't won't, its worker no longer having it (its thread says so), when the home's copy is all of its work there is.
+ */
+const notHomeOf = (workers: WorkerExecutionPlatform, projectId: string, away: WorkerAway): NotHomeYet | null => {
+  if (away.why === 'offline' || away.why === 'lost' || away.why === 'stopped') return null
+  const worker = workers.list(projectId).find((one) => one.workerId === away.workerId)
+  return {
+    name: worker === undefined ? workerNameOf(away.workerId) : workerName(worker),
+    why: away.why === 'kept' ? 'kept' : 'unsent',
+  }
+}
+
+/**
+ * What of a task's work its worker still has, as things stand in its folders here, without asking the worker: for what
+ * reads it often or mustn't wait on it, as its card and the sweep of finished folders. A folder open there counts only
+ * with `open`, as what it changed last may not have come yet; most of the time it has.
+ */
+export const notHomeAt = (
+  workers: WorkerExecutionPlatform | undefined,
+  folders: ReadonlyArray<{ readonly path: string; readonly projectId: string }>,
+  open: boolean,
+): NotHomeYet | null => {
+  if (workers?.away === undefined) return null
+  for (const folder of folders) {
+    const away = workers.away(folder.path)
+    if (away === undefined || (away.why === 'open' && !open)) continue
+    const said = notHomeOf(workers, folder.projectId, away)
+    if (said !== null) return said
+  }
+  return null
+}
+
+/** A task's folders here its lead writes in, each by its project. */
+const foldersOf = (taskId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql<{ path: string; projectId: string }>`SELECT path, project_id FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`,
+  )
+
+/** The same of a task, by its id (`notHomeAt`). */
+export const notHomeNow = (taskId: string, open: boolean) =>
+  Effect.gen(function* () {
+    const workers = (yield* RuntimeConfig).workers
+    if (workers?.away === undefined) return null
+    return notHomeAt(workers, yield* foldersOf(taskId), open)
+  })
+
+/**
+ * Brings what a task's lead did on its worker home before the home acts on its copy, as it ships, merges or pushes it:
+ * where some couldn't come and its worker still has it, whose and why (`notHomeOf`), so nothing goes out of the home's
+ * copy behind it; null where it all came or the task works here.
+ */
+export const workHome = (taskId: string) =>
+  Effect.gen(function* () {
+    const workerId = yield* taskWorker(taskId)
+    const workers = (yield* RuntimeConfig).workers
+    const checkpoint = workers?.checkpointWorktree
+    if (workerId === null || workers === undefined || checkpoint === undefined) return null
+    for (const folder of yield* foldersOf(taskId)) {
+      const came = yield* Effect.exit(checkpoint({ workerId, projectId: folder.projectId, worktree: folder.path }))
+      if (came._tag === 'Success') continue
+      const away = workers.away?.(folder.path)
+      const said = away === undefined ? null : notHomeOf(workers, folder.projectId, away)
+      if (said !== null) return said
+    }
+    return null
+  })
+
+/** Refused where a task's worker still has work of it that hasn't come home (`workHome`): what goes out is all of it. */
+export const homeFirst = (taskId: string) =>
+  Effect.flatMap(workHome(taskId), (away) => (away === null ? Effect.void : Effect.fail(new NotHome({ taskId, ...away }))))
 
 export interface WorkerSetupOutcome {
   readonly code: number
@@ -135,6 +219,17 @@ export interface WorkerOpening {
   readonly repositories?: ReadonlyArray<AssignedRepository>
   /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
   readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
+}
+
+/**
+ * A worktree's task with work on its worker that the home's copy may not have, and why: its folder open there (`open`),
+ * its last changes not sent (`unsent`); kept there while the worker isn't connected (`kept`), which come home once it's
+ * back; or gone with it, the home's copy from its last checkpoint for good, as the worker went offline before they came
+ * (`offline`), stopped keeping them (`lost`), or its folder was let go while the worker was away (`stopped`).
+ */
+export interface WorkerAway {
+  readonly workerId: string
+  readonly why: 'open' | 'unsent' | 'kept' | 'offline' | 'lost' | 'stopped'
 }
 
 /** What holds a task's folder on a worker now: its leads and helpers, and the commands and terminals run there, each counted. */
@@ -310,6 +405,8 @@ export interface WorkerExecutionPlatform {
   readonly placed?: (input: { readonly worktrees: ReadonlyArray<string>; readonly workerId: string | null }) => void
   /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
   readonly behind?: (worktree: string) => string | undefined
+  /** Whose work of a worktree's task hasn't all come home, and why, as things stand, without asking the worker. */
+  readonly away?: (worktree: string) => WorkerAway | undefined
   readonly readFile?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & { readonly path: string },
   ) => Effect.Effect<WorkerFile, AgentRequestFailed>

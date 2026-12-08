@@ -20,7 +20,8 @@
 }
 @media (max-width: 900px) { .page { --gut: 22px; } }
 
-.wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
+/* Only its sides: the page sets the room above and below, whichever stylesheet loads last. */
+.wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin-inline: auto; padding-inline: var(--gut); }
 .label { font: 500 13px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
 .title { font-family: var(--head); font-size: clamp(34px, 4vw, 58px); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; text-wrap: balance; }
 .title b {
