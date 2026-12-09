@@ -63,6 +63,19 @@ const knownIn = (folder: TaskFolder) =>
   )
 
 /**
+ * What the home has of what a task's folder on its worker may be at, by the home's worktree: its own head, the last it took
+ * from there, and what it pushed of the branch. Its worker brings a folder at one of them, or at one the send builds on, in
+ * place, and sets aside anything else it has first.
+ */
+export const keptFolderKnown = (worktree: string) =>
+  Effect.gen(function* () {
+    const branch = yield* gitOutcome(worktree, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    const named = branch.code === 0 && branch.stdout !== '' ? [`${FROM_WORKER}${branch.stdout}`, `${PUSHED}${branch.stdout}`] : []
+    const commits = yield* commitsOf(worktree, ['HEAD', ...named])
+    return [...new Set(commits.flatMap((commit) => (commit === null ? [] : [commit])))]
+  })
+
+/**
  * A commit, on the home copy's head, of the tree `fill` makes in an index of its own (the real one left as it is), or null
  * where it is the head's own tree: what the copy has in it, kept before the copy moves.
  */

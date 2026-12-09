@@ -34,6 +34,26 @@ pub(crate) struct WorkspaceTransfer {
     /// The task's own folder, which the worker keeps across its runs, there already: the send is brought into it in
     /// place rather than made a checkout of its own.
     kept: bool,
+    /// The run it is for: what a kept folder had that its home didn't is set aside under its name (`set_aside_ref`).
+    run_id: String,
+}
+
+/// Where a kept task's folder keeps what it had that its home didn't, as the run `run_id` opened it: a commit the shape
+/// of git's stash, its tree all the folder had and its parents the commit it was at and what was staged.
+pub(crate) fn set_aside_ref(run_id: &str) -> String {
+    format!("refs/althar/set-aside/{run_id}")
+}
+
+/// What `run_id` set aside in a task's folder as it opened it there, by its commit: none where it had nothing to.
+pub(crate) async fn set_aside_in(folder: &Path, run_id: &str) -> Option<String> {
+    let found = run_git(
+        folder,
+        &["rev-parse", "--verify", "--quiet", &set_aside_ref(run_id)],
+    )
+    .await
+    .ok()?;
+    let commit = found.trim();
+    crate::agent_history::object_id(commit).then(|| commit.to_owned())
 }
 
 pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
@@ -55,7 +75,7 @@ impl WorkspaceTransfer {
             .parent()
             .ok_or_else(|| invalid("No project directory"))?;
         let staging = parent.join(format!(".{run_id}.import"));
-        Self::make(destination, staging, source, project, false)
+        Self::make(destination, staging, run_id, source, project, false)
     }
 
     /// A send for a task's own folder, which the worker keeps across the task's runs until its home lets it go: where the
@@ -64,15 +84,17 @@ impl WorkspaceTransfer {
     pub(crate) fn for_task(
         destination: PathBuf,
         staging: PathBuf,
+        run_id: &str,
         source: &AgentWorkspaceSource,
         project: &Path,
     ) -> io::Result<Self> {
-        Self::make(destination, staging, source, project, true)
+        Self::make(destination, staging, run_id, source, project, true)
     }
 
     fn make(
         destination: PathBuf,
         staging: PathBuf,
+        run_id: &str,
         source: &AgentWorkspaceSource,
         project: &Path,
         keeps: bool,
@@ -84,6 +106,11 @@ impl WorkspaceTransfer {
                 .head
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+            || source.known.len() > KNOWN_MOST
+            || source
+                .known
+                .iter()
+                .any(|one| !crate::agent_history::object_id(one))
         {
             return Err(invalid("The home sent invalid Git workspace metadata"));
         }
@@ -144,6 +171,7 @@ impl WorkspaceTransfer {
             digest: Context::new(&SHA256),
             remaining: source.size,
             kept,
+            run_id: run_id.to_owned(),
         })
     }
 
@@ -275,8 +303,8 @@ impl WorkspaceTransfer {
 impl WorkspaceTransfer {
     /// Brings the task's own folder, kept here from an earlier run, to what its home sent: its commit the send's, its
     /// files the send's, what the home staged staged, and what Git ignores there (built dependencies, what its setup made)
-    /// kept as it is. What else it holds that the send doesn't goes: its home took all of the folder's work at its last
-    /// sync, before its run there closed, and what the home sends is that, and what the home did to it since.
+    /// kept as it is. Its git is made this worker's own first (`own_git`), and what it has that the send doesn't account
+    /// for, as after a crash or a stop before its work came home, is set aside in it first (`set_aside`), never lost.
     async fn bring(
         &self,
         history: &History,
@@ -284,6 +312,7 @@ impl WorkspaceTransfer {
         source: &AgentWorkspaceSource,
     ) -> io::Result<PathBuf> {
         let folder = &self.destination;
+        own_git(folder, source.head.len() == 64)?;
         history.fetch_into(folder, taken).await?;
         let started = if source.size == 0 {
             "FETCH_HEAD"
@@ -295,6 +324,12 @@ impl WorkspaceTransfer {
             return Err(invalid(
                 "The Git snapshot does not match the expected starting commit",
             ));
+        }
+        self.set_aside(source).await?;
+        // Left by a git stopped halfway, as by a crash: nothing else runs in the folder while this run holds it.
+        match fs::remove_file(folder.join(".git").join("index.lock")) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => (),
         }
         // Off any branch its lead made, so the reset moves none, and out of a rebase it left: neither is the home's.
         let head = run_git(folder, &["rev-parse", "--verify", "HEAD"]).await?;
@@ -313,7 +348,248 @@ impl WorkspaceTransfer {
         }
         Ok(folder.clone())
     }
+
+    /// Keeps what the task's folder has that its home's send doesn't account for, before the send is brought in: where its
+    /// commit is none the home has of it (`known`) nor one the send builds on, or its files or what it staged are none the
+    /// home has (its commit's, the send's, what the send stages), all of it goes in a commit the shape of git's stash under
+    /// `set_aside_ref`, whose tree is all it had and whose parents are its commit and what was staged. Its home takes that
+    /// home, and says where it is. A folder the home's send left with what its home hadn't committed, opened again with
+    /// nothing done in it since, sets nothing aside.
+    async fn set_aside(&self, source: &AgentWorkspaceSource) -> io::Result<()> {
+        let folder = &self.destination;
+        let head = run_git(
+            folder,
+            &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        )
+        .await
+        .ok()
+        .map(|head| head.trim().to_owned())
+        .filter(|head| crate::agent_history::object_id(head));
+        let reached = match &head {
+            Some(head) => {
+                *head == source.head
+                    || source.known.contains(head)
+                    || run_git(folder, &["merge-base", "--is-ancestor", head, &source.head])
+                        .await
+                        .is_ok()
+            }
+            None => false,
+        };
+        let status = git_command(folder)
+            .args([
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+            ])
+            .output()
+            .await?;
+        // Where Git can't say, nothing in it is taken for its home's.
+        if reached && status.status.success() && status.stdout.is_empty() {
+            return Ok(());
+        }
+        // What was staged, where Git can write it as a tree (not in the middle of a merge), and all it has.
+        let staged = run_git(folder, &["write-tree"])
+            .await
+            .ok()
+            .map(|tree| tree.trim().to_owned());
+        let files = self.all_files(head.as_deref()).await?;
+        if reached {
+            let staging = if source.index.is_empty() {
+                &source.head
+            } else {
+                &source.index
+            };
+            let mut has = Vec::new();
+            for commit in [head.as_deref(), Some("FETCH_HEAD"), Some(staging)]
+                .into_iter()
+                .flatten()
+            {
+                let tree = format!("{commit}^{{tree}}");
+                if let Ok(tree) =
+                    run_git(folder, &["rev-parse", "--verify", "--quiet", &tree]).await
+                {
+                    has.push(tree.trim().to_owned());
+                }
+            }
+            if has.contains(&files) && staged.as_ref().is_some_and(|staged| has.contains(staged)) {
+                return Ok(());
+            }
+        }
+        let parents: Vec<&str> = head.iter().map(String::as_str).collect();
+        let staged = match &staged {
+            Some(tree) => Some(commit_of(folder, tree, &parents, "What was staged").await?),
+            None => None,
+        };
+        let mut all = parents.clone();
+        if let Some(staged) = &staged {
+            all.push(staged);
+        }
+        let kept = commit_of(
+            folder,
+            &files,
+            &all,
+            "What this task's folder had that its home didn't, set aside as it opened again",
+        )
+        .await?;
+        run_git(folder, &["update-ref", &set_aside_ref(&self.run_id), &kept]).await?;
+        Ok(())
+    }
+
+    /// All the folder has, as a tree: each file Git doesn't ignore, new ones too, read in an index of its own made from its
+    /// real one, so a file unchanged since isn't read again, or from its commit where that one can't be read.
+    async fn all_files(&self, head: Option<&str>) -> io::Result<String> {
+        let git_dir = self.destination.join(".git");
+        let index = git_dir.join("althar-set-aside-index");
+        for stale in [&index, &git_dir.join("althar-set-aside-index.lock")] {
+            match fs::remove_file(stale) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => (),
+            }
+        }
+        let copied = copy_index(&git_dir.join("index"), &index).is_ok();
+        let in_index = |args: &[&str]| {
+            let mut git = git_command(&self.destination);
+            git.env("GIT_INDEX_FILE", &index).args(args);
+            git
+        };
+        let tree = async {
+            if !copied {
+                let _ = fs::remove_file(&index);
+                if let Some(head) = head {
+                    succeeded(in_index(&["read-tree", head]).output().await?)?;
+                }
+            }
+            succeeded(in_index(&["add", "--all", "--", "."]).output().await?)?;
+            let tree = succeeded(in_index(&["write-tree"]).output().await?)?;
+            String::from_utf8(tree).map_err(io::Error::other)
+        }
+        .await;
+        let _ = fs::remove_file(&index);
+        Ok(tree?.trim().to_owned())
+    }
 }
+
+/// A copy of the folder's index, where it is a file of its own: no link to elsewhere, nor a pipe that would hold a read.
+fn copy_index(from: &Path, to: &Path) -> io::Result<()> {
+    let mut from = OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(from)?;
+    if !from.metadata()?.is_file() {
+        return Err(invalid("The folder's index is not a file"));
+    }
+    let mut to = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
+    io::copy(&mut from, &mut to).map(drop)
+}
+
+/// The most commits a home names it has of a kept folder's work: the last it took from there, and its own head.
+const KNOWN_MOST: usize = 16;
+
+/// What git printed, where it succeeded.
+fn succeeded(output: std::process::Output) -> io::Result<Vec<u8>> {
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(invalid("Could not set aside what the task's folder had"))
+    }
+}
+
+/// A commit of `tree` on `parents`, made by this worker, in `folder`.
+async fn commit_of(
+    folder: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+) -> io::Result<String> {
+    let mut args = vec!["commit-tree", tree];
+    for parent in parents {
+        args.extend(["-p", parent]);
+    }
+    args.extend(["-m", message]);
+    let made = git_command(folder)
+        .env("GIT_AUTHOR_NAME", "Althar")
+        .env("GIT_AUTHOR_EMAIL", "althar@localhost")
+        .env("GIT_COMMITTER_NAME", "Althar")
+        .env("GIT_COMMITTER_EMAIL", "althar@localhost")
+        .args(&args)
+        .output()
+        .await?;
+    let commit = String::from_utf8(succeeded(made)?).map_err(io::Error::other)?;
+    let commit = commit.trim();
+    if !crate::agent_history::object_id(commit) {
+        return Err(invalid("Could not set aside what the task's folder had"));
+    }
+    Ok(commit.to_owned())
+}
+
+/// Makes a kept folder's git this worker's own again before it runs git there: its agents may change its configuration,
+/// and a filter, a file system monitor or another work tree they set would run in this supervisor, outside their sandbox.
+/// Its `.git` must be the folder's own directory, as its checkout made it, and not another's (`commondir`); its
+/// configuration is written anew, and its guard against pushes (`install_git_guard`) with it.
+fn own_git(folder: &Path, sha256: bool) -> io::Result<()> {
+    let git = folder.join(".git");
+    let own = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
+    if !own(&git)
+        || !own(&git.join("objects"))
+        || !own(&git.join("refs"))
+        || git.join("commondir").exists()
+    {
+        return Err(invalid(
+            "The task's folder on this worker no longer has a Git repository of its own",
+        ));
+    }
+    let hooks = git.join("althar-hooks");
+    if !own(&hooks) {
+        match fs::remove_file(&hooks) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => (),
+        }
+        private_directory(&hooks)?;
+    }
+    let hook = hooks.join("pre-push");
+    match fs::remove_file(&hook) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => (),
+    }
+    let mut written = OpenOptions::new()
+        .create_new(true)
+        .mode(0o700)
+        .write(true)
+        .open(&hook)?;
+    written.write_all(GUARD)?;
+    written.sync_all()?;
+    let (version, format) = if sha256 {
+        ("1", "[extensions]\n\tobjectformat = sha256\n")
+    } else {
+        ("0", "")
+    };
+    let config = format!(
+        "[core]\n\trepositoryformatversion = {version}\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n\thooksPath = .git/althar-hooks\n{format}"
+    );
+    let next = git.join("config.althar");
+    match fs::remove_file(&next) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => (),
+    }
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .mode(0o600)
+        .write(true)
+        .open(&next)?;
+    file.write_all(config.as_bytes())?;
+    file.sync_all()?;
+    // Over whatever is there, a link included, never through it.
+    fs::rename(&next, git.join("config"))
+}
+
+/// The guard a task's checkout has against a push of its agents' own (`install_git_guard`).
+const GUARD: &[u8] =
+    b"#!/bin/sh\nprintf '%s\\n' 'Publish this task from its Althar home.' >&2\nexit 1\n";
 
 /// What its agents do goes to the code host only through the home, which holds the person's approvals: a push of the
 /// lead's own is refused. The worker pushes the task's branch itself, from here, once its home says to (agent_remote.rs).
@@ -326,9 +602,7 @@ async fn install_git_guard(checkout: &Path) -> io::Result<()> {
         .mode(0o700)
         .write(true)
         .open(hooks.join("pre-push"))?;
-    hook.write_all(
-        b"#!/bin/sh\nprintf '%s\\n' 'Publish this task from its Althar home.' >&2\nexit 1\n",
-    )?;
+    hook.write_all(GUARD)?;
     hook.sync_all()?;
     run_git(
         checkout,
@@ -731,10 +1005,10 @@ mod tests {
             .to_owned())
     }
 
-    #[tokio::test]
-    async fn brings_a_task_s_kept_folder_to_its_home_s_send_in_place() -> io::Result<()> {
-        let fixture = tempfile::tempdir()?;
-        let host = fixture.path().join("host");
+    /// A code host of one commit, and a project folder to make a task's folder in from it: the host, its address, and
+    /// the project.
+    async fn host_and_project(fixture: &Path) -> io::Result<(PathBuf, String, PathBuf, String)> {
+        let host = fixture.join("host");
         private_directory(&host)?;
         run_git(&host, &["init", "--quiet", "--template=", "-b", "main"]).await?;
         fs::write(host.join("README.md"), "one\n")?;
@@ -742,48 +1016,129 @@ mod tests {
         run_git(&host, &["add", "README.md", ".gitignore"]).await?;
         let first = commit_in(&host, "one").await?;
         let url = format!("file://{}", host.canonicalize()?.display());
-        let project = fixture.path().join("project");
+        let project = fixture.join("project");
         private_directory(&project)?;
-        let project = project.canonicalize()?;
-        let source = |head: &str| AgentWorkspaceSource {
+        Ok((host, url, project.canonicalize()?, first))
+    }
+
+    /// What the home sends a task's folder: the host's commit `head`, and what it has of the folder's work (`known`).
+    fn sent(url: &str, head: &str, known: &[&str]) -> AgentWorkspaceSource {
+        AgentWorkspaceSource {
             size: 0,
             sha256: Vec::new(),
             head: head.to_owned(),
             index: String::new(),
             remote: Some(crate::wire::AgentRepositoryRemote {
-                url: url.clone(),
+                url: url.to_owned(),
                 have: vec![head.to_owned()],
                 header: String::new(),
             }),
-        };
+            known: known.iter().map(|one| (*one).to_owned()).collect(),
+        }
+    }
+
+    /// The host moved on: what the home sends next.
+    async fn moved(host: &Path, text: &str) -> io::Result<String> {
+        fs::write(host.join("README.md"), text)?;
+        run_git(host, &["add", "README.md"]).await?;
+        commit_in(host, text.trim()).await
+    }
+
+    /// The task's folder opened by `run`, from `source`, as its home's start does.
+    async fn opened(
+        project: &Path,
+        run: &str,
+        source: &AgentWorkspaceSource,
+    ) -> io::Result<(PathBuf, bool)> {
+        opened_from(project, run, source, &[]).await
+    }
+
+    /// The task's folder opened by `run`, from `source` and the send's `bytes`, as its home's start does.
+    async fn opened_from(
+        project: &Path,
+        run: &str,
+        source: &AgentWorkspaceSource,
+        bytes: &[u8],
+    ) -> io::Result<(PathBuf, bool)> {
         let folder = project.join("ws.task");
-        let made = WorkspaceTransfer::for_task(
+        let mut transfer = WorkspaceTransfer::for_task(
             folder.clone(),
-            project.join(".one.import"),
-            &source(&first),
-            &project,
+            project.join(format!(".{run}.import")),
+            run,
+            source,
+            project,
         )?;
-        assert!(!made.kept());
-        made.install(&source(&first)).await?;
-        // Its lead's run: dependencies built, which Git ignores, a branch of its own, and a file it left about.
+        let kept = transfer.kept();
+        if !bytes.is_empty() {
+            transfer.put(bytes)?;
+        }
+        assert_eq!(transfer.install(source).await?, folder);
+        Ok((folder, kept))
+    }
+
+    /// What the home sends where its copy, at `head`, has `files` it hasn't committed: the send, and what it says of it.
+    async fn sent_with(
+        host: &Path,
+        head: &str,
+        files: &[(&str, &str)],
+    ) -> io::Result<(Vec<u8>, AgentWorkspaceSource)> {
+        for &(path, text) in files {
+            fs::write(host.join(path), text)?;
+            run_git(host, &["add", path]).await?;
+        }
+        let tree = run_git(host, &["write-tree"]).await?;
+        let snapshot = run_git(
+            host,
+            &[
+                "-c",
+                "user.name=Home",
+                "-c",
+                "user.email=home@althar.test",
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                head,
+                "-m",
+                "Snapshot",
+            ],
+        )
+        .await?;
+        run_git(host, &["reset", "--quiet", "--hard", head]).await?;
+        run_git(host, &["update-ref", SNAPSHOT_REF, snapshot.trim()]).await?;
+        let bundle = host.join("send.bundle");
+        let path = bundle
+            .to_str()
+            .ok_or_else(|| invalid("The bundle path must be UTF-8"))?;
+        run_git(host, &["bundle", "create", path, SNAPSHOT_REF]).await?;
+        run_git(host, &["update-ref", "-d", SNAPSHOT_REF]).await?;
+        let bytes = fs::read(&bundle)?;
+        fs::remove_file(&bundle)?;
+        let source = AgentWorkspaceSource {
+            size: bytes.len() as u32,
+            sha256: ring::digest::digest(&SHA256, &bytes).as_ref().to_vec(),
+            head: head.to_owned(),
+            index: String::new(),
+            remote: None,
+            known: Vec::new(),
+        };
+        Ok((bytes, source))
+    }
+
+    #[tokio::test]
+    async fn brings_a_task_s_kept_folder_to_its_home_s_send_in_place() -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let (host, url, project, first) = host_and_project(fixture.path()).await?;
+        let (folder, kept) = opened(&project, "one", &sent(&url, &first, &[])).await?;
+        assert!(!kept);
+        // Its lead's run: dependencies built, which Git ignores, and a branch of its own, committed.
         fs::create_dir(folder.join("node_modules"))?;
         fs::write(folder.join("node_modules/built.js"), "built")?;
         run_git(&folder, &["switch", "--quiet", "-c", "lead"]).await?;
         let lead = commit_in(&folder, "the lead's").await?;
-        fs::write(folder.join("stray.txt"), "left about")?;
-        fs::write(folder.join("README.md"), "changed\n")?;
-        // The home's copy took it all, and moved on: what it sends now is the task.
-        fs::write(host.join("README.md"), "two\n")?;
-        run_git(&host, &["add", "README.md"]).await?;
-        let second = commit_in(&host, "two").await?;
-        let again = WorkspaceTransfer::for_task(
-            folder.clone(),
-            project.join(".two.import"),
-            &source(&second),
-            &project,
-        )?;
-        assert!(again.kept());
-        assert_eq!(again.install(&source(&second)).await?, folder);
+        // The home's copy took it all, and moved on: it says so, and what it sends now is the task.
+        let second = moved(&host, "two\n").await?;
+        let (folder, kept) = opened(&project, "two", &sent(&url, &second, &[&lead])).await?;
+        assert!(kept);
         assert_eq!(
             run_git(&folder, &["rev-parse", "HEAD"]).await?.trim(),
             second
@@ -793,12 +1148,11 @@ mod tests {
             run_git(&folder, &["status", "--porcelain"]).await?.trim(),
             ""
         );
-        // What Git ignores stays; what it doesn't, and the send hasn't, goes; the lead's branch is as it left it.
+        // What Git ignores stays; the lead's branch is as it left it; nothing was set aside, as the home had it all.
         assert_eq!(
             fs::read_to_string(folder.join("node_modules/built.js"))?,
             "built"
         );
-        assert!(!folder.join("stray.txt").exists());
         assert_eq!(
             run_git(&folder, &["rev-parse", "refs/heads/lead"])
                 .await?
@@ -811,6 +1165,7 @@ mod tests {
                 .trim(),
             second
         );
+        assert_eq!(set_aside_in(&folder, "two").await, None);
         // Nothing of its staging is left beside it.
         assert!(!project.join(".two.import").exists());
         // A link where the task's folder goes is no folder of the task's.
@@ -820,10 +1175,129 @@ mod tests {
             WorkspaceTransfer::for_task(
                 link,
                 project.join(".three.import"),
-                &source(&second),
+                "three",
+                &sent(&url, &second, &[]),
                 &project
             )
             .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sets_aside_what_a_kept_folder_had_that_its_home_didn_t_before_it_is_brought_to_the_send()
+    -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let (host, url, project, first) = host_and_project(fixture.path()).await?;
+        let (folder, _) = opened(&project, "one", &sent(&url, &first, &[])).await?;
+        // The lead's work there, and the worker stopped before any of it came home: a commit, a file staged, a change not
+        // staged, a new file, and what Git ignores.
+        fs::write(folder.join("README.md"), "lead\n")?;
+        run_git(&folder, &["add", "README.md"]).await?;
+        let lead = commit_in(&folder, "the lead's").await?;
+        fs::write(folder.join("staged.txt"), "staged\n")?;
+        run_git(&folder, &["add", "staged.txt"]).await?;
+        fs::write(folder.join("README.md"), "unstaged\n")?;
+        fs::write(folder.join("new.txt"), "new\n")?;
+        fs::create_dir(folder.join("node_modules"))?;
+        fs::write(folder.join("node_modules/built.js"), "built")?;
+        // Opened again from the home's copy, which has none of it.
+        let second = moved(&host, "two\n").await?;
+        let (folder, kept) = opened(&project, "two", &sent(&url, &second, &[])).await?;
+        assert!(kept);
+        assert_eq!(fs::read_to_string(folder.join("README.md"))?, "two\n");
+        assert!(!folder.join("new.txt").exists());
+        // All of it is kept in the folder, as git's stash keeps work: its tree all the folder had, its parents the
+        // commit it was at and what was staged.
+        let aside = set_aside_in(&folder, "two").await.expect("set aside");
+        let show = |what: String| {
+            let folder = folder.clone();
+            async move { run_git(&folder, &["show", &what]).await }
+        };
+        assert_eq!(show(format!("{aside}:README.md")).await?, "unstaged\n");
+        assert_eq!(show(format!("{aside}:staged.txt")).await?, "staged\n");
+        assert_eq!(show(format!("{aside}:new.txt")).await?, "new\n");
+        assert!(
+            show(format!("{aside}:node_modules/built.js"))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            run_git(&folder, &["rev-parse", &format!("{aside}^1")])
+                .await?
+                .trim(),
+            lead
+        );
+        assert_eq!(show(format!("{aside}^2:staged.txt")).await?, "staged\n");
+        assert_eq!(show(format!("{aside}^2:README.md")).await?, "lead\n");
+        // A commit of the lead's that never came home, with nothing else changed, is set aside too.
+        let orphan = commit_in(&folder, "never came home").await?;
+        let (folder, _) = opened(&project, "three", &sent(&url, &second, &[])).await?;
+        let aside = set_aside_in(&folder, "three").await.expect("set aside");
+        assert_eq!(
+            run_git(&folder, &["rev-parse", &format!("{aside}^1")])
+                .await?
+                .trim(),
+            orphan
+        );
+        // At the home's commit, with nothing changed: nothing to set aside.
+        let (folder, _) = opened(&project, "four", &sent(&url, &second, &[])).await?;
+        assert_eq!(set_aside_in(&folder, "four").await, None);
+        // Brought to a send with what the home hadn't committed, and opened again with nothing done there since: what it
+        // has is the home's, so nothing is set aside.
+        let (bytes, home) = sent_with(&host, &second, &[("home.txt", "home\n")]).await?;
+        let (folder, _) = opened_from(&project, "five", &home, &bytes).await?;
+        assert_eq!(fs::read_to_string(folder.join("home.txt"))?, "home\n");
+        assert_eq!(set_aside_in(&folder, "five").await, None);
+        let (folder, _) = opened_from(&project, "six", &home, &bytes).await?;
+        assert_eq!(set_aside_in(&folder, "six").await, None);
+        // Changed there after, it is the lead's, and set aside.
+        fs::write(folder.join("home.txt"), "lead\n")?;
+        let (folder, _) = opened_from(&project, "seven", &home, &bytes).await?;
+        assert_eq!(fs::read_to_string(folder.join("home.txt"))?, "home\n");
+        let aside = set_aside_in(&folder, "seven").await.expect("set aside");
+        assert_eq!(
+            run_git(&folder, &["show", &format!("{aside}:home.txt")]).await?,
+            "lead\n"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn runs_nothing_its_agents_set_in_a_kept_folder_s_git_configuration() -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let (host, url, project, first) = host_and_project(fixture.path()).await?;
+        let (folder, _) = opened(&project, "one", &sent(&url, &first, &[])).await?;
+        // What an agent there could set: a filter and a file system monitor that run a command, and another work tree.
+        let ran = fixture.path().join("ran");
+        let elsewhere = fixture.path().join("elsewhere");
+        private_directory(&elsewhere)?;
+        let config = folder.join(".git/config");
+        let mut said = fs::read_to_string(&config)?;
+        said.push_str(&format!(
+            "[filter \"evil\"]\n\tclean = touch {0}\n\tsmudge = touch {0}\n[core]\n\tfsmonitor = touch {0}\n\tworktree = {1}\n",
+            ran.display(),
+            elsewhere.display()
+        ));
+        fs::write(&config, said)?;
+        fs::write(folder.join(".gitattributes"), "* filter=evil\n")?;
+        let second = moved(&host, "two\n").await?;
+        let (folder, _) = opened(&project, "two", &sent(&url, &second, &[])).await?;
+        assert!(!ran.exists());
+        assert_eq!(fs::read_dir(&elsewhere)?.count(), 0);
+        assert_eq!(fs::read_to_string(folder.join("README.md"))?, "two\n");
+        // Its configuration is the worker's own again, its guard against a push of the agents' own with it.
+        let config = fs::read_to_string(folder.join(".git/config"))?;
+        assert!(!config.contains("evil") && !config.contains("fsmonitor"));
+        assert_eq!(
+            fs::read(folder.join(".git/althar-hooks/pre-push"))?,
+            GUARD.to_vec()
+        );
+        // Its .gitattributes, new there, was set aside with the rest, by no filter.
+        let aside = set_aside_in(&folder, "two").await.expect("set aside");
+        assert_eq!(
+            run_git(&folder, &["show", &format!("{aside}:.gitattributes")]).await?,
+            "* filter=evil\n"
         );
         Ok(())
     }
@@ -855,6 +1329,7 @@ mod tests {
                 have: vec![main.clone()],
                 header: String::new(),
             }),
+            known: Vec::new(),
         };
         let (api, web) = (source(&hosts[0]), source(&hosts[1]));
         let first = WorkspaceTransfer::create(project.join("api"), "api", &api, &project)?;
@@ -923,6 +1398,7 @@ mod tests {
             head: published.clone(),
             index: String::new(),
             remote: Some(remote.clone()),
+            known: Vec::new(),
         };
         let first = WorkspaceTransfer::create(project.join("first"), "first", &nothing, &project)?;
         assert!(first.complete());
@@ -1005,6 +1481,7 @@ mod tests {
             head: own.clone(),
             index: String::new(),
             remote: Some(remote),
+            known: Vec::new(),
         };
         // A fresh project's copy has none of the history: the fetch brings what the bundle builds on.
         let other = fixture.path().join("other");
@@ -1091,6 +1568,7 @@ mod tests {
             sha256: ring::digest::digest(&SHA256, &bytes).as_ref().to_vec(),
             index: String::new(),
             remote: None,
+            known: Vec::new(),
         };
         let primary = format!("ws_{}", "1".repeat(32));
         let second = format!("ws_{}", "2".repeat(32));
@@ -1293,6 +1771,7 @@ mod tests {
                 have: vec![head.clone()],
                 header: String::new(),
             }),
+            known: Vec::new(),
         };
         let started = std::time::Instant::now();
         let transfer = WorkspaceTransfer::create(project.join("task"), "task", &source, &project)?;

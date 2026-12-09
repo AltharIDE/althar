@@ -97,11 +97,13 @@ sequenceDiagram
 
 A task placed on a worker is that worker's until it moves. A worker that says so in its hello (`keeps_task_folders`) keeps one folder for each task that runs there, `<project>/<workspace>.task`. It opens that folder for every run of the task that the home starts with `task_folder`, rather than a folder of the run's own. The folder is the task's own copy of its work: it outlasts its runs and the restarts of both ends. When a run opens it again, the worker brings it to what the home sends, in place, rather than making it anew:
 
-1. It fetches into the folder and checks the commit the task builds on.
-2. It sets the checkout to the home's commit (`reset --hard`, then `clean -d` without `-x`), so ignored files and builds stay.
-3. It stages what the home staged, and sets `origin` and its branches again.
+1. It makes the folder's git its own again before running any git there. An agent in the folder can write its `.git/config`, and a filter, a file system monitor or another work tree set there would run in the worker, outside the agent's sandbox. So the worker writes the config anew, puts its own guard against a push back in place, and refuses a `.git` that isn't a plain repository of its own.
+2. It fetches into the folder and checks the commit the task builds on.
+3. It sets aside what the home never had. The start names the commits the home has of where the folder may be (`source.known`): its own head, the last it took from there, what it pushed. The folder may hold more, as after a crash, a forced stop, or a stop before its work came home: a commit none of those nor one the send builds on, or files and a staged state that are neither its commit's, the send's nor what the send stages. Then the worker keeps all of it first, as a commit in the shape of git's stash, under `refs/althar/set-aside/<run>`: its tree is everything the folder had that Git doesn't ignore, and its parents are the folder's commit and what was staged. `ready.set_aside` names it. The home brings it home under the same ref, and says in the task's thread where it is and that `git stash apply <ref>` brings it back.
+4. It sets the checkout to the home's commit (`reset --hard`, then `clean -d` without `-x`), so ignored files and builds stay.
+5. It stages what the home staged, and sets `origin` and its branches again.
 
-The worker says so in `ready.kept`, and runs no setup. A run holds its folder by a lock on it (`flock`) while it lasts.
+A folder is set up once, by a setup that ran there to its end and passed: exit 0, in time, each repository of a set too. The worker records that in the folder (`.git/althar-set-up`, or `.althar-set-up` above a set's repositories), as the digest of the setup. It removes the record before a setup runs, so one that fails or stops halfway runs again with the next run. A run that opens a folder set up by the same setup says so in `ready.kept`, and runs none. A run holds its folder by a lock on it (`flock`) while it lasts.
 
 The home says which folders to keep with `folders_keep` (`wfk_…`). It names the projects it speaks for, and each folder of them to keep, by project and workspace: those of its tasks placed on that worker that are still at work, and any open there now. It says so when a task's folder opens there, when a task settles, and when a task moves. The worker removes each other task folder of those projects that no run holds. It answers with `folders_kept`, naming those it removed. A worker that wasn't connected hears it the next time a folder opens there.
 
@@ -114,9 +116,10 @@ sequenceDiagram
     participant W as Rust worker
     participant H as Node home
     participant G as Code host
-    H-->>W: Start, task_folder
-    W->>W: Open <workspace>.task, brought to the home's send
-    W->>H: ready (kept)
+    H-->>W: Start, task_folder, the commits it has of the folder (known)
+    W->>W: Open <workspace>.task: what the home never had set aside, then brought to the home's send
+    W->>H: ready (kept, set_aside)
+    H->>W: Send what was set aside (refs/althar/set-aside/<run>)
     H-->>W: folders_keep (the folders of its tasks there)
     W->>H: folders_kept (those it removed)
     H-->>W: branch_push (commit, branch, lent sign-in, lease)

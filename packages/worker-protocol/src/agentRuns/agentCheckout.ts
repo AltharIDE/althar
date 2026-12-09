@@ -39,8 +39,20 @@ export interface WorkerCheckout {
    * it the bundle builds on, each one the host has. With it, a send of nothing (`size` 0) is the checkout at `head`.
    */
   readonly remote?: WorkerRemote
+  /**
+   * For a task's folder its worker keeps: the commits the home has of what it may be at there, the last it took from it.
+   * A kept folder at none of them nor at a commit the send builds on, or with anything changed in it, has what it holds
+   * set aside before it is brought to the send (`WorkerAgentProcess.setAside`), never overwritten.
+   */
+  readonly known?: ReadonlyArray<string>
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }
+
+/** The most commits a home names it has of a kept folder's work (apps/worker's agent_workspace.rs, `KNOWN_MOST`). */
+export const KNOWN_MOST = 16
+
+/** Where a task's folder kept on its worker keeps what it had that its home didn't, as the run `runId` opened it. */
+export const setAsideRef = (runId: string) => `refs/althar/set-aside/${runId}`
 
 /** A repository's code host, as a worker fetches it: its HTTPS address, and what of it a send builds on. */
 export interface WorkerRemote {
@@ -114,7 +126,8 @@ export const validCheckout = (checkout: WorkerCheckout, maxBytes = MAX_WORKER_BU
   (checkout.remote === undefined || validRemote(checkout.remote)) &&
   checkout.size <= maxBytes &&
   checkout.sha256.byteLength === 32 &&
-  gitObjectId.test(checkout.head)
+  gitObjectId.test(checkout.head) &&
+  (checkout.known === undefined || (checkout.known.length <= KNOWN_MOST && checkout.known.every((one) => gitObjectId.test(one))))
 
 export const sourceOf = (checkout: WorkerCheckout) => ({
   size: checkout.size,
@@ -124,4 +137,5 @@ export const sourceOf = (checkout: WorkerCheckout) => ({
   ...(checkout.remote === undefined
     ? {}
     : { remote: { url: checkout.remote.url, have: [...checkout.remote.have], header: checkout.remote.header ?? '' } }),
+  ...(checkout.known === undefined ? {} : { known: [...checkout.known] }),
 })

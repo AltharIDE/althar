@@ -32,10 +32,14 @@ const settle = async () => {
 }
 
 /** Opens a task's folder on the worker, as the home does, and says it ready as the worker would. */
-const opened = async (hello: typeof keeping | typeof fetching, ready: { readonly kept?: boolean } = {}) => {
+const opened = async (
+  hello: typeof keeping | typeof fetching,
+  ready: { readonly kept?: boolean; readonly setAside?: Array<{ workspaceId: string; commit: string }> } = {},
+  checkout: WorkerCheckout = nothing,
+) => {
   const { pool } = home()
   const call = connect(pool, { ...hello, capabilities })
-  const opening = pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout: nothing, keep: true, taskFolder: true })
+  const opening = pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout, keep: true, taskFolder: true })
   void opening.catch(() => undefined)
   await settle()
   const start = last(call, 'start').value
@@ -60,6 +64,33 @@ describe('a task’s folder on a worker that keeps them', () => {
     const process = await opening
     expect(process.kept).toBeUndefined()
     expect(process.pushBranch).toBeUndefined()
+  })
+
+  it('names the commits the home has of the folder’s work, and hears what the worker set aside of what it hadn’t', async () => {
+    const known = ['b'.repeat(40), 'c'.repeat(40)]
+    const aside = 'd'.repeat(40)
+    const { start, opening } = await opened(keeping, { kept: true, setAside: [{ workspaceId: '', commit: aside }] }, { ...nothing, known })
+    expect(start.source?.known).toEqual(known)
+    expect((await opening).setAside).toEqual([{ commit: aside }])
+  })
+
+  it('ends the stream of a worker that says it set aside what it couldn’t have', async () => {
+    for (const setAside of [
+      [{ workspaceId: '', commit: 'not a commit' }],
+      [{ workspaceId: 'ws_' + '9'.repeat(32), commit: 'd'.repeat(40) }],
+      [
+        { workspaceId: '', commit: 'd'.repeat(40) },
+        { workspaceId: '', commit: 'e'.repeat(40) },
+      ],
+    ]) {
+      const { call, opening } = await opened(keeping, { kept: true, setAside })
+      await expect(opening).rejects.toThrow()
+      expect(ended(call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid agent readiness.' }])
+    }
+    // Nor anything at all from a folder that is a run's own.
+    const { call, opening } = await opened(fetching, { setAside: [{ workspaceId: '', commit: 'd'.repeat(40) }] })
+    await expect(opening).rejects.toThrow()
+    expect(ended(call)).toHaveLength(1)
   })
 
   it('ends the stream of a worker that says it kept a folder it wasn’t asked to open as one', async () => {

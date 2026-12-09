@@ -174,8 +174,10 @@ const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
 export {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORY_BYTES,
+  KNOWN_MOST,
   REMOTE_FETCH_MS,
   sendLimitOf,
+  setAsideRef,
   sendSizeWords,
   validRemoteHeader,
   validRemoteUrl,
@@ -446,6 +448,12 @@ export interface WorkerAgentProcess {
   readonly bringRefs?: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId?: string) => Promise<void>
   /** Opened as its task's folder kept there from an earlier run (`AgentRunOptions.taskFolder`): its setup wasn't run again. */
   readonly kept?: boolean
+  /**
+   * What its task's folder kept there had that the home didn't as it opened, by repository (none for a folder of one): kept
+   * in it before it was brought to the send, as a commit the shape of git's stash under `setAsideRef(runId)`, for the home
+   * to take home (`WorkerCheckout.known`).
+   */
+  readonly setAside?: ReadonlyArray<{ readonly workspaceId?: string; readonly commit: string }>
   /**
    * Pushes a commit of its task's folder to the code host as the task's branch, where it is the task's own folder on a
    * worker that keeps them: settles once the host has it, or fails with git's words, to show.
@@ -1621,6 +1629,11 @@ export const makeAgentWorkerPool = (
         ...(hasPort ? { toolPort: ready.toolsPort } : {}),
         ...(setup === undefined ? {} : { setup }),
         ...(ready.kept ? { kept: true } : {}),
+        ...(ready.setAside.length === 0
+          ? {}
+          : {
+              setAside: ready.setAside.map(({ workspaceId, commit }) => ({ ...(workspaceId === '' ? {} : { workspaceId }), commit })),
+            }),
         ...(skillsPath === '' ? {} : { skillsPath }),
         ...(mcpCommands.length === 0 ? {} : { localMcp: mcpCommands.map(({ name, executable }) => ({ name, executable })) }),
         ...(current.taskFolder ? { pushBranch: (push: WorkerBranchPush) => pushBranch(current, push) } : {}),
@@ -2223,7 +2236,7 @@ export const makeAgentWorkerPool = (
           }
           if (current.phase === 'stopping' && validPath(payload.value.workspacePath)) return
           const hasPort = payload.value.toolsPort > 0 && payload.value.toolsPort <= 65_535
-          const { setup, skillsPath, workspacePath, mcpCommands, kept } = payload.value
+          const { setup, skillsPath, workspacePath, mcpCommands, kept, setAside } = payload.value
           const names = new Set(mcpCommands.map(({ name }) => name))
           const invalidMcp = mcpCommands.some(
             ({ name, executable }) =>
@@ -2244,6 +2257,16 @@ export const makeAgentWorkerPool = (
               : kept
                 ? !current.taskFolder || setup !== undefined
                 : !validSetupResult(current, setup)) ||
+            // Only a task's own folder, opened as it starts, sets anything aside, once in each of its repositories.
+            (setAside.length > 0 &&
+              (current.resumed ||
+                !current.taskFolder ||
+                new Set(setAside.map(({ workspaceId }) => workspaceId)).size !== setAside.length ||
+                setAside.some(
+                  ({ workspaceId, commit }) =>
+                    !objectId.test(commit) ||
+                    (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId)),
+                ))) ||
             invalidMcp ||
             names.size > MAX_MCP_COMMANDS ||
             names.size !== mcpCommands.length ||

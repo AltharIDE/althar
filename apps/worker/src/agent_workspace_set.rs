@@ -7,9 +7,9 @@ use std::{
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 
 use crate::{
-    agent_workspace::{WorkspaceTransfer, private_directory},
+    agent_workspace::{WorkspaceTransfer, private_directory, set_aside_in},
     valid_id,
-    wire::{AgentWorkspaceRepository, AgentWorkspaceSource},
+    wire::{AgentSetAside, AgentWorkspaceRepository, AgentWorkspaceSource},
 };
 
 const MAX_REPOSITORIES: usize = 8;
@@ -57,6 +57,29 @@ impl AgentWorkspace {
         }
         self.checkout(workspace)
     }
+
+    /// What `run_id` set aside in each of its repositories as it opened the task's folder kept here (`set_aside_in`),
+    /// as its ready says it: by repository, none for a folder of one.
+    pub(crate) async fn set_aside(&self, run_id: &str) -> Vec<AgentSetAside> {
+        let mut found = Vec::new();
+        let each: Vec<(&str, &Path)> = if self.repositories.is_empty() {
+            vec![("", self.root.as_path())]
+        } else {
+            self.repositories
+                .iter()
+                .map(|(id, path)| (id.as_str(), path.as_path()))
+                .collect()
+        };
+        for (workspace_id, path) in each {
+            if let Some(commit) = set_aside_in(path, run_id).await {
+                found.push(AgentSetAside {
+                    workspace_id: workspace_id.to_owned(),
+                    commit,
+                });
+            }
+        }
+        found
+    }
 }
 
 pub(crate) struct WorkspaceSet {
@@ -67,6 +90,8 @@ pub(crate) struct WorkspaceSet {
     installed: AgentWorkspace,
     /// The task's own folder, kept here from an earlier run: each repository's send is brought into it where it is.
     kept: bool,
+    /// The run it is for: what a kept repository had that its home didn't is set aside under its name.
+    run_id: String,
 }
 
 impl WorkspaceSet {
@@ -155,6 +180,7 @@ impl WorkspaceSet {
             destination,
             installed,
             kept,
+            run_id: run_id.to_owned(),
         })
     }
 
@@ -175,6 +201,7 @@ impl WorkspaceSet {
                     WorkspaceTransfer::for_task(
                         self.destination.join(&entry.directory),
                         self.staging.join(format!(".{}.import", entry.workspace_id)),
+                        &self.run_id,
                         source,
                         &self.project,
                     )?

@@ -14,7 +14,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Runs } from '../../../src/workflow/runs/runs'
 import { Sessions } from '../../../src/sessions/sessions'
-import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
+import { type WorkerExecutionPlatform, WorkerPushFailed, type WorkerSetAside } from '../../../src/store/plans/workerExecution'
 import { ask, cards, git, hostOf, mergeHere, opened, PASSED, taskBranch, worktreeOf } from '../../support/conflictsSupport'
 import { fakeConnectors, hosted, repository, runtime, until } from '../../support/support'
 import { checkoutThere, commitThere, pushedFrom, withOrigin, type WorkerPush } from '../../support/workerPushes'
@@ -127,9 +127,11 @@ const owning = () => {
   let checkout: string | undefined
   const pushes: Array<Parameters<NonNullable<WorkerExecutionPlatform['pushBranch']>>[0]> = []
   let refusing: string | undefined
+  let setAside: ((kept: WorkerSetAside) => Promise<void>) | undefined
   const platform: WorkerExecutionPlatform = {
     list: () => [hermes],
     open: () => Effect.die('Nothing opens on the worker here.'),
+    setAsideOn: (tell) => void (setAside = tell),
     pushFrom: (input) => (checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)),
     pushBranch: (input) =>
       Effect.suspend(() => {
@@ -143,6 +145,8 @@ const owning = () => {
     platform,
     pushes,
     refuse: (said: string) => void (refusing = said),
+    /** What the home tells the runtime as the task's folder there opens with work set aside. */
+    setAside: (kept: WorkerSetAside) => setAside?.(kept) ?? Promise.reject(new Error('The runtime hears nothing set aside.')),
     checkoutOf: (worktree: string) => (checkout ??= checkoutThere(worktree)),
   }
 }
@@ -201,6 +205,39 @@ describe('a task on a worker that keeps its folder', () => {
       // Each asked of the worker first, Althar's own push of what the lead committed among them.
       assert.isTrue(worker.pushes.every((one) => one.workerId === workerId && one.commit === retry))
       assert.strictEqual(git(bare, 'rev-parse', branch), retry)
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live('says in its thread what its folder there set aside as it opened again, and how to bring it back', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(
+      bare,
+      () => PASSED,
+      () => {},
+    )
+    const worker = owning()
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '')
+      const { path } = yield* worktreeOf(taskId)
+      const ref = `refs/althar/set-aside/war_${'1'.repeat(32)}`
+      yield* Effect.promise(() => worker.setAside({ workerId, worktree: path, directory: '', ref, came: true }))
+      yield* Effect.promise(() => worker.setAside({ workerId, worktree: path, directory: 'web', ref, came: { why: 'It was too large.' } }))
+      const sql = yield* SqlClient.SqlClient
+      const notices = yield* sql<{ severity: string; description: string }>`
+        SELECT json_extract(content, '$.severity') AS severity, json_extract(content, '$.description') AS description
+        FROM thread_items WHERE thread_id = ${threadId} AND kind = 'notice'
+          AND json_extract(content, '$.title') = 'Work only hermes-box had was set aside' ORDER BY rowid`
+      assert.deepStrictEqual(
+        notices.map(({ severity }) => severity),
+        ['warning', 'warning'],
+      )
+      // Come here, it is kept on both computers; else only there, and it says why.
+      assert.include(
+        notices[0]?.description,
+        `All of them are kept, here and there, at ${ref}: run git stash apply ${ref} in the task’s folder`,
+      )
+      assert.include(notices[1]?.description, `kept there, at ${ref}: run git stash apply ${ref} in the task’s web folder on hermes-box`)
+      assert.include(notices[1]?.description, 'They couldn’t come here: It was too large.')
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 })

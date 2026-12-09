@@ -294,6 +294,7 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await pending
@@ -352,6 +353,7 @@ void test('stops a run no lead holds any more, and frees the slot once the worke
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await pending
@@ -394,6 +396,7 @@ void test('confirms agent stop while provider output is backpressured', { timeou
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await opening
@@ -430,6 +433,7 @@ void test('receives only verified files for the exact active checkout', { timeou
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await pending
@@ -493,6 +497,7 @@ void test(
         helpers: [],
         moreHelpers: false,
         kept: false,
+        setAside: [],
       },
     })
     const agent = await pending
@@ -554,6 +559,7 @@ void test(
         helpers: [],
         moreHelpers: false,
         kept: false,
+        setAside: [],
       },
     })
     const agent = await pending
@@ -640,6 +646,7 @@ void test('verifies the staged-file digest independently of the working checkout
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await opening
@@ -706,6 +713,7 @@ void test(
         helpers: [],
         moreHelpers: false,
         kept: false,
+        setAside: [],
       },
     })
     const agent = await opening
@@ -844,6 +852,7 @@ void test('rejects worker command registrations inside a task checkout', { timeo
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   await rejected
@@ -870,6 +879,7 @@ void test('binds the selected helper skills to its own process and streams their
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await pending
@@ -928,6 +938,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await opening
@@ -1076,6 +1087,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await pending
@@ -1133,6 +1145,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   const agent = await pending
@@ -2261,6 +2274,7 @@ const readyFrame = (runId: string, workspacePath = '/private/worker/workspace', 
     helpers: [],
     moreHelpers: false,
     kept: false,
+    setAside: [],
   },
 })
 const newer = { sideBySide: true, manyCommands: true, terminals: true, folderFiles: true, folderRuns: true }
@@ -2454,6 +2468,7 @@ void test(
         helpers: [],
         moreHelpers: false,
         kept: false,
+        setAside: [],
       },
     })
     await delay(50)
@@ -2525,6 +2540,7 @@ void test('a kept run waits, neither taken up nor stopped, until the home has wh
       helpers: [],
       moreHelpers: false,
       kept: false,
+      setAside: [],
     },
   })
   await delay(50)

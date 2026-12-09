@@ -259,6 +259,7 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
     ...(first.toolPort === undefined ? {} : { toolPort: first.toolPort }),
     ...(first.setup === undefined ? {} : { setup: first.setup }),
     ...(first.kept === undefined ? {} : { kept: first.kept }),
+    ...(first.setAside === undefined ? {} : { setAside: first.setAside }),
     ...(first.skillsPath === undefined ? {} : { skillsPath: first.skillsPath }),
     ...(first.localMcp === undefined ? {} : { localMcp: first.localMcp }),
     startCommand: (input) => away((process) => process.startCommand(input)),

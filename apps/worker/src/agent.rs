@@ -40,7 +40,8 @@ use crate::{
     agent_reservation::{Reservation, agent_service, hold_folder, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
-        check_again_after, check_agents, install_given_tools, tools_of, worker_environment,
+        check_again_after, check_agents, install_given_tools, not_set_up, passed, set_up_by,
+        set_up_with, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::{AgentSlots, Connection, gone},
@@ -59,12 +60,13 @@ use crate::{
         AgentBranchPush, AgentBranchPushed, AgentHelperResume, AgentHelperResumed, AgentHomeFrame,
         AgentRefsResult, AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted,
         AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
-        AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult,
-        AgentTaskFolder, AgentTaskFoldersKeep, AgentTaskFoldersKept, AgentWorkerCapability,
-        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
-        AgentWorkerReadiness, AgentWorkerUpdate, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
-        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
-        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
+        AgentSetAside, AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest,
+        AgentSnapshotResult, AgentTaskFolder, AgentTaskFoldersKeep, AgentTaskFoldersKept,
+        AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
+        AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdate, AgentWorkerUpdateOutcome,
+        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
+        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
+        agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -1085,10 +1087,13 @@ async fn wait_for_setup(
 }
 
 /// How a run is being served: started on this stream, its setup to run first unless its task's folder was kept here
-/// (`kept`), or a kept run taken up on it again, with the helpers its home takes up with it.
-#[derive(PartialEq, Eq)]
+/// and set up by the same setup (`kept`), with what that folder had that its home didn't set aside in it; or a kept run
+/// taken up on it again, with the helpers its home takes up with it.
 enum Serving {
-    Started { kept: bool },
+    Started {
+        kept: bool,
+        set_aside: Vec<AgentSetAside>,
+    },
     Resumed(Vec<AgentHelperResume>),
 }
 
@@ -1108,11 +1113,23 @@ async fn serve_agent(
         .root
         .to_str()
         .ok_or_else(|| invalid("The workspace path must be UTF-8"))?;
-    let setup = if let Serving::Started { kept } = *serving {
+    let setup = if let Serving::Started { kept, .. } = serving {
         unit_start(&mut unit.input).await?;
-        if run.setup.is_some() && !kept {
+        if let Some(given) = run.setup.as_ref().filter(|_| !*kept) {
             match wait_for_setup(slot, unit, &run.run_id).await? {
-                Some(result) => Some(result),
+                Some(result) => {
+                    // A task's folder says it is set up by it once it passed, so its next run doesn't set it up again.
+                    if run.task_folder
+                        && passed(&result)
+                        && let Err(error) = set_up_with(&workspace.root, &given.sha256)
+                    {
+                        eprintln!(
+                            "Could not record that the task's folder is set up ({})",
+                            error.kind()
+                        );
+                    }
+                    Some(result)
+                }
                 None => return Ok((AgentRunOutcome::Stopped, None)),
             }
         } else {
@@ -1139,7 +1156,11 @@ async fn serve_agent(
         mcp_commands: config.mcp_for(&run.project_id),
         helpers: Vec::new(),
         more_helpers: false,
-        kept: *serving == Serving::Started { kept: true },
+        kept: matches!(serving, Serving::Started { kept: true, .. }),
+        set_aside: match serving {
+            Serving::Started { set_aside, .. } => set_aside.clone(),
+            Serving::Resumed(_) => Vec::new(),
+        },
     };
     slot.say(match serving {
         Serving::Started { .. } => WorkerMessage::Ready(ready),
@@ -1980,8 +2001,7 @@ async fn execute(
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
-    // A task's folder kept here had its setup run as it was made: what it made is there still.
-    // Made now, it is held as one kept is.
+    // Made now, a task's folder is held as one kept is.
     if run.task_folder && !kept {
         match hold_folder(&workspace.root) {
             Ok(Some(held)) => reservation.hold(held),
@@ -1997,9 +2017,29 @@ async fn execute(
             }
         }
     }
+    // Kept, its setup isn't run again where this same setup ran there to its end and passed: what it made is there still.
+    // Else it runs, its record of having passed gone first, so a setup stopped halfway is run again by the next.
+    let set_up = kept
+        && set_up_by(
+            &workspace.root,
+            run.setup.as_ref().map(|setup| setup.sha256.as_slice()),
+        );
+    if run.task_folder
+        && !set_up
+        && let Err(error) = not_set_up(&workspace.root)
+    {
+        slot.problem = Some(failure("Could not prepare the task's folder", &error));
+        return Ok((AgentRunOutcome::StartFailed, None));
+    }
+    // What a kept folder had that its home didn't, set aside in it as it was brought to the send: its ready says it.
+    let set_aside = if kept {
+        workspace.set_aside(&run.run_id).await
+    } else {
+        Vec::new()
+    };
     let setup = match descriptor
         .as_ref()
-        .filter(|_| !kept)
+        .filter(|_| !set_up)
         .map(|given| SetupPlan::from_wire(&workspace, given))
         .transpose()
     {
@@ -2050,7 +2090,10 @@ async fn execute(
             managed: None,
             listener: None,
         },
-        Serving::Started { kept },
+        Serving::Started {
+            kept: set_up,
+            set_aside,
+        },
     )
     .await
 }
@@ -2332,7 +2375,7 @@ async fn stage_workspace(
         .to_owned();
     let mut transfer = if run.task_folder {
         let staging = project.join(format!(".{}.import", run.run_id));
-        WorkspaceTransfer::for_task(path, staging, source, &project)?
+        WorkspaceTransfer::for_task(path, staging, &run.run_id, source, &project)?
     } else {
         WorkspaceTransfer::create(path, &run.run_id, source, &project)?
     };

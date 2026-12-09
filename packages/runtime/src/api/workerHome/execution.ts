@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
-import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
+import { AgentRequestFailed, AgentStartFailed, cleanUp } from '@althar/provider-adapters'
 import { acceptWorkerPatch, prepareWorkerRefs, prepareWorkerWorkspace, type WorkerGitState, type WorkerSendLimits } from './workerWorkspace'
 import type {
   AssignedRepository,
@@ -15,6 +15,7 @@ import type {
   WorkerAway,
   WorkerOpening,
   WorkerOwned,
+  WorkerSetAside,
   WorkerSetupOutcome,
 } from '../../store/plans/workerExecution'
 import { WorkerPushFailed } from '../../store/plans/workerExecution'
@@ -34,6 +35,8 @@ import {
   sendSizeWords,
   type WorkerSetup,
   type WorkerSkillFile,
+  KNOWN_MOST,
+  setAsideRef,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
 import { CANVASES_FOLDER, cantFetchWords, relayWorkerNamesOf } from '@althar/contracts'
@@ -41,7 +44,8 @@ import { Duration, Effect, Exit, Option, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../../kit/errors/errors'
 import { homeCopyFile } from '../../kit/files/homeCopyFile'
-import { gitOutcome } from '../../kit/git/git'
+import { git, gitOutcome } from '../../kit/git/git'
+import { keptFolderKnown } from '../../workspace/workers/workerPush'
 import { WorkerTaken } from '../../store/plans/workerWait'
 import { mirrorCanvases, readHomeCanvases } from './canvasMirror'
 import { WorkerHomeError } from './errors'
@@ -77,12 +81,13 @@ const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u
  * The script a worker sends a task's work home with, in the task's folder there (`pushIn`): its checkout's commits the
  * home doesn't have (`known` are what it has), as a git bundle, base64 so a terminal between carries it as it is; nothing
  * where the home has its head already. Nothing goes to the code host: what the person hasn't let go up stays between the
- * worker and the home, and the home publishes it after what holds it.
+ * worker and the home, and the home publishes it after what holds it. `ref` sends another of its refs, under its name: what
+ * the folder set aside as it opened again (`setAsideRef`).
  */
-export const sendScript = (known: ReadonlyArray<string>) =>
+export const sendScript = (known: ReadonlyArray<string>, ref = 'HEAD') =>
   [
     'set -e',
-    "h=$(git rev-parse --verify 'HEAD^{commit}')",
+    `h=$(git rev-parse --verify '${ref.replaceAll("'", '')}^{commit}')`,
     'd=$(git status --porcelain | head -c 1)',
     'not=""',
     `for c in ${known.filter((one) => COMMIT.test(one)).join(' ')}; do`,
@@ -93,7 +98,7 @@ export const sendScript = (known: ReadonlyArray<string>) =>
     // Where the worker's own temporary folder is, as a sandboxed or macOS login has it: not always /tmp.
     't=$(mktemp -d "${TMPDIR:-/tmp}/althar-send.XXXXXX")',
     `trap 'rm -rf "$t"' EXIT`,
-    'git bundle create "$t/b" HEAD $not 2>"$t/e" || { cat "$t/e"; exit 1; }',
+    `git bundle create "$t/b" '${ref.replaceAll("'", '')}' $not 2>"$t/e" || { cat "$t/e"; exit 1; }`,
     'echo "althar-sent $h bundle${d:+ dirty}"',
     'base64 < "$t/b"',
     'echo althar-sent-end',
@@ -370,6 +375,8 @@ export const workerExecution = (
     (active()?.connected() ?? []).some((one) => one.workerId === workerId && one.keepsTaskFolders === true)
   /** How a task's folder opens on its worker, by its worktree, as the runtime finds it: given once by it (`openingOn`). */
   let openingBy: ((worktree: string) => Promise<WorkerOpening | null>) | undefined
+  /** Who hears of what a task's folder set aside on its worker as it opened again: given once by the runtime (`setAsideOn`). */
+  let setAsideBy: ((kept: WorkerSetAside) => Promise<void>) | undefined
   /** The task folders each worker is to keep, as the runtime finds them: given once by it (`ownedOn`). */
   let ownedBy: ((workerId: string) => Promise<WorkerOwned>) | undefined
   /** What tells each worker which task folders to keep now, by worker: one at a time, and once more where asked meanwhile. */
@@ -829,13 +836,23 @@ export const workerExecution = (
               }),
           )
           const limits = limitsOf(workerId, projectId)
+          // The task's own folder, where the worker keeps one: its work stays there between runs, the worker's.
+          const keeping = folder && keepsFolders(workerId)
           const entries = yield* Effect.forEach(
             repositories ?? [{ workspaceId, directory: '', worktree }],
             (entry) =>
               // What the home has staged goes too, for a worker that stages it there again; of what its code host has, nothing.
               fetchingLimits(workerId, entry.worktree, limits).pipe(
                 Effect.flatMap((fetching) => prepareWorkerWorkspace(entry.worktree, fetching, folder).pipe(Effect.mapError(saidPlainly))),
-                Effect.map((checkout) => ({ ...entry, checkout })),
+                // With what the home has of where a folder kept there may be: anything else there is set aside before it moves.
+                Effect.flatMap((checkout) =>
+                  keeping
+                    ? Effect.map(keptFolderKnown(entry.worktree), (known) => ({
+                        ...entry,
+                        checkout: { ...checkout, known: known.slice(0, KNOWN_MOST) },
+                      }))
+                    : Effect.succeed({ ...entry, checkout }),
+                ),
               ),
             { concurrency: 2 },
           )
@@ -872,8 +889,7 @@ export const workerExecution = (
                   ...(setup === undefined ? {} : { setup }),
                   ...(skills === undefined || folder ? {} : { skills }),
                   ...(folder ? { keep: true } : {}),
-                  // The task's own folder, where the worker keeps one: its work stays there between runs, the worker's.
-                  ...(folder && keepsFolders(workerId) ? { taskFolder: true } : {}),
+                  ...(keeping ? { taskFolder: true } : {}),
                 },
               ),
             catch: failed,
@@ -931,6 +947,8 @@ export const workerExecution = (
       }).pipe(Effect.mapError(failed))
       // Its canvases, which no checkout carries, go there too.
       yield* canvasesThere(hold)
+      // What the folder there had that the home never did, set aside there as it opened: brought here, and said in the thread.
+      if (agent.setAside !== undefined && agent.setAside.length > 0) yield* takeAside(hold, agent.setAside)
       // The worker is in use here again: what it keeps of tasks settled or moved off it meanwhile goes now.
       if (folder) tellKeeps(workerId)
       return hold
@@ -1343,7 +1361,7 @@ export const workerExecution = (
    * host. What it sent, whether anything there isn't committed, which stays there, and the bundle, none where the home has
    * its head already; else why not, in what git said there.
    */
-  const pushIn = (found: { readonly hold: Hold; readonly directory: string }, known: ReadonlyArray<string>) =>
+  const pushIn = (found: { readonly hold: Hold; readonly directory: string }, known: ReadonlyArray<string>, ref?: string) =>
     Effect.scoped(
       Effect.gen(function* () {
         const name = nameOf(found.hold.workerId, true)
@@ -1351,7 +1369,8 @@ export const workerExecution = (
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             found.hold.pushing -= 1
-            letGo(found.hold)
+            // What a folder set aside is sent as it opens, before what opened it uses it: that doesn't let it go.
+            if (ref === undefined) letGo(found.hold)
           }),
         )
         const parts: Array<string> = []
@@ -1363,7 +1382,7 @@ export const workerExecution = (
           {
             id: `proc_${randomUUID().replaceAll('-', '')}`,
             directory: '',
-            command: sendScript(known),
+            command: sendScript(known, ref),
             output: (bytes) => {
               const text = decoder.decode(bytes, { stream: true })
               size += text.length
@@ -1409,6 +1428,42 @@ export const workerExecution = (
         yield* Effect.promise(() => writeFile(bundle, bytes, { mode: 0o600 }))
         return { commit, dirty, bundle }
       }),
+    )
+  /**
+   * What a task's folder on its worker had that the home never did, which the worker set aside there as the folder opened
+   * again (as after a crash, or a stop before its work came home): sent here under the same ref (`setAsideRef`), into the
+   * repository's worktree, and said in the task's thread (`setAsideOn`), with where it is kept there where it can't come.
+   */
+  const takeAside = (hold: Hold, setAside: NonNullable<WorkerAgentProcess['setAside']>) =>
+    Effect.forEach(
+      setAside,
+      ({ workspaceId, commit }) =>
+        Effect.gen(function* () {
+          const entry = hold.entries.find((one) => one.workspaceId === workspaceId)
+          if (entry === undefined) return
+          const ref = setAsideRef(hold.agent.runId)
+          const came = yield* Effect.gen(function* () {
+            const sent = yield* pushIn({ hold, directory: entry.directory }, [entry.base.head], ref)
+            if (sent.commit !== commit) return { why: 'What it sent wasn’t what it set aside.' }
+            if (sent.bundle === null) yield* git(entry.worktree, 'update-ref', ref, commit)
+            else
+              yield* git(entry.worktree, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', sent.bundle, `+${ref}:${ref}`).pipe(
+                Effect.ensuring(cleanUp(dirname(sent.bundle), 'the bundle a worker sent')),
+              )
+            return true as const
+          }).pipe(
+            Effect.catch((failed) =>
+              Effect.succeed({ why: 'said' in failed ? failed.said : (failed.reason ?? (failed.stderr.trim() || 'git failed')) }),
+            ),
+          )
+          if (came !== true) yield* Effect.logWarning('What a task’s folder set aside on its worker stays there', came.why)
+          const tell = setAsideBy
+          if (tell !== undefined)
+            yield* Effect.promise(() =>
+              tell({ workerId: hold.workerId, worktree: entry.worktree, directory: entry.directory, ref, came }).catch(() => undefined),
+            )
+        }),
+      { discard: true },
     )
   /** What a send to a worker for a project may leave out and how large it may be, as the worker said it on its stream. */
   const limitsOf = (workerId: string, projectId: string): WorkerSendLimits => {
@@ -1803,6 +1858,9 @@ export const workerExecution = (
     },
     openingOn: (find) => {
       openingBy = find
+    },
+    setAsideOn: (tell) => {
+      setAsideBy = tell
     },
     pushBranch: (input) =>
       Effect.scoped(

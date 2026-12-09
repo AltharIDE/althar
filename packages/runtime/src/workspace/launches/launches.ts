@@ -380,6 +380,31 @@ export class Launches extends Context.Service<
           ),
         ),
       )
+      // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
+      config.workers?.setAsideOn?.((kept) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [lead] = yield* sql<{ threadId: string; projectId: string }>`
+              SELECT h.id AS thread_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              JOIN threads h ON h.task_id = t.id AND h.kind = 'task'
+              WHERE w.path = ${kept.worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (lead === undefined) return
+            const name = workerCalled(config.workers, lead.projectId, kept.workerId)
+            const folder = kept.directory === '' ? 'task’s folder' : `task’s ${kept.directory} folder`
+            const had = `The ${folder} there had changes that never came here, as after a crash or a forced stop.`
+            yield* addItem({ projectId: lead.projectId as ProjectId, threadId: lead.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Work only ${name} had was set aside`,
+              description:
+                kept.came === true
+                  ? `${had} All of them are kept, here and there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} to bring them back.`
+                  : `${had} All of them are kept there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} on ${name} to bring them back. They couldn’t come here: ${kept.came.why}`,
+            })
+          }).pipe(Effect.ignore, provide),
+        ),
+      )
       // Every run lives in this scope: closed, as Althar stops, each run's process group is stopped.
       const launchesScope = yield* Scope.fork(yield* Effect.scope, 'parallel')
       const launches = new Map<string, Launch>()

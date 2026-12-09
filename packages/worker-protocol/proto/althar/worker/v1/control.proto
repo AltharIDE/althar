@@ -442,6 +442,10 @@ message AgentWorkspaceSource {
   // is made that, so what was staged stays staged. Empty where the home sends none.
   string index = 4;
   AgentRepositoryRemote remote = 5;
+  // For a task's folder kept on the worker: the commits the home has of what it may be at, the last it took from there.
+  // A kept folder at one of them, or at a commit the send builds on, with nothing changed in it, is brought to the send in
+  // place; one with anything else is set aside first (AgentRunReady.set_aside), never overwritten.
+  repeated string known = 6;
 }
 
 // Where a worker fetches a repository from: its code host's address, as the
@@ -494,9 +498,19 @@ message AgentRunReady {
   // same run, as a frame holds only so many. This one carries only them; the last, which says no more follow, says the
   // rest, and the run is taken up with it.
   bool more_helpers = 8;
-  // Its task's folder was kept here already (AgentRunStart.task_folder), brought to the source in place, and no setup
-  // run.
+  // Its task's folder was kept here already (AgentRunStart.task_folder), set up by this same setup, brought to the source
+  // in place, and no setup run.
   bool kept = 9;
+  // What a kept folder had that its home didn't, as it opened: kept in it before it was brought to the source, as a commit
+  // the shape of git's stash (its tree all the folder had, untracked files included; its parents the commit it was at and
+  // what was staged) under refs/althar/set-aside/<run_id>, for the home to take home. One for each repository that had any.
+  repeated AgentSetAside set_aside = 10;
+}
+
+message AgentSetAside {
+  // The repository of a set it was in; empty for a folder of one.
+  string workspace_id = 1;
+  string commit = 2;
 }
 
 // A tool registered by name on the execution worker for this project.

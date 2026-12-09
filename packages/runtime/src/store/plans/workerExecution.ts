@@ -102,6 +102,19 @@ export interface WorkerTerminal {
 }
 
 /** What a task's folder on a worker opens with: the folder, its repositories and setup, and the agent it is opened for. */
+/**
+ * What a task's folder on its worker had that the home never did, set aside there as it opened again: by the home's worktree
+ * of the repository, the folder there (`''` for the task's own), and the ref it is under, in the folder there and, where it
+ * `came`, here too; else why it didn't.
+ */
+export interface WorkerSetAside {
+  readonly workerId: string
+  readonly worktree: string
+  readonly directory: string
+  readonly ref: string
+  readonly came: true | { readonly why: string }
+}
+
 export interface WorkerOpening {
   readonly workspaceId: string
   /** The task's own folder, the first repository's where it has several. */
@@ -322,6 +335,12 @@ export interface WorkerExecutionPlatform {
    * which knows the task's repositories and setup. None where the worktree is no task's on a worker.
    */
   readonly openingOn?: (find: (worktree: string) => Promise<WorkerOpening | null>) => void
+  /**
+   * Who hears that a task's folder on its worker opened again with work the home never had (as after a crash, or a stop
+   * before its work came home), which the worker set aside there before bringing the folder to the home's send: given once by
+   * the runtime, which says so in the task's thread. `came` where it came home too, under the same ref; else why not.
+   */
+  readonly setAsideOn?: (tell: (kept: WorkerSetAside) => Promise<void>) => void
   /**
    * Pushes a commit of a task's repository to its code host as its branch, from the task's folder on the worker that owns
    * it (ADR-103), with the sign-in the home lends: its folder there opened for it where nothing of the task has it open, and
