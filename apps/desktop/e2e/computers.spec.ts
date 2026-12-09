@@ -7,6 +7,7 @@ import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/trans
 import { expect, type Page, test } from '@playwright/test'
 import { Effect } from 'effect'
 
+import { WORKER_PROTOCOL_VERSION } from '../../../packages/worker-protocol/src/handshake/handshake'
 import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
 import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { repository } from '../tests/repository'
@@ -150,6 +151,8 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       $typeName: 'althar.worker.v1.AgentWorkerHello',
       sideBySide: false,
       detachedRuns: [],
+      // A worker on its home's own version: its streams name the connection they share.
+      connectionId: `wcn_${'4'.repeat(32)}`,
       moreDetached: false,
       takesNamedRelease: false,
       anyProject: false,
@@ -160,7 +163,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       keepsHistory: false,
       histories: [],
       updatesOnRequest: false,
-      version: 1,
+      version: WORKER_PROTOCOL_VERSION,
       workerId,
       journalId: `wjn_${'3'.repeat(32)}`,
       capabilities: [

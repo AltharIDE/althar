@@ -33,6 +33,8 @@ const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
   takesNamedRelease: false,
   anyProject: true,

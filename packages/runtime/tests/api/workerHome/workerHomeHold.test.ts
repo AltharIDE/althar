@@ -711,26 +711,51 @@ it.live('closes a task’s folder as the task moves off its worker, its work pus
   }),
 )
 
-it.live('stops what runs in a task’s folder as the task moves off its worker, and keeps it there where its work isn’t all pushed', () =>
-  Effect.gen(function* () {
-    const worktree = repository()
-    const worker = fakeWorker({ shares: true })
-    const service = workerExecution(() => worker.pool)
-    const run = yield* Scope.make()
-    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
-    // What runs there stops with the move, and the folder stays there with what it did since its last push.
-    const refused = yield* Effect.flip(service.closeFolder!({ workerId, worktree }))
-    assert.include(refused.message, 'hasn’t pushed everything done in the task’s folder there, so its folder stays there with it')
-    assert.strictEqual(worker.asked.commandsStopped, 1)
-    assert.strictEqual(worker.asked.stopped, 0)
-    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
-    // Its run over, its work pushed with nothing running there, the move goes.
-    yield* Scope.close(run, Exit.void)
-    yield* service.pushFrom!(pushing(worktree))
-    assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 0 })
-    yield* until(
-      Effect.sync(() => worker.asked.stopped),
-      (stopped) => stopped === 1,
-    )
-  }),
+it.live(
+  'stops what runs in a task’s folder as the task moves off its worker, its work pushed again with nothing running there, and keeps it there where that push can’t take it all',
+  () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const worker = fakeWorker({ shares: true })
+      const service = workerExecution(() => worker.pool)
+      const run = yield* Scope.make()
+      yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+      service.bar!({ workerId, worktree })
+      // Pushed while it runs, as a move pushes first: what it does after may change the work, so that push doesn't close it.
+      yield* service.pushFrom!(pushing(worktree))
+      // The move stops it, and asks for the work once more: nothing runs there now, so a push takes all of it.
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+      assert.strictEqual(worker.asked.commandsStopped, 1)
+      assert.strictEqual(worker.asked.stopped, 0)
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      // That push takes it all, though the command's own scope hasn't ended yet, and the move goes.
+      yield* service.pushFrom!(pushing(worktree))
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 0 })
+      yield* until(
+        Effect.sync(() => worker.asked.stopped),
+        (stopped) => stopped === 1,
+      )
+      yield* Scope.close(run, Exit.void)
+      service.unbar!({ workerId, worktree })
+
+      // Again, where that push leaves something there not committed: the folder stays there with it.
+      const again = yield* Scope.make()
+      yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(again))
+      service.bar!({ workerId, worktree })
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+      worker.answer({ said: pushedLine(true), code: 0 })
+      assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree)), { commit: PUSHED, dirty: true, bundle: null })
+      const refused = yield* Effect.flip(service.closeFolder!({ workerId, worktree }))
+      assert.include(refused.message, 'hasn’t pushed everything done in the task’s folder there, so its folder stays there with it')
+      assert.strictEqual(worker.asked.stopped, 1)
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      // Back from the move, what starts there again is pushed again before a move closes it.
+      service.unbar!({ workerId, worktree })
+      yield* Scope.close(again, Exit.void)
+      const after = yield* Scope.make()
+      yield* service.startCommand!(command(worktree)).pipe(Scope.provide(after))
+      service.bar!({ workerId, worktree })
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+      yield* Scope.close(after, Exit.void)
+    }),
 )

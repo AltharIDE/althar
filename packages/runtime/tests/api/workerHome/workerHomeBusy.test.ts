@@ -213,6 +213,8 @@ const agentHello = (workerId: string): AgentWorkerHello => ({
   // Side by side: a second stream of it beside the first.
   sideBySide: true,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
   takesNamedRelease: false,
   anyProject: false,
