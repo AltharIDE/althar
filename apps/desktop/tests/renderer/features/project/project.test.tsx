@@ -709,7 +709,7 @@ describe('the Talk room', () => {
       ],
     }
     const left = (draftId: string, title: string) => {
-      const item = items.draft({ draftId, title })
+      const item = items.draft({ draftId, title, revision: 3 })
       if (item.kind !== 'issue_draft') throw new Error('not a draft')
       return { taskId: 't_adr', taskTitle: merged.title, threadId: 'th_adr', itemId: `it_${draftId}`, draft: item.content }
     }
@@ -742,8 +742,42 @@ describe('the Talk room', () => {
     expect(list.getByRole('heading', { name: '1 issue draft from a finished task' })).toBeTruthy()
     const pg = within(list.getByRole('heading', { name: 'CI: Postgres is slow on the runner' }).closest('article') as HTMLElement)
     await userEvent.click(pg.getByRole('button', { name: 'File issue' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_pg' })
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_pg', revision: 3 })
     expect(pg.getByText('Filing on Linear…')).toBeTruthy()
+  })
+
+  it('files a finished task’s draft as its card shows it, the rest at once if asked, and brings back one the runtime refused', async () => {
+    const item = items.draft({ draftId: 'idr_e2e', title: 'Browser end-to-end tests', revision: 4 })
+    if (item.kind !== 'issue_draft') throw new Error('not a draft')
+    const left = {
+      taskId: 't_adr',
+      taskTitle: 'Approval center and action ledger (ADR-010)',
+      threadId: 'th_adr',
+      itemId: 'it_e2e',
+      draft: item.content,
+    }
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot()),
+      getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 1, drafts: [left] })),
+      discardIssueDraft: vi.fn(async () => {
+        throw new ApiError({ reason: 'Invalid', message: 'That draft changed since its card was drawn.' })
+      }),
+    })
+    withServices(<Project onTask={vi.fn()} />, client)
+    // While its one draft is hidden the list isn't drawn, so each look finds it again.
+    const list = async () =>
+      within((await screen.findByRole('heading', { name: '1 issue draft from a finished task' })).closest('section') as HTMLElement)
+    const card = async () =>
+      within((await list()).getByRole('heading', { name: 'Browser end-to-end tests' }).closest('article') as HTMLElement)
+    // Refused, the discarded draft comes back, and the conversation says why.
+    await userEvent.click((await card()).getByRole('button', { name: 'Discard' }))
+    expect(client.discardIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_e2e' })
+    expect(await screen.findByText('That draft changed since its card was drawn.')).toBeTruthy()
+    expect((await list()).getByRole('heading', { name: 'Browser end-to-end tests' })).toBeTruthy()
+    // Filed and the rest at once: the revision its card shows goes with it, and once it went, the rest are filed at once.
+    await userEvent.click((await card()).getByRole('button', { name: 'Always file at once' }))
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_e2e', revision: 4 })
+    await waitFor(() => expect(client.preferIssueCards).toHaveBeenCalledWith(expect.objectContaining({ atOnce: true })))
   })
 
   it('applies or discards the coordinator’s changes to issues, several on one card, and folds applied ones to a line', async () => {

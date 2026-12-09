@@ -108,7 +108,7 @@ import { showingAside } from './asked'
 import { coordinatorSigned } from '../../shared/thread/signed'
 import { ChangesCard, type ChangesActions } from '../../shared/cards/ChangesCard'
 import { DraftCard, type DraftActions } from '../../shared/cards/DraftCard'
-import { SettledDrafts } from './SettledDrafts'
+import { SettledDrafts, type SettledDraftActions } from './SettledDrafts'
 import { partsOf, tasksOf, trackersOf, trackersWithBinding } from './front'
 import { type HomeRoom, isHome, shownOf, toggled } from './rooms'
 import s from './Project.module.css'
@@ -683,10 +683,10 @@ export function ProjectView({
           onPreset: (planId: string, preset: string) => void model.applyPreset(planId, preset),
         }),
   }
-  const draftActions: DraftActions = {
-    onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
+  const draftActions: SettledDraftActions = {
+    onFile: (draftId, revision, atOnce) => model.fileIssueDraft(draftId, revision, atOnce),
     onChange: (draftId, edit) => model.changeIssueDraft(draftId, edit),
-    onDiscard: (draftId) => void model.discardIssueDraft(draftId),
+    onDiscard: (draftId) => model.discardIssueDraft(draftId),
     onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
   }
   const changesActions: ChangesActions = {
