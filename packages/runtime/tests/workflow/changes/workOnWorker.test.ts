@@ -306,7 +306,7 @@ describe('a task whose last work is still on its worker', () => {
       // Away: said once, as coming in by itself, with nothing to try.
       const [away] = yield* cards(projectId)
       assert.strictEqual(away?.notHome, KEPT)
-      assert.strictEqual(away?.notHomeAway, true)
+      assert.isString(away?.notHomeAwaySince)
       // Still away, it's looked for and stays as it was.
       const background = yield* Background
       yield* background.tick('Changes.workComesHome')

@@ -24,7 +24,7 @@ import { enrolledName } from '../../workspace/workers/homeWorkers'
 import { unstartedIn } from '../../workspace/tasks/waits'
 import { placedOn } from '../../store/plans/placedOn'
 import { refusalWords } from '../../store/tools/toolRefusal'
-import { awayWords, pushFailedOf } from '../../workspace/workers/workerPush'
+import { awaySinceOf, awayWords, pushFailedOf } from '../../workspace/workers/workerPush'
 import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from '../../workflow/runs/runRecords'
 import { localTakenFor } from '../../workspace/worktrees/local'
 import { planTowardChoices } from '../../workspace/projects/towards'
@@ -1075,7 +1075,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         ...(unpushed === undefined
           ? {}
           : unpushed.why === 'kept'
-            ? { notHome: awayWords(unpushed.name), notHomeAway: true }
+            ? { notHome: awayWords(unpushed.name), notHomeAwaySince: awaySinceOf(taskId) ?? '' }
             : { notHome: refusalWords(unpushed) }),
         // When the person kept it, whatever it reads as: its kept row says when, and a saved card is checked by it.
         ...(task.keptAt === null ? {} : { keptAt: task.keptAt }),

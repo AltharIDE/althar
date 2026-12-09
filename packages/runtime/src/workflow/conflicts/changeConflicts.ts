@@ -187,6 +187,29 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      */
     const awaitingHome = new Map<string, { readonly roundId: string; readonly why: string }>()
 
+    /**
+     * The tasks the person asked to look at for a conflict again (Look again, Resolve now), until that look has ended: what
+     * kept Althar from looking, or from asking the lead, is past for now, and their cards don't say it again until the look
+     * finds it still is.
+     */
+    const looking = new Map<string, number>()
+
+    /** A look the person asked for begins: its card says nothing of what kept the last one until it ends (`lookedAt`). */
+    const lookingAt = (taskId: string) =>
+      Effect.gen(function* () {
+        looking.set(taskId, (looking.get(taskId) ?? 0) + 1)
+        yield* touchTask(taskId)
+      })
+
+    /** That look ended: its card says again what it found, as Althar has it now. */
+    const lookedAt = (taskId: string) =>
+      Effect.gen(function* () {
+        const left = (looking.get(taskId) ?? 1) - 1
+        if (left > 0) looking.set(taskId, left)
+        else looking.delete(taskId)
+        yield* touchTask(taskId)
+      })
+
     /** The task's round under way, resolving or waiting for its checks: one at most. */
     const underWay = (taskId: string) =>
       Effect.flatMap(
@@ -355,8 +378,16 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         return false
       })
 
-    /** Where a task's latest round stands, for its card (`Changes.conflictStanding`). */
+    /**
+     * Where a task's latest round stands, for its card (`Changes.conflictStanding`). While a look the person asked for is
+     * under way, what kept the last one from looking or asking isn't said: it shows as pressed until that look says.
+     */
     const standingOfRound = (taskId: string): Effect.Effect<ConflictStanding | null, unknown, Store> =>
+      Effect.map(roundStanding(taskId), (standing) =>
+        looking.has(taskId) && (standing?.state === 'unchecked' || standing?.state === 'unsent') ? null : standing,
+      )
+
+    const roundStanding = (taskId: string): Effect.Effect<ConflictStanding | null, unknown, Store> =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [latest] = yield* sql<{ id: string }>`
@@ -1528,6 +1559,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       forgetUnsent,
       look,
       lookAt,
+      lookedAt,
+      lookingAt,
       notSent,
       reportsWithin,
       resumeRound,

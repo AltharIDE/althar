@@ -1122,6 +1122,8 @@ export class Changes extends Context.Service<
         forgetUnsent,
         look,
         lookAt,
+        lookedAt,
+        lookingAt,
         notSent,
         reportsWithin,
         resumeRound,
@@ -1974,7 +1976,16 @@ export class Changes extends Context.Service<
               )
             }),
           ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record the lead stopped', cause))),
-        resolveNow: (where, force) => Effect.asVoid(Effect.forkIn(provide(resolveNow(where, force)), scope)),
+        // Asked of a task, its card stops saying what kept the last look before this answers, so a read after it shows the
+        // press, not what it pressed; and says what this one found once it ends.
+        resolveNow: (where, force) =>
+          Effect.gen(function* () {
+            const taskId = 'taskId' in where ? where.taskId : null
+            if (taskId !== null) yield* provide(lookingAt(taskId)).pipe(Effect.orElseSucceed(() => undefined))
+            const looks =
+              taskId === null ? resolveNow(where, force) : resolveNow(where, force).pipe(Effect.ensuring(Effect.ignore(lookedAt(taskId))))
+            yield* Effect.forkIn(provide(looks), scope)
+          }),
         setResolveConflicts: (input) => provide(setResolveConflicts(input)),
         // The person looking at the task counts as something happening on it.
         refresh: (taskId) =>

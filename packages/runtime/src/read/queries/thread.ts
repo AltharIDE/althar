@@ -934,7 +934,7 @@ export const threadReads = (
           conflictUnsent: card?.conflictUnsent ?? null,
           conflictUnchecked: card?.conflictUnchecked ?? null,
           notHome: card?.notHome ?? null,
-          ...(card?.notHomeAway === true ? { notHomeAway: true } : {}),
+          ...(card?.notHomeAwaySince === undefined ? {} : { notHomeAwaySince: card.notHomeAwaySince }),
           madeChangeAt: head.madeChangeAt,
           waits: card?.waits ?? null,
           ...(card?.reconnects == null ? {} : { reconnects: card.reconnects }),

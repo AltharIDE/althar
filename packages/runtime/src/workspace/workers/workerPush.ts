@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 
 import { cleanUp } from '@althar/provider-adapters'
 import { validRemoteUrl } from '@althar/worker-protocol/agent-runs'
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -48,6 +48,15 @@ const failed = new Map<string, NotHome>()
 
 /** Why the task's last send from its worker failed, where it did: what its card says, beside Try again. */
 export const pushFailedOf = (taskId: string): NotHome | undefined => failed.get(taskId)
+
+/** Since when each task's worker has been away, as its sends last found it, until one finds it back or goes. */
+const away = new Map<string, string>()
+
+/**
+ * Since when the task's worker has been away, as its sends have found it since one last didn't: an outage of its own, so
+ * what the person put aside of one says nothing of the next.
+ */
+export const awaySinceOf = (taskId: string): string | undefined => away.get(taskId)
 
 /** The tasks whose last send failed as their worker wasn't connected: each is tried again once it is (`Changes.workComesHome`). */
 export const awayTasks = (): ReadonlyArray<string> => [...failed].flatMap(([taskId, why]) => (why.why === 'kept' ? [taskId] : []))
@@ -204,6 +213,8 @@ export const fromWorker = (taskId: string) =>
           })
           const was = failed.get(taskId)
           failed.set(taskId, refused)
+          if (why !== 'kept') away.delete(taskId)
+          else if (!away.has(taskId)) away.set(taskId, new Date(yield* Clock.currentTimeMillis).toISOString())
           // Its card says why, beside Try again, from now: worked out again where it says something new.
           if (was?.why !== refused.why || was.said !== refused.said) yield* Effect.ignore(touchCard(taskId))
           return refused
@@ -229,6 +240,7 @@ export const fromWorker = (taskId: string) =>
           )
       }
       // Come home: what its card said of the last send that didn't is past.
+      away.delete(taskId)
       if (failed.delete(taskId)) yield* Effect.ignore(touchCard(taskId))
       return null
     }),

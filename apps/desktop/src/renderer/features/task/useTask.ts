@@ -409,6 +409,9 @@ export const useTask = (threadId: string): TaskModel => {
   const read = reads(client)
   // What a code host or tracker said as it stopped taking Althar's sign-in, so the error offers signing in to it again.
   const [hostSaid, setHostSaid] = useState<string | null>(null)
+  // A press refused as its lead's work on its worker hasn't come home: its card says why from the read that follows, and
+  // stops saying it once the work is home, so the refusal isn't said again beside it, nor kept once it's past.
+  const [notHomeSaid, setNotHomeSaid] = useState<string | null>(null)
   // A push that failed, or git: why and all git said, kept with its sentence so it goes when the error does.
   const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
   const thread = useQuery(read.thread(threadId))
@@ -467,11 +470,13 @@ export const useTask = (threadId: string): TaskModel => {
     pickStarts: true,
     noted: (failure) => {
       if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
+      if (refusedAs(failure, 'NotHome')) setNotHomeSaid(messageOf(failure))
       if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
         setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })
-  const { snapshot, error } = conversation
+  const { snapshot } = conversation
+  const error = conversation.error !== null && conversation.error === notHomeSaid ? null : conversation.error
   const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.

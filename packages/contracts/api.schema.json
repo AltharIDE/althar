@@ -3888,10 +3888,10 @@
             }
           ]
         },
-        "notHomeAway": {
+        "notHomeAwaySince": {
           "anyOf": [
             {
-              "type": "boolean"
+              "type": "string"
             },
             {
               "type": "null"
@@ -15357,10 +15357,10 @@
             }
           ]
         },
-        "notHomeAway": {
+        "notHomeAwaySince": {
           "anyOf": [
             {
-              "type": "boolean"
+              "type": "string"
             },
             {
               "type": "null"
@@ -25822,10 +25822,10 @@
             }
           ]
         },
-        "notHomeAway": {
+        "notHomeAwaySince": {
           "anyOf": [
             {
-              "type": "boolean"
+              "type": "string"
             },
             {
               "type": "null"
@@ -28191,10 +28191,10 @@
                 }
               ]
             },
-            "notHomeAway": {
+            "notHomeAwaySince": {
               "anyOf": [
                 {
-                  "type": "boolean"
+                  "type": "string"
                 },
                 {
                   "type": "null"

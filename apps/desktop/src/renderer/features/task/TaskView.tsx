@@ -496,8 +496,9 @@ const KeptDocumentPanel = memo(DocumentPanel)
  * (`ticking`), else each minute, for how long ago each was said.
  */
 /**
- * The line saying a task's worker is away, put aside, by task: its words when the person dismissed it, kept while the window
- * is open, so leaving the task and coming back doesn't bring it back unchanged.
+ * The line saying a task's worker is away, put aside, by task: the outage it was put aside for, by since when its worker was
+ * away, kept while the window is open, so leaving the task and coming back doesn't bring it back, while the next outage,
+ * once its worker was back between, says itself again.
  */
 const awayDismissedOf = new Map<string, string>()
 const awayListeners = new Set<() => void>()
@@ -505,8 +506,8 @@ const onAwayDismissed = (listener: () => void) => {
   awayListeners.add(listener)
   return () => void awayListeners.delete(listener)
 }
-const dismissAway = (taskId: string, words: string) => {
-  awayDismissedOf.set(taskId, words)
+const dismissAway = (taskId: string, since: string) => {
+  awayDismissedOf.set(taskId, since)
   for (const listener of awayListeners) listener()
 }
 
@@ -960,7 +961,7 @@ export function TaskView({
   // What its pull request says while the task is open shows on the pill over the composer for a moment.
   const heard = useHeard(model.snapshot?.items ?? null)
   const snapshot = model.snapshot
-  // Its worker away, the line saying so put aside, by its words: it comes back where it says something new.
+  // Its worker away, the line saying so put aside for that outage: it comes back for the next.
   const awayDismissed = useSyncExternalStore(onAwayDismissed, () => (snapshot === null ? undefined : awayDismissedOf.get(snapshot.task.id)))
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
@@ -1486,8 +1487,9 @@ export function TaskView({
   // Its lead's work on its worker that hasn't come home: said once, first, as what keeps Althar from looking for a conflict
   // too. Its worker away, it comes home by itself once it's back, so there is nothing to try: it can be put aside.
   const notHome = snapshot.task.notHome ?? null
-  const away = notHome !== null && snapshot.task.notHomeAway === true
-  const notHomeShown = notHome !== null && !(away && awayDismissed === notHome)
+  const awaySince = notHome === null ? undefined : snapshot.task.notHomeAwaySince
+  const away = awaySince !== undefined
+  const notHomeShown = notHome !== null && !(away && awayDismissed === awaySince)
   // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and
   // what asks again. Not looked for as its work isn't home: that alone is said.
   const conflict =
@@ -1591,7 +1593,7 @@ export function TaskView({
                 <div>
                   {notHome}{' '}
                   {away ? (
-                    <LinkButton onClick={() => dismissAway(snapshot.task.id, notHome)}>{text.dismiss}</LinkButton>
+                    <LinkButton onClick={() => dismissAway(snapshot.task.id, awaySince)}>{text.dismiss}</LinkButton>
                   ) : (
                     <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
                       {text.tryAgain}

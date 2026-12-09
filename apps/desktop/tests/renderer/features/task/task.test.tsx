@@ -2551,7 +2551,9 @@ describe('a task', () => {
     const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
     const unchecked = 'The lead’s work on its worker hasn’t come in yet. hermes-box isn’t connected.'
     const { client } = fakeClient({
-      getThread: vi.fn(async () => thread({ task: { ...thread().task, conflictUnchecked: unchecked, notHome: away, notHomeAway: true } })),
+      getThread: vi.fn(async () =>
+        thread({ task: { ...thread().task, conflictUnchecked: unchecked, notHome: away, notHomeAwaySince: '2026-12-09T21:00:00.000Z' } }),
+      ),
     })
     withServices(<Task />, client)
     expect(await screen.findByText(away, { exact: false })).toBeTruthy()
@@ -2561,6 +2563,29 @@ describe('a task', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(away, { exact: false })).toBeNull()
+  })
+
+  it('puts its worker away aside for that outage alone: once it was back, the next says itself again', async () => {
+    const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
+    const awayFrom = (since: string) => thread({ task: { ...thread().task, notHome: away, notHomeAwaySince: since } })
+    let now = awayFrom('2026-12-08T09:00:00.000Z')
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => now) })
+    withServices(<Task />, client)
+    expect(await screen.findByText(away, { exact: false })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(away, { exact: false })).toBeNull()
+    // Read again, still away: still put aside.
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(away, { exact: false })).toBeNull()
+    // Back, then away again, in the same words: said again.
+    now = thread()
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(3))
+    now = awayFrom('2026-12-08T11:30:00.000Z')
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(4))
+    expect(await screen.findByText(away, { exact: false })).toBeTruthy()
   })
 
   it('says over the composer why its Ship and Merge wait, while its lead’s last work is still on its worker', async () => {

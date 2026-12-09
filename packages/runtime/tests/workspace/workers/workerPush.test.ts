@@ -249,7 +249,7 @@ describe('a task’s work pushed from its worker', () => {
       assert.deepStrictEqual(said(yield* fromWorker(taskId)).slice(0, 3), ['NotHome', 'kept', 'hermes-box'])
       // Its card says it comes in once it's back: nothing for the person to try.
       assert.strictEqual((yield* card).notHome, 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.')
-      assert.strictEqual((yield* card).notHomeAway, true)
+      assert.isString((yield* card).notHomeAwaySince)
       // Back, but git there can't make what it sends: in git's own words there.
       worker.fails('refused', 'fatal: bad object HEAD')
       const refused = yield* fromWorker(taskId)
