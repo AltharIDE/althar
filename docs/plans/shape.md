@@ -174,11 +174,13 @@ people's agents at once. 0.7 measures a runtime at a team's size.
 
 ### A log per project
 
-- **Positions are per project.** Today `FeedPosition` is one cursor per
-  workspace (`packages/contracts/src/homes/identities.ts`). It becomes a
-  cursor and checkpoint per project. `SnapshotRequired` is per project too.
-- **Locally, the logs stay in one file.** `change_log` gains a sequence per
-  project in a migration. One file stays one backup.
+- **Positions are per log.** `FeedPosition` was one cursor per workspace
+  (`packages/contracts/src/homes/identities.ts`). Each project has a log,
+  and the workspace one of its own for what has no project; a place in a
+  log is its sequence and checkpoint. `SnapshotRequired` is per log too.
+- **Locally, the logs stay in one file.** `change_log` keeps the store's one
+  order, and each change gains its place in its log, in a table beside it
+  (migration 0121). One file stays one backup.
 - **It is the expensive decision to reverse.** Moving, serving and copying a
   project apart all depend on it, so it comes first (1.1).
 
@@ -408,9 +410,10 @@ Smallest first, as the review listed them.
 
 This is the phase that is expensive to reverse.
 
-- **1.1 A log per project.** A cursor and checkpoint per project, and
-  `SnapshotRequired` per project. `change_log` gains a sequence per project
-  in one migration.
+- **1.1 A log per project,** and one of the workspace's own for what has
+  no project. A place in each log is a sequence and a checkpoint, and
+  `SnapshotRequired` is per log. Each change gains its place in one
+  migration.
 - **1.2 Objects on the log.** This is the sync plan's Phase 1, with:
   - deadlines in objects;
   - fields that differ by device kept apart;

@@ -248,8 +248,8 @@ describe('a store the release before made', () => {
               SELECT unfilled_before FROM change_log_history`
             assert.isAbove(unfilledBefore, 1)
             const feed = Effect.gen(function* () {
-              // Each change once, though a project's own is on two logs, its project's and the home's.
-              const changes = (yield* queries.changesSince(0, 1000)).filter((change, n, all) => all[n - 1]?.cursor !== change.cursor)
+              const changes = yield* queries.changesSince(0, 1000)
+              assert.strictEqual(new Set(changes.map((change) => change.cursor)).size, changes.length)
               const tasks = yield* sql<{ cursor: number; taskId: string | null }>`
                 SELECT c.cursor, ${sql.unsafe(taskOfChange)} AS task_id FROM change_log c ORDER BY c.cursor`
               return changes.map((change, n) => ({

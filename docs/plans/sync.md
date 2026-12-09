@@ -154,7 +154,7 @@ Most of what a Linear-style engine needs on the server is built:
 | Linear | Althar today |
 |---|---|
 | An ordered sync log, `lastSyncId` | `change_log.cursor`, added in the transaction that makes the change (`Ledger.record`, `Ledger.notify`) |
-| Catch up from a cursor, a full bootstrap when too far behind | `WatchFrom(position)`, or `SnapshotRequired` (`elsewhere`, `mismatch`, `too_old`) in `packages/runtime/src/api/home.ts` |
+| Catch up from a cursor, a full bootstrap when too far behind | `WatchFrom` from a place in each log, or `SnapshotRequired` for one log (`elsewhere`, `mismatch`, `too_old`) in `packages/runtime/src/api/home.ts` |
 | Nothing like it | A checkpoint on each entry, so a restored or moved home is caught rather than skipped (`FeedPosition`) |
 | Ids made on the client | The window makes a project's id (`proj_` and a UUIDv7) |
 | No id to de-duplicate a resent transaction | Every command carries an id, and a retry is answered from the first one's receipt |
@@ -256,22 +256,23 @@ An **object** is what a screen is made of, of a kind the contract names:
   ([Versions](#versions)).
 
 On the wire, all of this is additive within API version 2, which the
-shape's 1.1 began ([shape](shape.md)):
+shape's 1.1 began ([shape](shape.md)). A client older than version 2 is
+refused, with words that say which to update (`ApiVersionMismatch`), as a
+watch from one cursor can't go on in many logs.
 
 - `WatchFrom` takes `objects`: the kinds it wants and the collections it
-  follows (threads' items, to start with).
-  So does `Watch`, which a window on its own computer's home uses.
-- `WatchFrom` takes `deltas`, as `Watch` does. Today a phone, and a window on
-  a remote home, are sent an agent's message whole each time it grows.
+  follows (threads' items, to start with). So does `Watch`.
+- `WatchFrom` takes `deltas`, as `Watch` does (1.1 added it), so an agent's
+  message as it grows isn't sent whole each time.
 - `Changed` gains an optional `object`, an open union by kind, or
   `gone: true`.
 - `ConnectionInfo` gains `projections`, a number per kind.
 
-An older client passes them over and re-reads as now. A newer client on an
-older home gets no objects and re-reads as now. To follow other threads, a
-client opens a new watch from the position it holds and closes the old one.
-The cursor and checkpoint mean nothing is missed between them. Only the
-streaming text, which isn't in the log, starts whole again.
+A client of version 2 that doesn't ask for objects gets none and re-reads as
+now. To follow other threads, a client opens a new watch from the places it
+holds, one in each log, and closes the old one. The checkpoints mean nothing
+is missed between them. Only the streaming text, which isn't in the log,
+starts whole again.
 
 ```mermaid
 sequenceDiagram
@@ -432,8 +433,8 @@ stateDiagram-v2
 - **Objects and their position are written together,** in one transaction.
   A crash between the two leaves the store at the older position, never
   ahead of what it holds.
-- **On launch and reconnect a client resumes** from the position it kept
-  (`WatchFrom`). After `SnapshotRequired` it reads the scope again. For a kind
+- **On launch and reconnect a client resumes** from the places it kept,
+  one in each log (`WatchFrom`). After `SnapshotRequired` it reads the scope again. For a kind
   whose projection number changed, it drops what it kept of that kind and
   reads it again.
 - **Reading again is spread out.** After a home is restored or moved, or
