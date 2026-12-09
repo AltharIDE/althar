@@ -29,9 +29,10 @@ export const workerRunRefusal = (input: {
   Effect.gen(function* () {
     const { platform, projectId, workerId } = input
     const name = workerCalled(platform, projectId, workerId)
+    // Its folder there open, or kept while its stream comes back: it runs there, once the worker is back if it is between streams.
+    if (platform?.holds?.({ workerId, projectId, worktree: input.worktree }) === true) return undefined
     if (platform?.list(projectId).some((one) => one.workerId === workerId) !== true)
       return `${name} isn’t connected. Start it again, or run this once it’s back.`
-    if (platform.holds?.({ workerId, projectId, worktree: input.worktree }) === true) return undefined
     const enrolled = platform.enrolled?.()?.find((one) => one.workerId === workerId)
     const listed = platform.list(projectId).find((one) => one.workerId === workerId)
     if (listed?.sideBySide === true)

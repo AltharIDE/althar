@@ -97,6 +97,7 @@ export const WINDOW_ACTIONS = {
   openChange: { tool: 'open_task_pull_request' },
   mergeHere: { word: 'accept_task' },
   pushHere: { word: 'push_accepted_task' },
+  pushFromWorker: { tool: 'push_task' },
   pushBranch: { tool: 'push_task_branch' },
   accept: { word: 'merge_pull_request' },
   push: { tool: 'push_task' },
