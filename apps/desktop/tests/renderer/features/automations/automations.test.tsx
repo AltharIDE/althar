@@ -608,6 +608,35 @@ describe('an automation’s page', () => {
     expect(screen.queryByRole('button', { name: /Every weekday at 9:00/ })).toBeNull()
   })
 
+  it('shows what a read says once the save is done and the read is past it, though another change, the coordinator’s, made it differ from what was sent', async () => {
+    let reads = 0
+    const getAutomation = vi.fn(async () => {
+      reads += 1
+      // The first read, then the one after the feed says it changed: the person's save (revision 2) and the coordinator's after it (3).
+      return reads === 1
+        ? { cursor: 6, automation: automationView({ revision: 1 }) }
+        : {
+            cursor: 7,
+            automation: automationView({
+              revision: 3,
+              definition: definition({ schedule: { every: 'week', days: [2], at: '10:00' } }),
+              schedule: { every: 'week', days: [2], at: '10:00' },
+            }),
+          }
+    })
+    const changeAutomation = vi.fn(async () => undefined)
+    const { client, emit } = fakeClient({ getAutomation, changeAutomation })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Monthly…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(changeAutomation).toHaveBeenCalledTimes(1))
+    act(() => emit(changed('automation', 'auto1', null)))
+    // Neither is what was sent, and it is past the revision the page had: the page is what the read says.
+    expect(await screen.findByRole('button', { name: /Every Tuesday at 10:00/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Monthly/ })).toBeNull()
+  })
+
   it('says what it can’t do, keeping what the runtime kept', async () => {
     const getAutomation = vi.fn(async () => ({ cursor: 6, automation: automationView() }))
     const { client } = fakeClient({

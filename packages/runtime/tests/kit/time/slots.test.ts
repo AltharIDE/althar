@@ -3,6 +3,7 @@ import { assert, describe, it } from '@effect/vitest'
 
 import {
   instantOf,
+  keepsSlot,
   lastCome,
   localOf,
   MOST_STAGGER,
@@ -181,6 +182,23 @@ describe('slots', () => {
     // Asleep in London on Tuesday evening, awake in New York: Wednesday's 9:00 is 9:00 there.
     assert.strictEqual(nextToCome(WEEKDAYS, utc('2026-10-20T20:00'), 'America/New_York'), '2026-10-21T09:00')
     assert.strictEqual(instantOf('2026-10-21T09:00', 'America/New_York'), utc('2026-10-21T13:00'))
+  })
+
+  it('keeps the slot that has come under the schedule it replaces too, in its stagger or not, and not one only the new schedule has', () => {
+    const sixDays: Schedule = { every: 'week', days: [1, 2, 3, 4, 5, 6], at: '09:00' }
+    const reordered: Schedule = { every: 'week', days: [5, 4, 3, 2, 1], at: '09:00' }
+    const stagger = 3 * 60_000
+    // Wednesday 21 October 2026, 9:01 in London (8:01 UTC): the 9:00 slot, which starts at 9:03, is still to run, and both have it.
+    assert.isTrue(keepsSlot(WEEKDAYS, sixDays, utc('2026-10-21T08:01:00'), LONDON, stagger))
+    assert.isTrue(keepsSlot(WEEKDAYS, reordered, utc('2026-10-21T08:01:00'), LONDON, stagger))
+    assert.isTrue(keepsSlot(WEEKDAYS, WEEKDAYS, utc('2026-10-21T08:01:00'), LONDON, stagger))
+    // Saturday's 9:00, started at 9:03, is only in the longer one: it counts from the change.
+    assert.isFalse(keepsSlot(WEEKDAYS, sixDays, utc('2026-10-24T08:05:00'), LONDON, stagger))
+    // A different time of day isn't the same slot.
+    assert.isFalse(keepsSlot(WEEKDAYS, { ...WEEKDAYS, at: '09:02' }, utc('2026-10-21T08:10:00'), LONDON, stagger))
+    // A monthly one the old schedule had too, on its day: kept.
+    const first: Schedule = { every: 'month', on: { day: 1 }, at: '09:00' }
+    assert.isTrue(keepsSlot(first, first, utc('2026-11-01T09:00:00'), LONDON, 0))
   })
 
   it('lets a slot start late by half the time to the next, at most twelve hours', () => {

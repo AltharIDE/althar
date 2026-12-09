@@ -189,6 +189,15 @@ export const nextToCome = (schedule: Schedule, now: number, zone: string, stagge
 }
 
 /**
+ * Whether the slot that has come last under a schedule is one the schedule it replaces had too: a change keeps it, to run still, one in
+ * its stagger or waiting for the computer to settle, where a slot only the new schedule has isn't owed.
+ */
+export const keepsSlot = (before: Schedule, after: Schedule, now: number, zone: string, stagger = 0): boolean => {
+  const slot = lastCome(after, now, zone, stagger)
+  return lastCome(before, instantOf(slot, zone) + stagger, zone, stagger) === slot
+}
+
+/**
  * How long after its time a slot may still start: half the time to the
  * next, at most 12 hours. A weekday 9:00 runs until 14:00, even on a Friday;
  * an hourly one only within half an hour.

@@ -141,14 +141,23 @@ export const useAutomation = (automationId: string): AutomationModel => {
   // Changes in the order they were made: only the latest failing reads again.
   const made = useRef(0)
   // The definition last sent, kept over what is read until a read has it: a read already on its way when Done was pressed answers with
-  // what the automation was, and mustn't take the page back to it, or the label and the date apart, while the save is pending.
-  const [sent, setSent] = useState<AutomationDefinition | null>(null)
+  // what the automation was, and mustn't take the page back to it, or the label and the date apart, while the save is pending. It
+  // remembers the revision the page stood at, and how many writes of it are still on their way: once they are all done and a read is
+  // past that revision, whatever it says is the page's, a change made elsewhere since included.
+  const [sent, setSent] = useState<{
+    readonly definition: AutomationDefinition
+    readonly revision: number
+    readonly open: number
+  } | null>(null)
   // A review-scope choice is held over reads that started before the write, too, until the read after it.
   const [scope, setScope] = useState<{ readonly requested: boolean } | null>(null)
   const scopeWrite = useRef(0)
   const fresh = read.data?.automation ?? null
-  const confirmed = fresh !== null && sent !== null && canonical(fresh.definition) === canonical(sent)
-  const saved = fresh !== null && sent !== null && !confirmed ? editedBy(fresh, sent) : fresh
+  const confirmed =
+    fresh !== null &&
+    sent !== null &&
+    (canonical(fresh.definition) === canonical(sent.definition) || (sent.open === 0 && (fresh.revision ?? 0) > sent.revision))
+  const saved = fresh !== null && sent !== null && !confirmed ? editedBy(fresh, sent.definition) : fresh
   const view =
     saved !== null && saved.definition.work.kind === 'review' && scope !== null
       ? {
@@ -212,8 +221,13 @@ export const useAutomation = (automationId: string): AutomationModel => {
       const write = ++scopeWrite.current
       if (choice !== null) setScope(choice)
       // Not written into the cache, which a read in flight would write over: kept beside it, until a read has it.
-      setSent(definition)
+      setSent((was) => ({
+        definition,
+        revision: was?.revision ?? view?.revision ?? 0,
+        open: (was?.open ?? 0) + 1,
+      }))
       void send(() => client.changeAutomation({ automationId, definition })).then(async () => {
+        setSent((was) => (was === null ? was : { ...was, open: Math.max(0, was.open - 1) }))
         if (choice === null || write !== scopeWrite.current) return
         await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
         if (write === scopeWrite.current) {
