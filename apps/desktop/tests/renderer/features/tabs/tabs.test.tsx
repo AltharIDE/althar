@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HomeCall, HomeSnapshot, HomeTask, ProjectSummary } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
+import { GATHER } from '../../../../src/renderer/data/feed'
 import { draftsOf } from '../../../../src/renderer/features/newProject/draft'
 import { TabsFrame, useLastRoom, useNewTab, useVisit } from '../../../../src/renderer/features/tabs/TabsFrame'
 import { glanceOf, memoryOf } from '../../../../src/renderer/features/tabs/useLoad'
@@ -242,8 +243,10 @@ describe('the window’s tabs', () => {
     emit(changed('card', 't9'))
     await waitFor(() => expect(tab('halyard, 3 calls wait on you')).toBeTruthy())
     // What changes elsewhere doesn't read them again.
+    const read = vi.mocked(client.listProjects).mock.calls.length
     emit(changed('thread_item', 'i1'))
-    expect(client.listProjects).toHaveBeenCalledTimes(2)
+    await act(() => new Promise((resolve) => setTimeout(resolve, GATHER * 2)))
+    expect(client.listProjects).toHaveBeenCalledTimes(read)
   })
 
   it('keep a project’s dot dark while its work is running, though the projects list counts it ready', async () => {
@@ -384,14 +387,23 @@ describe('the window’s tabs', () => {
     act(() => drafts.change(id, (now) => ({ ...now, name: 'Northwind', ink: 'umber' })))
     const northwind: ProjectSummary = { ...halyard, id, name: 'Northwind', slug: 'northwind', ink: 'umber' }
     vi.mocked(client.listProjects).mockResolvedValue({ cursor: 4, projects: [project, halyard, tessera, northwind] })
+    const read = vi.mocked(client.listProjects).mock.calls.length
     emit(changed('project', id))
-    await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(client.listProjects).mock.calls.length).toBeGreaterThan(read))
     await userEvent.click(screen.getByRole('button', { name: 'Made' }))
     await waitFor(() => expect(where()).toBe(`/projects/${id}`))
     // No view is named: a project with none kept opens on Home.
     expect(router.state.location.search).toEqual({})
     expect(drafts.get()).toBeNull()
-    expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'kestrel, work running', 'tessera, 2 calls wait on you', 'Northwind'])
+    await waitFor(() =>
+      expect(names()).toEqual([
+        'Home, 2 calls wait on you',
+        'Althar',
+        'kestrel, work running',
+        'tessera, 2 calls wait on you',
+        'Northwind',
+      ]),
+    )
     expect(tab('Northwind').getAttribute('aria-current')).toBe('page')
   })
 

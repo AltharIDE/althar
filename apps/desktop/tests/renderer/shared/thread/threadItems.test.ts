@@ -2,64 +2,19 @@ import type { ThreadItem } from '@althar/contracts'
 import { describe, expect, it } from 'vitest'
 
 import { isFinished } from '../../../../src/renderer/shared/calls/calls'
-import { mergeItems, messageMove, queuedOf, sending, settled, unsent } from '../../../../src/renderer/shared/items/items'
+import { mergeItems, messageMove, queuedOf, sending, unsent } from '../../../../src/renderer/shared/items/items'
 import { type Block, blocksOf } from '../../../../src/renderer/shared/thread/thread'
-import { card, items } from '../../../fixtures'
+import { items } from '../../../fixtures'
 
 /*
- * A thread's items as the window holds them: which can't change any more (so
- * they aren't read again), the person's own sends and what waits its turn,
- * and a tool call as a turn draws it.
+ * A thread's items as the window holds them: the person's own sends and what
+ * waits its turn, and a tool call as a turn draws it.
  */
 
 const turnOf = (thread: ReadonlyArray<ThreadItem>): Extract<Block, { kind: 'turn' }> | undefined =>
   blocksOf({ items: thread, turnRunning: false, worktree: '/w/kestrel' }, new Map(), () => 'just now').find(
     (block): block is Extract<Block, { kind: 'turn' }> => block.kind === 'turn',
   )
-
-describe('what can’t change any more', () => {
-  it('settles a task card once its task settled', () => {
-    expect(settled(items.card(card({ phase: 'running' })))).toBe(false)
-    expect(settled(items.card(card({ phase: 'settled' })))).toBe(true)
-  })
-
-  it('keeps a merge line’s card read again until every pull request on it has merged', () => {
-    const [moving] = [items.mergeLine()]
-    expect(moving && settled(moving)).toBe(false)
-    const done = items.mergeLine({
-      rows: [{ number: 778, title: 'Retry', url: 'https://github.com/kestrel/api/pull/778', state: 'merged' }],
-    })
-    expect(settled(done)).toBe(true)
-  })
-
-  it('settles a question once it is answered or withdrawn', () => {
-    expect(settled(items.question())).toBe(false)
-    expect(settled(items.question({ state: 'answered' }))).toBe(true)
-    expect(settled(items.question({ state: 'withdrawn' }))).toBe(true)
-  })
-
-  it('settles a run or a setup once it ended', () => {
-    const ended = { at: '2026-09-29T12:05:00.000Z', code: 0, stopped: false, last: null }
-    expect(settled(items.run())).toBe(false)
-    expect(settled(items.run({ ended }))).toBe(true)
-    expect(settled(items.setup())).toBe(false)
-    expect(settled(items.setup({ ended: { ...ended, timedOut: false } }))).toBe(true)
-  })
-
-  it('settles a push the lead asked for once it is no longer open', () => {
-    expect(settled(items.push())).toBe(false)
-    expect(settled(items.push({ state: 'pushed' }))).toBe(true)
-  })
-
-  it('settles drafts once filed, posted or discarded, and what was said once written', () => {
-    expect(settled(items.draft())).toBe(false)
-    expect(settled(items.draft({ state: 'filed' }))).toBe(true)
-    expect(settled(items.review())).toBe(false)
-    expect(settled(items.review({ state: 'posted' }))).toBe(true)
-    for (const said of [items.says('Done.'), items.thinks('Hm.'), items.notice({ title: 'Compacted' }), items.step(), items.arrival()])
-      expect(settled(said)).toBe(true)
-  })
-})
 
 describe('what the person sent', () => {
   it('keeps one motion identity when a stale prediction is corrected into the queue, then delivered', () => {

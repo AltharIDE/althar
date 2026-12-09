@@ -20,9 +20,10 @@ import {
   type UndoTurnResult,
   refusedAs,
   refusalOf,
+  touches,
 } from '@althar/contracts'
 
-import { goalsSetBy, messageOf, type StuckAnswer } from '../../data/client'
+import { goalsSetBy, messageOf, newCommandId, type StuckAnswer } from '../../data/client'
 import {
   type MergeStanding,
   type Pressing,
@@ -45,6 +46,7 @@ import { commitsToShip } from '../../shared/tasks/shipping'
 import { type Choice, startOf } from '../../shared/models/models'
 import type { OutputSoFar } from '../../shared/items/handed'
 import type { Heard } from '../../shared/items/heard'
+import { isSending } from '../../shared/items/items'
 import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
 import type { Streamed } from '../../shared/thread/thread'
 import { useServices } from '../../data/Services'
@@ -401,7 +403,7 @@ export interface TaskModel {
 }
 
 export const useTask = (threadId: string): TaskModel => {
-  const { client, cache, feed } = useServices()
+  const { client, cache, feed, synced } = useServices()
   // Kept by the window: back on the board meanwhile, its card says Merging, and why it didn't, if it doesn't.
   const merge = useMerge()
   const read = reads(client)
@@ -428,7 +430,6 @@ export const useTask = (threadId: string): TaskModel => {
     thread,
     threadId,
     head: () => client.getThread({ threadId, limit: 0 }),
-    page: (before) => client.getThread({ threadId, before, limit: PAGE }),
     version: (snapshot) => snapshot.conversationVersion,
     // A head of the conversation before an undo rewrote it goes; one after the window last read it reads it whole again.
     over: (head, held) => {
@@ -456,8 +457,10 @@ export const useTask = (threadId: string): TaskModel => {
           )
         return true
       }
-      // Its project's rules, which belong to no thread: by their switch it may allow everything now, or no longer. Its head again.
-      if (event._tag === 'Changed' && event.aggregateType === 'policy' && event.projectId === held?.project.id) return 'head'
+      // Its project's name or rules, which belong to no thread and every thread of it says (`threads`): by the rules' switch
+      // it may allow everything now, or no longer. Its head again.
+      if (event._tag === 'Changed' && touches(event).some((place) => place.place === 'threads' && place.projectId === held?.project.id))
+        return 'head'
       // Its card, which belongs to no thread: what it waits for moved on, as a task it waits for did (tasks wait for their blockers).
       if (event._tag === 'Changed' && event.aggregateType === 'card' && event.aggregateId === held?.task.id) return 'head'
       return undefined
@@ -470,7 +473,7 @@ export const useTask = (threadId: string): TaskModel => {
     },
   })
   const { snapshot, error } = conversation
-  const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
+  const { newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
   const shownChange = snapshot === null ? null : shownChangeOf(snapshot.task.changes)
@@ -698,14 +701,17 @@ export const useTask = (threadId: string): TaskModel => {
         { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control, goalsSetBy(client)) }) },
       ),
     sendNow: conversation.sendNow,
-    // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (what an undo takes back): it stays, busy, so a refusal lands in it.
     undoTurn: async (itemId) => {
       mark(presses.undo, 1)
       try {
-        const result = await client.undoTurn({ itemId })
-        // Undone: the turn and what came after go from the thread at once, and its newest page is read again behind it.
+        // Undone: the turn and what came after go from the thread from the press, held so over the store's items until the
+        // conversation rewritten arrives, and its newest page is read again behind it.
         const from = snapshot?.items.find((item) => item.id === itemId)?.sequence
-        if (from !== undefined) setSnapshot((current) => ({ ...current, items: current.items.filter((item) => item.sequence < from) }))
+        const gone = from === undefined ? [] : (snapshot?.items ?? []).filter((item) => item.sequence >= from && !isSending(item.id))
+        const commandId = newCommandId()
+        const result = await synced.press({ commandId, edits: gone.map((item) => ({ kind: 'item', id: item.id, to: () => null })) }, () =>
+          client.undoTurn({ commandId, itemId }),
+        )
         void newest('head', client.getThread({ threadId, limit: PAGE }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
         return result
       } finally {

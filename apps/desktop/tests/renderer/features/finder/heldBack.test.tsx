@@ -137,12 +137,22 @@ describe('Up next while tasks are held back', () => {
     const { client } = fakeClient({ getBoard: vi.fn(async () => board()), startAnyway })
     withServices(<Board />, client)
     await userEvent.click(within(await waitFor(() => rowOf('Waiting b'))).getByRole('button', { name: 'Start anyway' }))
-    expect(startAnyway).toHaveBeenCalledWith({ taskId: 'b' })
+    // Under the command the store holds its press by.
+    expect(startAnyway).toHaveBeenCalledWith({ taskId: 'b', commandId: expect.any(String) })
     // Before the runtime answers, it is at work and out of the line.
     expect(region('Running').getByText('Waiting b')).toBeTruthy()
     expect(region('Up next').queryByText('Waiting b')).toBeNull()
     await act(async () => answer(true))
     expect(region('Running').getByText('Waiting b')).toBeTruthy()
+  })
+
+  it('puts it back in line at once, saying nothing, where nothing of it waited any more', async () => {
+    const { client } = fakeClient({ getBoard: vi.fn(async () => board()), startAnyway: vi.fn(async () => false) })
+    withServices(<Board />, client)
+    await userEvent.click(within(await waitFor(() => rowOf('Waiting b'))).getByRole('button', { name: 'Start anyway' }))
+    await waitFor(() => expect(region('Up next').getByText('Waiting b')).toBeTruthy())
+    expect(region('Running').queryByText('Waiting b')).toBeNull()
+    expect(screen.queryByText(/Nothing of it waited/)).toBeNull()
   })
 
   it('puts it back in line, saying why, where the runtime refuses it', async () => {

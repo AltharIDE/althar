@@ -249,8 +249,10 @@ const BUSY = `  const busy = useCallback(async (mark, taskId, act, to) => {
     set(true)
     setError(null)
     setFailed(({ [taskId]: _, ...rest }) => rest)
-    if (to !== undefined) setMoved((now) => new Map([...now, [taskId, to]]))
-    try { await act(); return true } catch (failure) { fail(failure); return false } finally { set(false) }
+    const commandId = newCommandId()
+    let moving
+    if (to !== undefined) moving = synced.press({ commandId, edits: [{ kind: 'card', id: taskId, to: (card) => ({ ...card, to }) }] }, () => act(commandId))
+    try { await (moving ?? act(commandId)); return true } catch (failure) { fail(failure); return false } finally { set(false) }
   }, [])`
 
 /** A view model, which reads what it needs and returns `model`. */
@@ -279,6 +281,11 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
     viewModel(
       `{ set: (on) => void press({ show, send: () => client.set(on), back: read }) }`,
       `  const press = usePress()\n  const show = () => cache.setQueryData(key, on)`,
+    ),
+    // A press on the window's store shows its edits before its send goes, awaited or not.
+    viewModel(
+      `{ clear: async (taskId) => { const commandId = newCommandId(); await synced.press({ commandId, edits: [{ kind: 'card', id: taskId, to: () => null }] }, () => client.clear({ commandId, taskId })); close() } }`,
+      `  const { synced } = useServices()`,
     ),
     // A function that shows only what it is given, given something to show, past marking its press under way.
     viewModel(
@@ -348,6 +355,13 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
     // Nor does one given nothing to show.
     {
       code: viewModel(`{ remove: () => void press({ send: () => client.remove(id), back: fail }) }`, `  const press = usePress()`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    {
+      code: viewModel(
+        `{ remove: async () => { await synced.press({ commandId, edits: [] }, () => client.remove({ commandId, id })); close() } }`,
+        `  const { synced } = useServices()`,
+      ),
       errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
     },
     // A model behind a check, or said to be of a type, and one returned as the hook is written.

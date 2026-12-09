@@ -10,15 +10,18 @@ import { follow } from './feed'
 import { readModelsAhead } from './models'
 import { makeQueryClient, reads } from './reads'
 import type { Host, Services } from './Services'
+import { keptFor, startSync } from './synced'
 
 /*
- * The window opening: it connects to the runtime, reads the projects and
- * watches every change after that read, then reads what the place it opens
- * on shows, and opens. Every other open tab's place is read once it has
- * opened, so going to any of them is instant without the launch waiting on
- * the slowest; one clicked before its read is done joins that read. Each
- * agent is asked again, once a launch, without holding up the window. Models
- * are read ahead for a home with projects, and otherwise on demand.
+ * The window opening: it connects to the runtime, starts its store, which
+ * holds the projects for as long as the window is open and watches every
+ * change after its read, reads the projects as listed, then reads what the
+ * place it opens on shows, and opens. Every other open tab's place is read
+ * once it has opened, so going to any of them is instant without the launch
+ * waiting on the slowest; one clicked before its read is done joins that
+ * read. Each agent is asked again, once a launch, without holding up the
+ * window. Models are read ahead for a home with projects, and otherwise on
+ * demand.
  */
 
 /** Why the window didn't open, in words: a refusal by its code in the window's words, else as it was said. */
@@ -44,7 +47,14 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
   if (home?.current.kind === 'https' && relays !== undefined) void host.homes?.relays?.(relays).catch(() => undefined)
   const cache = makeQueryClient()
   const read = reads(client)
-  // Watched from where the projects were read: nothing after is missed. Unread, from now.
+  // The window's store, kept in memory for this home while the window lives: one connected again opens on it.
+  const synced = await startSync(
+    client.home,
+    keptFor(home !== undefined && home.current.kind !== 'local' ? home.current.home.homeId : 'local'),
+  )
+  // The store watches from where it first read, the projects, held for as long as the window is: what is read after it
+  // is followed from there, and nothing after is missed.
+  await timed('first-collections', () => synced.hold({ of: 'projects' }))
   const listed = await timed('first-projects', () =>
     cache.fetchQuery(read.projects()).catch((failure: unknown) => {
       // A runtime of another API version answers every call the same; the window never half-opens over it.
@@ -53,12 +63,11 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
     }),
   )
   // Where each of the home's logs stood as the projects were read: on another computer's home, checked as its own.
-  const positions =
-    home !== undefined && home.current.kind !== 'local' ? checkedPositions(listed?.positions, home.current.home.homeId) : listed?.positions
-  const feed = follow(client, cache, positions)
+  if (home !== undefined && home.current.kind !== 'local') checkedPositions(listed?.positions, home.current.home.homeId)
+  const feed = follow(client, cache, synced)
   // On another computer's home, a new project's folders are the home's own.
-  const services: Services = { client, host: client.connection === undefined ? host : foldersOnHome(host, client), cache, feed }
-  const router = makeRouter({ client, cache })
+  const services: Services = { client, host: client.connection === undefined ? host : foldersOnHome(host, client), cache, feed, synced }
+  const router = makeRouter({ client, cache, synced })
   await timed('first-route', () => router.load())
   host.startup?.('open-window-resolved', Math.round(performance.now() - began))
 

@@ -5,7 +5,7 @@ import type { Kept } from '../kept/kept'
 import type { Press } from '../store/presses'
 import { makeStore, type Need, type Store } from '../store/store'
 import type { Home } from './home'
-import { askOf, makeLoader } from './loader'
+import { askOf, makeLoader, type Pages } from './loader'
 
 /*
  * What keeps the store current with its home (docs/plans/sync.md, 2.2): it opens on what was kept, watches the feed
@@ -37,8 +37,11 @@ export interface Sync {
   readonly hold: (key: CollectionKey) => Effect.Effect<void>
   /** A screen lets a collection go. */
   readonly release: (key: CollectionKey) => Effect.Effect<void>
-  /** A screen reaches the end of what is held: its next older page, done once read. */
-  readonly older: (key: CollectionKey) => Effect.Effect<void>
+  /**
+   * A screen reaches the end of what is held: its next older page, done once read, or failed with why the home couldn't
+   * read it, for the screen to say.
+   */
+  readonly older: (key: CollectionKey) => Effect.Effect<void, unknown>
   /**
    * Shows a press at once, before anything waits, and sends it where it is run: its answer is the send's own. It is let
    * go as what it caused arrives; taken back where the home refuses it by a code; and where the send fails otherwise, or
@@ -60,11 +63,11 @@ const refusedByHome = (cause: Cause.Cause<unknown>) => {
   return refusalOf(error) !== undefined && !refusedAs(error, 'ConnectionClosed') && !refusedAs(error, 'CommandRefused', 'outcome_unknown')
 }
 
-export const makeSync = (home: Home, options: { readonly kept?: Kept } = {}) =>
+export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly pages?: Pages } = {}) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const store = makeStore()
-    const { kept } = options
+    const { kept, pages } = options
     const state = kept === undefined ? undefined : yield* Effect.orElseSucceed(kept.read, () => undefined)
     if (state !== undefined) store.restore(state)
     // A kind the home works out anew is let go before anything is shown of it; and again each time the watch starts.
@@ -111,7 +114,8 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept } = {}) =>
           }
           needs.push(need)
         }
-        if (needs.length > 0) yield* Effect.forkIn(loader.load(needs), scope)
+        // A read that fails shows as failed in the store, and is asked again.
+        if (needs.length > 0) yield* Effect.forkIn(Effect.ignore(loader.load(needs)), scope)
         if (waits && again === undefined)
           again = yield* Effect.forkIn(
             Effect.andThen(
@@ -129,19 +133,23 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept } = {}) =>
       }),
     )
 
-    const loader = yield* makeLoader(home, store, (asked, sent, failed) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis
-        for (const need of asked) {
-          const still = store.needs(need.key)
-          const same = still !== undefined && JSON.stringify(askOf(still)) === JSON.stringify(askOf(need))
-          if (failed || (same && !store.restartedSince(need.key, sent))) {
-            stuck.set(collectionName(need.key), now)
-            if (!failed) store.stuck(need.key)
-          } else stuck.delete(collectionName(need.key))
-        }
-        yield* settle
-      }),
+    const loader = yield* makeLoader(
+      home,
+      store,
+      (asked, sent, failed) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          for (const need of asked) {
+            const still = store.needs(need.key)
+            const same = still !== undefined && JSON.stringify(askOf(still, pages)) === JSON.stringify(askOf(need, pages))
+            if (failed || (same && !store.restartedSince(need.key, sent))) {
+              stuck.set(collectionName(need.key), now)
+              if (!failed) store.stuck(need.key)
+            } else stuck.delete(collectionName(need.key))
+          }
+          yield* settle
+        }),
+      pages,
     )
 
     /** What changed is kept a moment after, once for whatever changes meanwhile: all of it again where a write failed. */
@@ -252,7 +260,8 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept } = {}) =>
           }
           const need = store.needs(key)
           if (need === undefined) return
-          yield* loader.load([need])
+          // Its screen reads a failure from the store, which marks it.
+          yield* Effect.ignore(loader.load([need]))
         }),
       release: (key) =>
         Effect.gen(function* () {

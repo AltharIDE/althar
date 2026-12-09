@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,8 +18,9 @@ import {
   definition,
   fakeClient,
   items,
+  project,
 } from '../../../fixtures'
-import { useSettingsOf, withServices } from '../../../render'
+import { providing, servicesFor, storeSettled, useSettingsOf, withServices } from '../../../render'
 
 /* On this Mac's clock: Tuesday 29 September 2026, at noon. */
 const local = (day: number, hours: number, minutes = 0) => new Date(2026, 8, day, hours, minutes).toISOString()
@@ -96,28 +97,30 @@ describe('an automation’s card in the coordinator’s thread', () => {
 
   it('turns a proposed one on by its item, on from the press, through the card read again before the answer', async () => {
     let answer: () => void = () => undefined
-    const { client, emit } = fakeClient({
-      getCoordinator: talking(items.automation({}, 'ia1')),
+    let card = items.automation({}, 'ia1')
+    const { client, emit, cursor } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [card] })),
       turnOnAutomation: vi.fn(() => new Promise<void>((resolve) => (answer = resolve))),
-      getThreadItem: vi.fn(async () => items.automation({}, 'ia1')),
     })
-    withServices(<Project />, client)
+    const services = servicesFor(client)
+    render(<Project />, { wrapper: providing(services) })
     await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
     expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
     // Folded to its line at once, as it will be once on.
     expect(screen.getByText(/^is on\./)).toBeTruthy()
     // Its card read again before the runtime answers, still proposed: it stays on.
+    vi.mocked(client.getCoordinator).mockClear()
     act(() => emit(changed('thread_item', 'ia1', 'thc')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'ia1' }))
-    await act(async () => {})
+    await waitFor(() => expect(client.getCoordinator).toHaveBeenCalledWith({ projectId: 'p1' }))
+    await storeSettled(services, cursor(), { threadId: 'thc' })
     expect(screen.getByText(/^is on\./)).toBeTruthy()
-    // Answered, the card as read after says where it stands.
-    vi.mocked(client.getThreadItem).mockResolvedValue(items.automation({ state: 'on' }, 'ia1'))
+    // Answered, the card as the store reads it after says where it stands.
+    card = items.automation({ state: 'on' }, 'ia1')
     await act(async () => answer())
     act(() => emit(changed('thread_item', 'ia1', 'thc')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledTimes(2))
     expect(await screen.findByText(/^is on\./)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+    expect(client.getThreadItem).not.toHaveBeenCalled()
   })
 
   it('tries a proposed one once by its item, pressed until the card comes back', async () => {
@@ -276,18 +279,24 @@ describe('an automation’s card in the coordinator’s thread', () => {
 
   it('reads its cards again as one of the project’s automations changes or runs', async () => {
     const card = items.automation({}, 'ia1')
-    const getThreadItem = vi.fn(async () => ({ ...card, content: { ...(card.content as object), state: 'on' } }) as typeof card)
-    const { client, emit } = fakeClient({ getCoordinator: talking(card), getThreadItem })
+    let now = card
+    const { client, emit } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [now] })),
+      // The projects as the home lists them, naming the coordinator's thread: the store reads its conversation again,
+      // its cards with it, as the project's automations move.
+      listProjects: vi.fn(async () => ({ cursor: 0, projects: [{ ...project, coordinatorThreadId: 'thc' }] })),
+    })
     withServices(<Project />, client)
     await screen.findByText('Off', { exact: true })
+    now = { ...card, content: { ...(card.content as object), state: 'on' } } as typeof card
     act(() => emit(changed('automation', 'auto1', null)))
-    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'ia1' }))
     expect(await screen.findByText(/^is on\./)).toBeTruthy()
-    getThreadItem.mockClear()
+    vi.mocked(client.getCoordinator).mockClear()
     // Another project's automation moves nothing here.
     act(() => emit(changed('automation_occurrence', 'occ1', null, 'p2')))
     await new Promise((resolve) => setTimeout(resolve, 60))
-    expect(getThreadItem).not.toHaveBeenCalled()
+    expect(client.getCoordinator).not.toHaveBeenCalled()
+    expect(client.getThreadItem).not.toHaveBeenCalled()
   })
 })
 

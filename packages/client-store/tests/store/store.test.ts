@@ -1,12 +1,14 @@
 import { assert, describe, it } from '@effect/vitest'
+import type { HeardEvent } from '@althar/contracts'
 import { Effect } from 'effect'
 
-import { makeStore, WAITS } from '../../src'
+import { type Edit, makeStore, WAITS } from '../../src'
 import { memoryKept, ownCard } from '../../src/testing'
 import {
   answer,
   before,
   card,
+  checkpointOf,
   changed,
   commandOf,
   gone,
@@ -129,8 +131,15 @@ describe('the store', () => {
     store.hold(ITEMS.key)
     store.hold(OPEN.key)
     store.read([OPEN], answer(10, [range([])]), 0)
-    // The feed reaches 13, a change at 12 touching the thread, unfollowed; the thread's first read was made at 11.
-    store.heard([changed(12, { aggregateType: 'user_input', threadId: THREAD }), changed(13, { objects: [card('task_01', 13)] })], 0)
+    // The feed reaches 13, a change at 12 touching the thread, unfollowed; the thread's first read was made at 11. Each
+    // is the next of the project's log; the home's order went on elsewhere between.
+    store.heard(
+      [
+        changed(12, { sequence: 11, aggregateType: 'user_input', threadId: THREAD }),
+        changed(13, { sequence: 12, objects: [card('task_01', 13)] }),
+      ],
+      0,
+    )
     store.read([ITEMS], answer(11, [range([item('item_1', 1, 9)], { version: 1 })]), 0)
     assert.strictEqual(viewOf(store, `items:${THREAD}`)?.stale, true)
     assert.deepStrictEqual(store.needs(ITEMS.key), { key: ITEMS.key, want: 'since', cursor: 11, version: 1 })
@@ -226,6 +235,70 @@ describe('the store', () => {
     store.read([OPEN], answer(6, [range([card('task_03', 6)])]), 0)
     assert.strictEqual(told, 1)
     assert.deepStrictEqual(titles(viewOf(store, `open:${PROJECT}`)?.members ?? []), ['task_03'])
+  })
+
+  it('tells who waits on where it stands of each batch it takes in, though nothing a screen reads moved', () => {
+    const store = makeStore()
+    store.hold(OPEN.key)
+    store.read([OPEN], answer(5, [range([card('task_01', 5)])]), 0)
+    let drawn = 0
+    let heard = 0
+    store.subscribe(() => (drawn += 1))
+    const stop = store.onHeard(() => (heard += 1))
+    // Another project's change: nothing held moves, but the store stands further on.
+    store.heard([changed(6, { log: OTHER, projectId: OTHER, aggregateId: 'task_09', objects: [] })], 0)
+    assert.deepStrictEqual([drawn, heard, store.cursor()], [0, 1, 6])
+    stop()
+    store.heard([changed(7, { log: OTHER, projectId: OTHER, aggregateId: 'task_09', objects: [] })], 0)
+    assert.strictEqual(heard, 1)
+  })
+
+  it("reads a log's collections again where a change isn't the one after where it stands, and goes on from that change", () => {
+    const store = makeStore()
+    store.hold(OPEN.key)
+    store.read([OPEN], answer(5, [range([card('task_01', 5)])]), 0)
+    const standing = () => store.positions()?.logs.find((one) => one.log === PROJECT)
+    // The one where it stands, heard again: passed over.
+    store.heard([changed(5, { objects: [card('task_01', 5, { title: 'again' })] })], 0)
+    assert.deepStrictEqual(
+      [viewOf(store, `open:${PROJECT}`)?.stale, titles(viewOf(store, `open:${PROJECT}`)?.members ?? [])],
+      [false, ['task_01']],
+    )
+    // One past the next: the log went on without the store. What it moved isn't taken from it; the log is read again.
+    store.heard([changed(8, { objects: [card('task_01', 8, { title: 'skipped to' })] })], 0)
+    assert.deepStrictEqual(
+      [viewOf(store, `open:${PROJECT}`)?.stale, titles(viewOf(store, `open:${PROJECT}`)?.members ?? [])],
+      [true, ['task_01']],
+    )
+    assert.deepStrictEqual(store.needs(OPEN.key), { key: OPEN.key, want: 'newest' })
+    assert.deepStrictEqual(standing(), { log: PROJECT, sequence: 8, checkpoint: checkpointOf(8) })
+    store.read([OPEN], answer(8, [range([card('task_01', 8, { title: 'read again' })])]), 0)
+    // From there it goes on as the log does.
+    store.heard([changed(9, { objects: [card('task_01', 9, { title: 'next' })] })], 0)
+    assert.deepStrictEqual(
+      [viewOf(store, `open:${PROJECT}`)?.stale, titles(viewOf(store, `open:${PROJECT}`)?.members ?? [])],
+      [false, ['next']],
+    )
+  })
+
+  it("reads a log's collections again where a change says another history: back under where it stood, or another at its place", () => {
+    for (const [sequence, checkpoint] of [
+      [4, checkpointOf(4)],
+      [5, '0'.repeat(32)],
+    ] as const) {
+      const store = makeStore()
+      store.hold(OPEN.key)
+      store.read([OPEN], answer(5, [range([card('task_01', 5)])]), 0)
+      store.heard([{ ...changed(6, { objects: [card('task_01', 6, { title: 'elsewhere' })] }), sequence, checkpoint } as HeardEvent], 0)
+      assert.deepStrictEqual(
+        [viewOf(store, `open:${PROJECT}`)?.stale, titles(viewOf(store, `open:${PROJECT}`)?.members ?? [])],
+        [true, ['task_01']],
+      )
+      assert.deepStrictEqual(
+        store.positions()?.logs.find((one) => one.log === PROJECT),
+        { log: PROJECT, sequence, checkpoint },
+      )
+    }
   })
 
   it('lets go of a kind the home now works out anew', () => {
@@ -513,16 +586,16 @@ describe('presses', () => {
     store.hold(OPEN.key)
     store.read([OPEN], answer(5, [range([card('task_01', 5, { title: 'old' })])]), 0)
     store.press({ commandId: commandOf(1), edits: [renaming('task_01', 'new')] }, 0)
-    store.heard([changed(7, { aggregateType: 'task', command: commandOf(1), objects: [] })], 1)
+    store.heard([changed(7, { sequence: 6, aggregateType: 'task', command: commandOf(1), objects: [] })], 1)
     // Sent with a later change, made before the one that named the press: it holds for later, but doesn't show it.
-    store.heard([changed(8, { objects: [card('task_01', 6, { title: 'old' })] })], 2)
+    store.heard([changed(8, { sequence: 7, objects: [card('task_01', 6, { title: 'old' })] })], 2)
     assert.deepStrictEqual(store.getSnapshot().presses, [commandOf(1)])
-    store.heard([changed(9, { objects: [card('task_01', 9, { title: 'new' })] })], 3)
+    store.heard([changed(9, { sequence: 8, objects: [card('task_01', 9, { title: 'new' })] })], 3)
     assert.deepStrictEqual(store.getSnapshot().presses, [])
     // Sent with a change naming it, made before that change, as a card the home worked out then said moved.
     store.press({ commandId: commandOf(2), edits: [renaming('task_01', 'newer')] }, 4)
-    store.heard([changed(11, { aggregateType: 'task', command: commandOf(2), objects: [] })], 5)
-    store.heard([changed(12, { command: commandOf(2), objects: [card('task_01', 10, { title: 'newer' })] })], 6)
+    store.heard([changed(11, { sequence: 9, aggregateType: 'task', command: commandOf(2), objects: [] })], 5)
+    store.heard([changed(12, { sequence: 10, command: commandOf(2), objects: [card('task_01', 10, { title: 'newer' })] })], 6)
     assert.deepStrictEqual(store.getSnapshot().presses, [])
   })
 
@@ -584,10 +657,30 @@ describe('presses', () => {
     // Its card came on the feed, in no collection held.
     store.heard([changed(5, { objects: [card('task_01', 5)] })], 0)
     store.press({ commandId: commandOf(1), edits: [renaming('task_01', 'new')] }, 0)
-    store.heard([changed(7, { aggregateType: 'task', command: commandOf(1), objects: [] })], 1)
+    store.heard([changed(7, { sequence: 6, aggregateType: 'task', command: commandOf(1), objects: [] })], 1)
     store.tick(WAITS.named)
     assert.deepStrictEqual(store.getSnapshot().presses, [commandOf(1)])
     store.tick(WAITS.named + 1)
+    assert.deepStrictEqual(store.getSnapshot().presses, [])
+  })
+
+  it('that wait until the home says their object is where they go, held past what named them, and bounded the same', () => {
+    const store = makeStore()
+    store.hold(OPEN.key)
+    store.read([OPEN], answer(5, [range([card('task_01', 5, { title: 'old' })])]), 0)
+    const settling: Edit = { ...renaming('task_01', 'new'), until: (synced) => synced.kind === 'card' && synced.settled }
+    store.press({ commandId: commandOf(1), edits: [settling] }, 0)
+    // Named, its card said as new as that, but not yet where it goes, as a card worked out before its lead stopped.
+    store.heard([changed(6, { command: commandOf(1), objects: [card('task_01', 6, { title: 'new' })] })], 1)
+    assert.deepStrictEqual(store.getSnapshot().presses, [commandOf(1)])
+    store.heard([changed(7, { objects: [card('task_01', 7, { title: 'new', settledAt: '2026-01-02T00:00:00.000Z' })] })], 2)
+    assert.deepStrictEqual(store.getSnapshot().presses, [])
+    // Never said there, it goes as a press whose object is never said again does: read again once its wait is out.
+    store.press({ commandId: commandOf(2), edits: [{ ...settling, until: () => false }] }, 3)
+    store.heard([changed(8, { command: commandOf(2), objects: [card('task_01', 8, { title: 'new' })] })], 4)
+    store.tick(4 + WAITS.named)
+    assert.deepStrictEqual(store.getSnapshot().presses, [commandOf(2)])
+    store.read([OPEN], answer(9, [range([card('task_01', 9, { title: 'new' })])]), 4 + WAITS.named + 1)
     assert.deepStrictEqual(store.getSnapshot().presses, [])
   })
 

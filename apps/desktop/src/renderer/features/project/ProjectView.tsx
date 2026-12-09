@@ -370,9 +370,10 @@ export function ProjectView({
   useEffect(() => onAutomationChange?.(automation, room), [automation, room, onAutomationChange])
   // The lanes the person collapsed, kept for every project, apart beside the conversation.
   const [folds, setFolds] = useFolds(both ? 'beside' : 'alone')
-  // The board as the person's moves on asides leave it, at once: one cleared gone, one made a task on it as work (`useAsideMoves`).
-  const asideMoves = useAsideMoves(useServices().client, board.board, model.project?.id ?? model.coordinator?.project.id ?? null)
-  const seen = asideMoves.over
+  // The board as the store shows it, the person's moves on asides held over it from the press: one cleared gone, one made a
+  // task on it as work (`useAsideMoves`).
+  const asideMoves = useAsideMoves(board.board)
+  const seen = board.board
   // The same lanes while the board and what merges stay as they were: the board's cards are measured, and drawn, only then.
   // Beside the conversation, its asides are there; the board alone keeps them behind its chip.
   const talkShown = shownOf(room).talk

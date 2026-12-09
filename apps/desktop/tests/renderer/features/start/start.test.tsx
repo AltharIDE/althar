@@ -557,10 +557,11 @@ describe('the start', () => {
     withServices(<Start onProject={onProject} />, client, fakeHost())
     await toTheProject()
     await userEvent.click(await screen.findByRole('button', { name: /Choose a folder/ }))
+    const read = vi.mocked(client.listProjects).mock.calls.length
     await userEvent.click(await screen.findByRole('button', { name: /Make the project/ }))
     // The projects are read again with it in them, and the welcome stays: where its code is, then a tracker.
     const hosts = await screen.findByRole('list', { name: 'Code hosts' })
-    await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(client.listProjects).mock.calls.length).toBeGreaterThan(read))
     expect(within(hosts).getByText('GitHub')).toBeTruthy()
     expect(within(hosts).getByText(/kestrel’s code is here/)).toBeTruthy()
     expect(within(hosts).queryByText('Linear')).toBeNull()

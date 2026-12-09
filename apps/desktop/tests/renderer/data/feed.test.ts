@@ -5,6 +5,7 @@ import type { ProjectList, ThreadSnapshot, WatchEvent } from '@althar/contracts'
 
 import { follow, GATHER, SAID_KEPT } from '../../../src/renderer/data/feed'
 import { continued, held, homeSince, keys, makeQueryClient, readFirst, reads, recheckStatus } from '../../../src/renderer/data/reads'
+import type { Synced } from '../../../src/renderer/data/synced'
 import {
   automationView,
   changed,
@@ -18,11 +19,12 @@ import {
   streamed,
   usageAccount,
 } from '../../fixtures'
+import { ofTheLogs } from '../../storeHome'
 
 /*
- * The window's cache and its one watch: what a change ends, read again
- * gathered or only marked, a read under way when a change came read once
- * more, and the screens hearing every change from when they listen.
+ * The window's cache beside its store: what a change the store hears ends, read again gathered or only marked, a read
+ * under way when a change came read once more, what happens now as it comes, and the screens hearing every change from
+ * when they listen.
  */
 
 beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }))
@@ -30,9 +32,8 @@ afterEach(() => void vi.useRealTimers())
 
 const settle = () => vi.advanceTimersByTimeAsync(GATHER + 10)
 
-/** The home's id, which names its own log; and where the window started in it. */
+/** The home's id, which names its own log. */
 const HOME = `home_${'1'.repeat(32)}`
-const FROM = { homeId: HOME, logs: [{ log: HOME, sequence: 7, checkpoint: '7'.repeat(32) }] }
 
 /** A log the home can't go on with from where the window stood in it, to be read again from its ninth change. */
 const restart = (log: string): WatchEvent => ({
@@ -42,12 +43,31 @@ const restart = (log: string): WatchEvent => ({
   position: { log, sequence: 9, checkpoint: '9'.repeat(32) },
 })
 
-const opened = () => {
-  const fake = fakeClient()
+/** The store as the feed hears it: the changes of the logs a test emits, and the home refusing its watch whole. */
+const storeHearing = () => {
+  const heard = new Set<(event: WatchEvent) => void>()
+  const refusals = new Set<() => void>()
+  const synced: Pick<Synced, 'heard' | 'refused'> = {
+    heard: (listener) => {
+      heard.add(listener)
+      return () => void heard.delete(listener)
+    },
+    refused: (listener) => {
+      refusals.add(listener)
+      return () => void refusals.delete(listener)
+    },
+  }
+  return { synced, heard, refuse: () => refusals.forEach((listener) => listener()) }
+}
+
+const opened = (fake = fakeClient()) => {
   const cache = makeQueryClient()
-  const feed = follow(fake.client, cache, FROM)
+  const store = storeHearing()
+  const feed = follow(fake.client, cache, store.synced)
   const read = reads(fake.client)
-  return { ...fake, cache, feed, read }
+  // A change of the logs as the store hears it; what happens now, as the client's own watch of it does.
+  const emit = (event: WatchEvent) => (ofTheLogs(event) ? store.heard.forEach((listener) => listener(event)) : fake.emit(event))
+  return { ...fake, cache, feed, read, emit, refuse: store.refuse, hearing: store.heard }
 }
 
 /** A promise settled from outside, for a read still on its way. */
@@ -58,9 +78,9 @@ const later = <A>() => {
 }
 
 describe('the window’s watch', () => {
-  it('watches from where the window started, and passes every change to whoever listens, from then on', () => {
-    const { feed, emit, watching } = opened()
-    expect(watching).toEqual([FROM])
+  it('hears the logs as the store does, and what happens now, and passes every change to whoever listens, from then on', () => {
+    const { feed, emit, watching, hearing } = opened()
+    expect([watching.length, hearing.size]).toEqual([1, 1])
     const heard: Array<string> = []
     emit(changed('task', 't0'))
     const stop = feed.listen((event) =>
@@ -112,20 +132,12 @@ describe('the window’s watch', () => {
   // on the runtime's one thread. They are marked instead, and read as the person goes back (the test below this one).
   it('reads again what a change ends while it shows, gathered; marks what doesn’t, for its next visit; and nothing else', async () => {
     const { client, cache, emit, read } = opened()
-    await Promise.all([
-      cache.fetchQuery(read.projects()),
-      cache.fetchQuery(read.home()),
-      cache.fetchQuery(read.board('p1')),
-      cache.fetchQuery(read.board('p2')),
-      cache.fetchQuery(read.connections()),
-    ])
+    await Promise.all([cache.fetchQuery(read.projects()), cache.fetchQuery(read.home()), cache.fetchQuery(read.connections())])
     const showing = [
       new QueryObserver(cache, read.projects()).subscribe(() => undefined),
       new QueryObserver(cache, read.home()).subscribe(() => undefined),
-      new QueryObserver(cache, read.board('p1')).subscribe(() => undefined),
-      new QueryObserver(cache, read.board('p2')).subscribe(() => undefined),
     ]
-    // A burst of changes to tasks in p1, two of whose cards came out different, reads each once.
+    // A burst of changes to tasks in p1, two of whose cards came out different, reads each once. Their boards are the store's.
     emit(changed('task', 't1', 'th1', 'p1'))
     emit(changed('run', 'r1', 'th1', 'p1'))
     emit(changed('card', 't1', 'th1', 'p1'))
@@ -133,15 +145,13 @@ describe('the window’s watch', () => {
     await settle()
     expect(client.listProjects).toHaveBeenCalledTimes(2)
     expect(client.getHome).toHaveBeenCalledTimes(2)
-    expect(client.getBoard).toHaveBeenCalledTimes(3)
-    expect(vi.mocked(client.getBoard).mock.calls.filter(([{ projectId }]) => projectId === 'p2')).toHaveLength(1)
+    expect(client.getBoard).not.toHaveBeenCalled()
     expect(client.listConnections).toHaveBeenCalledTimes(1)
 
-    // A change of a task that left its card as it was reads no board, whatever it is of: the runtime says which moved one.
-    for (const type of ['thread_item', 'run', 'node_attempt', 'external_link', 'conflict_resolution', 'finding', 'workspace'])
+    // A change of a task that left its card as it was reads nothing of Home, whatever it is of: the runtime says which moved one.
+    for (const type of ['thread_item', 'node_attempt', 'external_link', 'conflict_resolution', 'finding'])
       emit(changed(type, `${type}1`, 'th1', 'p1'))
     await settle()
-    expect(client.getBoard).toHaveBeenCalledTimes(3)
     expect(client.getHome).toHaveBeenCalledTimes(2)
 
     // A connection reads the connections again, which show in other windows too, on screen or not.
@@ -149,32 +159,31 @@ describe('the window’s watch', () => {
     await settle()
     expect(client.listConnections).toHaveBeenCalledTimes(2)
 
-    // Off screen, the same burst only marks them, for their next visit. (A run, above, moved the projects as listed.)
+    // Off screen, the same burst only marks them, for their next visit.
     for (const stop of showing) stop()
+    const listed = vi.mocked(client.listProjects).mock.calls.length
     emit(changed('card', 't1', 'th1', 'p1'))
     emit(changed('card', 't2', 'th2', 'p2'))
     await settle()
-    expect(client.listProjects).toHaveBeenCalledTimes(3)
+    expect(client.listProjects).toHaveBeenCalledTimes(listed)
     expect(client.getHome).toHaveBeenCalledTimes(2)
-    expect(client.getBoard).toHaveBeenCalledTimes(3)
-    for (const key of [keys.projects, keys.home, keys.board('p1'), keys.board('p2')])
-      expect(cache.getQueryState(key)?.isInvalidated).toBe(true)
+    for (const key of [keys.projects, keys.home]) expect(cache.getQueryState(key)?.isInvalidated).toBe(true)
   })
 
   it('never makes a place the person has been wait: what it read shows at once as they go back, and is read again behind it', async () => {
     const { client, cache, emit, read } = opened()
-    const was = await cache.fetchQuery(read.board('p1'))
-    emit(changed('card', 't1', 'th1', 'p1'))
+    const was = await cache.fetchQuery(read.rules('p1'))
+    emit(changed('policy', 'pol1', null, 'p1'))
     await settle()
-    expect(client.getBoard).toHaveBeenCalledTimes(1)
+    expect(client.getProjectRules).toHaveBeenCalledTimes(1)
     const again = later<typeof was>()
-    vi.mocked(client.getBoard).mockImplementationOnce(() => again.promise)
-    // Going back: the board as it was read, at once, while the runtime reads it again.
-    expect(await held(cache, read.board('p1'))).toEqual(was)
-    expect(client.getBoard).toHaveBeenCalledTimes(2)
-    again.resolve({ ...was, cursor: 42 })
-    await vi.waitFor(() => expect(cache.getQueryData(keys.board('p1'))).toEqual({ ...was, cursor: 42 }))
-    expect(cache.getQueryState(keys.board('p1'))?.isInvalidated).toBe(false)
+    vi.mocked(client.getProjectRules).mockImplementationOnce(() => again.promise)
+    // Going back: the rules as they were read, at once, while the runtime reads them again.
+    expect(await held(cache, read.rules('p1'))).toEqual(was)
+    expect(client.getProjectRules).toHaveBeenCalledTimes(2)
+    again.resolve({ ...was, revision: 42 })
+    await vi.waitFor(() => expect(cache.getQueryData(keys.rules('p1'))).toEqual({ ...was, revision: 42 }))
+    expect(cache.getQueryState(keys.rules('p1'))?.isInvalidated).toBe(false)
   })
 
   it('reads again at once what shows, and behind, where a press goes past, only what reads off screen too', async () => {
@@ -190,13 +199,12 @@ describe('the window’s watch', () => {
         }
       },
     })
-    const cache = makeQueryClient()
-    follow(fake.client, cache, FROM)
-    const read = reads(fake.client)
+    const { cache, emit, read } = opened(fake)
     const lane = (name: string) => () => void lanes.push([name, behind])
-    vi.mocked(fake.client.getBoard).mockImplementation(async () => {
-      lane('board')()
-      return { cursor: 1, tasks: [], calls: [], settledTotal: 0 }
+    const listed = await fake.client.listProjects()
+    vi.mocked(fake.client.listProjects).mockImplementation(async () => {
+      lane('projects')()
+      return listed
     })
     vi.mocked(fake.client.getThread).mockImplementation(async () => {
       lane('thread')()
@@ -208,26 +216,23 @@ describe('the window’s watch', () => {
       return connections
     })
     // As a screen first reads them: not behind. The connections are held, but no screen shows them.
-    await cache.fetchQuery(read.board('p1'))
+    await cache.fetchQuery(read.projects())
     await cache.fetchQuery(read.thread('th1'))
     await cache.fetchQuery(read.connections())
     const showing = [
-      new QueryObserver(cache, read.board('p1')).subscribe(() => undefined),
+      new QueryObserver(cache, read.projects()).subscribe(() => undefined),
       new QueryObserver(cache, read.thread('th1')).subscribe(() => undefined),
     ]
-    // As the feed reads them again: a board's card moved, a project renamed.
-    fake.emit(changed('card', 't1', 'th1', 'p1'))
+    // As the feed reads them again: a project renamed.
+    emit(changed('project', 'p1', null, 'p1'))
     await settle()
-    fake.emit(changed('project', 'p1', null, 'p1'))
-    await settle()
-    // What shows is read at once: the board its card moved, the thread its project's new name, the board gathered again.
-    // The connections, which the project's change moves and no screen shows, behind.
+    // What shows is read at once: the projects, and the thread, which says its project's name. The connections, which the
+    // project's change moves and no screen shows, behind.
     expect(lanes.filter(([name]) => name !== 'connections')).toEqual([
-      ['board', false],
+      ['projects', false],
       ['thread', false],
-      ['board', false],
       ['thread', false],
-      ['board', false],
+      ['projects', false],
     ])
     expect(lanes.filter(([name]) => name === 'connections')).toEqual([
       ['connections', false],
@@ -443,8 +448,8 @@ describe('the window’s watch', () => {
     await Promise.all([
       cache.fetchQuery(read.projects()),
       cache.fetchQuery(read.home()),
-      cache.fetchQuery(read.board('p1')),
-      cache.fetchQuery(read.board('p2')),
+      cache.fetchQuery(read.rules('p1')),
+      cache.fetchQuery(read.rules('p2')),
       cache.fetchQuery(read.connections()),
       cache.fetchQuery(read.thread('th1')),
       cache.fetchQuery(read.coordinator('p1')),
@@ -452,27 +457,27 @@ describe('the window’s watch', () => {
     const showing = [
       new QueryObserver(cache, read.projects()),
       new QueryObserver(cache, read.home()),
-      new QueryObserver(cache, read.board('p1')),
-      new QueryObserver(cache, read.board('p2')),
+      new QueryObserver(cache, read.rules('p1')),
+      new QueryObserver(cache, read.rules('p2')),
       new QueryObserver(cache, read.connections()),
       new QueryObserver(cache, read.thread('th1')),
     ].map((shown) => shown.subscribe(() => undefined))
-    const boards = (projectId: string) => vi.mocked(client.getBoard).mock.calls.filter(([asked]) => asked.projectId === projectId)
-    // p1's: its board, its thread whole, its coordinator for its next visit, and the projects and the home, which show its
-    // cards; not p2's board, nor the connections.
+    const rules = (projectId: string) => vi.mocked(client.getProjectRules).mock.calls.filter(([asked]) => asked.projectId === projectId)
+    // p1's: its rules, its thread whole, its coordinator for its next visit, and the projects and the home, which show its
+    // cards; not p2's rules, nor the connections. Its board is the store's, which reads it again itself.
     emit(restart('p1'))
     await settle()
-    expect([boards('p1').length, boards('p2').length]).toEqual([2, 1])
+    expect([rules('p1').length, rules('p2').length]).toEqual([2, 1])
     expect(client.getThread).toHaveBeenCalledTimes(2)
     expect(cache.getQueryState(keys.coordinator('p1'))?.isInvalidated).toBe(true)
     expect([vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]).toEqual([2, 2])
     expect(client.listConnections).toHaveBeenCalledTimes(1)
-    // The home's own: the projects, the home and the connections, and no project's board or thread.
+    // The home's own: the projects, the home and the connections, and no project's rules or thread.
     emit(restart(HOME))
     await settle()
     expect([vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]).toEqual([3, 3])
     expect(client.listConnections).toHaveBeenCalledTimes(2)
-    expect(client.getBoard).toHaveBeenCalledTimes(3)
+    expect(client.getProjectRules).toHaveBeenCalledTimes(3)
     expect(client.getThread).toHaveBeenCalledTimes(2)
     for (const stop of showing) stop()
   })
@@ -509,12 +514,12 @@ describe('the window’s watch', () => {
     expect(cache.getQueryState(keys.projects)?.isInvalidated).toBe(true)
   })
 
-  it('lets a board read under way land while its cards keep changing, then reads it once more', async () => {
+  it('lets a read under way land while what it shows keeps changing, then reads it once more', async () => {
     const { client, cache, emit, read } = opened()
-    const was = await cache.fetchQuery(read.board('p1'))
-    const stop = new QueryObserver(cache, read.board('p1')).subscribe(() => undefined)
+    const was = await cache.fetchQuery(read.projects())
+    const stop = new QueryObserver(cache, read.projects()).subscribe(() => undefined)
     const slow = later<typeof was>()
-    vi.mocked(client.getBoard).mockImplementationOnce(() => slow.promise)
+    vi.mocked(client.listProjects).mockImplementationOnce(() => slow.promise)
     const landed: Array<number> = []
     cache.getQueryCache().subscribe((event) => {
       if (event.type === 'updated' && event.action.type === 'success') landed.push((event.query.state.data as typeof was).cursor)
@@ -530,18 +535,18 @@ describe('the window’s watch', () => {
     await settle()
     // One read under way, and one more as it ends, for what changed while it ran.
     expect(landed).toEqual([99, was.cursor])
-    expect(client.getBoard).toHaveBeenCalledTimes(3)
+    expect(client.listProjects).toHaveBeenCalledTimes(3)
     stop()
   })
 
   it('forgets a read the cache lets go, so reads keyed anew each time don’t pile up', async () => {
     const { cache, emit, feed, read } = opened()
-    for (const id of ['p1', 'p2', 'p3']) await cache.fetchQuery(read.board(id))
-    for (const id of ['p1', 'p2', 'p3']) emit(changed('card', 't1', 'th1', id))
+    for (const id of ['p1', 'p2', 'p3']) await cache.fetchQuery(read.rules(id))
+    for (const id of ['p1', 'p2', 'p3']) emit(changed('policy', 'pol1', null, id))
     await settle()
     const all = feed.remembered()
     expect(all).toBeGreaterThanOrEqual(3)
-    for (const id of ['p1', 'p2', 'p3']) cache.removeQueries({ queryKey: read.board(id).queryKey, exact: true })
+    for (const id of ['p1', 'p2', 'p3']) cache.removeQueries({ queryKey: read.rules(id).queryKey, exact: true })
     expect(feed.remembered()).toBe(all - 3)
     cache.removeQueries()
     expect(feed.remembered()).toBe(0)
@@ -594,7 +599,7 @@ describe('the window’s watch', () => {
   })
 
   it('says a screen missed anything once the watch broke, the home refused it whole or its project’s log was read again', () => {
-    const { feed, rewatch, emit } = opened()
+    const { feed, rewatch, emit, refuse } = opened()
     const of = { threadId: 'th1', projectId: 'p1' }
     const hid = feed.now()
     rewatch()
@@ -607,17 +612,9 @@ describe('the window’s watch', () => {
     expect(feed.missed(shown, of)).toBe(false)
     emit(restart('p1'))
     expect(feed.missed(shown, of)).toBe(true)
-    let reset = () => {}
-    const { client } = fakeClient({
-      watch: (_listener, _from, _watching, onReset) => {
-        reset = onReset ?? reset
-        return () => {}
-      },
-    })
-    const restored = follow(client, makeQueryClient(), FROM)
-    const before = restored.now()
-    reset()
-    expect(restored.missed(before, of)).toBe(true)
+    const before = feed.now()
+    refuse()
+    expect(feed.missed(before, of)).toBe(true)
   })
 
   it('starts again past the threads it remembers the last word of, saying each screen missed something', () => {
@@ -643,11 +640,23 @@ describe('the window’s watch', () => {
     expect(again).toHaveBeenCalledOnce()
   })
 
-  it('stops watching when told to', () => {
-    const { feed, listeners } = opened()
-    expect(listeners.size).toBe(1)
+  it('stops hearing either when told to', () => {
+    const { feed, listeners, hearing } = opened()
+    expect([listeners.size, hearing.size]).toEqual([1, 1])
     feed.stop()
-    expect(listeners.size).toBe(0)
+    expect([listeners.size, hearing.size]).toEqual([0, 0])
+  })
+
+  it('reads everything again, and says each screen missed something, as the home refuses the watch whole', async () => {
+    const { client, cache, feed, read, refuse } = opened()
+    await cache.fetchQuery(read.projects())
+    const again = vi.fn()
+    feed.rewatched(again)
+    refuse()
+    await vi.waitFor(() => expect(cache.getQueryData(keys.projects)).toBeUndefined())
+    expect(again).toHaveBeenCalledOnce()
+    await cache.fetchQuery(read.projects())
+    expect(client.listProjects).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -656,46 +665,15 @@ describe('the window’s reads', () => {
     snapshot({ items: sequences.map((sequence) => ({ ...items.says(`#${sequence}`), id: `i${sequence}`, sequence })), earlier })
   const sequences = (thread: ThreadSnapshot) => thread.items.map((item) => item.sequence)
 
-  it('keeps the earlier pages of a thread read again, as long as the new page meets them', () => {
-    const was = page([1, 2, 3], true)
-    expect(sequences(continued(was, page([3, 4], false)))).toEqual([1, 2, 3, 4])
-    expect(continued(was, page([3, 4], false)).earlier).toBe(true)
-    expect(sequences(continued(was, page([4, 5], false)))).toEqual([1, 2, 3, 4, 5])
-    // Many came since: it starts over from the new page.
-    expect(sequences(continued(was, page([9, 10], true)))).toEqual([9, 10])
+  it('keeps what the window holds of a thread’s items across a read of its head, until its conversation is rewritten', () => {
+    const was = { ...page([1, 2, 3], true), conversationVersion: 1 }
+    // The items are the store's, which the screen keeps current: a read of the thread takes its head alone.
+    const read = continued(was, { ...page([3, 4], false), task: { ...was.task, title: 'Renamed' } })
+    expect([sequences(read), read.earlier, read.task.title]).toEqual([[1, 2, 3], true, 'Renamed'])
     expect(sequences(continued(undefined, page([9], false)))).toEqual([9])
-    expect(sequences(continued(was, page([], false)))).toEqual([])
-  })
-
-  it('starts over from the new page when an earlier one holds something that may have moved since', () => {
-    const at = (item: ThreadSnapshot['items'][number], sequence: number) => ({ ...item, id: `i${sequence}`, sequence })
-    const with_ = (first: ThreadSnapshot['items'][number]) => snapshot({ items: [at(first, 1), at(items.says('#2'), 2)], earlier: true })
-    // A tool call still running, a message still queued, an issue or review draft not yet filed or posted: the earlier page goes, to be read again.
-    for (const unsettled of [
-      items.tool({ status: 'in_progress' }),
-      items.you('Wait', { state: 'queued', interrupting: false }),
-      items.draft({ state: 'failed', error: 'No.' }),
-      items.review(),
-    ])
-      expect(sequences(continued(with_(unsettled), page([2, 3], true)))).toEqual([2, 3])
-    // Done and delivered, filed, posted or discarded: kept.
-    for (const done of [
-      items.tool({ status: 'completed' }),
-      items.you('Hi'),
-      items.draft({ state: 'discarded' }),
-      items.review({ state: 'posted', verdict: 'comment', review: { url: 'https://github.com/x', at: '2026-09-29T11:00:00.000Z' } }),
-      items.review({ state: 'discarded' }),
-    ])
-      expect(sequences(continued(with_(done), page([2, 3], false)))).toEqual([1, 2, 3])
-    // What the new page holds is its own, settled or not.
-    expect(
-      sequences(
-        continued(with_(items.says('#1')), {
-          ...page([2, 3], false),
-          items: [at(items.tool({ status: 'in_progress' }), 2), at(items.says('#3'), 3)],
-        }),
-      ),
-    ).toEqual([1, 2, 3])
+    // Undone, the conversation is another: the read's own, until the store has the new one.
+    const undone = { ...page([1, 2], false), conversationVersion: 2 }
+    expect(sequences(continued(was, undone))).toEqual([1, 2])
   })
 
   it('reads the home from where it was pinned, for each window', async () => {

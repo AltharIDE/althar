@@ -1093,6 +1093,7 @@ describe('a task’s pull request', () => {
     // What it heard before the task opened isn't said again.
     expect(within(pill).queryByText(/dana/)).toBeNull()
     // Something arrives while it is open: the pill says it, and so does a screen reader.
+    thread = { ...thread, items: [...thread.items, checks] }
     act(() => emit(changed('thread_item', checks.id)))
     expect(await within(pill).findByText('Checks passed on PR #12')).toBeTruthy()
     // Its list says what it listens for and when it last heard, and stops it.

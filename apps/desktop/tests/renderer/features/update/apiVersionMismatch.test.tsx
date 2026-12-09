@@ -1,6 +1,7 @@
 import { API_VERSION, API_VERSION_MISMATCH, ApiError, type DomMessagePort, homeVersionRefusal } from '@althar/contracts'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Effect, Stream } from 'effect'
 import { describe, expect, it, vi } from 'vitest'
 
 import { connect } from '../../../../src/renderer/data/client'
@@ -24,6 +25,8 @@ describe('the window, opening over a runtime of another API version', () => {
   it('fails to open with the runtime’s refusal, naming both versions, rather than opening with nothing in it', async () => {
     vi.mocked(connect).mockResolvedValue({
       listProjects: () => Promise.reject(refusal),
+      // Its store's reads are refused alike.
+      home: { getCollections: () => Effect.fail(refusal), watchFrom: () => Stream.fail(refusal), projections: Effect.fail(refusal) },
     } as unknown as Awaited<ReturnType<typeof connect>>)
     const failure = await openWindow({} as DomMessagePort, fakeHost()).then(
       () => undefined,

@@ -21,7 +21,6 @@ import { useProject } from '../../../../src/renderer/features/project/useProject
 import { ProjectView } from '../../../../src/renderer/features/project/ProjectView'
 import { useTask } from '../../../../src/renderer/features/task/useTask'
 import { TaskView } from '../../../../src/renderer/features/task/TaskView'
-import { keys } from '../../../../src/renderer/data/reads'
 import { arrived, useCanvasArrivals } from '../../../../src/renderer/features/canvases/arrivals'
 import { ArtifactsView, forgetArtifactsView, rowOf } from '../../../../src/renderer/features/canvases/ArtifactsView'
 import { useDraftCanvasVersions } from '../../../../src/renderer/features/canvases/draftVersions'
@@ -32,7 +31,7 @@ import { draftCrop } from '../../../../src/renderer/shared/composer/draftCrops'
 import { commentsOf, forgetComments, gather, type GatheredComment } from '../../../../src/renderer/shared/composer/comments'
 import { draftOf, forgetDrafts, setDraftDictated, setDraftFiles } from '../../../../src/renderer/shared/composer/drafts'
 import type { DictationHost } from '../../../../src/renderer/data/Services'
-import { agents, coordinatorSnapshot, snapshot, fakeClient, fakeHost, fakePagesHost, NOW } from '../../../fixtures'
+import { agents, changed, coordinatorSnapshot, snapshot, fakeClient, fakeHost, fakePagesHost, NOW } from '../../../fixtures'
 import { useSettingsOf, servicesFor, withServices } from '../../../render'
 
 /*
@@ -1157,7 +1156,7 @@ function TaskScreen() {
 }
 it.each(['coordinator', 'task'])('opens a canvas from the line and the arriving open in the %s thread', async (screenKind) => {
   const history = [canvasItem('published', 1)]
-  const { client } = canvasClient({
+  const { client, emit } = canvasClient({
     getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [...history] })),
     getThread: vi.fn(async () => snapshot({ items: [...history] })),
   })
@@ -1165,7 +1164,9 @@ it.each(['coordinator', 'task'])('opens a canvas from the line and the arriving 
   render(<ServicesProvider value={services}>{screenKind === 'task' ? <TaskScreen /> : <CoordinatorScreen />}</ServicesProvider>)
   await userEvent.click(await screen.findByRole('button', { name: 'Open Sign-in flow, take 1 beside the conversation' }))
   expect(await panelOf('Sign-in flow, take 1')).toBeTruthy()
-  history.push(canvasItem('opened', 2))
-  await act(async () => services.cache.refetchQueries({ queryKey: screenKind === 'task' ? keys.thread('th1') : keys.coordinator('p1') }))
+  // The open arrives as the store reads it.
+  const opened = canvasItem('opened', 2)
+  history.push(opened)
+  act(() => emit(changed('thread_item', opened.id, screenKind === 'task' ? 'th1' : 'thc')))
   expect(await panelOf('Sign-in flow, take 2')).toBeTruthy()
 })

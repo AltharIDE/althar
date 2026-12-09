@@ -12,7 +12,21 @@ import {
 import { Effect, Exit, Fiber, Schema, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { AGAIN, GATHER, type Home, homeOf, KEEP_AFTER, type Kept, type KeptChanges, KEPT_UNHELD, LET_GO, makeSync, WAITS } from '../../src'
+import {
+  AGAIN,
+  GATHER,
+  type Home,
+  homeOf,
+  KEEP_AFTER,
+  type Kept,
+  type KeptChanges,
+  KEPT_UNHELD,
+  LET_GO,
+  makeLoader,
+  makeStore,
+  makeSync,
+  WAITS,
+} from '../../src'
 import { makeFakeHome, memoryKept } from '../../src/testing'
 import { delivered, held, idle } from '../support/idle'
 import { renaming, titles } from '../support/objects'
@@ -261,6 +275,61 @@ describe('keeping the store current', () => {
     }),
   )
 
+  it.effect('reads a kind in pages as long as the client says, its newest and each older one', () =>
+    Effect.gen(function* () {
+      const fake = makeFakeHome()
+      const projectId = fake.addProject()
+      const threadId = fake.threadOf(fake.addTask(projectId, 'first'))
+      for (let said = 0; said < 25; said += 1) fake.say(threadId, `said ${said}`)
+      fake.deliver()
+      const sync = yield* makeSync(fake.home, { pages: { items: 10 } })
+      const key: CollectionKey = { of: 'items', threadId }
+      const holding = () => sync.store.getSnapshot().collections.get(`items:${threadId}`)?.members.length
+      yield* held(sync, fake, key)
+      assert.strictEqual(holding(), 10)
+      yield* Effect.forkChild(sync.older(key))
+      yield* idle(sync, fake)
+      assert.strictEqual(holding(), 20)
+      const paged = fake
+        .asked()
+        .flat()
+        .filter((ask) => ask.key.of === 'items' && ask.since === undefined)
+      assert.deepStrictEqual(
+        paged.map((ask) => ask.limit),
+        [10, 10],
+      )
+    }),
+  )
+
+  it.effect('says why an older page failed to whoever asked for it, and asks for it again', () =>
+    Effect.gen(function* () {
+      const fake = makeFakeHome()
+      const projectId = fake.addProject()
+      const first = fake.addTask(projectId, 'first')
+      const threadId = fake.threadOf(first)
+      for (let said = 0; said < COLLECTION_PAGE.unsaid + 10; said += 1) fake.say(threadId, `said ${said}`)
+      fake.deliver()
+      let down = false
+      const home: Home = {
+        ...fake.home,
+        getCollections: (asks) => (down ? Effect.fail('down') : fake.home.getCollections(asks)),
+      }
+      const sync = yield* makeSync(home)
+      const key: CollectionKey = { of: 'items', threadId }
+      yield* held(sync, fake, key)
+      down = true
+      const asked = yield* Effect.forkChild(Effect.exit(sync.older(key)))
+      yield* TestClock.adjust(GATHER)
+      assert.deepStrictEqual(yield* Fiber.join(asked), Exit.fail('down'))
+      // What it holds stays, and the page is asked again once the home answers.
+      assert.strictEqual(sync.store.getSnapshot().collections.get(`items:${threadId}`)?.members.length, COLLECTION_PAGE.unsaid)
+      down = false
+      yield* Effect.forkChild(sync.older(key))
+      yield* idle(sync, fake)
+      assert.deepStrictEqual(sync.store.getSnapshot().collections.get(`items:${threadId}`)?.members, fake.fresh(key))
+    }),
+  )
+
   it.effect("truncates a log's collections the home can't go on with, and reads them again", () =>
     Effect.gen(function* () {
       const { fake, sync, projectId, open } = yield* started
@@ -483,6 +552,30 @@ describe('a home through the calls of its connection', () => {
       yield* Stream.runDrain(home.watchFrom(positions, { kinds: ['card'] }))
       assert.deepStrictEqual([asked, watched], [[[ask]], [{ positions, objects: { kinds: ['card'] } }]])
       assert.deepStrictEqual(yield* home.projections, { card: 3 })
+    }),
+  )
+})
+
+describe('reading what is asked', () => {
+  it.effect('tells whoever waits on a read cut short as the store stops, and on one gathered and never asked', () =>
+    Effect.gen(function* () {
+      const fake = makeFakeHome()
+      const projectId = fake.addProject()
+      fake.deliver()
+      // A home that never answers: the read is under way as the store stops.
+      const home: Home = { ...fake.home, getCollections: () => Effect.never }
+      const scope = yield* Scope.make()
+      const loader = yield* makeLoader(home, makeStore(), () => Effect.void).pipe(Scope.provide(scope))
+      const reading = yield* Effect.forkChild(Effect.exit(loader.load([{ key: { of: 'open', projectId }, want: 'newest' }])))
+      yield* TestClock.adjust(GATHER)
+      assert.deepStrictEqual(loader.busy(), { gathering: false, reading: true })
+      const gathered = yield* Effect.forkChild(Effect.exit(loader.load([{ key: { of: 'settled', projectId }, want: 'newest' }])))
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(loader.busy(), { gathering: true, reading: true })
+      yield* Scope.close(scope, Exit.void)
+      assert.strictEqual(Exit.isFailure(yield* Fiber.join(reading)), true)
+      assert.strictEqual(Exit.isFailure(yield* Fiber.join(gathered)), true)
+      assert.deepStrictEqual(loader.busy(), { gathering: false, reading: false })
     }),
   )
 })

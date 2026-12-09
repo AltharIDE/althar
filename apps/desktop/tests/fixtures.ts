@@ -54,6 +54,7 @@ import { type Client, type ProjectRulesChange, refusedHere } from '../src/render
 import { withChange } from '../src/renderer/features/rules/useRules'
 import type { Host, PagesHost } from '../src/renderer/data/Services'
 import type { HomeState, HomesHost } from '../src/homes/homes'
+import { ofTheLogs, storeHomeOf } from './storeHome'
 
 /* What the runtime would say, as plain values, and a client that says it. */
 
@@ -1123,6 +1124,54 @@ const callsOnDemand = (given: Partial<Client>): Client => {
 }
 
 /**
+ * A thread read as a home reads it: an item read again with the same words keeps the id and place it was first read with,
+ * and its items are in their order. A fixture made afresh for each read (`vi.fn(async () => thread())`) numbers its
+ * items anew each time, and one made once beside them has a number from before theirs, as no home does; the window's
+ * store, which reads a thread's items beside the screen's own reads and puts them in their order, would take them for
+ * other items, or put them elsewhere. Only the fixtures' own numbers (`i1`, `i2`…) are kept so: an id a test names stays
+ * as it is, in its place. The client's read passes each call to the one the test gave, its answers one at a time
+ * (`mockResolvedValueOnce`) too, and keeps what it answers; what a test makes the client's read answer later
+ * (`vi.mocked(client.getThread).mockImplementation`) answers as it says.
+ */
+const keepItemIds = (client: Client) => {
+  const first = new Map<string, Pick<ThreadItem, 'id' | 'sequence'>>()
+  const kept = (read: unknown) => {
+    if (typeof read !== 'object' || read === null || !('items' in read) || !('threadId' in read) || !Array.isArray(read.items)) return read
+    const seen = new Map<string, number>()
+    let renumbered = false
+    let last = Number.NEGATIVE_INFINITY
+    const items = (read.items as ReadonlyArray<ThreadItem>).map((item) => {
+      // One a test names is itself; a fixture's own number, by its words without the times in them, which a fixture
+      // works out from now, as when a plan starts. The same words twice in one read are two items.
+      const named = !/^i\d+$/.test(item.id)
+      const words = `${String(read.threadId)} ${item.kind} ${item.agentId} ${JSON.stringify(item.content).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'then')}`
+      const times = named ? 0 : (seen.get(words) ?? 0) + 1
+      if (!named) seen.set(words, times)
+      const key = named ? `${String(read.threadId)} ${item.id}` : `${words} ${times}`
+      let was = first.get(key)
+      if (was === undefined) {
+        // First read, after the one before it in the read.
+        was = { id: item.id, sequence: item.sequence > last ? item.sequence : last + 1 }
+        first.set(key, was)
+      }
+      last = Math.max(last, was.sequence)
+      if (was.id === item.id && was.sequence === item.sequence) return item
+      renumbered = true
+      return { ...item, id: was.id, sequence: was.sequence }
+    })
+    return renumbered ? { ...read, items } : read
+  }
+  for (const name of ['getThread', 'getCoordinator'] as const) {
+    const given = client[name] as (...args: ReadonlyArray<unknown>) => Promise<unknown>
+    Reflect.set(
+      client,
+      name,
+      vi.fn(async (...args: ReadonlyArray<unknown>) => kept(await given(...args))),
+    )
+  }
+}
+
+/**
  * A client whose calls resolve with the fixtures, or with nothing where there are none, and whose watch the test
  * drives with `emit`.
  */
@@ -1130,6 +1179,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
   const listeners = new Set<(event: WatchEvent) => void>()
   const watching: Array<import('@althar/contracts').FeedPositions | undefined> = []
   const starts = new Set<() => void>()
+  const logs = storeHomeOf(() => client)
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
     status: vi.fn(async () => status),
@@ -1181,12 +1231,6 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     createTask: vi.fn(async () => task),
     getThread: vi.fn(async () => snapshot()),
     getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => ({ ...items.says('Read again'), id: itemId })),
-    // Each as `getThreadItem` reads it, whatever a test makes that do.
-    getThreadItems: vi.fn(async (threadId: string, itemIds: Iterable<string>) => {
-      const ids = [...itemIds]
-      const read = await Promise.all(ids.map((id) => client.getThreadItem({ threadId, itemId: id })))
-      return new Map(ids.map((id, at) => [id, read[at] ?? null]))
-    }),
     behind: (start) => start(),
     readOutput: vi.fn(async () => ({ text: ' ✓ charges/limit (14)\n ✓ refunds/router (38)\n', dropped: 0 })),
     readBackgroundOutput: vi.fn(async () => ({ text: 'VITE ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n', dropped: 0 })),
@@ -1220,7 +1264,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
-    getOlderSettled: vi.fn(async () => []),
+    getOlderSettled: vi.fn(async () => ({ tasks: [] })),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),
     listEditors: vi.fn(async () => [
@@ -1412,24 +1456,34 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     keepRunnable: vi.fn(async () => ({ id: 'rnbl_kept' })),
     getRepositoryScripts: vi.fn(async () => scripts),
     getRunnableRefs: vi.fn(async () => []),
-    watch: (listener, from, onWatching) => {
-      watching.push(from)
-      listeners.add(listener)
-      // A watch is listening from the moment it starts, as the runtime's stream does once it is open.
+    // What happens now, apart from the logs: listening from the moment it starts, as the runtime's stream does once open.
+    watchLive: (listener, onWatching) => {
+      watching.push(undefined)
+      listeners.add(listener as (event: WatchEvent) => void)
       if (onWatching !== undefined) {
         starts.add(onWatching)
         onWatching()
       }
       return () => {
-        listeners.delete(listener)
+        listeners.delete(listener as (event: WatchEvent) => void)
         if (onWatching !== undefined) starts.delete(onWatching)
       }
     },
+    // The home its store reads: the reads above, and the logs the test emits.
+    home: logs.home,
     ...overrides,
   })
+  keepItemIds(client)
   return {
     client,
-    emit: (event: WatchEvent) => listeners.forEach((listener) => listener(event)),
+    /** A change of the logs goes to the store, which the feed hears as it does; what happens now, to `watchLive`. */
+    emit: (event: WatchEvent) => (ofTheLogs(event) ? logs.emit(event) : listeners.forEach((listener) => listener(event))),
+    /** A card's change sent with the card and its project, as a home that sends objects does: nothing is read again. */
+    emitMoved: logs.emitMoved,
+    /** An item's change sent with the item, as a home that sends objects does: nothing is read again. */
+    emitItem: logs.emitItem,
+    /** Where the home's order stands, which each read and change emitted is at. */
+    cursor: logs.cursor,
     /** The watch broke and started again, as after the runtime restarted: it listens again from now. */
     rewatch: () => starts.forEach((start) => start()),
     listeners,

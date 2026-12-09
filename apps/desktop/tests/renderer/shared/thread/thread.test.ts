@@ -23,7 +23,6 @@ import {
   readingNow,
   releaseSending,
   sending,
-  settled,
 } from '../../../../src/renderer/shared/items/items'
 import { mergingIn } from '../../../../src/renderer/shared/merges/merging'
 import { card, items, NOW } from '../../../fixtures'
@@ -39,14 +38,6 @@ describe('an automation’s card in a thread', () => {
     const blocks = blocksOf(source([items.says('Here it is.'), card, items.says('Turn it on when you like.')]), new Map(), at)
     expect(blocks.map((block) => block.kind)).toEqual(['turn', 'automation', 'turn'])
     expect(blocks[1]).toMatchObject({ kind: 'automation', id: 'ia1', automation: { automationId: 'auto1', state: 'proposed' } })
-  })
-
-  it('is settled once deleted or its ask answered, and not while it stands for an automation that may still change', () => {
-    expect(settled(items.automation())).toBe(false)
-    expect(settled(items.automation({ state: 'on' }))).toBe(false)
-    expect(settled(items.automation({ ask: { what: 'run', done: false } }))).toBe(false)
-    expect(settled(items.automation({ ask: { what: 'run', done: true } }))).toBe(true)
-    expect(settled(items.automation({ state: 'deleted' }))).toBe(true)
   })
 })
 

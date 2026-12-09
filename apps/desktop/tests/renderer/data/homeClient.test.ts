@@ -12,7 +12,7 @@ import {
   serverProtocol,
   socketCallsOf,
 } from '@althar/contracts'
-import { Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -76,7 +76,10 @@ it('checks remote identity before exposing the client and refuses person-only me
       detail: 'Answer',
     })
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
-    expect(() => client.watch(() => {}, otherPlaces)).toThrow('another home')
+    // Its store's watch from another home's places is refused before it goes.
+    const refused = await Effect.runPromise(Effect.flip(Stream.runDrain(client.home.watchFrom(otherPlaces, { kinds: [] }))))
+    expect(refused).toMatchObject({ message: expect.stringContaining('another home') })
+    expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
   } finally {
     await client.close()
   }
@@ -121,6 +124,20 @@ it('on a home of an older release, refuses a call it doesn’t have before it go
     // And so is one it lacks that no such window may make: updating the home wouldn't give it.
     expect(homeLacksCall(client, 'GetStorageSize')).toBe(false)
     await expect(client.getStorageSize('logs', false)).rejects.toMatchObject({ reason: 'HomeKeeps' })
+  } finally {
+    await client.close()
+  }
+})
+
+it('makes the store’s reads and watches on any home of its API version, never refusing them before they go', async () => {
+  // As a home of this release answers a window on another computer, saying what it has and what this one may call.
+  const at = await server({ ...info, calls: socketCallsOf(false), has: [...Api.requests.keys()] })
+  const client = await connect(at.port, identity)
+  try {
+    for (const tag of ['GetCollections', 'WatchFrom', 'WatchLive']) {
+      expect(canCall(client, tag)).toBe(true)
+      expect(homeLacksCall(client, tag)).toBe(false)
+    }
   } finally {
     await client.close()
   }
@@ -183,7 +200,8 @@ it('forwards permission confirmation only through the desktop bridge when it is 
 it('loads the home while its checked change feed remains open', async () => {
   const at = await server(info)
   const client = await connect(at.port, identity)
-  const stop = client.watch(() => {}, info.positions)
+  const watch = Effect.runFork(Stream.runDrain(client.home.watchFrom(info.positions ?? otherPlaces, { kinds: [] })))
+  const stop = () => void Effect.runFork(Fiber.interrupt(watch))
   try {
     await waitFor(
       async () => at.called.mock.calls,

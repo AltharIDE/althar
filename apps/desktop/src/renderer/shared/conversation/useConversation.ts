@@ -1,32 +1,17 @@
 import { hashKey, type QueryKey, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import {
-  type ConversationView,
-  type FieldAnswer,
-  type SessionSummary,
-  type ThreadItem,
-  type WatchEvent,
-  refusedAs,
-} from '@althar/contracts'
+import { type ConversationView, type FieldAnswer, type SessionSummary, type ThreadItem, type WatchEvent } from '@althar/contracts'
+
+import type { Thread } from '@althar/client-store'
 
 import { messageOf } from '../../data/client'
 import { type PressOrder, usePress } from '../../data/press'
 import { useServices, useWatch } from '../../data/Services'
+import { caughtUp, useHeld } from '../../data/synced'
 import type { OutputSoFar } from '../items/handed'
 import type { Heard } from '../items/heard'
-import {
-  inView,
-  isSending,
-  mergeItems,
-  newestReads,
-  queueShown,
-  releasedReadings,
-  sending,
-  takenBack,
-  unsent,
-  waiting,
-} from '../items/items'
+import { inView, isSending, mergeItems, newestReads, queueShown, releasedReadings, sending, takenBack, unsent } from '../items/items'
 import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../models/models'
 import type { Streamed } from '../thread/thread'
 import { type Outgoing, sentWith } from '../composer/useAttachments'
@@ -40,10 +25,11 @@ import { useUnstartedSend } from '../composer/useUnstartedSend'
  * coordinator's. Each screen keeps what is its own around it: a task its
  * steps, outputs and Ship, the coordinator its plans and cleared view.
  *
- * It reads the thread's newest page once, then only what changes: an item
- * that changed is read alone, and anything else about the thread (the agent
- * working, what waits) reads its head again, without its items. Earlier
- * items are read a page at a time, when asked for. What the person says shows
+ * Its items are the window's store's (data/synced.ts), held while it shows,
+ * current with the home as each change arrives with the items it moved, and
+ * earlier ones read a page at a time into the store, when asked for; anything
+ * else about the thread (the agent working, what waits) reads its head again,
+ * without its items. What the person says shows
  * at once, as the window's copy until the store's arrives; what they take
  * back from the queue leaves it at once; and each press shows what it changes
  * from the press (data/press.ts), held over what is read until a head read
@@ -65,6 +51,8 @@ const NO_ITEMS: ReadonlyArray<ThreadItem> = []
 /** What every conversation's thread has, a task's and the coordinator's alike. */
 export interface Talk {
   readonly threadId: string
+  /** Where the home's order stood as it was read: the store's items show with it once the store stands as far on. */
+  readonly cursor: number
   /** The runtime's placement for a new message. */
   readonly accepting?: 'now' | 'queued' | undefined
   readonly session: SessionSummary | null
@@ -82,8 +70,8 @@ export interface Showing<S> {
   readonly show: (snapshot: S) => S
 }
 
-/** What a screen hears on the change feed that is its own: handled, its head to read again, or the items it holds of a kind. */
-export type Own = true | 'head' | ThreadItem['kind'] | undefined
+/** What a screen hears on the change feed that is its own: handled, or its head to read again. */
+export type Own = true | 'head' | undefined
 
 /** A conversation as its screen has it: where its thread is kept and how it is read, and what differs between screens. */
 export interface ConversationOf<S extends Talk> {
@@ -94,8 +82,11 @@ export interface ConversationOf<S extends Talk> {
   readonly threadId: string | null
   /** Its head, without its items. */
   readonly head: () => Promise<S>
-  /** The page of its items before the one at `before`. */
-  readonly page: (before: number) => Promise<S>
+  /**
+   * The page of its items before the one at `before`, where the screen reads its earlier items itself, as the coordinator
+   * does its view's where it is cut at a mark; without it, or with the view whole, they are read into the store.
+   */
+  readonly page?: (before: number) => Promise<S>
   /** Moves on as the thread is rewritten, by an undo or a cleared view: a page or an item read before it is of another thread. */
   readonly version: (snapshot: S) => number | undefined
   /** The coordinator's view of its thread, cleared or whole: an item read alone, or streamed, from before a clear isn't in it. */
@@ -127,8 +118,8 @@ export interface ConversationOf<S extends Talk> {
 export interface ConversationTools<S extends Talk> {
   /** Changes the thread as the window keeps it; nothing before it is first read. */
   readonly setSnapshot: (change: (current: S) => S) => void
-  /** Its head read again, with the items it may have moved on (`waiting`) and those asked. */
-  readonly readHead: (also?: Iterable<string>) => Promise<void>
+  /** Its head read again. */
+  readonly readHead: () => Promise<void>
   /** Reads that come back out of order, the newest kept (`newestReads`), the head's among them. */
   readonly newest: ReturnType<typeof newestReads>
   /** Marks a press under way, or no longer, by its key. */
@@ -227,8 +218,38 @@ export interface Conversation<S extends Talk> {
   readonly tools: ConversationTools<S>
 }
 
+/**
+ * The thread's items as the store holds them, over the thread as the window keeps it: each as the store has it now, the
+ * store's copy of a message in place of the window's (`mergeItems`), what the store no longer has gone, and the window's
+ * copies of what is on its way kept. Held at another version of the conversation, the store's are of another thread: the
+ * window's stay until the store reads this one.
+ *
+ * The coordinator's view, cut at its mark, is read a page at a time of its own, with what is still open carried in, while
+ * the store holds the thread's newest: it shows only what is in the view of the store's, keeps what it read from before
+ * the part the store holds, as current as the store has each, and has earlier items where its own reads say so. Whole,
+ * its view is the thread as the store holds it.
+ */
+const withStored = <S extends Talk>(current: S, stored: Thread, version: number | undefined, given: ConversationView | undefined): S => {
+  if (stored.version !== null && version !== undefined && stored.version !== version) return current
+  // A whole view is the thread's, as the store holds it.
+  const view = given?.from === null ? undefined : given
+  const shown = view === undefined ? stored.items : stored.items.filter((item) => inView(view, current.items, item))
+  const there = new Set(shown.map((item) => item.id))
+  // Where the part the store holds begins: before it, the store says nothing of what is gone.
+  const from = view === undefined || stored.held.whole ? -Infinity : (stored.items[0]?.sequence ?? Infinity)
+  const items = mergeItems(current.items, shown).flatMap((item) => {
+    if (there.has(item.id) || isSending(item.id)) return [item]
+    if (item.sequence >= from) return []
+    return [stored.byId.get(item.id)?.item ?? item]
+  })
+  const earlier = view === undefined ? !stored.held.whole : current.earlier
+  return items.length === current.items.length && items.every((item, at) => item === current.items[at]) && earlier === current.earlier
+    ? current
+    : { ...current, items, earlier }
+}
+
 export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversation<S> => {
-  const { client, cache } = useServices()
+  const { client, cache, synced } = useServices()
   const { threadId, thread } = of
   // What the screen gives, as of its last render: read by what runs later, never in render.
   const given = useRef(of)
@@ -278,7 +299,8 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [newest] = useState(() => newestReads('head'))
-  const changed = useRef({ head: false, kinds: new Set<ThreadItem['kind']>(), items: new Set<string>() })
+  // The changes gathered for a read of the head, and the thread whose items wait for it since the first was heard.
+  const changed = useRef<{ head: boolean; holds: string | null }>({ head: false, holds: null })
 
   /** The thread as the window holds it now, for what lands later. */
   const held = useCallback(() => cache.getQueryData<S>(key), [cache, key])
@@ -296,84 +318,106 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     given.current.noted?.(failure)
   }, [])
 
-  // What a burst of changes touched (every card the thread holds, as the work it shows moves) is read in one call, and
-  // shows in one write.
-  const readItems = useCallback(
-    (ids: Iterable<string>) => {
-      const asked = [...ids]
-      if (threadId === null || asked.length === 0) return Promise.resolve()
-      const was = held()
-      const version = was === undefined ? undefined : given.current.version(was)
-      return newest.many(
-        asked,
-        client.getThreadItems(threadId, asked),
-        // One the thread keeps for Althar alone, such as what its agent could see, is nothing to draw, and nothing wrong: it
-        // goes, if the window held it.
-        (read) =>
-          setSnapshot((current) => {
-            const kept = current.items.filter((one) => read.get(one.id) !== null)
-            // Read before the thread was rewritten: what it found is of another thread, and only what went, goes.
-            if (version !== undefined && given.current.version(current) !== version)
-              return kept.length === current.items.length ? current : { ...current, items: kept }
-            const shownIn = given.current.view?.(current)
-            const found = [...read.values()].filter(
-              (item): item is ThreadItem => item !== null && (shownIn === undefined || inView(shownIn, current.items, item)),
-            )
-            return { ...current, items: mergeItems(kept, found) }
-          }),
-        fail,
-      )
+  // Its items, held in the store while it shows, and put over the thread as the window keeps it as the store moves.
+  useHeld(synced, threadId === null ? null : { of: 'items', threadId })
+  // How many reads of each thread's head its items wait for, gathered or under way: what the store has of it meanwhile
+  // shows with the head, not under the one before.
+  const awaited = useRef(new Map<string, number>())
+  const waiting = useCallback((thread: string | null) => thread !== null && (awaited.current.get(thread) ?? 0) > 0, [])
+  const awaits = useCallback((thread: string, by: 1 | -1) => {
+    const count = (awaited.current.get(thread) ?? 0) + by
+    if (count > 0) awaited.current.set(thread, count)
+    else awaited.current.delete(thread)
+  }, [])
+  // What waits on the store for this thread, given up as the screen goes to another or goes: it would wait for nothing.
+  const leaving = useRef(new AbortController())
+  useEffect(() => {
+    const controller = new AbortController()
+    leaving.current = controller
+    return () => controller.abort()
+  }, [threadId])
+
+  /** A thread as read, with the store's items over it where the store has read them. */
+  const withItems = useCallback(
+    (current: S): S => {
+      const now = synced.screens.thread(threadId ?? '').getSnapshot()
+      return now.held.read ? withStored(current, now, given.current.version(current), given.current.view?.(current)) : current
     },
-    [client, threadId, newest, held, fail, setSnapshot],
+    [synced, threadId],
   )
+
+  /** Puts the store's items over the thread as the window keeps it, written only where they moved it. */
+  const showItems = useCallback(() => {
+    const current = held()
+    if (current === undefined || elsewhere()) return
+    // A write of the same thread draws every screen that reads it again all the same.
+    const next = withItems(current)
+    if (next !== current) cache.setQueryData<S>(key, next)
+  }, [held, elsewhere, withItems, cache, key])
+
+  // Heard of the store, not drawn from it: the screen draws once, as the window's copy is written, and not at all where
+  // the store only marked them stale or read them again as they were.
+  useLayoutEffect(() => {
+    if (!waiting(threadId)) showItems()
+    return synced.screens.thread(threadId ?? '').subscribe(() => {
+      if (!waiting(threadId)) showItems()
+    })
+  }, [synced, threadId, showItems, waiting])
 
   // What the agent was last picked to, until the thread says it: a pick made before the last one was taken goes from there.
   const lastPick = useRef<Choice | null>(null)
   /**
-   * The thread's head again: the agent working, what waits. Its items stay as they are, but for those it may have moved
-   * on, read after it and published with it: what still waits its turn, and what else is asked. The thread never shows new
-   * work under an idle head, nor the turn running while what it took still waits in the queue.
+   * The thread's head again: the agent working, what waits. Its items are the store's, which stay as they are, and where
+   * the screen shows some it shows once the store has them as current as what moved it, as far on in the home's order as
+   * the head was read: the thread never shows new work under an idle head, nor the turn running while what it took still
+   * waits in the queue. One with none to show yet shows at once. `gathered`, the thread whose items have waited for it
+   * since its change was heard (`useWatch`), waits no more once it is shown.
    */
-  const readHead = useCallback(
-    (also: Iterable<string> = []) =>
+  const readHeadAfter = useCallback(
+    (gathered: string | null) => {
       // Asked of a thread the screen no longer shows, as by a press made before it went to another: nothing to read.
-      elsewhere()
-        ? Promise.resolve()
-        : newest(
-            'head',
-            given.current.head().finally(() => readItems(new Set([...also, ...waiting(held()?.items ?? NO_ITEMS)]))),
-            (head) => {
-              const { over, whole } = given.current
-              const shown = over(head, cache.getQueryData<S>(key))
-              if (shown === null) return
-              if (shown === 'whole') {
-                // Read whole as the thread it is: not where the screen has gone to another since this was begun.
-                if (whole !== undefined && !elsewhere()) void newest('head', whole(), (fresh) => cache.setQueryData(key, fresh), fail)
-                return
-              }
-              cache.setQueryData<S>(key, shown)
-            },
-            fail,
-          ),
-    [cache, key, newest, readItems, held, fail, elsewhere],
-  )
-
-  const asSeen = useCallback(
-    async (draftId: string, send: () => Promise<unknown>) => {
-      try {
-        await send()
-      } catch (failure) {
-        if (refusedAs(failure, 'DraftChanged')) {
-          const card = (held()?.items ?? NO_ITEMS).find(
-            (item) => (item.kind === 'issue_draft' || item.kind === 'review_draft') && item.content.draftId === draftId,
-          )
-          if (card !== undefined) await readItems([card.id])
-        }
-        throw failure
+      if (elsewhere()) {
+        if (gathered !== null) awaits(gathered, -1)
+        return Promise.resolve()
       }
+      const waits = threadId !== null && (held()?.items.length ?? 0) > 0 ? threadId : null
+      if (waits !== null) awaits(waits, 1)
+      const { signal } = leaving.current
+      return newest(
+        'head',
+        given.current.head().then(async (head) => {
+          if (waits !== null) await caughtUp(synced, synced.screens.thread(waits), { cursor: head.cursor, signal })
+          return head
+        }),
+        (head) => {
+          const { over, whole } = given.current
+          const shown = over(head, cache.getQueryData<S>(key))
+          if (shown === null) return
+          if (shown === 'whole') {
+            // Read whole as the thread it is: not where the screen has gone to another since this was begun.
+            if (whole !== undefined && !elsewhere())
+              void newest('head', whole(), (fresh) => cache.setQueryData(key, withItems(fresh)), fail)
+            return
+          }
+          // The head and the items the store read for it, in one write.
+          cache.setQueryData<S>(key, withItems(shown))
+        },
+        fail,
+      ).finally(() => {
+        if (waits !== null) awaits(waits, -1)
+        if (gathered !== null) awaits(gathered, -1)
+        // What the store read while this waited, where it went another way than the head: failed, or another read after it.
+        if (!waiting(threadId)) showItems()
+      })
     },
-    [held, readItems],
+    [cache, key, newest, fail, elsewhere, synced, threadId, held, withItems, showItems, awaits, waiting],
   )
+  const readHead = useCallback(() => readHeadAfter(null), [readHeadAfter])
+
+  /** Sends a draft as the person saw it; changed since, the store has its card as it is now, or will as its change arrives. */
+  const asSeen = useCallback(async (_draftId: string, send: () => Promise<unknown>) => {
+    await send()
+  }, [])
 
   const releaseUnstarted = useCallback(
     (moves: ReadonlyArray<string>) =>
@@ -385,24 +429,20 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   )
   useUnstartedSend(snapshot?.session == null, snapshot?.items ?? NO_ITEMS, readHead, releaseUnstarted)
 
-  /** Reads what the gathered changes touched. */
+  /** Reads its head again, once for the changes gathered. */
   const readChanged = useCallback(() => {
     timer.current = undefined
-    const { head, kinds, items } = changed.current
-    changed.current = { head: false, kinds: new Set(), items: new Set() }
-    if (threadId === null) return
-    const read = new Set(items)
-    // The cards it holds of a kind the screen heard moved, such as a task's as it moves in threads of its own.
-    if (kinds.size > 0) for (const item of held()?.items ?? NO_ITEMS) if (kinds.has(item.kind)) read.add(item.id)
-    void (head ? readHead(read) : readItems(read))
-  }, [threadId, held, readHead, readItems])
+    const { head, holds } = changed.current
+    changed.current = { head: false, holds: null }
+    if (threadId !== null && head) return void readHeadAfter(holds)
+    if (holds !== null) awaits(holds, -1)
+  }, [threadId, readHeadAfter, awaits])
 
   // Hidden while its screen is kept (`KeptScreens`) as well as gone, it hears nothing: the read it gathered for waits, and
   // its timer goes, or shown again it would gather what it hears for a read that never comes. Shown again, what it had
   // gathered is read, though nothing more of it is heard: the screen reads itself whole again only where it missed something.
   useEffect(() => {
-    const { head, kinds, items } = changed.current
-    if (head || kinds.size > 0 || items.size > 0) timer.current ??= setTimeout(readChanged, GATHER)
+    if (changed.current.head) timer.current ??= setTimeout(readChanged, GATHER)
     return () => {
       clearTimeout(timer.current)
       timer.current = undefined
@@ -439,12 +479,16 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
             ? current
             : { ...current, session: { ...current.session, context: { used: event.used, size: event.size } } },
         )
-      if (event.aggregateType === 'thread_item') changed.current.items.add(event.aggregateId)
-      else changed.current.head = true
-      // A message delivered changes its input, not its item: read again what still shows as queued.
-      if (event.aggregateType === 'user_input') for (const id of waiting(held()?.items ?? NO_ITEMS)) changed.current.items.add(id)
-    } else if (own === 'head') changed.current.head = true
-    else changed.current.kinds.add(own)
+      // An item is the store's, which has it as it arrives; anything else of the thread may move its head too, a message
+      // delivered or a turn begun, whose items the store has as well.
+      if (event.aggregateType === 'thread_item') return
+    }
+    // Its items wait from now for the head this moved, which the store may hear the items of before it is read.
+    changed.current.head = true
+    if (changed.current.holds === null && threadId !== null && (held()?.items.length ?? 0) > 0) {
+      changed.current.holds = threadId
+      awaits(threadId, 1)
+    }
     timer.current ??= setTimeout(readChanged, GATHER)
   })
 
@@ -460,22 +504,28 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
               throw error
             })
       }
-      const first = snapshot?.items[0]
-      if (first === undefined || !snapshot?.earlier) return Promise.resolve()
-      setLoadingEarlier(true)
-      const { version } = given.current
+      if (threadId === null || !snapshot?.earlier) return Promise.resolve()
+      const { page, version, view } = given.current
       const was = version(snapshot)
-      const request = given.current
-        .page(first.sequence)
-        .then((page) => {
-          // A page read before the thread was rewritten is of another thread, though the thread is the same.
-          setSnapshot((current) =>
-            current.threadId === page.threadId && version(current) === was && version(page) === was
-              ? { ...current, items: mergeItems(current.items, page.items), earlier: page.earlier }
-              : current,
-          )
-        })
-        .catch((error) => {
+      const before = snapshot.items[0]?.sequence
+      // Read into the store, which lets go of a page read before the thread was rewritten: it is of another thread. Read by
+      // the screen, from before its oldest item, where its view is cut at a mark, it is let go of here.
+      const read =
+        page === undefined || (view?.(snapshot).from ?? null) === null
+          ? synced.older({ of: 'items', threadId })
+          : before === undefined
+            ? null
+            : page(before).then((older) => {
+                setSnapshot((current) =>
+                  current.threadId === older.threadId && version(current) === was && version(older) === was
+                    ? { ...current, items: mergeItems(current.items, older.items), earlier: older.earlier }
+                    : current,
+                )
+              })
+      if (read === null) return Promise.resolve()
+      setLoadingEarlier(true)
+      const request = read
+        .catch((error: unknown) => {
           if (!quiet) fail(error)
           throw error
         })
@@ -487,7 +537,7 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
       earlierRequest.current = { id: threadId, promise: request }
       return request
     },
-    [threadId, snapshot, setSnapshot, fail],
+    [threadId, snapshot, synced, setSnapshot, fail],
   )
 
   const mark = useCallback(

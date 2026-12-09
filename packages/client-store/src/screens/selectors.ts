@@ -1,4 +1,4 @@
-import { type BoardCall, type CardObject, collectionName, type ThreadItem } from '@althar/contracts'
+import { type BoardCall, type CardObject, collectionName, type ItemObject, type ThreadItem } from '@althar/contracts'
 
 import type { CollectionView, Snapshot } from '../store/snapshot'
 import type { Store } from '../store/store'
@@ -151,16 +151,24 @@ export interface Thread {
   readonly held: HeldPart
   /** The conversation's version, as read: a page read at another is of another conversation. */
   readonly version: number | null
+  /**
+   * Every item of it the store has, by id, held or not: what a screen shows past the part held, as a coordinator's view
+   * its own pages read, is kept current by it as each change arrives with the item.
+   */
+  readonly byId: ReadonlyMap<string, ItemObject>
 }
+
+const NO_ITEMS: ReadonlyMap<string, ItemObject> = new Map()
 
 /** A thread, from its items held (`{ of: 'items' }`). */
 export const thread = (threadId: string) =>
   selector(
-    (snapshot) => [snapshot.collections.get(collectionName({ of: 'items', threadId }))] as const,
-    (view): Thread => ({
+    (snapshot) => [snapshot.collections.get(collectionName({ of: 'items', threadId })), snapshot.items.get(threadId)] as const,
+    (view, byId): Thread => ({
       items: (view?.members ?? []).flatMap((member) => (member.kind === 'item' && member.item !== null ? [member.item] : [])),
       held: standingOf(view),
       version: view?.version ?? null,
+      byId: byId ?? NO_ITEMS,
     }),
   )
 

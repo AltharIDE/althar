@@ -13,12 +13,12 @@ import {
   socketCanCall,
   type ClientIdentity,
   type ConnectionInfo,
-  type FeedPositions,
   type FinderQuery,
   type GoalSetBy,
   type SearchDocuments,
 } from '@althar/contracts'
-import { checkedPositions, checkedWatch, keptPlaces } from './checkedWatch'
+import type { Home } from '@althar/client-store'
+import { checkedPositions } from './checkedWatch'
 
 import {
   type TerminalChunk,
@@ -26,7 +26,6 @@ import {
   type StorageSize,
   type AlwaysScope,
   type AutomationDefinition,
-  type BoardTask,
   type OnePressAction,
   type FoundAccount,
   type ProjectRulesView,
@@ -34,15 +33,13 @@ import {
   Api,
   ApiError,
   BACKGROUND,
-  isKnownEvent,
   clientProtocol,
   LANE_HEADER,
-  THREAD_ITEMS_AT_ONCE,
   type DomMessagePort,
   domPort,
   untraced,
-  type ThreadItem,
-  type WatchEvent,
+  type LiveLaneEvent,
+  type HeardLiveLaneEvent,
   PictureApi,
   WorkerPreviewApi,
   WorkerSnapshotApi,
@@ -64,9 +61,10 @@ import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
  * Every command gets an id here. On a local connection, when its answer doesn't come back
  * (the runtime didn't answer, rather than said no), it is tried once more
  * with the same id, and the runtime answers the retry from the first one's
- * receipt instead of doing it twice. Remote commands are sent once and never replayed automatically.
- * A watch goes on in each of the home's logs from the window's own place in it: a local one picks up after a broken
- * stream; a remote one checks each place is its home's.
+ * receipt instead of doing it twice. Remote commands are sent once and never replayed automatically. A press held over
+ * the window's store names the command it sends (`commandId`), so the store lets it go as what it caused arrives.
+ * The home's logs are watched by the window's store (`home`, @althar/client-store), which reads what it holds and goes
+ * on from where it stands; what happens now, apart from the logs, by `watchLive`.
  */
 
 /** What may change of a project's rules at once: any of it. */
@@ -111,10 +109,13 @@ type Reached = Exclude<
   { readonly _tag: RpcGroup.Rpcs<(typeof OTHERS_GROUPS)[number]>['_tag'] | (typeof OTHERS_CALLS)[number] }
 >
 
-/** What a call is given: its payload, a command's without the id the client makes for it. */
+/**
+ * What a call is given: its payload, a command's without the id the client makes for it, unless a press held over the
+ * store names it, to know what it caused as it arrives (data/synced.ts).
+ */
 type Given<R extends Rpc.Any> =
   Rpc.PayloadConstructor<R> extends { readonly commandId: unknown }
-    ? Omit<Rpc.PayloadConstructor<R>, 'commandId'>
+    ? Omit<Rpc.PayloadConstructor<R>, 'commandId'> & { readonly commandId?: string }
     : Rpc.PayloadConstructor<R>
 
 /** A payload with nothing it needs may be left out. */
@@ -147,18 +148,11 @@ interface Written {
    */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   /**
-   * Several items of a thread in one call, as `getThreadItem` reads each: by id, null for one it keeps for Althar and
-   * never shows, or that has gone. Asked of more than one call takes, it reads in as many.
-   */
-  readonly getThreadItems: (threadId: string, itemIds: Iterable<string>) => Promise<ReadonlyMap<string, ThreadItem | null>>
-  /**
    * Runs `start`, and every read it starts goes behind (`BACKGROUND`): a read nobody waits on, as the change feed starts
    * them to keep what a screen holds current, which the runtime answers a few at a time, after a press. What `start`
    * returns, as it returned it.
    */
   readonly behind: <A>(start: () => A) => A
-  /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie): its tasks. */
-  readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
   /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id, of what the runtime answers. */
@@ -184,13 +178,18 @@ interface Written {
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
   /**
-   * Calls `listener` with each change after `from`, where a read said each of the home's logs stood (or from now), until
-   * the returned function is called, and a log the window is to read again as `SnapshotRequired`; and `onWatching` each
-   * time it starts listening, at first and again after it broke, when what streams only to those listening (an agent's
-   * words, a command's output) may have been missed. `onReset` where the home refused the watch whole, and everything is
-   * read again.
+   * What the window's store needs of the home (@althar/client-store): collections read, the logs watched from where it
+   * stands, objects with each change, without what happens now, which `watchLive` hears apart; and the numbers it works
+   * each kind out by. On another computer's home, a place of another home is refused (`checkedPositions`), and a watch
+   * that ends or breaks but as `SnapshotRequired` closes the connection, as its connection went.
    */
-  readonly watch: (listener: (event: WatchEvent) => void, from?: FeedPositions, onWatching?: () => void, onReset?: () => void) => () => void
+  readonly home: Home
+  /**
+   * Calls `listener` with what happens now (the live lane: an agent's words as they stream, whole, what runs, what is
+   * drafted, who is looking) until the returned function is called; and `onWatching` each time it starts listening, at
+   * first and again after it broke, when what streams only to those listening may have been missed.
+   */
+  readonly watchLive: (listener: (event: LiveLaneEvent) => void, onWatching?: () => void) => () => void
   /** Closes the connection. */
   readonly close: () => Promise<void>
 }
@@ -280,7 +279,7 @@ const settle = <A>(effect: Effect.Effect<A, unknown>, signal?: AbortSignal): Pro
 const STREAMED_KEPT = 256
 const wholeAgain = () => {
   const texts = new Map<string, string>()
-  return (event: WatchEvent): WatchEvent | undefined => {
+  return (event: LiveLaneEvent): LiveLaneEvent | undefined => {
     if (event._tag !== 'Streaming' || event.offset === undefined) return event
     const { offset, ...rest } = event
     const before = offset === 0 ? '' : texts.get(event.itemId)
@@ -295,10 +294,13 @@ const wholeAgain = () => {
   }
 }
 
+/** Whether the window knows an event of what happens now it heard: one a newer home sends, it passes over. */
+const isKnownLive = (event: HeardLiveLaneEvent): event is LiveLaneEvent => event._tag !== 'Unknown'
+
 /** How long before a command with no answer is tried again, once. */
 const RETRY_AFTER = Duration.millis(300)
 
-/** How long before a broken watch picks up again. */
+/** How long before a broken watch of what happens now picks up again. */
 const REWATCH_AFTER = Duration.seconds(1)
 
 /** A command, under one id however often it is tried: once more when the runtime didn't answer, never when it said no. */
@@ -380,13 +382,12 @@ export const connect = async (
   // release, though a window on another computer could make it there; or where the home doesn't take it from this
   // window: by what it says this connection may call, where it says, else by what this app's own contracts allow a socket.
   const home = connection
-  const api =
-    home === undefined
-      ? rawApi
-      : refusingCalls(rawApi, (tag) => {
-          if (homeTooOldFor(home, tag)) return homeLacks(tag)
-          return (home.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
-        })
+  const refused = (tag: string) => {
+    if (home === undefined) return undefined
+    if (homeTooOldFor(home, tag)) return homeLacks(tag)
+    return (home.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
+  }
+  const api = home === undefined ? rawApi : refusingCalls(rawApi, refused)
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
     getSearchDocuments: (after, search, signal) =>
@@ -397,17 +398,6 @@ export const connect = async (
         }),
         signal,
       ),
-    getThreadItems: (threadId, itemIds) => {
-      const asked = [...new Set(itemIds)]
-      const calls = Array.from({ length: Math.ceil(asked.length / THREAD_ITEMS_AT_ONCE) }, (_, at) =>
-        settle(api.GetThreadItems({ threadId, itemIds: asked.slice(at * THREAD_ITEMS_AT_ONCE, (at + 1) * THREAD_ITEMS_AT_ONCE) })),
-      )
-      return Promise.all(calls).then((read) => {
-        const found = new Map<string, ThreadItem | null>(asked.map((id) => [id, null]))
-        for (const item of read.flat()) found.set(item.id, item)
-        return found
-      })
-    },
     behind: (start) => {
       behindNow += 1
       try {
@@ -416,7 +406,6 @@ export const connect = async (
         behindNow -= 1
       }
     },
-    getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
     makeAutomation: ({ projectId, definition, on }) =>
       command((commandId) => api.MakeAutomation({ commandId, projectId, definition, ...(on === undefined ? {} : { on }) })).then(
         (made) => made.automationId,
@@ -442,54 +431,55 @@ export const connect = async (
       )
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
-    watch: (listener, from, onWatching, onReset) => {
-      if (expected !== undefined) {
-        const watching = checkedWatch(
-          {
-            watch: (positions) => Stream.filter(api.WatchFrom({ positions }), isKnownEvent),
-            snapshot: () => api.ListProjects(),
-          },
-          expected.homeId,
-          checkedPositions(from, expected.homeId),
-          listener,
-          onWatching,
-          onReset,
+    // The store's reads and watch, and the live watch below, are never refused here: every home of API 2 has
+    // GetCollections, WatchFrom and WatchLive, and takes them from a socket, and one of another version is refused as it
+    // connects (`ApiVersionMismatch`).
+    home: {
+      getCollections: (asks) => api.GetCollections({ collections: asks }),
+      watchFrom: (positions, objects) => {
+        // What happens now is heard apart (`watchLive`), so neither waits on the other.
+        const watch = Stream.unwrap(
+          Effect.try({
+            try: () =>
+              api.WatchFrom({
+                positions: expected === undefined ? positions : checkedPositions(positions, expected.homeId),
+                objects,
+                live: false,
+              }),
+            catch: (failure) => failure,
+          }),
         )
-        const fiber = Effect.runFork(Effect.catchCause(watching, () => Scope.close(scope, Exit.void)))
-        return () => void Effect.runFork(Fiber.interrupt(fiber))
-      }
-      // Each log's place, from what was read or, from now, as the watch first begins.
-      let kept = from === undefined ? undefined : keptPlaces(from)
-      const fresh = Effect.map(api.GetConnectionInfo({}), (info) => (kept = keptPlaces(info.positions)))
-      const places = Effect.suspend(() => (kept !== undefined ? Effect.succeed(kept) : fresh))
-      // A stream that ends or breaks starts again from each log's last change heard, so nothing in between is missed.
+        if (expected === undefined) return watch
+        // Another computer's home: a watch that ends went with its connection, as one that breaks but as the home's word
+        // that the store go on from a fresh read; the connection closes, and the window connects again.
+        const gone = Effect.andThen(Scope.close(scope, Exit.void), Effect.void)
+        return watch.pipe(
+          Stream.onEnd(gone),
+          Stream.tapError((failure) => (refusedAs(failure, 'SnapshotRequired') ? Effect.void : gone)),
+        )
+      },
+      projections: Effect.map(api.GetConnectionInfo({}), (info) => info.projections),
+    },
+    watchLive: (listener, onWatching) => {
       // Said once the watch's request has gone, a moment after it starts, so a read made then comes after it on the port.
       const started = Effect.sync(() => void setTimeout(() => onWatching?.(), 0))
       // An agent's message comes as what was added since this run of the watch last sent it, and goes to listeners whole.
-      const heard = Effect.flatMap(places, (at) => {
+      const heard = Effect.suspend(() => {
         const whole = wholeAgain()
         return Stream.runForEach(
           // An event of a type a newer home sends, and this window doesn't know, is passed over.
-          Stream.onStart(Stream.filter(api.WatchFrom({ positions: at.positions(), deltas: true }), isKnownEvent), started),
+          Stream.onStart(Stream.filter(api.WatchLive({ deltas: true }), isKnownLive), started),
           (event) =>
-            Effect.map(at.heard(event), (placed) => {
-              const shown = placed === undefined ? undefined : whole(placed)
+            Effect.sync(() => {
+              const shown = whole(event)
               if (shown !== undefined) listener(shown)
             }),
         )
       })
-      // The whole watch refused, its places none of the home's now (its store replaced under it): where each log stands
-      // is read afresh, then everything read again after it, so nothing between is missed, and it goes on from there.
-      const recovered = Effect.catchIf(
-        heard,
-        (failure) => refusedAs(failure, 'SnapshotRequired'),
-        () =>
-          Effect.andThen(
-            fresh,
-            Effect.sync(() => onReset?.()),
-          ),
-      )
-      const fiber = Effect.runFork(Effect.forever(Effect.andThen(Effect.ignore(recovered), Effect.sleep(REWATCH_AFTER))))
+      // Refused here, it would be each time it was asked again: it isn't asked.
+      if (refused('WatchLive') !== undefined) return () => undefined
+      // A stream that ends or breaks starts again: nothing of it was logged, so it goes on from what happens then.
+      const fiber = Effect.runFork(Effect.forever(Effect.andThen(Effect.ignore(heard), Effect.sleep(REWATCH_AFTER))))
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),

@@ -23,7 +23,7 @@ const setup = async () => {
   })
   const { client } = fakeClient({ getHome: vi.fn(async () => home()) })
   const services = servicesFor(client, host)
-  const router = makeRouter({ client, cache: services.cache }, createMemoryHistory({ initialEntries: ['/'] }))
+  const router = makeRouter({ client, cache: services.cache, synced: services.synced }, createMemoryHistory({ initialEntries: ['/'] }))
   render(
     <ServicesProvider value={services}>
       <RouterProvider router={router} />

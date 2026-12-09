@@ -68,7 +68,7 @@ describe('what a screen reads of the store', () => {
 
   it('reads a thread and Home held by no screen as their outline', () => {
     const store = makeStore()
-    assert.deepStrictEqual(thread(THREAD)(store.getSnapshot()), { items: [], held: OUTLINE, version: null })
+    assert.deepStrictEqual(thread(THREAD)(store.getSnapshot()), { items: [], held: OUTLINE, version: null, byId: new Map() })
     assert.deepStrictEqual(home()(store.getSnapshot()), { cards: [], calls: [], held: OUTLINE })
   })
 
@@ -99,9 +99,9 @@ describe('what a screen reads of the store', () => {
     const select = board(PROJECT)
     const first = select(store.getSnapshot())
     // A thread moving moves no part of the board.
-    store.heard([said(12, item('item_2', 2, 12))], 0)
+    store.heard([said(12, item('item_2', 2, 12), { sequence: 11 })], 0)
     assert.strictEqual(select(store.getSnapshot()), first)
-    store.heard([changed(13, { objects: [card('task_01', 13, { title: 'renamed' })] })], 0)
+    store.heard([changed(13, { sequence: 12, objects: [card('task_01', 13, { title: 'renamed' })] })], 0)
     const moved = select(store.getSnapshot())
     assert.notStrictEqual(moved, first)
     assert.deepStrictEqual(
@@ -169,6 +169,21 @@ describe('what a screen reads of the store', () => {
     )
     assert.deepStrictEqual([read.held, read.version], [{ ...READ, whole: false }, 3])
     assert.strictEqual(select(store.getSnapshot()), read)
+  })
+
+  it('reads every item of a thread it has by id, one past the part held too, as a change brings it', () => {
+    const store = makeStore()
+    store.hold(ITEMS.key)
+    store.read([ITEMS], answer(10, [range([item('item_5', 5, 9)], { from: [5] })]), 0)
+    const select = thread(THREAD)
+    // Older than the part held, as a view its own pages read shows it: not among the items, but kept as it changes.
+    store.heard([changed(11, { objects: [item('item_1', 1, 11)] })], 0)
+    const read = select(store.getSnapshot())
+    assert.deepStrictEqual(
+      read.items.map((one) => one.id),
+      ['item_5'],
+    )
+    assert.deepStrictEqual([...read.byId.keys()].toSorted(), ['item_1', 'item_5'])
   })
 
   it('reads cards by id from whichever collection holds them, and the same list while they are the same', () => {

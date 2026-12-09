@@ -39,6 +39,12 @@ export interface Edit {
    * current through that change.
    */
   readonly made?: true | { readonly madeAs: (object: KeptObject) => boolean }
+  /**
+   * Where what the press caused shows in steps, as a card the home works out again once its lead stops: whether the object
+   * as the home says it is where the press goes. Until it is, the press waits past the change that named it, as one whose
+   * object is never said again does (`named`), and goes as that wait ends all the same.
+   */
+  readonly until?: (synced: KeptObject) => boolean
 }
 
 /** A press: the command the client sends, and what it shows until what it caused arrives. */
@@ -79,14 +85,16 @@ export const editKey = (edit: Edit) => objectKey(edit.kind, edit.id)
 export interface Said {
   /** Where the newest the home said of an object was made; undefined where it said none. */
   readonly madeAt: (key: string) => number | undefined
+  /** The object as the home last said it; undefined where it said none, or said it gone. */
+  readonly object: (key: string) => KeptObject | undefined
   /** Whether the home's own of what a press made is here, as new as the change at `cursor` that named the press. */
   readonly madeHere: (edit: Edit, holding: Holding, cursor: number) => boolean
 }
 
 /**
  * Whether a press named by a change is done with: every object it shows that the home says, said as new as that change
- * (made there or after, or sent with a change naming it) or gone since; and what it made, the home's own of it here. One
- * the store has no object of waits for nothing.
+ * (made there or after, or sent with a change naming it), and where it says, as the press waits `until` it is; or gone
+ * since; and what it made, the home's own of it here. One the store has no object of waits for nothing.
  */
 export const caughtUp = (holding: Holding, said: Said) => {
   if (holding.standing.at !== 'named') return false
@@ -94,9 +102,11 @@ export const caughtUp = (holding: Holding, said: Said) => {
   return holding.press.edits.every((edit) => {
     if (edit.made !== undefined) return said.madeHere(edit, holding, cursor)
     const key = editKey(edit)
-    if (holding.caused.has(key)) return true
+    const object = edit.until === undefined ? undefined : said.object(key)
+    const there = object === undefined || edit.until === undefined || edit.until(object)
+    if (holding.caused.has(key)) return there
     const at = said.madeAt(key)
-    return at === undefined || at >= cursor
+    return at === undefined || (at >= cursor && there)
   })
 }
 

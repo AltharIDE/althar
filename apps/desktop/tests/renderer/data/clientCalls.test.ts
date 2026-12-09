@@ -10,9 +10,9 @@ import {
   emitterPort,
   type PlanStep,
   serverProtocol,
-  type WatchEvent,
+  type HeardEvent,
 } from '@althar/contracts'
-import { Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
@@ -116,12 +116,16 @@ describe('what the client sends', () => {
     expect((await sent(heard, client.openProject({ grant: 'grant_1' }))).payload).toEqual({ grant: 'grant_1' })
   })
 
-  it('reads saved cards for the board and home, with a date for home where given', async () => {
+  it('reads the collections its store asks together, and saved cards for home, with a date where given', async () => {
     const { client, heard } = await standIn()
     const read = reads(client)
-    expect(await sent(heard, makeQueryClient().fetchQuery(read.board('p1')))).toEqual({
-      tag: 'GetBoard',
-      payload: { projectId: 'p1', cached: true },
+    const asks = [
+      { key: { of: 'open', projectId: 'p1' } },
+      { key: { of: 'settled', projectId: 'p1' }, before: ['2026-10-01T00:00:00.000Z', 't1'] },
+    ] as const
+    expect(await sent(heard, Effect.runPromise(client.home.getCollections(asks)))).toEqual({
+      tag: 'GetCollections',
+      payload: { collections: asks },
     })
     expect((await sent(heard, makeQueryClient().fetchQuery(read.home()))).payload).toEqual({ cached: true })
     homeSince(client).since = '2026-10-06T18:00:00.000Z'
@@ -318,13 +322,20 @@ describe('what the client sends', () => {
     expect(heard[2]?.payload.commandId).toMatch(/^cmd_/)
   })
 
-  it('watches from where each log stands when it has read nothing yet, its streamed words as they grow', async () => {
+  it('watches the logs from where its store stands, with the objects it wants, and what happens now apart, its words as they grow', async () => {
     const { client, heard } = await standIn()
-    const events: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => events.push(event))
+    const events: Array<HeardEvent> = []
+    const positions = { homeId: home, logs: [place] }
+    const watch = Effect.runFork(
+      Stream.runForEach(client.home.watchFrom(positions, { kinds: ['card'] }), (event) => Effect.sync(() => events.push(event))),
+    )
     await waitFor(() => events.length)
-    unwatch()
-    expect(heard.find((one) => one.tag === 'WatchFrom')?.payload).toEqual({ positions: { homeId: home, logs: [place] }, deltas: true })
+    Effect.runFork(Fiber.interrupt(watch))
+    expect(heard.find((one) => one.tag === 'WatchFrom')?.payload).toEqual({ positions, objects: { kinds: ['card'] }, live: false })
     expect(events[0]).toMatchObject({ _tag: 'Changed', cursor: 7, sequence: 5 })
+    const unwatch = client.watchLive(() => undefined)
+    await waitFor(() => heard.find((one) => one.tag === 'WatchLive'))
+    unwatch()
+    expect(heard.find((one) => one.tag === 'WatchLive')?.payload).toEqual({ deltas: true })
   })
 })

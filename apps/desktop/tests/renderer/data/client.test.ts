@@ -11,24 +11,25 @@ import {
   type ConnectionInfo,
   BACKGROUND,
   LANE_HEADER,
-  THREAD_ITEMS_AT_ONCE,
   ClientAuthority,
   Api,
   ApiError,
   type DomMessagePort,
   emitterPort,
   serverProtocol,
+  type FeedPositions,
+  isKnownEvent,
   type WatchEvent,
 } from '@althar/contracts'
 import { startHost } from '@althar/runtime/host'
-import { Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
 
-import { connect, messageOf, newCommandId, receivePort, refusedHere } from '../../../src/renderer/data/client'
+import { type Client, connect, messageOf, newCommandId, receivePort, refusedHere } from '../../../src/renderer/data/client'
 import { fakeAgents } from '../../../src/runtime/fakeAgents'
-import { items } from '../../fixtures'
+
 import { repository } from '../../repository'
 
 /*
@@ -100,6 +101,23 @@ const connected = async () => {
   return { client, grant }
 }
 
+/**
+ * Hears a client's home's logs from where they stood (`home.watchFrom`, as the window's store does) and what happens
+ * now (`watchLive`), until the returned function is called.
+ */
+const hearing = (client: Client, positions: FeedPositions, listener: (event: WatchEvent) => void) => {
+  const logs = Effect.runFork(
+    Stream.runForEach(client.home.watchFrom(positions, { kinds: [] }), (event) =>
+      Effect.sync(() => isKnownEvent(event) && listener(event)),
+    ),
+  )
+  const live = client.watchLive(listener)
+  return () => {
+    live()
+    Effect.runFork(Fiber.interrupt(logs))
+  }
+}
+
 describe('the client', () => {
   it('opens a project by its grant, starts a task, talks to its lead, and hears what changes', async () => {
     const { client, grant } = await connected()
@@ -112,7 +130,7 @@ describe('the client', () => {
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => events.push(event), listed.positions)
+    const unwatch = hearing(client, listed.positions ?? { homeId: '', logs: [] }, (event) => events.push(event))
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
     expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
@@ -245,10 +263,14 @@ describe('the client', () => {
     await client.close()
   })
 
-  it('tries a command once more, under the same id, when the runtime gave no answer; and watches again from the last change', async () => {
+  it('tries a command once more, under the same id, when the runtime gave no answer; and listens again once its watch ends', async () => {
     const commands: Array<string> = []
-    const home = `home_${'1'.repeat(32)}`
-    const watches: Array<number | undefined> = []
+    let watches = 0
+    /** An agent's message, whole, as a watch sends it the first time. */
+    /** An agent's message as listeners have it, whole; sent from where it got to (`offset`). */
+    const whole = (itemId: string) =>
+      ({ _tag: 'Streaming', threadId: 'th1', itemId, sequence: 1, kind: 'agent_message', agentId: 'codex', text: 'Hello' }) as const
+    const said = (itemId: string) => ({ ...whole(itemId), offset: 0 }) as const
     const refuse = (): Effect.Effect<never, ApiError> =>
       Effect.fail(new ApiError({ reason: 'NoSession', message: 'No agent is working on this task.' }))
     const client = await standIn({
@@ -262,21 +284,10 @@ describe('the client', () => {
         commands.push(commandId)
         return refuse()
       },
-      // Each watch hears the home's log's next change, and ends.
-      WatchFrom: ({ positions }) => {
-        const at = positions.logs.find((place) => place.log === home)?.sequence
-        watches.push(at)
-        return Stream.make({
-          _tag: 'Changed' as const,
-          cursor: (at ?? 0) + 5,
-          log: home,
-          sequence: (at ?? 0) + 1,
-          checkpoint: '2'.repeat(32),
-          aggregateType: 'task',
-          aggregateId: 't1',
-          projectId: null,
-          threadId: 'th1',
-        })
+      // Each watch of what happens now hears an agent write a message, and ends.
+      WatchLive: () => {
+        watches += 1
+        return Stream.make(said(`i${watches}`))
       },
     })
 
@@ -288,65 +299,21 @@ describe('the client', () => {
     expect(commands).toHaveLength(3)
 
     const heard: Array<WatchEvent> = []
-    // Each time it starts listening, at first and again once it broke, it says so.
+    // Each time it starts listening, at first and again once it ended, it says so: what it missed is read again.
     let listening = 0
-    const unwatch = client.watch(
+    const unwatch = client.watchLive(
       (event) => heard.push(event),
-      { homeId: home, logs: [{ log: home, sequence: 10, checkpoint: '1'.repeat(32) }] },
       () => {
         listening += 1
       },
     )
     await waitFor(
-      async () => [watches.length, listening],
+      async () => [watches, listening],
       ([seen, said]) => (seen ?? 0) >= 2 && (said ?? 0) >= 2,
     )
     unwatch()
-    expect(watches.slice(0, 2)).toEqual([10, 11])
-    expect(heard[0]?._tag === 'Changed' && heard[0].sequence).toBe(11)
-    await client.close()
-  })
-
-  it('reads where each log stands afresh when the runtime refuses the watch whole, reads everything again, and goes on from there', async () => {
-    const home = `home_${'1'.repeat(32)}`
-    const fresh = { homeId: home, logs: [{ log: home, sequence: 20, checkpoint: '2'.repeat(32) }] }
-    const watches: Array<number | undefined> = []
-    const said: Array<string> = []
-    const client = await standIn({
-      GetConnectionInfo: () =>
-        Effect.sync(() => {
-          said.push('read')
-          return {
-            identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' as const },
-            hostDeviceId: `dev_${'3'.repeat(32)}`,
-            apiVersion: API_VERSION,
-            appVersion: 'fixture',
-            positions: fresh,
-          }
-        }),
-      // Places of a store replaced under the window are refused whole; the home's own go on.
-      WatchFrom: ({ positions }) => {
-        const at = positions.logs.find((place) => place.log === home)?.sequence
-        watches.push(at)
-        return at === 20 ? Stream.never : Stream.fail(new ApiError({ reason: 'SnapshotRequired', message: 'Read again.' }))
-      },
-    })
-    const unwatch = client.watch(
-      () => {},
-      { homeId: home, logs: [{ log: home, sequence: 10, checkpoint: '1'.repeat(32) }] },
-      undefined,
-      () => said.push('reset'),
-    )
-    await waitFor(
-      async () => watches.length,
-      (seen) => seen >= 2,
-    )
-    unwatch()
-    // Where each log stands is read before everything is, so a change between is heard.
-    expect([watches.slice(0, 2), said]).toEqual([
-      [10, 20],
-      ['read', 'reset'],
-    ])
+    // Each whole, as listeners have it.
+    expect(heard.slice(0, 2)).toEqual([whole('i1'), whole('i2')])
     await client.close()
   })
 
@@ -604,17 +571,17 @@ describe('the client’s calls', () => {
   it('says a read nobody waits on goes behind, while what it starts runs; and nothing else', async () => {
     const { client, lanes } = await recording({
       ListProjects: { cursor: 1, projects: [] },
-      GetThreadItems: [],
+      GetSearchDocuments: { documents: [], next: null },
     })
     await client.listProjects()
-    // `getThreadItems` written by hand and `listProjects` made from the contract, alike.
-    const reading = client.behind(() => Promise.all([client.getThreadItems('th1', ['i1']), client.listProjects()]))
+    // `getSearchDocuments` written by hand and `listProjects` made from the contract, alike.
+    const reading = client.behind(() => Promise.all([client.getSearchDocuments(), client.listProjects()]))
     // Started after it returns, a read is the person's again.
-    await client.getThreadItems('th1', ['i1'])
+    await client.getSearchDocuments()
     await reading
     expect(lanes.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
-      ['GetThreadItems', BACKGROUND],
-      ['GetThreadItems', undefined],
+      ['GetSearchDocuments', BACKGROUND],
+      ['GetSearchDocuments', undefined],
       ['ListProjects', undefined],
       ['ListProjects', BACKGROUND],
     ])
@@ -625,29 +592,8 @@ describe('the client’s calls', () => {
         throw new Error('no')
       }),
     ).toThrow('no')
-    await client.getThreadItems('th1', ['i1'])
-    expect(lanes.at(-1)).toEqual(['GetThreadItems', undefined])
-    await client.close()
-  })
-
-  it('reads several items of a thread in as few calls as they take, each id once, null for one not shown', async () => {
-    const said = (id: string) => items.says(id, 'codex', id)
-    const { client, sent } = await recording({
-      // Every one it was asked for but the odd ones.
-      GetThreadItems: (payload: { readonly itemIds: ReadonlyArray<string> }) =>
-        Effect.succeed(payload.itemIds.filter((id) => Number(id.slice(1)) % 2 === 0).map(said)),
-    })
-    const ids = Array.from({ length: THREAD_ITEMS_AT_ONCE + 3 }, (_, at) => `i${at}`)
-    const read = await client.getThreadItems('th1', [...ids, 'i0'])
-    expect(sent.map(([tag, payload]) => [tag, (payload as { itemIds: ReadonlyArray<string> }).itemIds.length])).toEqual([
-      ['GetThreadItems', THREAD_ITEMS_AT_ONCE],
-      ['GetThreadItems', 3],
-    ])
-    expect(read.size).toBe(ids.length)
-    expect(read.get('i2')).toMatchObject({ id: 'i2' })
-    expect(read.get('i3')).toBeNull()
-    expect(await client.getThreadItems('th1', [])).toEqual(new Map())
-    expect(sent).toHaveLength(2)
+    await client.getSearchDocuments()
+    expect(lanes.at(-1)).toEqual(['GetSearchDocuments', undefined])
     await client.close()
   })
 
@@ -662,29 +608,8 @@ describe('the client’s calls', () => {
       text,
       offset,
     })
-    const home = `home_${'1'.repeat(32)}`
-    const at = { homeId: home, logs: [{ log: home, sequence: 0, checkpoint: null }] }
-    const changed = {
-      _tag: 'Changed' as const,
-      cursor: 9,
-      log: home,
-      sequence: 1,
-      checkpoint: '2'.repeat(32),
-      aggregateType: 'task',
-      aggregateId: 't1',
-      projectId: null,
-      threadId: 'th1',
-    }
     const { client, sent } = await recording({
-      // Watched from now: from where each log stands as it begins.
-      GetConnectionInfo: {
-        identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
-        hostDeviceId: `dev_${'3'.repeat(32)}`,
-        apiVersion: API_VERSION,
-        appVersion: 'fixture',
-        positions: at,
-      },
-      WatchFrom: () =>
+      WatchLive: () =>
         Stream.make(
           streamed('Look', 0),
           streamed('ing at', 4),
@@ -693,27 +618,22 @@ describe('the client’s calls', () => {
           streamed(' it.', 10),
           // Sent whole again, as after the runtime forgot it.
           streamed('Looking at it. Done.', 0),
-          changed,
         ),
     })
     const heard: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => heard.push(event))
+    const unwatch = client.watchLive((event) => heard.push(event))
     await waitFor(
       async () => heard,
-      (events) => events.some((event) => event._tag === 'Changed'),
+      (events) => events.length >= 4,
     )
     unwatch()
-    expect(sent.slice(0, 2)).toEqual([
-      ['GetConnectionInfo', {}],
-      ['WatchFrom', { positions: at, deltas: true }],
-    ])
-    expect(heard.slice(0, 5)).toEqual(
+    expect(sent[0]).toEqual(['WatchLive', { deltas: true }])
+    expect(heard.slice(0, 4)).toEqual(
       [
         { ...streamed('Look', 0), offset: undefined },
         { ...streamed('Looking at', 0), offset: undefined },
         { ...streamed('Looking at it.', 0), offset: undefined },
         { ...streamed('Looking at it. Done.', 0), offset: undefined },
-        changed,
       ].map((event) => Object.fromEntries(Object.entries(event).filter(([, value]) => value !== undefined))),
     )
     await client.close()

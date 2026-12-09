@@ -22,6 +22,7 @@ import type { Attached } from '../shared/items/files'
 import type { SlowFrames } from '../shared/window/frames'
 import type { Client } from './client'
 import type { Feed } from './feed'
+import type { Synced } from './synced'
 
 /*
  * What the view models reach through React: the runtime's client, the
@@ -470,6 +471,8 @@ export interface Services {
   /** What the window has read, by key (`reads.ts`). */
   readonly cache: QueryClient
   readonly feed: Feed
+  /** What the window keeps of its home, current with it: what a board, Home and a thread show (`synced.ts`). */
+  readonly synced: Synced
 }
 
 const ServicesContext = createContext<Services | null>(null)

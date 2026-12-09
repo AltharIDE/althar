@@ -151,6 +151,8 @@ export const makeStore = () => {
 
   let snapshot: Snapshot = EMPTY
   const listeners = new Set<() => void>()
+  /** Who waits for the store to go on in the feed, whatever it moves. */
+  const heardListeners = new Set<() => void>()
 
   // What moved in the update under way.
   let moved: Moved = new Set()
@@ -284,7 +286,7 @@ export const makeStore = () => {
     )
   }
 
-  const said: Said = { madeAt: synced.madeAt, madeHere }
+  const said: Said = { madeAt: synced.madeAt, object: synced.get, madeHere }
 
   /**
    * A press that waited out its time without its cause arriving: each collection held that it shows in is marked out of
@@ -322,8 +324,19 @@ export const makeStore = () => {
 
   const changed = (event: Changed, now: number) => {
     const position = positions.get(event.log)
-    // Heard already, from a watch before this one.
-    if (position !== undefined && event.sequence <= position.sequence) return
+    if (position !== undefined) {
+      // The one where the store stands, heard again from a watch begun there: passed over.
+      if (event.sequence === position.sequence && event.checkpoint === position.checkpoint) return
+      // Any but the one after: the log went on without the store, or back under it, or is another history at the same
+      // place. Its collections are read again from that change, as where the home says it can't go on with the log.
+      if (event.sequence !== position.sequence + 1)
+        return restart({
+          _tag: 'SnapshotRequired',
+          log: event.log,
+          why: event.sequence > position.sequence ? 'moved' : 'mismatch',
+          position: { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint },
+        })
+    }
     positions.set(event.log, { sequence: event.sequence, checkpoint: event.checkpoint })
     unkeptStanding = true
     cursor = Math.max(cursor, event.cursor)
@@ -643,6 +656,15 @@ export const makeStore = () => {
     },
     getSnapshot: (): Snapshot => snapshot,
 
+    /**
+     * Calls `listener` each time the store has taken in a batch of the feed, though nothing a screen reads moved: what
+     * waits for the store to stand as far on as a read beside it (`cursor`) hears it go on.
+     */
+    onHeard(listener: () => void) {
+      heardListeners.add(listener)
+      return () => void heardListeners.delete(listener)
+    },
+
     /** A batch of the feed, whole: its objects, what it couldn't send objects for, the logs restarted and the presses it let go. */
     heard(events: ReadonlyArray<HeardEvent>, now: number) {
       for (const event of events) {
@@ -651,6 +673,7 @@ export const makeStore = () => {
       }
       letGo(now)
       commit()
+      for (const listener of heardListeners) listener()
     },
 
     /**

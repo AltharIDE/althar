@@ -42,7 +42,7 @@ const projectAt = (section: string) => {
   const router = createRouter({
     routeTree: rootRoute.addChildren([homeRoute, projectRoute]),
     history: createMemoryHistory({ initialEntries: [`/projects/p1?room=settings&section=${section}`] }),
-    context: { client: fake.client, cache: services.cache },
+    context: { client: fake.client, cache: services.cache, synced: services.synced },
   })
   render(
     <ServicesProvider value={services}>

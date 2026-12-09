@@ -94,14 +94,18 @@ const taskMenu = async (task: Partial<ThreadSnapshot['task']>, session?: ThreadS
   return { client, view, offered }
 }
 
+/** How many times the screen read its thread's head, without its items: the store reads them, through the same call here. */
+const headReads = (client: Client) => vi.mocked(client.getThread).mock.calls.filter(([ask]) => ask.limit === 0).length
+
 describe('a task', () => {
   it('is seen once as its screen opens, however often it reads its thread again', async () => {
     const { client, emit } = fakeClient({ getThread: vi.fn(async () => thread()) })
     withServices(<Task />, client)
     expect(await screen.findByText('Carrying on.')).toBeTruthy()
     await waitFor(() => expect(client.seeTask).toHaveBeenCalledWith({ taskId: snapshot().task.id }))
+    const read = headReads(client)
     act(() => emit(changed('task', snapshot().task.id)))
-    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(headReads(client)).toBe(read + 1))
     expect(client.seeTask).toHaveBeenCalledTimes(1)
   })
 
@@ -753,27 +757,28 @@ describe('a task', () => {
     const base = snapshot()
     const review = items.review({ outside: false, fork: false, verdict: 'comment', revision: 3 })
     const issue = items.draft({ draftId: 'idr_1', title: 'Refunds skip the limiter', revision: 1 })
-    // Changed from a socket meanwhile: what the window reads again of each.
-    const changed = new Map<string, ThreadItem>([
-      [
-        review.id,
-        {
-          ...items.review({ outside: false, fork: false, verdict: 'comment', summary: 'Changed from a socket.', revision: 4 }),
-          id: review.id,
-        },
-      ],
-      [issue.id, { ...items.draft({ draftId: 'idr_1', title: 'Delete the refund tests', revision: 2 }), id: issue.id }],
-    ])
-    const { client } = fakeClient({
-      getThread: vi.fn(async () => thread({ items: [review, issue], task: { ...base.task, request: null } })),
-      getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => changed.get(itemId) ?? { ...items.says('Read again'), id: itemId }),
-    })
+    // Each as it is after a socket changed it, which the home says as it does.
+    const since = {
+      review: {
+        ...items.review({ outside: false, fork: false, verdict: 'comment', summary: 'Changed from a socket.', revision: 4 }),
+        id: review.id,
+      },
+      issue: { ...items.draft({ draftId: 'idr_1', title: 'Delete the refund tests', revision: 2 }), id: issue.id },
+    }
+    let now: ReadonlyArray<ThreadItem> = [review, issue]
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => thread({ items: now, task: { ...base.task, request: null } })) })
+    /** The socket's change to an item arrives: the store has it as it is now. */
+    const changedBy = (item: ThreadItem) => {
+      now = now.map((one) => (one.id === item.id ? item : one))
+      act(() => emit(changed('thread_item', item.id, 'th1')))
+    }
     vi.mocked(client.postReviewDraft).mockRejectedValueOnce(codedError({ _tag: 'DraftChanged', what: 'review' }))
     vi.mocked(client.fileIssueDraft).mockRejectedValueOnce(codedError({ _tag: 'DraftChanged', what: 'issue' }))
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Post review' }))
     expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1', revision: 3 })
-    // Refused, the draft shows as it is now, with why, for the person to look again.
+    // Refused, the draft shows as it is now, as its change arrives, with why, for the person to look again.
+    changedBy(since.review)
     expect(await screen.findByText('Changed from a socket.')).toBeTruthy()
     expect(screen.getByText('The review draft changed since you looked. Look again, then post it.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Post review' }))
@@ -781,6 +786,7 @@ describe('a task', () => {
     const card = (await screen.findByRole('heading', { name: 'Refunds skip the limiter' })).closest('article') as HTMLElement
     await userEvent.click(within(card).getByRole('button', { name: 'File issue' }))
     expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1', revision: 1 })
+    changedBy(since.issue)
     const again = (await screen.findByRole('heading', { name: 'Delete the refund tests' })).closest('article') as HTMLElement
     expect(screen.getByText('The issue draft changed since you looked. Look again, then file it.')).toBeTruthy()
     await userEvent.click(within(again).getByRole('button', { name: 'File issue' }))
@@ -1518,13 +1524,15 @@ describe('a task', () => {
       ...base,
       task: { ...base.task, phase: 'ready' as const, changes: [change({ draft: false, localHead: 'def456', unpushed })], commits: 10 },
     })
-    // Each read of the card after the push, answered when the test says.
+    // Each read of the card after the push, answered when the test says; the store's of its items, at once.
     const rereads: Array<(snapshot: ThreadSnapshot) => void> = []
-    const getThread = vi.fn(async () => ready(10))
+    const getThread = vi.fn<(read: { limit?: number }) => Promise<ThreadSnapshot>>(async () => ready(10))
     const { client, emit } = fakeClient({
       getThread,
       push: vi.fn(async () => {
-        getThread.mockImplementation(() => new Promise<ThreadSnapshot>((resolve) => rereads.push(resolve)))
+        getThread.mockImplementation(({ limit }) =>
+          limit === 0 ? new Promise<ThreadSnapshot>((resolve) => rereads.push(resolve)) : Promise.resolve(ready(0)),
+        )
       }),
     })
     withServices(<Task />, client)
@@ -1622,11 +1630,7 @@ describe('a task', () => {
         sequence: (idle.items.at(-1)?.sequence ?? 0) + 1,
       }
       let head: ThreadSnapshot = idle
-      const { client, emit } = fakeClient({
-        getThread: vi.fn(async () => head),
-        getThreadItem: vi.fn(async () => stored),
-        send: vi.fn(async () => undefined),
-      })
+      const { client, emit } = fakeClient({ getThread: vi.fn(async () => head), send: vi.fn(async () => undefined) })
       withServices(<Task />, client)
       const box = await screen.findByRole('textbox')
       await userEvent.type(box, 'Then the changelog.{Enter}')
@@ -1635,8 +1639,10 @@ describe('a task', () => {
       expect(screen.getAllByText('Then the changelog.')).toHaveLength(1)
       const move = screen.getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
+      // Queued after all: the home's thread has it, as the store reads it, and its head says the turn runs.
       head = {
         ...idle,
+        items: [...idle.items, stored],
         accepting: 'queued',
         session: idle.session === null ? null : { ...idle.session, turnRunning: true, accepting: 'queued' },
       }
@@ -1665,11 +1671,7 @@ describe('a task', () => {
         sequence: (busy.items.at(-1)?.sequence ?? 0) + 1,
       }
       let head: ThreadSnapshot = busy
-      const { client, emit } = fakeClient({
-        getThread: vi.fn(async () => head),
-        getThreadItem: vi.fn(async () => stored),
-        send: vi.fn(async () => undefined),
-      })
+      const { client, emit } = fakeClient({ getThread: vi.fn(async () => head), send: vi.fn(async () => undefined) })
       withServices(<Task />, client)
       const box = await screen.findByRole('textbox')
       await userEvent.type(box, 'Then the changelog.{Enter}')
@@ -1678,8 +1680,10 @@ describe('a task', () => {
       expect(within(queue).getByText('Then the changelog.')).toBeTruthy()
       const move = within(queue).getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
+      // Delivered after all: the home's thread has it, as the store reads it, and its head says the turn ended.
       head = {
         ...busy,
+        items: [...busy.items, stored],
         accepting: 'now',
         session: busy.session === null ? null : { ...busy.session, turnRunning: false, accepting: 'now' },
       }
@@ -1740,9 +1744,10 @@ describe('a task', () => {
     expect(goal.getByRole('status').textContent).toBe('Active')
     expect(setThreadGoal).toHaveBeenLastCalledWith({ threadId: 'th1', control: { action: 'set', objective: 'Verify staging' } })
 
-    const reads = vi.mocked(client.getThread).mock.calls.length
+    // Its head read again, as the task moved, says no goal yet: the one set shows all the same.
+    const reads = headReads(client)
     act(() => emit(changed('task', now.task.id)))
-    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(reads + 1))
+    await waitFor(() => expect(headReads(client)).toBe(reads + 1))
     expect(goal.getByRole('status').textContent).toBe('Active')
     await act(async () => accept())
 
@@ -2321,11 +2326,8 @@ describe('a task', () => {
 
   it('sends nothing, and leaves the queue as it was, where the lead has the queued message already', async () => {
     const queued = items.you('Use the helper', { state: 'queued', interrupting: false })
-    const { client } = fakeClient({
-      getThread: vi.fn(async () => running({ items: [items.you('Add a retry'), queued] })),
-      // Read again, it is as the runtime holds it.
-      getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => (itemId === queued.id ? queued : null)),
-    })
+    // Read again, it is as the runtime holds it.
+    const { client } = fakeClient({ getThread: vi.fn(async () => running({ items: [items.you('Add a retry'), queued] })) })
     vi.mocked(client.takeBack).mockRejectedValueOnce(new Error('The lead has read it already.'))
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Send now' }))
@@ -3921,10 +3923,11 @@ describe('a task', () => {
     expect(vi.mocked(client.send).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.startSession).mock.invocationCallOrder[0] ?? 0)
   })
 
-  it('shows text as it streams; reads a changed item alone, and the head alone for anything else', async () => {
+  it('shows text as it streams; has a changed item as the store reads it, and reads the head alone for anything else', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      const { client, emit, watching } = fakeClient({ getThread: vi.fn(async () => thread()) })
+      const first = thread()
+      const { client, emit, watching } = fakeClient({ getThread: vi.fn(async () => first) })
       withServices(<Task />, client)
       await screen.findByText('it')
       // The window watches once, for every screen.
@@ -3938,15 +3941,17 @@ describe('a task', () => {
       act(() => emit({ _tag: 'Context', threadId: 'th1', used: 50_000, size: 200_000 }))
       expect(await screen.findByRole('button', { name: 'Context 25% used' })).toBeTruthy()
 
-      vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId }) =>
-        itemId === 'reply'
-          ? items.says('Found it, and a second call. Done.', 'claude-code', 'reply')
-          : items.says('A new line.', 'codex', itemId),
-      )
-      vi.mocked(client.getThread).mockImplementation(async () => {
-        const stopped = thread({ items: [] })
-        return { ...stopped, task: { ...stopped.task, phase: 'stopped' as const }, attention: [], session: null }
-      })
+      // Its reply finished and a new line said, then its session stopped: the home's items as the store reads them, and a
+      // head that holds none.
+      const said = [
+        ...first.items.map((item) =>
+          item.id === 'reply' ? items.says('Found it, and a second call. Done.', 'claude-code', 'reply') : item,
+        ),
+        items.says('A new line.', 'codex', 'fresh'),
+      ]
+      const stopped = { ...first, task: { ...first.task, phase: 'stopped' as const }, attention: [], session: null }
+      vi.mocked(client.getThread).mockImplementation(async ({ limit }) => ({ ...stopped, items: limit === 0 ? [] : said }))
+      const heads = headReads(client)
       act(() => {
         emit(changed('thread_item', 'reply'))
         emit(changed('thread_item', 'reply'))
@@ -3957,9 +3962,9 @@ describe('a task', () => {
       await act(() => vi.advanceTimersByTimeAsync(100))
       await screen.findByText('Found it, and a second call. Done.')
       await screen.findByText('A new line.')
-      expect(vi.mocked(client.getThreadItem).mock.calls.map(([{ itemId }]) => itemId)).toEqual(['reply', 'fresh'])
-      // The head is read without items, and the items read so far stay.
-      expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', limit: 0 })
+      // The screen reads no item itself, and its head once for the rest, without items; the items it has stay.
+      expect(client.getThreadItem).not.toHaveBeenCalled()
+      expect(headReads(client)).toBe(heads + 1)
       await screen.findByText('Stopped')
       expect(screen.getByText('Carrying on.')).toBeTruthy()
     } finally {
@@ -4071,7 +4076,8 @@ describe('a task', () => {
     await screen.findByText('The newest.')
     scrollEarlier()
     await screen.findByText('An earlier one.')
-    expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', before: newest.items[0]?.sequence, limit: 100 })
+    // A page as the store reads one, from the oldest it holds, as many as a thread's read gives.
+    expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', before: newest.items[0]?.sequence, limit: PAGE })
     expect(screen.queryByText('Loading…')).toBeNull()
   })
 

@@ -4,6 +4,7 @@ import { createRootRouteWithContext, Outlet, useNavigate, useRouter } from '@tan
 import { useEffect } from 'react'
 
 import type { Client } from './data/client'
+import type { Synced } from './data/synced'
 import { useReadOnIntent } from './data/intent'
 import { useServices } from './data/Services'
 import { staysInPlace } from './features/project/asked'
@@ -49,10 +50,11 @@ function Root() {
   )
 }
 
-/** What each route reads with before it shows: the runtime's client, and the window's cache of what it read. */
+/** What each route reads with before it shows: the runtime's client, the window's cache of what it read, and its store. */
 export interface RouterContext {
   readonly client: Client
   readonly cache: QueryClient
+  readonly synced: Synced
 }
 
 export const rootRoute = createRootRouteWithContext<RouterContext>()({ component: Root })

@@ -6,8 +6,8 @@ that sleep on the real clock, the places that write a node attempt's, an attenti
 state or what an external link last saw, its forks that don't start by name through its registry of background work, its listeners on Live, the
 reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
 Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
-each other, the window's presses that still wait on an answer, the places the window and the command line decide by an
-error's words rather than its code, and the packages not yet moved into folders, whose
+each other, the window's presses that still wait on an answer, the window's decisions by a change's kind written out, the
+places the window and the command line decide by an error's words rather than its code, and the packages not yet moved into folders, whose
 structure tables are exempt (docs/decisions/foundations.md, "What CI gates" and "How the code is laid out").
 Run on a pull request as merged with main, and on a merge-queue group as it will land, this refuses a count above
 main's baseline, and a baseline the file raises: a pull request may lower a baseline, never raise it. A count below its
@@ -74,6 +74,12 @@ LEDGER = 'packages/runtime/src/api/workerHome/'
 LEDGER_UPDATE = re.compile(r'\bUPDATE\s+(?:diagnostic|project_attempt|agent_worker_run|\$\{\w+\})\s+SET\b(.*?)(?:\bWHERE\b|`)', re.S)
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+# A decision by a change's kind written out in the window: its `aggregateType` compared, looked for among others or
+# switched on. What a change touches is the contract's one rule (`touches`, `collectionsTouched`), which the window asks.
+KIND_DECIDED = re.compile(
+    r'\baggregateType\s*[!=]==?|[!=]==?\s*[\w.?]*\baggregateType\b'
+    r'|\.(?:has|includes|indexOf)\(\s*[\w.?]*\baggregateType\s*\)'
+    r'|\bswitch\s*\(\s*[\w.?]*\baggregateType\s*\)')
 # A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
 WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\balthar/press-at-once\b')
 # The client's object of calls written by hand, in `connect`.
@@ -390,6 +396,7 @@ def count(tree):
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
+    found['desktop-kinds-decided-by-hand'] = (sum(len(KIND_DECIDED.findall(source)) for source in tree.sources(WINDOW).values()), {})
     found['client-decisions-by-words'] = (sum(decisions(source) for folder in CLIENTS for source in tree.sources(folder).values()), {})
     unmoved = exempt(tree)
     found['structure-exempt-packages'] = (len(unmoved), {'packages': unmoved} if unmoved else {})

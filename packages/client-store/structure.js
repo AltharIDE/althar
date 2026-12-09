@@ -18,7 +18,7 @@ export const structure = {
       purpose: 'The store itself: the objects as the home said them, the collections held, the presses held, and each snapshot',
     },
     { path: 'sync', purpose: 'What keeps the store current: the home it reads, the reads gathered, the watch and the presses sent' },
-    { path: 'kept', purpose: 'Where a client keeps the store between runs: the port a client gives it' },
+    { path: 'kept', purpose: 'Where a client keeps the store between runs: the port a client gives it, and the store kept in memory' },
     {
       path: 'screens',
       purpose: 'What a screen reads of a snapshot: a board, Home, a thread, cards by id, each the same while its parts are',

@@ -27,6 +27,7 @@ import {
 } from '../../../fixtures'
 import { clock } from '../../../../src/renderer/shared/words/time'
 import type { HomeState, HomesHost } from '../../../../src/homes/homes'
+import type { Client } from '../../../../src/renderer/data/client'
 import { useSettingsOf, withServices, pickLayout } from '../../../render'
 
 function Project({
@@ -81,6 +82,9 @@ const session = {
   context: null,
   background: [],
 }
+
+/** How often the coordinator's head was read, without its items. */
+const coordinatorHeads = (client: Client) => vi.mocked(client.getCoordinator).mock.calls.filter(([ask]) => ask.limit === 0).length
 
 /** The coordinator's thread with a conversation and two cards: one running, one planned. */
 const talk = (overrides: Partial<CoordinatorSnapshot> = {}) =>
@@ -1592,15 +1596,14 @@ describe('the Talk room', () => {
   })
 
   it('folds the coordinator’s work under how long it took as it starts to answer, its turn still running', async () => {
-    const said = items.says('Two tasks are running.')
-    const answer: ThreadItem = said.kind === 'agent_message' ? { ...said, content: { ...said.content, answer: true } } : said
+    // Its answer the last of its items, as the home numbers them.
+    const answered = (): ReadonlyArray<ThreadItem> => {
+      const work = [items.you('What runs?'), items.says('I’ll check the board.'), items.tool({ title: 'Read checkout.ts' })]
+      const said = items.says('Two tasks are running.')
+      return [...work, said.kind === 'agent_message' ? { ...said, content: { ...said.content, answer: true } } : said]
+    }
     const { client } = fakeClient({
-      getCoordinator: vi.fn(async () =>
-        coordinatorSnapshot({
-          session: { ...session, turnRunning: true },
-          items: [items.you('What runs?'), items.says('I’ll check the board.'), items.tool({ title: 'Read checkout.ts' }), answer],
-        }),
-      ),
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ session: { ...session, turnRunning: true }, items: answered() })),
     })
     withServices(<Project room={Room.Talk} />, client)
     expect(await screen.findByText('Two tasks are running.')).toBeTruthy()
@@ -1691,19 +1694,13 @@ describe('the Talk room', () => {
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('already has that message'))
   })
 
-  it("reads a changed item alone, its head for anything else, and the cards when the project's tasks move", async () => {
+  it("has a changed item as the store reads it, its head alone for anything else, and its cards as the project's tasks move", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const queued = items.you('Next', { state: 'queued', interrupting: false })
-      const { client, emit } = fakeClient({
-        // Althar no longer holds the coordinator, so what waits for it stays queued.
-        getCoordinator: vi.fn(async () =>
-          coordinatorSnapshot({ session: { ...session, held: false }, items: [queued, items.card(card(), 'c1')] }),
-        ),
-        getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) =>
-          itemId === queued.id ? { ...queued, input: { state: 'delivered' as const, interrupting: false } } : items.says('Read again'),
-        ),
-      })
+      // Althar no longer holds the coordinator, so what waits for it stays queued.
+      const first = coordinatorSnapshot({ session: { ...session, held: false }, items: [queued, items.card(card(), 'c1')] })
+      const { client, emit } = fakeClient({ getCoordinator: vi.fn(async () => first) })
       withServices(<Project room={Room.Talk} />, client)
       await screen.findByText('Queued')
       act(() => emit(streamed('live', 'Thinking it over', 'thc')))
@@ -1711,9 +1708,18 @@ describe('the Talk room', () => {
       // How full the coordinator's context is shows in its composer as it says.
       act(() => emit({ _tag: 'Context', threadId: 'thc', used: 100_000, size: 1_000_000 }))
       expect(await screen.findByRole('button', { name: 'Context 10% used' })).toBeTruthy()
+
+      // What waited delivered, its card's task moved on and what it was saying said in full: the home's items as the store
+      // reads them, and a head that holds none.
+      const said = [
+        { ...queued, input: { state: 'delivered' as const, interrupting: false } },
+        items.card(card({ phase: 'ready', summary: 'Retried twice.' }), 'c1'),
+        items.says('Thinking it over. Done.', 'claude-code', 'live'),
+      ]
+      vi.mocked(client.getCoordinator).mockImplementation(async ({ limit }) => ({ ...first, items: limit === 0 ? [] : said }))
+      const heads = coordinatorHeads(client)
       act(() => {
-        // An id of its own, which the fixtures' counted ids (i1, i2…) never meet.
-        emit(changed('thread_item', 'changed-item', 'thc'))
+        emit(changed('thread_item', 'live', 'thc'))
         emit(changed('provider_session', 's1', 'thc'))
         emit(changed('user_input', 'u1', 'thc'))
         emit(changed('run', 'r1', 'th1'))
@@ -1721,17 +1727,14 @@ describe('the Talk room', () => {
         emit(changed('thread_item', 'x', 'th1'))
         emit(streamed('x', 'Not here', 'th1'))
       })
-      await vi.advanceTimersByTimeAsync(50)
-      await waitFor(() =>
-        expect(
-          vi
-            .mocked(client.getThreadItem)
-            .mock.calls.map(([{ itemId }]) => itemId)
-            .toSorted(),
-        ).toEqual(['c1', 'changed-item', queued.id].toSorted()),
-      )
-      expect(client.getCoordinator).toHaveBeenLastCalledWith({ projectId: 'p1', limit: 0 })
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(await screen.findByText('Thinking it over. Done.')).toBeTruthy()
+      expect(await screen.findByText('Retried twice.')).toBeTruthy()
       await waitFor(() => expect(screen.queryByText('Queued')).toBeNull())
+      // The screen reads no item itself, and its head once for the rest, without items.
+      expect(client.getThreadItem).not.toHaveBeenCalled()
+      expect(coordinatorHeads(client)).toBe(heads + 1)
+      expect(screen.queryByText('Not here')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -1765,11 +1768,7 @@ describe('the Talk room', () => {
         sequence: (idle.items.at(-1)?.sequence ?? 0) + 1,
       }
       const getCoordinator = vi.fn(async () => idle)
-      const { client, emit } = fakeClient({
-        getCoordinator,
-        getThreadItem: vi.fn(async () => stored),
-        send: vi.fn(async () => undefined),
-      })
+      const { client, emit } = fakeClient({ getCoordinator, send: vi.fn(async () => undefined) })
       withServices(<Project room={Room.Talk} />, client)
       const box = await screen.findByRole('textbox', { name: /^(Add to the queue|Tell Claude Code|Tell the coordinator)/ })
       await userEvent.type(box, 'Then the changelog.{Enter}')
@@ -1778,8 +1777,10 @@ describe('the Talk room', () => {
       expect(screen.getAllByText('Then the changelog.')).toHaveLength(1)
       const move = screen.getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
+      // Queued after all: the home's thread has it, as the store reads it, and its head says the turn runs.
       getCoordinator.mockImplementation(async () => ({
         ...idle,
+        items: [...idle.items, stored],
         accepting: 'queued' as const,
         session: { ...session, accepting: 'queued', turnRunning: true },
       }))
@@ -1808,11 +1809,7 @@ describe('the Talk room', () => {
         sequence: (busy.items.at(-1)?.sequence ?? 0) + 1,
       }
       const getCoordinator = vi.fn(async () => busy)
-      const { client, emit } = fakeClient({
-        getCoordinator,
-        getThreadItem: vi.fn(async () => stored),
-        send: vi.fn(async () => undefined),
-      })
+      const { client, emit } = fakeClient({ getCoordinator, send: vi.fn(async () => undefined) })
       withServices(<Project room={Room.Talk} />, client)
       const box = await screen.findByRole('textbox', { name: /^(Add to the queue|Tell Claude Code|Tell the coordinator)/ })
       await userEvent.type(box, 'Then the changelog.{Enter}')
@@ -1821,8 +1818,10 @@ describe('the Talk room', () => {
       expect(within(queue).getByText('Then the changelog.')).toBeTruthy()
       const move = within(queue).getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
+      // Delivered after all: the home's thread has it, as the store reads it, and its head says the turn ended.
       getCoordinator.mockImplementation(async () => ({
         ...busy,
+        items: [...busy.items, stored],
         accepting: 'now' as const,
         session: { ...session, accepting: 'now', turnRunning: false },
       }))
@@ -1841,30 +1840,33 @@ describe('the Talk room', () => {
     }
   })
 
-  it('shows the coordinator thinking on what waits for it idle, and the turn on it only once that is read as delivered', async () => {
+  it('shows the coordinator thinking on what waits for it idle, and the turn on it only once the store has it delivered', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const sent = items.you('Why is checkout slow?', { state: 'queued', interrupting: false })
-      let delivered: (item: ThreadItem) => void = () => undefined
-      const { client, emit } = fakeClient({
-        getCoordinator: vi
-          .fn(async () =>
-            coordinatorSnapshot({ session: { ...session, turnRunning: true, turnStartedAt: new Date().toISOString() }, items: [] }),
-          )
-          .mockResolvedValueOnce(coordinatorSnapshot({ session, items: [sent] })),
-        getThreadItem: vi.fn(() => new Promise<ThreadItem>((resolve) => (delivered = resolve))),
-      })
+      const first = coordinatorSnapshot({ session, items: [sent] })
+      const { client, emit } = fakeClient({ getCoordinator: vi.fn(async () => first) })
       withServices(<Project room={Room.Talk} />, client)
       // Read before the runtime gave it to the coordinator, idle, it is being read: the coordinator thinks; then the turn on it starts.
       expect(await screen.findByText('Thinking')).toBeTruthy()
       expect(screen.queryByText('Queued')).toBeNull()
+      // Its head says so at once; the store has the message delivered only once let.
+      let deliver: () => void = () => undefined
+      const delivered = new Promise<void>((resolve) => (deliver = resolve))
+      const running = { ...first, session: { ...session, turnRunning: true, turnStartedAt: new Date().toISOString() } }
+      vi.mocked(client.getCoordinator).mockImplementation(async ({ limit }) => {
+        if (limit === 0) return { ...running, items: [] }
+        await delivered
+        return { ...running, items: [{ ...sent, input: { state: 'delivered' as const, interrupting: false } }] }
+      })
+      const heads = coordinatorHeads(client)
       act(() => emit(changed('provider_session', 's1', 'thc')))
-      await vi.advanceTimersByTimeAsync(50)
-      await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: sent.id }))
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      await waitFor(() => expect(coordinatorHeads(client)).toBe(heads + 1))
       // The head that says so waits for the message read again: it doesn't jump into the composer's queue meanwhile.
       expect(screen.queryByRole('region', { name: 'Queued' })).toBeNull()
       expect(screen.getByText('Why is checkout slow?')).toBeTruthy()
-      act(() => delivered({ ...items.you('Why is checkout slow?', { state: 'delivered', interrupting: false }), id: sent.id }))
+      act(() => deliver())
       await waitFor(() => expect(screen.getByRole('textbox', { name: /^Add to the queue/ })).toBeTruthy())
       expect(screen.getByText('Thinking')).toBeTruthy()
       expect(screen.queryByRole('region', { name: 'Queued' })).toBeNull()
@@ -1873,30 +1875,28 @@ describe('the Talk room', () => {
     }
   })
 
-  it('keeps a card as it was read last, when an earlier read comes back after it', async () => {
+  it('has a card as it is now, when it changes again while the store reads it', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      let answerFirst: (item: ReturnType<typeof items.card>) => void = () => undefined
-      const getThreadItem = vi
-        .fn()
-        .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
-        .mockImplementation(async () => items.card(card({ phase: 'ready', summary: 'Retried twice.' }), 'c1'))
-      const { client, emit } = fakeClient({
-        getCoordinator: vi.fn(async () =>
-          coordinatorSnapshot({ items: [items.card(card({ phase: 'running', step: 'implement' }), 'c1')] }),
-        ),
-        getThreadItem,
-      })
+      const running = coordinatorSnapshot({ items: [items.card(card({ phase: 'running', step: 'implement' }), 'c1')] })
+      let answerFirst: (snapshot: CoordinatorSnapshot) => void = () => undefined
+      const getCoordinator = vi.fn(async () => running)
+      const { client, emit } = fakeClient({ getCoordinator })
       withServices(<Project room={Room.Talk} />, client)
       await screen.findByText('Implementing')
+      // Read again as it changes, the read answers only after it changed again, with the card as it was before then.
+      getCoordinator
+        .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+        .mockImplementation(async () =>
+          coordinatorSnapshot({ items: [items.card(card({ phase: 'ready', summary: 'Retried twice.' }), 'c1')] }),
+        )
       act(() => emit(changed('thread_item', 'c1', 'thc')))
-      await vi.advanceTimersByTimeAsync(50)
+      await act(() => vi.advanceTimersByTimeAsync(50))
       act(() => emit(changed('thread_item', 'c1', 'thc')))
-      await vi.advanceTimersByTimeAsync(50)
+      await act(() => vi.advanceTimersByTimeAsync(50))
+      await act(async () => answerFirst(running))
+      // Read again for what changed since, it is as it is now.
       expect(await screen.findByText('Retried twice.')).toBeTruthy()
-      // The first read answers last, with the card as it was then: it doesn't put it back.
-      await act(async () => answerFirst(items.card(card({ phase: 'running', step: 'implement' }), 'c1')))
-      expect(screen.getByText('Retried twice.')).toBeTruthy()
       expect(screen.queryByText('Implementing')).toBeNull()
     } finally {
       vi.useRealTimers()

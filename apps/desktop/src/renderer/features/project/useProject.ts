@@ -5,7 +5,6 @@ import {
   type AgentStatus,
   type CoordinatorSnapshot,
   type Draft,
-  PAGE,
   type PlanStep,
   type ProjectList,
   type ProjectWorker,
@@ -15,11 +14,12 @@ import {
   type ThreadItem,
   type FieldAnswer,
   type WorksIn,
+  PAGE,
   refusedAs,
+  touches,
 } from '@althar/contracts'
 
 import { messageOf, type RunRef } from '../../data/client'
-import { AUTOMATIONS, CARDS } from '../../data/feed'
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
@@ -201,6 +201,7 @@ export const useProject = (projectId: string): ProjectModel => {
     thread,
     threadId,
     head: () => client.getCoordinator({ projectId, limit: 0 }),
+    // Its view's earlier items, read a page at a time of its own: the store holds the thread's newest, cut nowhere.
     page: (before) => client.getCoordinator({ projectId, before, limit: PAGE }),
     version: (snapshot) => snapshot.view.version,
     view: (snapshot) => snapshot.view,
@@ -223,11 +224,9 @@ export const useProject = (projectId: string): ProjectModel => {
         void readWhole()
         return true
       }
-      if (event.aggregateType === 'connection') return 'head'
-      // A card shows a task that moves in threads of its own: a change to any task of the project reads the cards again.
-      if (event.projectId === projectId && CARDS.has(event.aggregateType)) return 'task'
-      // An automation's cards say where it stands, as it changes or runs.
-      if (event.projectId === projectId && AUTOMATIONS.has(event.aggregateType)) return 'automation'
+      // What moves every coordinator's head, what is connected; its cards, which move as their tasks and automations do in
+      // threads of their own, are the store's, which has them as they move.
+      if (touches(event).some((place) => place.place === 'coordinator' && place.projectId === null)) return 'head'
       return undefined
     },
     pickStarts: false,

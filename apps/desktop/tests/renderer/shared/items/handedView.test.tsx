@@ -413,10 +413,13 @@ describe('what an agent hands back, on a task', () => {
       id: 'i-script',
       sequence: Math.max(...thread.items.map((item) => item.sequence)) + 1,
     }
-    const { client, emit } = fakeClient({ getThread: vi.fn(async () => thread), readDocument, getThreadItem: vi.fn(async () => script) })
+    let now = thread
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => now), readDocument })
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
     expect(await within(card).findByText('First.')).toBeTruthy()
+    // The home's thread has it, as the store reads it.
+    now = { ...thread, items: [...thread.items, script] }
     act(() => emit(changed('thread_item', 'i-script')))
     expect(await within(card).findByText('Rewritten by a script.')).toBeTruthy()
     expect(readDocument).toHaveBeenCalledTimes(2)

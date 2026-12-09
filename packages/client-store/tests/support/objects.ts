@@ -18,7 +18,9 @@ import { boardTask, listedProject, message, taskCard, wordsOf } from '../../src/
  * Objects and events as a home sends them, in its shape, for the store's own tests.
  */
 
-const hex = (n: number) => n.toString(16).padStart(32, '0')
+/** A place's checkpoint, as a change's at that cursor has it (`changed`). */
+export const checkpointOf = (n: number) => n.toString(16).padStart(32, '0')
+const hex = checkpointOf
 
 export const HOME = `home_${hex(1)}`
 export const PROJECT = `proj_${hex(2)}`
@@ -87,8 +89,13 @@ export const changed = (
 })
 
 /** A message said on the thread, and its item, as the feed sends it to a watch that follows the thread. */
-export const said = (cursor: number, one: ItemObject, more: { readonly command?: string; readonly sent?: boolean } = {}) =>
+export const said = (
+  cursor: number,
+  one: ItemObject,
+  more: { readonly command?: string; readonly sent?: boolean; readonly sequence?: number } = {},
+) =>
   changed(cursor, {
+    ...(more.sequence === undefined ? {} : { sequence: more.sequence }),
     aggregateType: 'user_input',
     aggregateId: one.id,
     threadId: one.threadId,

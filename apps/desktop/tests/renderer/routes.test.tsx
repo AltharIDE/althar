@@ -57,7 +57,7 @@ describe('going from one task to another', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([taskRoute]),
       history: createMemoryHistory({ initialEntries: ['/threads/tha'] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -102,7 +102,7 @@ describe('a coordinator’s thread', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([taskRoute, projectRoute]),
       history: createMemoryHistory({ initialEntries: ['/threads/thc'] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -129,7 +129,7 @@ describe('back from a task', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([startRoute, settingsRoute, taskRoute, projectRoute]),
       history: createMemoryHistory({ initialEntries: [path] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -296,7 +296,7 @@ describe('opening the settings', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([settingsRoute]),
       history: createMemoryHistory({ initialEntries: [path] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     return { client, cache: services.cache, router }
   }
@@ -323,7 +323,7 @@ describe('opening the home', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([startRoute]),
       history: createMemoryHistory({ initialEntries: ['/'] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>

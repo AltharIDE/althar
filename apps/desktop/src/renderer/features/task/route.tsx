@@ -60,6 +60,9 @@ export const taskRoute = createRoute({
       throw redirect({ to: '/projects/$projectId', params: { projectId: project.id }, search: { room: Room.Talk } })
   },
   // The thread and the agents, so it shows whole from the first frame; one the window holds shows at once, and is read again behind it.
-  loader: ({ context: { client, cache }, params: { threadId } }) =>
-    readFirst(...threadReads(reads(client), threadId).map((options) => opening(client, cache, threadId, options))),
+  loader: ({ context: { client, cache, synced }, params: { threadId } }) =>
+    readFirst(
+      ...threadReads(reads(client), threadId).map((options) => opening(client, cache, threadId, options)),
+      synced.opening({ of: 'items', threadId }),
+    ),
 })

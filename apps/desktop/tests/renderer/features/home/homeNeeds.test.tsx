@@ -233,7 +233,7 @@ describe('the home', () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ tasks: [held] })) })
     withServices(<Home />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Ship 2 commits' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: 't6' }))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ commandId: expect.any(String), taskId: 't6' }))
     expect(client.push).not.toHaveBeenCalled()
   })
 
@@ -250,7 +250,7 @@ describe('the home', () => {
     withServices(<Home />, client)
     expect(await screen.findByText('After #12 merged')).toBeTruthy()
     await userEvent.click(await screen.findByRole('button', { name: /new pull request after #12/ }))
-    await waitFor(() => expect(client.fixAfterMerge).toHaveBeenCalledWith({ taskId: 't7' }))
+    await waitFor(() => expect(client.fixAfterMerge).toHaveBeenCalledWith({ commandId: expect.any(String), taskId: 't7' }))
   })
 
   it('keeps a change merged from its line where it was, Merging and waiting on nobody, and says why where it didn’t', async () => {

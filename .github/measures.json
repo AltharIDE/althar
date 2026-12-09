@@ -78,7 +78,7 @@
     },
     "desktop-client-methods": {
       "what": "Methods written by hand in the window's client: the properties of the object `connect` writes (`const written`) in apps/desktop/src/renderer/data/client.ts, one a line as its formatter puts them, comments and strings apart. Every other call of the API the window makes comes from the contract, with nothing written (`Calls`). One written takes its arguments its own way, has another name or does more than pass them on; a call that only passes its payload on, written again, raises it.",
-      "baseline": 12
+      "baseline": 11
     },
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",
@@ -86,7 +86,11 @@
     },
     "desktop-presses-that-wait": {
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
-      "baseline": 140
+      "baseline": 139
+    },
+    "desktop-kinds-decided-by-hand": {
+      "what": "Decisions by a change's kind written out in the window, apps/desktop/src/renderer, tests and stories apart: a change's `aggregateType` compared with ===, !==, == or !=, looked for among others (a set's has, a list's includes or indexOf) or switched on. What a change touches is the contract's one rule (`touches`, and `collectionsTouched` for the store's collections), which the window's feed and screens ask, so a kind added there moves every client (docs/plans/sync.md, 2.5). Those left decide what no place says: a thread's items, the store's, apart from the rest of its changes (useConversation.ts), a conversation rewritten under its coordinator (useProject.ts), a task's own card (useTask.ts) and what the finder searches (FinderView.tsx). Rough: a kind compared through a variable named otherwise isn't seen.",
+      "baseline": 4
     },
     "client-decisions-by-words": {
       "what": "Places the window, its main process and the command line decide by what an error says rather than its code, in apps/desktop/src and apps/cli/src, tests and stories apart: an error's `reason`, `why` or `message` (of a `failure`, an `error`, `e`, `cause` and the like) compared with words, a template, a constant or another value, searched (includes, a regex's test), looked for among others (a list's includes, a set's has), or switched on; a reason or why taken out of one and compared; and what a client says of an error (`messageOf`, `errorWords`) searched. A client decides by its code (the contract's `refusalOf` and `refusedAs`), which reads a home of the release before codes by the reason, why and words it sent, in that one place (docs/plans/refactor.md, 3.6). Rough: an error held in a variable named otherwise isn't seen; a check of its type, or of it being empty, isn't a decision.",

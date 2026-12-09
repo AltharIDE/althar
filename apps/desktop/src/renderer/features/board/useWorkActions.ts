@@ -1,10 +1,12 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useState } from 'react'
 
-import { ApiError, type AlwaysScope, type BoardTask, refusedAs } from '@althar/contracts'
+import type { Edit } from '@althar/client-store'
+import { ApiError, type AlwaysScope, type BoardTask, type CardObject, refusedAs } from '@althar/contracts'
 
-import { messageOf, type OnePress, type StuckAnswer } from '../../data/client'
+import { messageOf, newCommandId, type OnePress, type StuckAnswer } from '../../data/client'
 import { useMerge, useMerging } from '../../data/merges'
 import { useServices } from '../../data/Services'
+import { settledCard } from '../../data/synced'
 import { unmovedWhy } from '../../shared/calls/calls'
 import { headsOf } from '../../shared/merges/mergeHere'
 import { planIt } from '../../shared/composer/planIt'
@@ -18,11 +20,10 @@ import { planIt } from '../../shared/composer/planIt'
  * Each that settles a card in one press is kept on this computer as so
  * (DEV-173), to count what Needs you held that wasn't a decision.
  *
- * Done and Keep move the card from the press (`over`), held by the task
- * until a read of it says so, as an aside's Clear is; one the runtime
- * answered without moving comes back, saying so. The others' cards stay busy
- * from the press until a read of the board after the answer is shown, so a
- * card never offers again for a moment what it just did.
+ * Done, Keep and Abandon move the card from the press, held over it in the
+ * window's store until what the press caused arrives (data/synced.ts); one
+ * the runtime answered without moving comes back, saying so. The others'
+ * cards stay busy from the press until its answer.
  */
 
 /** What went wrong with a task's last push or merge. */
@@ -32,8 +33,6 @@ export interface ActionFailure {
 }
 
 export interface WorkActions {
-  /** The tasks as the person's presses left them: those Done or kept for later moved at once, until a read says so. */
-  readonly over: <T extends BoardTask>(tasks: ReadonlyArray<T>) => ReadonlyArray<T>
   readonly error: string | null
   /** What last failed for each task, which action it was, and why, for its own card to say; a task's is cleared when it is tried again, and no other's. */
   readonly failed: Readonly<Record<string, ActionFailure>>
@@ -91,9 +90,6 @@ export interface WorkActions {
 /** Where a task's card is in Needs you: a call waits on the person, or its work is ready (`lanesOf`). */
 const NEEDS_YOU: ReadonlySet<BoardTask['phase']> = new Set(['waiting', 'ready'])
 
-/** Where the tasks aren't read again by a press: its card is busy until its answer. */
-const READ_NOTHING = () => Promise.resolve(undefined)
-
 /** Where Done and Keep for later move a card: settled, or kept for later, as the runtime's card then says. */
 type Settling = Extract<BoardTask['phase'], 'settled' | 'kept'>
 
@@ -103,33 +99,29 @@ interface Moved {
   readonly state?: 'abandoned'
 }
 
+/** A card as a press that settles it, or keeps it for later, shows it: moved there from the press, until the home says it. */
+const movedTo =
+  (to: Moved) =>
+  (card: CardObject): CardObject =>
+    card.task === null
+      ? card
+      : {
+          ...card,
+          settled: to.to === 'settled',
+          task: {
+            ...card.task,
+            phase: to.to,
+            ...(to.state === undefined ? {} : { state: to.state }),
+            ...(to.to === 'settled' ? { settledAt: new Date().toISOString() } : {}),
+          },
+        }
+
 /**
  * What the actions act on: the tasks shown, by which a merge that went through shows as merging until it reads so, and
- * how to read them again, by which a card stays busy until a read after its press's answer is shown, and Done and Keep
- * for later check what the runtime did: the tasks as that read has them, or none where it failed.
+ * a card's call is counted where it was in Needs you as it was pressed.
  */
-export const useWorkActions = (
-  tasks: ReadonlyArray<BoardTask> | null = null,
-  readAgain: () => Promise<ReadonlyArray<BoardTask> | undefined> = READ_NOTHING,
-): WorkActions => {
-  const { client } = useServices()
-  // The cards moved by Done or Keep for later, by task, until a read of each says so.
-  const [moved, setMoved] = useState<ReadonlyMap<string, Moved>>(new Map())
-  const agreed =
-    tasks === null ? [] : [...moved].filter(([taskId, { to }]) => (tasks.find((task) => task.taskId === taskId)?.phase ?? to) === to)
-  if (agreed.length > 0) setMoved((now) => new Map([...now].filter(([taskId]) => !agreed.some(([one]) => one === taskId))))
-  const over = useCallback(
-    <T extends BoardTask>(shown: ReadonlyArray<T>): ReadonlyArray<T> =>
-      moved.size === 0
-        ? shown
-        : shown.map((task) => {
-            const one = moved.get(task.taskId)
-            return one === undefined ? task : { ...task, phase: one.to, ...(one.state === undefined ? {} : { state: one.state }) }
-          }),
-    [moved],
-  )
-  // The tasks read again from after a press's answer: what failed to read is the feed's to catch up on.
-  const readAfter = useCallback(() => readAgain().catch(() => undefined), [readAgain])
+export const useWorkActions = (tasks: ReadonlyArray<BoardTask> | null = null): WorkActions => {
+  const { client, synced } = useServices()
   const [error, setError] = useState<string | null>(null)
   const [failed, setFailed] = useState<WorkActions['failed']>({})
   // Merging here is this screen's; a pull request's merge is the window's, wherever it was pressed.
@@ -169,14 +161,15 @@ export const useWorkActions = (
 
   /**
    * Runs an action, marking the task busy with it meanwhile (each task on its own, so cards act side by side); whether it
-   * went through. Its card stays busy until a read of the board after the answer is shown, so it never offers again for a
-   * moment what it just did; one that moves its card at once (`to`) holds it moved until a read says so.
+   * went through. Each is a press held over the store under its command's id until what it caused arrives, a change that
+   * names it, so the card is busy until it shows what the press did. One that moves its card at once (`to`) shows it moved
+   * from the press; one the runtime answered without moving comes back, saying so.
    */
   const busy = useCallback(
     async (
       mark: Dispatch<SetStateAction<ReadonlySet<string>>>,
       taskId: string,
-      act: () => Promise<unknown>,
+      act: (commandId: string) => Promise<unknown>,
       action: 'push' | 'merge' | 'ship' | 'other' = 'other',
       to?: Moved,
     ) => {
@@ -190,26 +183,28 @@ export const useWorkActions = (
       set(true)
       setError(null)
       setFailed(({ [taskId]: _, ...rest }) => rest)
-      if (to !== undefined) setMoved((now) => new Map([...now, [taskId, to]]))
-      const back = () =>
-        setMoved((now) => {
-          if (!now.has(taskId)) return now
-          const next = new Map(now)
-          next.delete(taskId)
-          return next
-        })
+      const commandId = newCommandId()
+      // One that moves its card shows it moved from the press, held over it in the store until what it caused arrives.
+      const edits: ReadonlyArray<Edit> =
+        to === undefined ? [] : [{ kind: 'card', id: taskId, to: (card) => (card?.kind === 'card' ? movedTo(to)(card) : null) }]
+      const sent = synced.press({ commandId, edits }, () => act(commandId))
       try {
-        await act()
-        const after = await readAfter()
-        if (to !== undefined) {
-          // Read afresh after the answer, as an aside's Clear is: one the runtime answered without moving comes back, saying so.
-          const now = after?.find((task) => task.taskId === taskId)
-          if (now !== undefined && now.phase !== to.to)
-            throw new ApiError({ reason: 'Unchanged', message: unmovedWhy({ phase: now.phase, pullOpen: now.change?.state === 'open' }) })
-        }
+        let lost: unknown
+        await sent.catch((failure: unknown) => {
+          // Refused, the store took it back; lost on the way, it holds it until the home says whether it ran.
+          if (!synced.screens.pressesHeld().getSnapshot().has(commandId)) throw failure
+          lost = failure
+        })
+        // As the home has it once the press is let go: one it didn't move comes back, saying so, or why it was lost.
+        const now = (await settledCard(synced, commandId, taskId))?.task
+        if (to !== undefined && now != null && now.phase !== to.to)
+          throw (
+            lost ?? new ApiError({ reason: 'Unchanged', message: unmovedWhy({ phase: now.phase, pullOpen: now.change?.state === 'open' }) })
+          )
+        // One that moves nothing says nothing of whether it ran: as lost.
+        if (to === undefined && lost !== undefined) throw lost
         return true
       } catch (failure) {
-        back()
         fail(failure)
         setFailed((now) => ({ ...now, [taskId]: { action, message: messageOf(failure) } }))
         return false
@@ -217,18 +212,17 @@ export const useWorkActions = (
         set(false)
       }
     },
-    [fail, readAfter],
+    [fail, synced],
   )
 
-  /** Done, Keep for later or Abandon: the card moved from the press, until a read says so. */
+  /** Done, Keep for later or Abandon: the card moved from the press, until what it caused arrives. */
   const settle = useCallback(
-    (taskId: string, to: Settling, act: () => Promise<unknown>, state?: Moved['state']) =>
+    (taskId: string, to: Settling, act: (commandId: string) => Promise<unknown>, state?: Moved['state']) =>
       busy(setSettling, taskId, act, 'other', state === undefined ? { to } : { to, state }),
     [busy],
   )
 
   return {
-    over,
     error,
     failed: failures,
     merging,
@@ -240,10 +234,10 @@ export const useWorkActions = (
     answeringAfterMerge,
     settling,
     resolving,
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the store has what it changed.
     resolveNow: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setResolving, taskId, () => client.resolveConflictsNow({ taskId })), {
+        pressed(inNeeds(taskId), await busy(setResolving, taskId, (commandId) => client.resolveConflictsNow({ commandId, taskId })), {
           taskId,
           action: 'resolve',
         }),
@@ -252,22 +246,32 @@ export const useWorkActions = (
     markDone: useCallback(
       async (taskId) => {
         const from = inNeeds(taskId)
-        return pressed(from, await settle(taskId, 'settled', () => client.markTaskDone({ taskId })), { taskId, action: 'done' })
+        return pressed(from, await settle(taskId, 'settled', (commandId) => client.markTaskDone({ commandId, taskId })), {
+          taskId,
+          action: 'done',
+        })
       },
       [settle, client, pressed, inNeeds],
     ),
     // Asked first by the caller, it moves at once; not a card of Needs you, so not a press kept as one.
-    abandon: useCallback((taskId) => settle(taskId, 'settled', () => client.abandonTask({ taskId }), 'abandoned'), [settle, client]),
+    abandon: useCallback(
+      (taskId) => settle(taskId, 'settled', (commandId) => client.abandonTask({ commandId, taskId }), 'abandoned'),
+      [settle, client],
+    ),
     keep: useCallback(
       async (taskId) => {
         const from = inNeeds(taskId)
-        return pressed(from, await settle(taskId, 'kept', () => client.keepTaskForLater({ taskId })), { taskId, action: 'keep' })
+        return pressed(from, await settle(taskId, 'kept', (commandId) => client.keepTaskForLater({ commandId, taskId })), {
+          taskId,
+          action: 'keep',
+        })
       },
       [settle, client, pressed, inNeeds],
     ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
     mergeHere: useCallback(
-      (task) => busy(setMerging, task.taskId, () => client.mergeHere({ taskId: task.taskId, heads: headsOf(task.here) })),
+      (task) =>
+        busy(setMerging, task.taskId, (commandId) => client.mergeHere({ commandId, taskId: task.taskId, heads: headsOf(task.here) })),
       [busy, client],
     ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
@@ -275,7 +279,12 @@ export const useWorkActions = (
       async (taskId, head, url) =>
         pressed(
           inNeeds(taskId),
-          await busy(setPushing, taskId, () => client.push({ taskId, head, ...(url === undefined ? {} : { url }) }), 'push'),
+          await busy(
+            setPushing,
+            taskId,
+            (commandId) => client.push({ commandId, taskId, head, ...(url === undefined ? {} : { url }) }),
+            'push',
+          ),
           { taskId, action: 'push' },
         ),
       [busy, client, pressed, inNeeds],
@@ -284,23 +293,26 @@ export const useWorkActions = (
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
     ship: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setShipping, taskId, () => client.ship({ taskId }), 'ship'), { taskId, action: 'push' }),
+        pressed(inNeeds(taskId), await busy(setShipping, taskId, (commandId) => client.ship({ commandId, taskId }), 'ship'), {
+          taskId,
+          action: 'push',
+        }),
       [busy, client, pressed, inNeeds],
     ),
     // What a review after a merge found: the person's Fix it or Leave it, each the one decision it waited on.
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the store has what it changed.
     fixAfterMerge: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.fixAfterMerge({ taskId })), {
+        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, (commandId) => client.fixAfterMerge({ commandId, taskId })), {
           taskId,
           action: 'resolve',
         }),
       [busy, client, pressed, inNeeds],
     ),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the store has what it changed.
     leaveAfterMerge: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.leaveAfterMerge({ taskId })), {
+        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, (commandId) => client.leaveAfterMerge({ commandId, taskId })), {
           taskId,
           action: 'done',
         }),
@@ -323,11 +335,11 @@ export const useWorkActions = (
       },
       [merge, fail, pressed, inNeeds],
     ),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the store has what it changed.
     sendBack: useCallback(
       async (task, note, onePress = false) => {
         const from = inNeeds(task.taskId)
-        const through = await busy(setSending, task.taskId, async () => {
+        const through = await busy(setSending, task.taskId, async (commandId) => {
           const head = await client.getThread({ threadId: task.threadId, limit: 0 })
           const restarting = head.session === null || !head.session.held
           // The lead as the thread has it now, not as the card was read: it may have changed since.
@@ -335,7 +347,7 @@ export const useWorkActions = (
           // A draft whose plan never came has no lead to carry on, and nothing to start: the coordinator is asked to plan it.
           if (head.task.state === 'draft' && head.task.planId === null && lead === null) {
             const coordinator = await client.getCoordinator({ projectId: head.project.id, limit: 0 })
-            await client.send({ threadId: coordinator.threadId, body: planIt(head.task), disposition: 'after_current' })
+            await client.send({ commandId, threadId: coordinator.threadId, body: planIt(head.task), disposition: 'after_current' })
             return
           }
           // A thread the runtime no longer holds can't take it — its recorded session may be stale or dead — so the lead starts again on the agent that led it.
@@ -345,7 +357,7 @@ export const useWorkActions = (
               reason: 'NoLead',
               message: 'No lead to start. Pick an agent for it first.',
             })
-          await client.send({ threadId: task.threadId, body: note, disposition: 'after_current' })
+          await client.send({ commandId, threadId: task.threadId, body: note, disposition: 'after_current' })
           // Stopped in the middle of its step, the task carries that step on, as its own screen does: its run goes on too, so
           // nothing reads it as stopped while its lead works, and its time runs from now.
           if (head.task.actions.includes('resume')) await client.resumeTask({ taskId: task.taskId })
@@ -362,7 +374,7 @@ export const useWorkActions = (
       [busy, client, pressed, inNeeds],
     ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
-    openChange: useCallback((taskId) => busy(setOpening, taskId, () => client.openChange({ taskId })), [busy, client]),
+    openChange: useCallback((taskId) => busy(setOpening, taskId, (commandId) => client.openChange({ commandId, taskId })), [busy, client]),
     // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
     answer: useCallback(
       (attentionId, decision, reason, always) =>
