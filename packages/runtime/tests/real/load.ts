@@ -75,10 +75,15 @@ export const lag = () => {
  */
 export const spans = (kept = /card|round/i) => {
   const by = new Map<string, { n: number; total: number; max: number }>()
-  /** The store's commits: transactions that wrote, as each ends, and writes run outside one, each its own commit in SQLite. */
-  const commits = { transactions: 0, alone: 0 }
-  /** Statements begun inside a transaction, which commit with it. */
-  const inTransaction = new WeakSet<Tracer.Span>()
+  /**
+   * The store's commits: transactions that wrote, as each commits, and writes run outside one, each its own commit in
+   * SQLite; and transactions that only read, whose commit writes nothing.
+   */
+  const commits = { transactions: 0, alone: 0, readOnly: 0 }
+  /** The transactions each span was begun inside, the nearest first: a statement commits with the outermost. */
+  const transactionsOf = new WeakMap<Tracer.Span, ReadonlyArray<Tracer.Span>>()
+  /** Transactions a statement wrote in. */
+  const wrote = new WeakSet<Tracer.Span>()
   const times = new Map<string, Array<number>>()
   const children = new Map<string, Array<{ name: string; ms: number }>>()
   const long: Array<{ ms: number; inside: Array<{ name: string; ms: number }> }> = []
@@ -87,16 +92,15 @@ export const spans = (kept = /card|round/i) => {
       const span = new Tracer.NativeSpan(options)
       const end = span.end.bind(span)
       const parent = options.parent._tag === 'Some' ? options.parent.value.spanId : undefined
-      // Whether it is begun inside a transaction: the client gives what a transaction runs its span as their parent.
+      // The transactions it is begun inside: the client gives what a transaction runs, and its COMMIT, its span as their parent.
+      const inside: Array<Tracer.Span> = []
       for (let at = options.parent, depth = 0; at._tag === 'Some' && depth < 64; depth += 1) {
         const one = at.value
         if (one._tag !== 'Span') break
-        if (one.name === 'sql.transaction') {
-          inTransaction.add(span)
-          break
-        }
+        if (one.name === 'sql.transaction') inside.push(one)
         at = one.parent
       }
+      if (inside.length > 0) transactionsOf.set(span, inside)
       span.end = (endTime, exit) => {
         end(endTime, exit)
         const text = span.attributes.get('db.query.text')
@@ -110,9 +114,14 @@ export const spans = (kept = /card|round/i) => {
               : `${span.name}: ${wasKept === true ? 'kept' : `not kept, ${String(span.attributes.get('unsure'))}`}`
         const ms = Number(endTime - span.startTime) / 1e6
         // A transaction's commit is a span of its own; a write outside one commits as it runs.
-        if (/^COMMIT\b/.test(span.name) && exit._tag === 'Success') commits.transactions += 1
-        else if (typeof text === 'string' && /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text) && !inTransaction.has(span))
-          commits.alone += 1
+        const within = transactionsOf.get(span)
+        if (/^COMMIT\b/.test(span.name) && exit._tag === 'Success') {
+          if (within?.[0] !== undefined && wrote.has(within[0])) commits.transactions += 1
+          else commits.readOnly += 1
+        } else if (typeof text === 'string' && /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(text)) {
+          if (within === undefined) commits.alone += 1
+          else for (const one of within) wrote.add(one)
+        }
         const was = by.get(name) ?? { n: 0, total: 0, max: 0 }
         by.set(name, { n: was.n + 1, total: was.total + ms, max: Math.max(was.max, ms) })
         if (typeof text !== 'string' && kept.test(name)) {
@@ -141,8 +150,9 @@ export const spans = (kept = /card|round/i) => {
       long.splice(0)
       commits.transactions = 0
       commits.alone = 0
+      commits.readOnly = 0
     },
-    /** The store's commits since it was last cleared: transactions that committed, and writes each its own. */
+    /** The store's commits since it was last cleared, that wrote: transactions, and writes each its own; and those that only read. */
     commits: () => ({ ...commits, all: commits.transactions + commits.alone }),
     long: () => long.toSorted((a, b) => b.ms - a.ms).slice(0, 8),
     /** How many ended, and what they took in all, of those `matching`: statements are `sql: …`. */

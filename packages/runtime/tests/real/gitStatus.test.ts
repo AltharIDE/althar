@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { removeTreeSync } from '@althar/testing'
 import { describe, it } from 'vitest'
 
 import { stress, summary } from './load'
@@ -38,6 +39,8 @@ const repository = (files: number) => {
   git(folder, 'init', '-q', '-b', 'main')
   git(folder, 'config', 'user.email', 'fake@althar.test')
   git(folder, 'config', 'user.name', 'Fake')
+  // No collection in the background, which would still be writing as the folder is removed, nor during a timing.
+  git(folder, 'config', 'gc.auto', '0')
   for (let index = 0; index < files; index += 1) {
     const path = join(folder, 'src', `part${Math.floor(index / 1000)}`, `file${index}.ts`)
     if (index % 1000 === 0) mkdirSync(dirname(path), { recursive: true })
@@ -101,7 +104,7 @@ describe.runIf(runs)('git on a large repository', () => {
         results.push(one)
         process.stdout.write(`${JSON.stringify(one, null, 1)}\n`)
       } finally {
-        rmSync(folder, { recursive: true, force: true })
+        removeTreeSync(folder)
       }
     }
     const lines = results.flatMap((one) =>

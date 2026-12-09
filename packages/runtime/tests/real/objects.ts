@@ -132,14 +132,22 @@ export const objects = (projectId: string, coordinatorThread: string) =>
     const threads = yield* sql<{ threadId: string; n: number }>`
       SELECT thread_id, count(*) AS n FROM thread_items WHERE project_id = ${projectId} GROUP BY thread_id ORDER BY n DESC`
     let pages = 0
-    for (const { threadId } of threads) {
-      const whole = yield* wholeThread((before) =>
-        threadId === coordinatorThread
-          ? queries.coordinator(projectId, { ...(before === undefined ? {} : { before }), limit: PAGE })
-          : queries.thread(threadId, { ...(before === undefined ? {} : { before }), limit: PAGE }),
+    /** Threads no screen's read reads whole (a review's, a helper's): their items, left out, by how many. */
+    const unread: Array<{ readonly threadId: string; readonly items: number }> = []
+    for (const { threadId, n } of threads) {
+      const whole = yield* Effect.option(
+        wholeThread((before) =>
+          threadId === coordinatorThread
+            ? queries.coordinator(projectId, { ...(before === undefined ? {} : { before }), limit: PAGE })
+            : queries.thread(threadId, { ...(before === undefined ? {} : { before }), limit: PAGE }),
+        ),
       )
-      pages += whole.pages
-      for (const item of whole.items) made.push({ kind: 'item', id: item.id, value: item })
+      if (whole._tag === 'None') {
+        unread.push({ threadId, items: n })
+        continue
+      }
+      pages += whole.value.pages
+      for (const item of whole.value.items) made.push({ kind: 'item', id: item.id, value: item })
     }
     took.item = since(began)
     began = performance.now()
@@ -209,6 +217,7 @@ export const objects = (projectId: string, coordinatorThread: string) =>
         objects: made.length,
         threads: threads.length,
         pages,
+        unread,
         byKind,
         jsonBytes: made.reduce((all, one) => all + Buffer.byteLength(JSON.stringify(one.value)), 0),
         heapBytes: weigh(gc, load),

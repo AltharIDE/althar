@@ -99,7 +99,10 @@ const file = join(import.meta.dirname, '../../test-results/responsiveness-run.js
 const kept: Readonly<Record<string, string>> = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>) : {}
 const setting = (name: string, otherwise: string) => process.env[name] ?? kept[name] ?? otherwise
 
-const PHASES = setting('ALTHAR_PHASES', 'idle,load').split(',') as ReadonlyArray<'idle' | 'load' | 'load-bg'>
+// None (`ALTHAR_PHASES=`) for a run of the ramp alone.
+const PHASES = setting('ALTHAR_PHASES', 'idle,load')
+  .split(',')
+  .filter((one) => one !== '') as ReadonlyArray<'idle' | 'load' | 'load-bg'>
 const REPEATS = Number(setting('ALTHAR_REPEATS', '6'))
 const PRESSES = Number(setting('ALTHAR_PRESSES', String(REPEATS)))
 const SHIPS = Number(setting('ALTHAR_SHIPS', '3'))
@@ -135,6 +138,11 @@ const RAMP = setting('ALTHAR_RAMP', '')
   .filter((one) => one !== '')
   .map(Number)
 const RAMP_SECONDS = Number(setting('ALTHAR_RAMP_SECONDS', '30'))
+/**
+ * What each step times once a second (`ALTHAR_RAMP_PROBES`): a rename, a board read and a task opened again. Each waits for the
+ * one before, so where a board read takes minutes, leave it out and the step keeps its length; the windows read the board still.
+ */
+const RAMP_PROBES = new Set(setting('ALTHAR_RAMP_PROBES', 'rename,board,task').split(','))
 /** Count what Queries reads besides the store (cardReads.ts): a run that counts, not one that times. */
 const COUNT_READS = setting('ALTHAR_COUNT_READS', '0') === '1'
 /** The project as the objects a client would hold, read and weighed once the store is made (objects.ts). */
@@ -388,7 +396,14 @@ const runtimeRows = (phase: string, seconds: number, agents: number): ReadonlyAr
   const calls = traced.count(READ_CALLS)
   const statements = traced.count(STATEMENTS)
   return [
-    counted(phase, 'store', 'commits', commits.all / seconds, '/s', `${commits.transactions} transactions, ${commits.alone} writes alone`),
+    counted(
+      phase,
+      'store',
+      'commits',
+      commits.all / seconds,
+      '/s',
+      `${commits.transactions} transactions, ${commits.alone} writes alone; ${commits.readOnly} that only read left out`,
+    ),
     counted(phase, 'store', 'commits per agent-minute', (commits.all / Math.max(1, agents)) * (60 / seconds), 'n'),
     counted(phase, 'store', 'statements', statements.n / seconds, '/s'),
     counted(phase, 'store', 'statement ms', statements.ms / seconds, 'ms/s'),
@@ -569,9 +584,10 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           }
           for (let index = 0; performance.now() - began < RAMP_SECONDS * 1000; index += 1) {
             const tick = performance.now()
-            probe('rename', yield* press('RenameTask', { taskId: pressed.taskId, title: `Pressed, ${phase} ${index}` }))
-            probe('board', yield* read('GetBoard', { projectId }))
-            probe('task open again', yield* read('GetThread', { threadId: long.threadId }))
+            if (RAMP_PROBES.has('rename'))
+              probe('rename', yield* press('RenameTask', { taskId: pressed.taskId, title: `Pressed, ${phase} ${index}` }))
+            if (RAMP_PROBES.has('board')) probe('board', yield* read('GetBoard', { projectId }))
+            if (RAMP_PROBES.has('task')) probe('task open again', yield* read('GetThread', { threadId: long.threadId }))
             atWork.push(sum(yield* Effect.forEach(at, (one) => Effect.map(sessions.busy(one.threadId), (working) => (working ? 1 : 0)))))
             const left = 1000 - (performance.now() - tick)
             if (left > 0) yield* Effect.sleep(Duration.millis(left))
@@ -1019,6 +1035,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           places: Number(process.env.ALTHAR_PLACES ?? '0') || null,
           ramp: RAMP,
           rampSeconds: RAMP_SECONDS,
+          rampProbes: [...RAMP_PROBES],
           countReads: COUNT_READS,
           storm: { calls: CALLS, chunks: CHUNKS, size: SIZE, every: EVERY },
           burst: BURST,

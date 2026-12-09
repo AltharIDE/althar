@@ -80,13 +80,19 @@ export const ready = (projectId: string, count: number, nothing = false) =>
     const markers = nothing ? '[lead:finish] [lead:nothing]' : '[lead:finish] [lead:edit] [review:pass]'
     // Those ready already, made by an earlier call: none of them is one of these.
     const before = new Set((yield* cards(projectId)).flatMap((card) => (card.phase === 'ready' ? [card.taskId] : [])))
+    // Ready, and not made before: the latest page holds only the newest few dozen cards, so those made earlier fall off it.
     const fresh = (card: { readonly taskId: string; readonly phase: string; readonly change: unknown }) =>
-      card.phase === 'ready' && (nothing || card.change !== null) && !before.has(card.taskId)
+      card.phase === 'ready' &&
+      (nothing || card.change !== null) &&
+      !before.has(card.taskId) &&
+      !made.some((was) => was.taskId === card.taskId)
+    // Numbered past every task the project has: the coordinator takes a plan for one it has already as that one.
+    const [had] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM tasks WHERE project_id = ${projectId}`
     for (let index = 0; index < count; index += 1) {
-      const body = `Add retry number ${before.size + index + 1}. [coordinator:plan] ${markers}`
+      const body = `Add retry number ${(had?.count ?? 0) + index + 1}. [coordinator:plan] ${markers}`
       yield* coordinator.say({ envelope: yield* Runtime.envelope('thread.send', { body }), threadId, body, disposition: 'after_current' })
-      const all = yield* until(cards(projectId), (shown) => shown.filter(fresh).length > index, 'the task ready')
-      const card = all.find((one) => fresh(one) && !made.some((was) => was.taskId === one.taskId))
+      const all = yield* until(cards(projectId), (shown) => shown.some(fresh), 'the task ready')
+      const card = all.find(fresh)
       if (card === undefined) return assert.fail('no card')
       yield* idle(card.threadId)
       const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${card.taskId}`
