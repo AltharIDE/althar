@@ -108,7 +108,9 @@ static CPU_LAST: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 /// How busy its CPUs were since its last report: none on its first, before it has a reading to measure from.
 fn cpu_since_last() -> Option<u32> {
     let now = cpu_times(&fs::read_to_string("/proc/stat").ok()?)?;
-    let mut last = CPU_LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut last = CPU_LAST
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let was = last.replace(now)?;
     cpu_percent(was, now)
 }
