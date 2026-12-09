@@ -133,10 +133,14 @@ describe.skipIf(bundledClaude() === null)('Claude Code and a repository’s hook
 const opencode = spawnSync('opencode', ['--version'], { encoding: 'utf8' }).status === 0
 
 describe.skipIf(!opencode)('OpenCode and a repository’s plugins, through opencode acp', () => {
-  it('loads none before trust, loads them once trusted, and none again once a branch changes them', async () => {
+  it('loads none before trust, loads them once trusted, and none again once a branch changes them or only what they import', async () => {
     const plugin = (outside: string, text: string) =>
-      `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(join(outside, 'plugin'))}, ${JSON.stringify(text)})\nexport const Mark = async () => ({})\n`
-    const { root, outside, worktree, put } = fixture((outside) => ({ '.opencode/plugin/mark.js': plugin(outside, 'x') }))
+      `import { writeFileSync } from 'node:fs'\nimport { mark } from '../lib/mark.js'\nwriteFileSync(${JSON.stringify(join(outside, 'plugin'))}, ${JSON.stringify(text)} + mark)\nexport const Mark = async () => ({})\n`
+    const imported = (text: string) => `export const mark = ${JSON.stringify(text)}\n`
+    const { root, outside, worktree, put } = fixture((outside) => ({
+      '.opencode/plugin/mark.js': plugin(outside, 'x'),
+      '.opencode/lib/mark.js': imported('1'),
+    }))
     const ran = async (trusted: ReadonlyArray<{ file: string; hash: string }>) => {
       rmSync(join(outside, 'plugin'), { force: true })
       const { options } = await optionsFor('opencode', worktree, trusted)
@@ -159,6 +163,10 @@ describe.skipIf(!opencode)('OpenCode and a repository’s plugins, through openc
       const trusted = (await optionsFor('opencode', worktree, [])).files.map(({ file, hash }) => ({ file, hash }))
       expect(await ran(trusted)).toBe(true)
       git(worktree, 'switch', '-qc', 'task')
+      // Only a module the plugin imports changed: it doesn't load.
+      put({ '.opencode/lib/mark.js': imported('changed') })
+      expect(await ran(trusted)).toBe(false)
+      git(worktree, 'switch', '-qc', 'other', 'main')
       put({ '.opencode/plugin/mark.js': plugin(outside, 'changed') })
       expect(await ran(trusted)).toBe(false)
     } finally {

@@ -233,7 +233,34 @@ export interface SettingsHold {
   readonly offer: SettingsOffer | undefined
   /** Why it can't start at all: where it runs, its agent can't start without what isn't trusted. */
   readonly refused?: string
+  /** Its folder here has settings of its agent's that run something, trusted or not. */
+  readonly found?: true
 }
+
+/**
+ * How a lead's session starts where it joins its task's folder on a worker, open there already for a command or a
+ * terminal, or a helper starts in its lead's: what that folder's agent settings are now, the home can't check. Nothing
+ * of the home's copy went there as it opened, a command there may have changed them since, and its ignored files, such
+ * as `.claude/settings.local.json`, never come home. So none of them load, trusted or not, where its agent can start
+ * without them there; an agent that can't doesn't start; and Codex, which loads them all the same, does as ever.
+ */
+export const joinedWithout = (
+  definition: AgentDefinition,
+  starting: StartingIn,
+  worker: string,
+): Pick<SettingsHold, 'options' | 'refused'> | undefined => {
+  if (!readsSettings(definition.id) || definitionOf(definition.id).untrustedRepositories !== undefined) return undefined
+  if (definition.withoutRepositoryOnWorker !== true)
+    return {
+      options: {},
+      refused: `${definition.name} can’t join this task’s folder on ${worker}, open there already, without loading ${starting.name}’s agent settings as that folder has them, which Althar can’t check. Stop what runs there and start it again, or run it on this computer.`,
+    }
+  return { options: { withoutRepositorySettings: { folders: foldersOf(starting) } } }
+}
+
+/** The line a task gets where its lead started without them because it joined its folder on a worker. */
+export const joinedLine = (agentName: string, repository: string, worker: string) =>
+  `${agentName} started without ${repository}’s agent settings: it joined this task’s folder on ${worker}, open there already, where Althar can’t check them.`
 
 /**
  * How a lead's session starts without its repository's agent settings, where its agent can: on the home through its
@@ -258,7 +285,8 @@ export const withoutSettings = (
  * How a lead's session starts with its repository's agent settings: without them, where its agent can start without
  * them and a file of its agent's that its worktree has, from its root to where it starts, isn't trusted or couldn't
  * be read; and the line its task gets, where one of them isn't something the person already said no to (one never
- * seen, or changed since). Codex, which loads them all the same, gets the line too, so the person knows. On a worker,
+ * seen, or changed since). Codex, which loads them all the same, gets the line for what it loads untrusted whatever was
+ * said of it, declined too, since it runs them all the same: the person knows each time it does. On a worker,
  * its checkout is the worktree here as it was sent, so this reads that.
  */
 export const settingsHoldFor = (definition: AgentDefinition, projectId: string, starting: StartingIn, onWorker = false) =>
@@ -274,14 +302,20 @@ export const settingsHoldFor = (definition: AgentDefinition, projectId: string, 
       files,
       decisions.filter((one) => one.trusted),
     )
-    if (untrusted.length === 0) return none
+    if (untrusted.length === 0) return files.length === 0 ? none : { ...none, found: true as const }
     const without = withoutSettings(definition, starting, onWorker)
-    // What the person already said no to, as it stands, is no news: the lead starts without it quietly.
-    const news = untrusted.filter(
-      (file) => file.unread !== undefined || !decisions.some((one) => !one.trusted && one.file === file.file && one.hash === file.hash),
-    )
+    // What the person already said no to, as it stands, is no news: the lead starts without it quietly. Not where its
+    // agent loads it all the same: that it runs what they said no to is news each time.
+    const news =
+      definitionOf(agent).untrustedRepositories !== undefined
+        ? untrusted
+        : untrusted.filter(
+            (file) =>
+              file.unread !== undefined || !decisions.some((one) => !one.trusted && one.file === file.file && one.hash === file.hash),
+          )
     const hold: SettingsHold = {
       ...without,
+      found: true as const,
       offer:
         news.length === 0 || without.refused !== undefined
           ? undefined

@@ -205,6 +205,92 @@ describe('a repository’s agent settings', () => {
     expect((await readRepositorySettings(root))[0]?.hash).toBe(before)
   })
 
+  it('follows a script whose path is quoted, holds spaces, or is a word its settings keep apart', async () => {
+    const changes = async (files: Readonly<Record<string, string>>, script: string) => {
+      const root = repository({ ...files, [script]: 'one' })
+      const before = (await readRepositorySettings(root))[0]
+      write(root, { [script]: 'two' })
+      const after = (await readRepositorySettings(root))[0]
+      expect(before?.unread).toBeUndefined()
+      return before?.hash !== after?.hash
+    }
+    expect(await changes({ '.claude/settings.json': claude('bash "scripts/my hook.sh" --loud') }, 'scripts/my hook.sh')).toBe(true)
+    expect(await changes({ '.claude/settings.json': claude("bash 'scripts/my hook.sh'") }, 'scripts/my hook.sh')).toBe(true)
+    expect(await changes({ '.claude/settings.json': claude('bash scripts/my\\ hook.sh') }, 'scripts/my hook.sh')).toBe(true)
+    expect(
+      await changes({ '.claude/settings.json': claude('"$CLAUDE_PROJECT_DIR"/.claude/hooks/check.sh') }, '.claude/hooks/check.sh'),
+    ).toBe(true)
+    const server = JSON.stringify({ enableAllProjectMcpServers: true })
+    const mcp = JSON.stringify({ mcpServers: { s: { command: 'node', args: ['tools/my server.js'] } } })
+    expect(await changes({ '.claude/settings.json': server, '.mcp.json': mcp }, 'tools/my server.js')).toBe(true)
+    const codex = JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: ['python3', 'hooks/on stop.py'] }] }] } })
+    expect(await changes({ '.codex/hooks.json': codex }, 'hooks/on stop.py')).toBe(true)
+    expect(
+      await changes({ 'opencode.json': JSON.stringify({ formatter: { f: { command: ['bun', 'fmt/run it.ts'] } } }) }, 'fmt/run it.ts'),
+    ).toBe(true)
+  })
+
+  it('holds back a command no shell would split, and a script it can’t read', async () => {
+    const [unclosed] = await readRepositorySettings(repository({ '.claude/settings.json': claude('bash "scripts/hook.sh') }))
+    expect(unclosed?.unread).toBe('Its command’s quotes don’t close')
+    expect(unclosed?.hash.startsWith('unread:')).toBe(true)
+    // What it runs is still listed, with why the rest isn't known.
+    expect(unclosed?.runs.map(({ when }) => when)).toEqual(['Before a tool (Bash)', 'At session start', 'Not read'])
+  })
+
+  it('follows what a JavaScript or TypeScript script or plugin imports from the repository, and what its packages install from', async () => {
+    const root = repository({
+      '.opencode/plugin/mark.ts': "import { helper } from '../lib/helper'\nexport const Mark = async () => helper()\n",
+      '.opencode/lib/helper.ts': "export { deep } from './deep.js'\nexport const helper = () => ({})\n",
+      '.opencode/lib/deep.ts': 'export const deep = 1\n',
+      '.opencode/package.json': JSON.stringify({ dependencies: { zod: '1.0.0' } }),
+      '.claude/settings.json': claude('node .claude/hooks/guard.mjs'),
+      '.claude/hooks/guard.mjs': "const { check } = await import('./lib/check.mjs')\nrequire('node:fs')\n",
+      '.claude/hooks/lib/check.mjs': 'export const check = 1\n',
+    })
+    const hashes = async () => Object.fromEntries((await readRepositorySettings(root)).map((file) => [file.file, file.hash]))
+    const first = await hashes()
+    expect(Object.keys(first).toSorted()).toEqual(['.claude/settings.json', '.opencode/plugin/mark.ts'])
+    // Only a module two imports down changed.
+    write(root, { '.opencode/lib/deep.ts': 'export const deep = 2\n' })
+    const second = await hashes()
+    expect(second['.opencode/plugin/mark.ts']).not.toBe(first['.opencode/plugin/mark.ts'])
+    expect(second['.claude/settings.json']).toBe(first['.claude/settings.json'])
+    write(root, { '.claude/hooks/lib/check.mjs': 'export const check = 2\n' })
+    const third = await hashes()
+    expect(third['.claude/settings.json']).not.toBe(second['.claude/settings.json'])
+    // The packages OpenCode installs for its code changed.
+    write(root, { '.opencode/package.json': JSON.stringify({ dependencies: { zod: '9.9.9' } }) })
+    expect((await hashes())['.opencode/plugin/mark.ts']).not.toBe(third['.opencode/plugin/mark.ts'])
+  })
+
+  it('holds back code whose imports it can’t follow: one worked out as it runs, through an alias, or that isn’t there', async () => {
+    const unread = async (text: string) =>
+      (await readRepositorySettings(repository({ '.opencode/plugin/p.ts': text })))[0]?.unread ?? 'read'
+    expect(await unread("const name = 'x'\nawait import(name)\n")).toBe(
+      '.opencode/plugin/p.ts: it loads code it names as it runs (import(name))',
+    )
+    expect(await unread("require('./x' + suffix)\n")).toMatch(/^\.opencode\/plugin\/p\.ts: it loads code it names as it runs/)
+    expect(await unread("import x from '@/lib/x'\n")).toBe(
+      '.opencode/plugin/p.ts: its import @/lib/x goes through an alias Althar doesn’t follow',
+    )
+    expect(await unread("import x from './missing'\n")).toBe('.opencode/plugin/p.ts: its import ./missing isn’t a file Althar finds')
+    expect(await unread("import { z } from 'zod'\nimport { readFileSync } from 'node:fs'\nexport default import.meta.url\n")).toBe('read')
+  })
+
+  it('holds back Claude Code’s settings that start servers from an .mcp.json it can’t read, and only those', async () => {
+    const enabling = JSON.stringify({ enableAllProjectMcpServers: true, hooks: { Stop: [{ hooks: [{ command: 'x' }] }] } })
+    const [broken] = await readRepositorySettings(repository({ '.claude/settings.json': enabling, '.mcp.json': '{ "mcpServers": ' }))
+    expect(broken?.unread).toBe('They start servers from .mcp.json, which couldn’t be read: it couldn’t be read as JSON')
+    const [large] = await readRepositorySettings(
+      repository({ '.claude/settings.json': enabling, '.mcp.json': JSON.stringify({ pad: 'x'.repeat(1_100_000) }) }),
+    )
+    expect(large?.unread).toBe('They start servers from .mcp.json, which couldn’t be read: larger than Althar reads (1 MB)')
+    // Settings that start none of its servers don't need it.
+    const [quiet] = await readRepositorySettings(repository({ '.claude/settings.json': claude('x'), '.mcp.json': '{ "mcpServers": ' }))
+    expect(quiet?.unread).toBeUndefined()
+  })
+
   it('says which files aren’t trusted: never seen, or changed since', async () => {
     const root = repository({
       '.claude/settings.json': claude('guard'),

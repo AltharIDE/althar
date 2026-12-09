@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 
 import { parse as parseToml } from 'smol-toml'
 
@@ -14,9 +14,10 @@ import { jsonc } from '../servers/ownTools'
  * `notify` and MCP servers in `.codex/`; and OpenCode's plugins, formatters, language servers and MCP servers in
  * `opencode.json`, and the plugins and tools it loads as code in `.opencode/`. Each file is read as the agent reads
  * it, at the repository's root and each folder down to where its agent starts, and kept by a hash of the whole of what
- * in it runs, and of the scripts in the repository its commands name, so a branch that changes one is seen; a change
- * elsewhere in the file (a permission, a model) changes nothing. A file there that can't be read is never trusted.
- * What they run isn't judged: the person reads it.
+ * in it runs, and of the scripts in the repository its commands name, with the repository's files a JavaScript or
+ * TypeScript one imports, so a branch that changes one is seen; a change elsewhere in the file (a permission, a model)
+ * changes nothing. A file there that can't be read, or that names a script or an import Althar can't follow, is never
+ * trusted. What they run isn't judged: the person reads it.
  */
 
 /** The agents whose repository settings Althar reads. */
@@ -95,6 +96,11 @@ interface Found {
   /** What the person reads: the command, a hook's address, or the plugin, as written. */
   readonly command: string
   /**
+   * The words the agent runs, where its settings keep them apart (`command` and `args`, or a command as a list): each
+   * is one word, whatever spaces it holds. Where it is one line, the agent's shell splits it, and so does Althar.
+   */
+  readonly argv?: ReadonlyArray<string>
+  /**
    * What the agent is given, whole: a hook with its event, matcher, headers and options, a plugin with its options, a
    * server with its arguments and environment. The hash reads this, in a canonical form, never what is shown.
    */
@@ -118,6 +124,16 @@ const commandLine = (command: unknown, args: unknown): string | null => {
   const rest = Array.isArray(args) ? args.filter((arg): arg is string => typeof arg === 'string') : []
   return [head, ...rest].join(' ')
 }
+
+/** The words of a command its settings keep apart: a list, or a program and its arguments. Undefined for a line a shell splits. */
+const argvOf = (command: unknown, args?: unknown): ReadonlyArray<string> | undefined => {
+  const rest = Array.isArray(args) ? args.filter((arg): arg is string => typeof arg === 'string') : []
+  if (Array.isArray(command)) return [...command.filter((word): word is string => typeof word === 'string'), ...rest]
+  return typeof command === 'string' && args !== undefined ? [command, ...rest] : undefined
+}
+
+/** `{ argv }` where the command's words are kept apart, else nothing. */
+const apart = (argv: ReadonlyArray<string> | undefined) => (argv === undefined ? {} : { argv })
 
 /** A file's text as JSON with comments and trailing commas, as Claude Code, Codex and OpenCode take it; undefined where it isn't. */
 const parsed = (text: string): { readonly value: unknown } | undefined => {
@@ -143,7 +159,8 @@ const hooksIn = (hooks: unknown, at: string): ReadonlyArray<Found> => {
         const key = `${at}.${event}[${index}].hooks[${place}]`
         const definition = { event, matcher: group.matcher ?? null, hook }
         const command = words(hook.command)
-        if (command !== null && (hook.type === undefined || hook.type === 'command')) return [{ key, when, command, definition }]
+        if (command !== null && (hook.type === undefined || hook.type === 'command'))
+          return [{ key, when, command, definition, ...apart(argvOf(hook.command)) }]
         if (hook.type === 'http' && typeof hook.url === 'string') return [{ key, when, command: `POST ${hook.url}`, definition }]
         return []
       })
@@ -157,19 +174,31 @@ const serversIn = (servers: unknown, at: string, when: string, only?: (name: str
     ? Object.entries(servers).flatMap(([name, server]): ReadonlyArray<Found> => {
         if (!isObject(server) || (only !== undefined && !only(name))) return []
         const command = commandLine(server.command, server.args)
-        return command === null ? [] : [{ key: `${at}.${name}`, when, command, definition: server }]
+        return command === null
+          ? []
+          : [{ key: `${at}.${name}`, when, command, definition: server, argv: argvOf(server.command, server.args ?? []) ?? [] }]
       })
     : []
 
-/** What a level of the repository holds beside a settings file, which some settings bring in: Claude Code's `.mcp.json`. */
+/**
+ * What a level of the repository holds beside a settings file, which some settings bring in: Claude Code's `.mcp.json`,
+ * as read (its value), not there, or there but not read, and why.
+ */
 interface Beside {
-  readonly mcp: unknown
+  readonly mcp: { readonly value: unknown } | { readonly absent: true } | { readonly unread: string }
 }
 
-const claudeSettings = (settings: unknown, beside: Beside): ReadonlyArray<Found> => {
+/** What a file runs, or why what it runs can't be known: never trusted then. */
+type Runs = ReadonlyArray<Found> | { readonly unread: string }
+
+const claudeSettings = (settings: unknown, beside: Beside): Runs => {
   if (!isObject(settings)) return []
   const enabled = Array.isArray(settings.enabledMcpjsonServers) ? settings.enabledMcpjsonServers : []
   const plugins = isObject(settings.enabledPlugins) ? settings.enabledPlugins : {}
+  const startsServers = settings.enableAllProjectMcpServers === true || enabled.length > 0
+  // The servers they start are in a file Althar couldn't read: what they would run isn't known, so they aren't trusted.
+  if (startsServers && 'unread' in beside.mcp)
+    return { unread: `They start servers from .mcp.json, which couldn’t be read: ${lower(beside.mcp.unread)}` }
   return [
     ...hooksIn(settings.hooks, 'hooks'),
     ...CLAUDE_HELPERS.flatMap(([key, when]) => {
@@ -195,9 +224,9 @@ const claudeSettings = (settings: unknown, beside: Beside): ReadonlyArray<Found>
         : [],
     ),
     // The repository's `.mcp.json` servers, where these settings start them without asking.
-    ...(settings.enableAllProjectMcpServers === true || enabled.length > 0
+    ...(startsServers
       ? serversIn(
-          isObject(beside.mcp) ? beside.mcp.mcpServers : undefined,
+          'value' in beside.mcp && isObject(beside.mcp.value) ? beside.mcp.value.mcpServers : undefined,
           '.mcp.json mcpServers',
           'As it starts (MCP server)',
           settings.enableAllProjectMcpServers === true ? undefined : (name) => enabled.includes(name),
@@ -213,7 +242,9 @@ const codexConfig = (config: unknown): ReadonlyArray<Found> => {
   const notify = words(config.notify)
   return [
     ...hooksIn(config.hooks, 'hooks'),
-    ...(notify === null ? [] : [{ key: 'notify', when: 'When it finishes a turn', command: notify, definition: config.notify }]),
+    ...(notify === null
+      ? []
+      : [{ key: 'notify', when: 'When it finishes a turn', command: notify, definition: config.notify, ...apart(argvOf(config.notify)) }]),
     ...serversIn(config.mcp_servers, 'mcp_servers', 'As it starts (MCP server)'),
   ]
 }
@@ -224,7 +255,9 @@ const openCodeCommands = (section: unknown, at: string, when: (name: string, ent
     ? Object.entries(section).flatMap(([name, entry]): ReadonlyArray<Found> => {
         if (!isObject(entry) || entry.disabled === true) return []
         const command = words(entry.command)
-        return command === null ? [] : [{ key: `${at}.${name}`, when: when(name, entry), command, definition: entry }]
+        return command === null
+          ? []
+          : [{ key: `${at}.${name}`, when: when(name, entry), command, definition: entry, ...apart(argvOf(entry.command)) }]
       })
     : []
 
@@ -239,13 +272,15 @@ const openCodeConfig = (config: unknown): ReadonlyArray<Found> => {
   if (!isObject(config)) return []
   const plugins = (Array.isArray(config.plugin) ? config.plugin : []).flatMap((plugin: unknown, index): ReadonlyArray<Found> => {
     const name = typeof plugin === 'string' ? plugin : Array.isArray(plugin) && typeof plugin[0] === 'string' ? plugin[0] : null
-    return name === null ? [] : [{ key: `plugin[${index}]`, when: 'As it starts', command: name, definition: plugin }]
+    return name === null ? [] : [{ key: `plugin[${index}]`, when: 'As it starts', command: name, definition: plugin, argv: [name] }]
   })
   const servers = isObject(config.mcp)
     ? Object.entries(config.mcp).flatMap(([name, server]): ReadonlyArray<Found> => {
         if (!isObject(server) || server.type !== 'local' || server.enabled === false) return []
         const command = words(server.command)
-        return command === null ? [] : [{ key: `mcp.${name}`, when: 'As it starts (MCP server)', command, definition: server }]
+        return command === null
+          ? []
+          : [{ key: `mcp.${name}`, when: 'As it starts (MCP server)', command, definition: server, ...apart(argvOf(server.command)) }]
       })
     : []
   const experimental = isObject(config.experimental) && isObject(config.experimental.hook) ? config.experimental.hook : {}
@@ -289,7 +324,7 @@ const FILES: ReadonlyArray<{
   readonly agent: SettingsAgent
   readonly file: string
   readonly parse: (text: string) => { readonly value: unknown } | undefined
-  readonly read: (value: unknown, beside: Beside) => ReadonlyArray<Found>
+  readonly read: (value: unknown, beside: Beside) => Runs
 }> = [
   { agent: 'claude-code', file: '.claude/settings.json', parse: parsed, read: claudeSettings },
   { agent: 'claude-code', file: '.claude/settings.local.json', parse: parsed, read: claudeSettings },
@@ -374,60 +409,207 @@ const within = (folder: string, path: string): string | null => {
 }
 
 /**
- * The repository's files a command names, such as `"$CLAUDE_PROJECT_DIR"/.claude/hooks/check.sh` or
- * `node scripts/hook.js`, from the folder it runs in: their content counts with the command, so a branch that changes a
- * hook's script asks again. One there but not read counts by why, so it never matches a script that was.
+ * A command line split into words as a POSIX shell splits it, quotes and backslashes taken out, at spaces and at what
+ * ends a command (`;`, `&`, `|`, `(`, `)`, `<`, `>`, a backtick): `node "scripts/my hook.js"` is `node` and
+ * `scripts/my hook.js`. Null where a quote never closes, which no shell would run as it is.
  */
-const namedScripts = async (root: string, level: string, command: string): Promise<ReadonlyArray<readonly [string, string]>> => {
-  const tokens = command
-    .replace(/\$\{?(?:CLAUDE_PROJECT_DIR|CODEX_PROJECT_DIR|PWD)\}?/g, level)
-    .split(/[\s;&|()<>]+/)
-    .map((token) => token.replace(/^['"]+|['"]+$/g, '').replace(/["']/g, ''))
-    .filter((token) => token !== '' && (token.includes('/') || /\.[a-z0-9]+$/i.test(token)) && !token.includes('://'))
-  const found = await Promise.all(
-    [...new Set(tokens)].map(async (token) => {
-      const path = normalize(isAbsolute(token) ? token : join(level, token))
-      const inside = within(root, path)
-      if (inside === null) return null
-      const read = await hashOfFile(path)
-      return 'absent' in read ? null : ([inside, 'hash' in read ? read.hash : `unread:${read.unread}`] as const)
-    }),
-  )
-  return found.filter((one) => one !== null)
+export const shellWords = (line: string): ReadonlyArray<string> | null => {
+  const out: Array<string> = []
+  let word = ''
+  let inWord = false
+  let quote: "'" | '"' | null = null
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line[at] ?? ''
+    if (quote === "'") {
+      if (char === "'") quote = null
+      else word += char
+    } else if (quote === '"') {
+      if (char === '"') quote = null
+      else if (char === '\\' && '"\\$`'.includes(line[at + 1] ?? '.')) word += line[++at]
+      else word += char
+    } else if (char === "'" || char === '"') {
+      quote = char
+      inWord = true
+    } else if (char === '\\') {
+      if (at + 1 < line.length) word += line[++at]
+      inWord = true
+    } else if (/[\s;&|()<>`]/.test(char)) {
+      if (inWord) out.push(word)
+      word = ''
+      inWord = false
+    } else {
+      word += char
+      inWord = true
+    }
+  }
+  if (quote !== null) return null
+  if (inWord) out.push(word)
+  return out
 }
 
-/** A file's entry: what in it runs, and the hash of each whole definition and of each script it names. */
+/** What a command's words could name as a file: each word, and what follows `=` in one (`--config=hooks/x.json`). */
+const pathsIn = (level: string, word: string): ReadonlyArray<string> =>
+  [word, ...(word.includes('=') ? [word.slice(word.indexOf('=') + 1)] : [])]
+    .map((one) => one.replace(/^file:\/\//, '').replace(/\$\{?(?:CLAUDE_PROJECT_DIR|CODEX_PROJECT_DIR|PWD)\}?/g, level))
+    .filter((one) => one !== '' && (one.includes('/') || /\.[a-z0-9]+$/i.test(one)) && !one.includes('://'))
+
+/** What a script names that Althar follows, or why it can't: what in it runs stays unknown then, and isn't trusted. */
+type Scripts = { readonly scripts: ReadonlyArray<readonly [string, string]> } | { readonly unread: string }
+
+/** The most files a script and what it imports are followed through: past it, what runs isn't known. */
+const MOST_IMPORTS = 500
+
+/** The extensions a JavaScript or TypeScript import of the repository's resolves by, as Bun and Node do. */
+const RESOLVES = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json']
+
+/**
+ * What a JavaScript or TypeScript file imports: each module named in an `import`, `export … from`, `import()` or
+ * `require()`, or why that can't be known, an `import()` or `require()` of anything but a written string. Read from
+ * its text as a whole, its comments too, so an import that looks like one is followed.
+ */
+const importsOf = (text: string): { readonly specifiers: ReadonlyArray<string> } | { readonly unread: string } => {
+  const specifiers: Array<string> = []
+  for (const match of text.matchAll(/\b(?:import|export)\s+(?:type\s+)?(?:[^'"`;]*?\sfrom\s*)?['"]([^'"\n]+)['"]/g))
+    if (match[1] !== undefined) specifiers.push(match[1])
+  for (const match of text.matchAll(/(?<![.\w$])(?:import|require)\s*\(\s*([^)]*?)\s*[,)]/g)) {
+    const argument = match[1] ?? ''
+    const literal = /^(['"])([^'"\n]*)\1$/.exec(argument) ?? /^`([^`$]*)`$/.exec(argument)
+    const named = literal?.[2] ?? literal?.[1]
+    if (named === undefined) return { unread: `It loads code it names as it runs (${match[0].trim()})` }
+    specifiers.push(named)
+  }
+  return { specifiers }
+}
+
+/** The file a relative import from `from` loads, as Bun and Node find it, or null. */
+const resolveImport = async (from: string, specifier: string): Promise<string | null> => {
+  const base = isAbsolute(specifier) ? specifier : join(dirname(from), specifier)
+  const candidates = [
+    ...RESOLVES.map((extension) => base + extension),
+    // TypeScript's ESM imports name the `.js` it builds to.
+    ...(/\.[cm]?js$/.test(base) ? [base.replace(/js$/, 'ts'), base.replace(/\.js$/, '.tsx')] : []),
+    ...RESOLVES.slice(1).map((extension) => join(base, `index${extension}`)),
+  ]
+  for (const candidate of candidates) {
+    try {
+      if ((await stat(candidate)).isFile()) return candidate
+    } catch {
+      // Not this one.
+    }
+  }
+  return null
+}
+
+/**
+ * The repository's files `paths` are, each by its hash, with all a JavaScript or TypeScript one imports from the
+ * repository, as its agent loads them: a branch that changes a module a hook's script or a plugin imports changes the
+ * hash. A package it imports is the project's to install, its manifest counted where its agent installs them; an import
+ * Althar can't follow, through an alias or a name worked out as it runs, or one that doesn't resolve, leaves what runs
+ * unknown.
+ */
+const scriptsFrom = async (root: string, paths: ReadonlyArray<string>): Promise<Scripts> => {
+  const seen = new Map<string, string>()
+  const queue = [...paths]
+  while (queue.length > 0) {
+    const path = queue.shift() ?? ''
+    const inside = within(root, path)
+    if (inside === null || seen.has(inside)) continue
+    if (seen.size >= MOST_IMPORTS) return { unread: `It loads more than ${MOST_IMPORTS} of the repository’s files` }
+    const read = await hashOfFile(path)
+    if ('absent' in read) continue
+    if ('unread' in read) return { unread: `${inside}: ${lower(read.unread)}` }
+    seen.set(inside, read.hash)
+    if (!CODE_FILE.test(path)) continue
+    const text = await readText(path)
+    if (!('text' in text)) return { unread: `${inside}: ${'unread' in text ? lower(text.unread) : 'it couldn’t be read'}` }
+    const imports = importsOf(text.text)
+    if ('unread' in imports) return { unread: `${inside}: ${lower(imports.unread)}` }
+    for (const specifier of imports.specifiers) {
+      if (specifier.startsWith('.') || isAbsolute(specifier)) {
+        const found = await resolveImport(path, specifier)
+        if (found === null) return { unread: `${inside}: its import ${specifier} isn’t a file Althar finds` }
+        queue.push(found)
+      } else if (/^(?:[~#]|@\/)/.test(specifier))
+        // An alias the project's own settings resolve: where it leads isn't read.
+        return { unread: `${inside}: its import ${specifier} goes through an alias Althar doesn’t follow` }
+    }
+  }
+  return { scripts: [...seen] }
+}
+
+/**
+ * The repository's files a command names, such as `"$CLAUDE_PROJECT_DIR"/.claude/hooks/check.sh` or
+ * `node scripts/hook.js`, from the folder it runs in, with what a JavaScript or TypeScript one imports: their content
+ * counts with the command, so a branch that changes a hook's script, or a module it imports, asks again. Words its
+ * settings keep apart are each one word; a line is split as its agent's shell splits it. One there but not read, or a
+ * line no shell would split, leaves what runs unknown.
+ */
+const namedScripts = async (root: string, level: string, found: Found): Promise<Scripts> => {
+  const words =
+    found.argv === undefined
+      ? shellWords(found.command)
+      : // Each word as it is given, and a word that is itself a line, such as `sh -c`'s, as its shell splits it.
+        found.argv.flatMap((word) => [word, ...(/\s/.test(word) ? (shellWords(word) ?? []) : [])])
+  if (words === null) return { unread: 'Its command’s quotes don’t close' }
+  const paths = [...new Set(words.flatMap((word) => pathsIn(level, word)))].map((token) =>
+    normalize(isAbsolute(token) ? token : join(level, token)),
+  )
+  return scriptsFrom(root, paths)
+}
+
+/**
+ * What else counts with a file's own: where OpenCode loads code, the manifest and lock it installs that code's packages
+ * by, beside it in `.opencode/`.
+ */
+const MANIFESTS = ['.opencode/package.json', '.opencode/bun.lock', '.opencode/bun.lockb', '.opencode/package-lock.json']
+
+/** A file's entry: what in it runs, and the hash of each whole definition and of each script it names, or held back where one can't be followed. */
 const entryOf = async (
   root: string,
   level: string,
   agent: SettingsAgent,
   file: string,
   found: ReadonlyArray<Found>,
-  own?: string,
+  also: ReadonlyArray<string> = [],
 ): Promise<RepositorySettingsFile | null> => {
   if (found.length === 0) return null
-  const scripts = (await Promise.all(found.map((one) => namedScripts(root, level, one.command)))).flat()
+  const named = await Promise.all([
+    ...found.map((one) => namedScripts(root, level, one)),
+    scriptsFrom(
+      root,
+      also.map((path) => join(level, ...path.split('/'))),
+    ),
+  ])
+  const runs = found.map(({ key, when, command }) => ({ agent, file, key, when, command }))
+  const unread = named.find((one) => 'unread' in one)
+  if (unread !== undefined && 'unread' in unread) return heldEntry(agent, file, unread.unread, runs)
+  const scripts = named.flatMap((one) => ('scripts' in one ? one.scripts : []))
   const hash = sha(
     canonical({
       runs: found.map(({ key, definition }) => [key, definition]),
       scripts: [...new Map(scripts)].toSorted(([a], [b]) => a.localeCompare(b)),
-      ...(own === undefined ? {} : { own: sha(own) }),
     }),
   )
-  return { agent, file, hash, runs: found.map(({ key, when, command }) => ({ agent, file, key, when, command })) }
+  return { agent, file, hash, runs }
 }
 
 /**
  * A file that is there but couldn't be read as its agent would: it may run anything, so it is never trusted, and the
  * person sees why. Its hash says so, and never matches one that was read.
  */
-const unreadEntry = (agent: SettingsAgent, file: string, why: string): RepositorySettingsFile => ({
+const unreadEntry = (agent: SettingsAgent, file: string, why: string): RepositorySettingsFile => heldEntry(agent, file, why, [])
+
+/** A file whose runs were read, but not all they run: they are listed, with why the rest couldn't be, and never trusted. */
+const heldEntry = (agent: SettingsAgent, file: string, why: string, runs: ReadonlyArray<RepositoryRun>): RepositorySettingsFile => ({
   agent,
   file,
   hash: `unread:${sha(`${file}\0${why}`)}`,
-  runs: [{ agent, file, key: '', when: 'Not read', command: why }],
+  runs: [...runs, { agent, file, key: '', when: 'Not read', command: why }],
   unread: why,
 })
+
+/** `text` with its first letter small, to follow a colon. */
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 
 /** The folders from the repository's root to `within` in it, each a level its agents read settings at, root first. */
 const levelsOf = (root: string, inside: string | null | undefined): ReadonlyArray<readonly [string, string]> => {
@@ -440,7 +622,14 @@ const levelsOf = (root: string, inside: string | null | undefined): ReadonlyArra
 
 const levelSettings = async (root: string, prefix: string, level: string): Promise<ReadonlyArray<RepositorySettingsFile | null>> => {
   const mcp = await readText(join(level, '.mcp.json'))
-  const beside: Beside = { mcp: 'text' in mcp ? parsed(mcp.text)?.value : undefined }
+  const beside: Beside = {
+    mcp:
+      'text' in mcp
+        ? (parsed(mcp.text) ?? { unread: 'It couldn’t be read as JSON' })
+        : 'unread' in mcp
+          ? { unread: mcp.unread }
+          : { absent: true },
+  }
   const files = await Promise.all(
     FILES.map(async ({ agent, file, parse, read }) => {
       const at = `${prefix}${file}`
@@ -450,8 +639,9 @@ const levelSettings = async (root: string, prefix: string, level: string): Promi
       const value = parse(content.text)
       if (value === undefined) return unreadEntry(agent, at, `It couldn’t be read as ${file.endsWith('.toml') ? 'TOML' : 'JSON'}`)
       const found = read(value.value, beside)
+      if ('unread' in found) return unreadEntry(agent, at, found.unread)
       // What the settings start of `.mcp.json` counts with them: a change there asks again.
-      return entryOf(root, level, agent, at, found)
+      return entryOf(root, level, agent, at, found, agent === 'opencode' ? MANIFESTS : [])
     }),
   )
   const code = await Promise.all(
@@ -474,7 +664,9 @@ const levelSettings = async (root: string, prefix: string, level: string): Promi
             const content = await readText(join(level, ...folder.split('/'), name))
             if ('absent' in content) return null
             if ('unread' in content) return unreadEntry('opencode', file, content.unread)
-            return entryOf(root, level, 'opencode', file, [{ key: 'file', when, command: file, definition: file }], content.text)
+            // Loaded as code, with what it imports of the repository and the packages its manifest installs.
+            const path = `${folder}/${name}`
+            return entryOf(root, level, 'opencode', file, [{ key: 'file', when, command: file, definition: file, argv: [path] }], MANIFESTS)
           }),
       )
     }),

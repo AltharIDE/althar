@@ -47,8 +47,10 @@ export interface RepositoryTrustText {
   reviewLine: string
   /** Adding a project: the step's title, of the project. */
   stepTitle: (project: string) => string
-  /** The task's line once answered from it. */
-  answered: { trusted: string; without: string }
+  /** The task's line once answered from it; not trusted, where an agent runs them all the same. */
+  answered: { trusted: string; without: string; loadsAnyway: (agents: string) => string }
+  /** What was decided of them, not trusted, where every one is an agent's that runs them all the same. */
+  decidedLoadsAnyway: Record<Exclude<TrustDecided, 'trusted'>, (agents: string) => string>
   /** In the project's settings: what was decided of versions its checkout here doesn't have, of a repository. */
   elsewhere: (repository: string) => string
   /** The same, those not trusted, where others of them are: shown apart, so each has its own answer. */
@@ -74,7 +76,16 @@ export const repositoryTrustText: RepositoryTrustText = {
   reviewTitle: (repository) => `${repository}’s agent settings`,
   reviewLine: 'Agents run these on this computer as they work.',
   stepTitle: (project) => `Before ${project}’s agents start`,
-  answered: { trusted: 'Trusted: its next session starts with them.', without: 'Its leads start without them.' },
+  answered: {
+    trusted: 'Trusted: its next session starts with them.',
+    without: 'Its leads start without them.',
+    loadsAnyway: (agents) => `Not trusted, but ${agents} still runs them: it can’t start without them yet.`,
+  },
+  decidedLoadsAnyway: {
+    declined: (agents) => `Not trusted: ${agents} runs them either way`,
+    undecided: (agents) => `Not decided: ${agents} runs them either way`,
+    changed: (agents) => `Changed since you trusted them: ${agents} runs them either way`,
+  },
   elsewhere: (repository) => `${repository}, as a task’s branch had them`,
   elsewhereNot: (repository) => `${repository}, as a task’s branch had them, not trusted`,
   unreadable: 'Althar couldn’t read what its repositories’ agent settings run. Until it can, its leads start without them.',
@@ -208,13 +219,17 @@ export function RepositoryTrustKept({
   const headingId = useId()
   const Heading = `h${headingLevel}` as const
   const loads = anyway(files)
+  // Every one an agent's that runs them however they're decided: what was decided says so, not that leads start without them.
+  const allLoad = loads.length > 0 && files.every((file) => file.loadsAnyway === true)
   return (
     <section className={cx(s.kept, className)} aria-labelledby={headingId} {...rest}>
       <div className={s.keptHead}>
         <Heading id={headingId} className={s.repository}>
           {repository}
         </Heading>
-        <span className={cx(s.decided, decided === 'trusted' && s.isTrusted)}>{t[decided]}</span>
+        <span className={cx(s.decided, decided === 'trusted' && s.isTrusted)}>
+          {decided !== 'trusted' && allLoad ? t.decidedLoadsAnyway[decided](loads.join(' and ')) : t[decided]}
+        </span>
       </div>
       <TrustFiles files={files} />
       {loads.length > 0 && <p className={s.note}>{t.loadsAnyway(loads.join(' and '))}</p>}
@@ -286,7 +301,9 @@ export function RepositoryTrustLine({
         {answered === undefined ? (
           <LinkButton onClick={() => setOpen(true)}>{t.review}</LinkButton>
         ) : (
-          <span className={s.answered}>{t.answered[answered]}</span>
+          <span className={s.answered}>
+            {answered === 'without' && loads.length > 0 ? t.answered.loadsAnyway(loads.join(' and ')) : t.answered[answered]}
+          </span>
         )}
         {error !== undefined && (
           <>

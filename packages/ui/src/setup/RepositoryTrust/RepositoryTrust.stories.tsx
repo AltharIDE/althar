@@ -133,6 +133,18 @@ export const KeptTrusted: Story = {
   },
 }
 
+/* Said no to, of Codex alone: it runs them all the same, so what was decided says that, not that leads start without them. */
+export const KeptCodexDeclined: Story = {
+  render: (args) => (
+    <Side>
+      <RepositoryTrustKept repository="refunds-web" files={[CODEX]} decided="declined" onTrust={args.onTrust} onWithout={args.onWithout} />
+    </Side>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Not trusted: Codex runs them either way')).toBeVisible()
+  },
+}
+
 /* Changed since it was trusted: leads start without it until it is trusted again. */
 export const KeptChanged: Story = {
   render: (args) => (
@@ -187,6 +199,26 @@ export const TaskLineAnswered: Story = {
       />
     </Side>
   ),
+}
+
+/* Codex's line, said no to from it: Codex runs them all the same, and the line still says so. */
+export const TaskLineCodexDeclined: Story = {
+  render: (args) => (
+    <Side>
+      <RepositoryTrustLine
+        line={AltharLine}
+        title="Codex runs refunds-web’s agent settings, which aren’t trusted: it can’t start without them."
+        repository="refunds-web"
+        files={[CODEX]}
+        answered="without"
+        onTrust={args.onTrust}
+        onWithout={args.onWithout}
+      />
+    </Side>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/Codex still runs them/)).toBeVisible()
+  },
 }
 
 /* Review open from the line: what they run, as the lead's folder has them. */

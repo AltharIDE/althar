@@ -65,7 +65,14 @@ import {
 } from './state'
 import { type RunSkills, refusalOf, runSkills } from '../agents/tools/skills'
 import { blockGoalAfterDisconnect } from './threadGoals'
-import { type SettingsHold, settingsHoldFor, settingsLine, withoutSettings } from '../policy/rules/repositoryTrust'
+import {
+  joinedLine,
+  joinedWithout,
+  type SettingsHold,
+  settingsHoldFor,
+  settingsLine,
+  withoutSettings,
+} from '../policy/rules/repositoryTrust'
 import { addItem, betweenTurns, recorder, sayMissingMcp } from '../store/threads/threads'
 import { contentOf } from '../store/threads/itemContent'
 import type { ToolServer } from '../agents/tools/toolServer'
@@ -498,6 +505,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // from its root down to there. Among several, it starts in the folder that holds them, where none of theirs load.
       // On a worker, the checkout it is sent is this worktree, so this one is read; what holds them back there is its
       // session's settings alone, and an agent that holds them back only through its environment doesn't start there.
+      // Where it joins a folder open there already, nothing is sent, and what that folder has isn't read: none load (below).
       const startsIn = cwdOf(thread)
       const startingIn =
         thread.role === 'task'
@@ -716,6 +724,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       let held: RequestContext = hold === undefined ? requestContext : { ...requestContext, sandbox: hold }
       // Althar's tools for the session's role: the coordinator's plan tasks; a lead's and a reviewer's report their step.
       let remote: WorkerExecution | undefined
+      /**
+       * Where it joined a folder on a worker open there already, or a helper its lead's: how it starts without the
+       * repository's settings as that folder has them, which the home can't check (`joinedWithout`).
+       */
+      let joinedHold: ReturnType<typeof joinedWithout>
       /** What the thread was last told kept the worker's work from coming home before a tool: said once until it does. */
       let unsynced: string | undefined
       const noticeServices = yield* Effect.context<Effect.Services<ReturnType<typeof addItem>>>()
@@ -794,6 +807,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           let homeWorktree: string | undefined
           if (selectedWorker !== null) {
             const refuse = (reason: string) => new AgentStartFailed({ command: definition.name, reason })
+            const workerShown = placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)
             const platform = runtimeConfig.workers
             if (
               platform === undefined ||
@@ -832,6 +846,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               })
               homeWorktree = thread.worktree
               agentCwd = posix.join(remote.path, directory)
+              // In its lead's folder there, as it is now, rather than a copy of the home's.
+              if (thread.helper.copyOf === undefined && starting !== undefined)
+                joinedHold = joinedWithout(definition, starting, workerShown)
             } else {
               const opening = yield* workerOpeningOf({
                 setups,
@@ -855,10 +872,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               })
               // Joined a folder open there already, as beside a command the person ran: its setup ran as that opened.
               if (remote.joined !== true) yield* opening.record(remote)
+              // Nothing of the home's copy went there as it joined: what that folder's settings are, the home can't check.
+              else if (starting !== undefined) joinedHold = joinedWithout(definition, starting, workerShown)
               homeWorktree = root
               agentCwd = posix.join(remote.path, ...relative(root, agentCwd).split(sep))
             }
           }
+          if (joinedHold?.refused !== undefined)
+            return yield* new AgentStartFailed({ command: definition.name, reason: joinedHold.refused })
           const activeWorker = remote
           const localRoot = homeWorktree
           const connection = yield* connect({
@@ -928,7 +949,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? localTools
               : { ...localTools, url: 'http://127.0.0.1:' + activeWorker.toolPort + '/mcp' }
           const effectiveSkills = activeWorker === undefined ? skills?.folder : activeWorker.skillsPath
-          const { skills: _homeSkills, ...otherOptions } = sessionOptions
+          const { skills: _homeSkills, ...ownOptions } = sessionOptions
+          const otherOptions: SessionOptions =
+            ownOptions.withoutRepositorySettings === undefined && joinedHold?.options.withoutRepositorySettings !== undefined
+              ? { ...ownOptions, withoutRepositorySettings: joinedHold.options.withoutRepositorySettings }
+              : ownOptions
           // On a worker, the folders whose instructions it still reads are where the worker has them.
           const workerFolder = (folder: string) =>
             activeWorker === undefined || localRoot === undefined
@@ -1128,6 +1153,31 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             title: settingsLine(definition.name, settingsOffer),
             description: null,
             settings: { ...settingsOffer, said: hashes },
+          })
+      }
+      // Started without its repository's settings it would have had, trusted, for joining its folder on a worker: said, once.
+      if (
+        joinedHold?.options.withoutRepositorySettings !== undefined &&
+        settingsHold.options.withoutRepositorySettings === undefined &&
+        settingsHold.found === true &&
+        starting !== undefined &&
+        thread.role === 'task' &&
+        thread.helper === undefined
+      ) {
+        const title = joinedLine(
+          definition.name,
+          starting.name,
+          placedOn === undefined ? workerNameOf(selectedWorker ?? '') : workerName(placedOn),
+        )
+        const notices = yield* sql<{ content: string }>`
+          SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'notice'`
+        if (!notices.some(({ content }) => contentOf('notice', content)?.title === title))
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            role: 'aside',
+            title,
+            description: null,
           })
       }
       // A skill this agent can't use is shown as a difference from the others, not hidden.

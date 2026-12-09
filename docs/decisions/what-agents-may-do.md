@@ -456,12 +456,23 @@ nobody having seen them. Now nothing of them runs until the person trusts them
   runs in an agent's file (a hook with its matcher, headers and options, a
   plugin with its options, a command with its arguments apart), and of the
   scripts in the repository its commands name, kept per project and
-  repository (`repository_trust`). A lead's session reads its own worktree's
+  repository (`repository_trust`). A command is split into words as its
+  agent's shell splits it, quotes and all, or taken word by word where its
+  settings keep them apart, so a script whose path holds spaces counts. A
+  JavaScript or TypeScript script, and each plugin or tool OpenCode loads, is
+  followed through what it imports of the repository, with the manifest and
+  lock OpenCode installs its packages by: a branch that changes only a module
+  one imports asks again. A lead's session reads its own worktree's
   copy as it starts, from the repository's root down to the folder it starts
   in, as its agent reads them up: a file whose hash isn't trusted, never seen
   or changed on the task's branch since, isn't loaded. A file there that
   can't be read as its agent would (too large, not JSON or TOML, a folder that
-  can't be listed) is never trusted, and is shown with why. The task says so
+  can't be listed) is never trusted, and is shown with why; so is one that
+  runs something Althar can't follow: a command whose quotes never close, a
+  script it can't read, an import worked out as the code runs, through an
+  alias, or of a file that isn't there, and Claude Code settings that start
+  servers from an `.mcp.json` it can't read. Scripts in other languages are
+  hashed themselves, not what they load. The task says so
   in one quiet line with Review, once for each set of hashes; it doesn't go
   to Needs you, since nothing waits on it.
 - **Project settings, under Rules, shows what was trusted** and takes it
@@ -486,9 +497,19 @@ nobody having seen them. Now nothing of them runs until the person trusts them
     every session's folder trusted, and its `features.hooks` switch stops the
     person's hooks with the repository's. Its adapter says so
     (`untrustedRepositories: 'loads'`), and the add flow and the task's line
-    say Codex runs them either way.
+    say Codex runs them either way. Its line comes for what it loads
+    untrusted even where the person said no, since it runs them all the same,
+    and once answered still says so; Rules says so of a repository whose
+    settings are Codex's alone.
 - A lead on a worker is checked against the worktree here, which is what the
-  worker is sent as its checkout.
+  worker is sent as its checkout as its folder opens there. Where it joins
+  the task's folder open there already, for a command or a terminal, or a
+  helper starts in its lead's, nothing is sent, a command there may have
+  changed them since, and ignored files such as `settings.local.json` never
+  come home: the home can't check that folder's, so none of them load,
+  trusted or not. Claude Code starts without them through its session's
+  settings, and the task says why; OpenCode, which can't there, doesn't
+  start, saying so; Codex loads them as ever.
 - Checked on 25 November 2026 with a fixture repository whose hook writes a
   file outside its worktree, Claude Code (through claude-agent-acp) and
   OpenCode (through `opencode acp`) each started as a lead's session is: it
