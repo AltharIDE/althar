@@ -1354,7 +1354,7 @@ export function TaskView({
                 ? runsOnText.unconfirmed
                 : runsOnText.checking
               : unfit === undefined
-                ? [runsOnText.free(worker), runsOnText.needs(worker)].filter(Boolean).join(' · ')
+                ? runsOnText.free(worker)
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,

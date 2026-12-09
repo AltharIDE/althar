@@ -11,6 +11,7 @@ import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../models/agents'
+import { ago } from '../words/time'
 
 /*
  * The home's workers (ADR-103), as Settings › Computers and the load
@@ -27,21 +28,12 @@ import { brandOf } from '../models/agents'
 const EVERY = 3_000
 
 export const text = {
-  notConnected: 'Not connected',
-  readyForATask: 'Ready for a task',
-  outOfRoom: 'Out of memory or disk space',
   /** Why it takes no task yet: its sandbox, or each agent signed in there, none of which could start. */
   sandboxStops: 'Its agents’ sandbox can’t start',
   couldNotStart: (names: ReadonlyArray<string>) => `${new Intl.ListFormat(undefined).format(names)} couldn’t start`,
   /** Why it takes no task of a project yet: its git can't fetch the project's repository from its code host. */
   cantFetch: (repositories: ReadonlyArray<string>) =>
     repositories.length === 1 ? `Can’t fetch ${repositories[0]}` : `Can’t fetch ${repositories.length} repositories`,
-  free: (memory: string) => `${memory} memory free`,
-  /** How busy it is against its number: 2 of 3 at work. */
-  atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
-  /** What it has free, beside that. */
-  andFree: (memory: string) => `${memory} free`,
-  offlineDuring: (title: string) => `Went offline during ${title}`,
   cores: (n: number) => (n === 1 ? '1 core' : `${n} cores`),
   platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
 }
@@ -265,35 +257,46 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
 }
 
 /**
- * A worker as the load popover lists it, under the home's readings: where it stands, and how busy it is against its own
- * number, with what it has free; not ready, with why, as its sheet in Settings › Computers says it. Never as one task: it
- * runs as many as its number. `agentName` names an agent by its id, as this home has it.
+ * A worker in the load popover, on one line: where it stands from its live activity, its agents at work of its number,
+ * the CPU and memory it reports, offline since when, and not ready with why. Never as one task: it runs as many as its
+ * number. `agentName` names an agent by its id, as this home has it.
  */
-export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => string = (id) => id): LoadWorker => {
-  const state = workerStateOf(worker)
-  const [held] = tasksOf(worker)
-  const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
-  const detail =
-    state === 'offline'
-      ? worker.busy && held !== undefined
-        ? text.offlineDuring(held.title)
-        : text.notConnected
-      : state === 'full'
-        ? text.outOfRoom
-        : state === 'working'
-          ? [text.atWork(Math.max(1, tasksOf(worker).length), atOnceOf(worker)), ...(free === undefined ? [] : [text.andFree(free)])].join(
-              ' · ',
-            )
-          : state === 'unready'
-            ? unreadyOf(worker) !== undefined
-              ? text.sandboxStops
-              : failedStartsOf(worker) !== undefined
-                ? text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
-                : text.cantFetch(cantFetchOf(worker).map(({ repository }) => repository))
-            : free === undefined
-              ? text.readyForATask
-              : text.free(free)
-  return { id: worker.workerId, name: workerName(worker), state, detail }
+export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => string = (id) => id, now: Date = new Date()): LoadWorker => {
+  const { activity, capacity, atOnce } = worker
+  const standing = workerStateOf(worker)
+  const working = activity === 'working' || (activity !== 'idle' && standing === 'working')
+  const state = !worker.connected
+    ? 'offline'
+    : activity === 'updating' || worker.update?.state === 'started'
+      ? 'updating'
+      : working
+        ? 'working'
+        : capacity?.freeMemoryMib === 0 || capacity?.freeDiskMib === 0
+          ? 'full'
+          : standing === 'unready'
+            ? 'unready'
+            : 'free'
+  const away = state === 'offline' && worker.seen?.leftAt !== undefined ? ago(worker.seen.leftAt, now) : ''
+  const why =
+    state !== 'unready'
+      ? ''
+      : unreadyOf(worker) !== undefined
+        ? text.sandboxStops
+        : failedStartsOf(worker) !== undefined
+          ? text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
+          : text.cantFetch(cantFetchOf(worker).map(({ repository }) => repository))
+  return {
+    id: worker.workerId,
+    name: workerName(worker),
+    state,
+    ...(atOnce === undefined || state === 'updating' || state === 'offline'
+      ? {}
+      : { agents: { running: tasksOf(worker).length, atOnce: atOnce.count } }),
+    ...(capacity?.cpuPercent === undefined ? {} : { cpu: capacity.cpuPercent / 100 }),
+    ...(capacity?.totalMemoryMib === undefined ? {} : { memory: Math.max(0, 1 - capacity.freeMemoryMib / capacity.totalMemoryMib) }),
+    ...(away === '' ? {} : { away }),
+    ...(why === '' ? {} : { why }),
+  }
 }
 
 export interface WorkerProjectsModel {
