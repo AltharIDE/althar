@@ -999,4 +999,64 @@ mod tests {
         assert!(taken.patch.size > 16 * 1024 * 1024);
         Ok(())
     }
+
+    /// A task's checkout from a real code host, with this computer's own git sign-in, as a worker makes one with nothing
+    /// sent from its home. Run where it's signed in, naming the repository:
+    /// `ALTHAR_REMOTE_URL=https://github.com/owner/repo.git cargo test -p althar-worker real_code_host -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "reaches a real code host with this computer's own sign-in"]
+    async fn makes_a_checkout_from_a_real_code_host() -> io::Result<()> {
+        let url = std::env::var("ALTHAR_REMOTE_URL")
+            .map_err(|_| io::Error::other("Name the repository in ALTHAR_REMOTE_URL."))?;
+        if let Err(problem) = crate::agent_remote::check(&url).await {
+            println!("check: can't fetch {url}: {problem}");
+            return Err(io::Error::other(problem));
+        }
+        println!("check: fetches {url}");
+        let listed = Command::new("git")
+            .args(["ls-remote", "--", &url, "HEAD"])
+            .output()
+            .await?;
+        let head = String::from_utf8_lossy(&listed.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let fixture = tempfile::tempdir()?;
+        let project = fixture.path().join("project");
+        private_directory(&project)?;
+        let source = AgentWorkspaceSource {
+            size: 0,
+            sha256: Vec::new(),
+            head: head.clone(),
+            index: String::new(),
+            remote: Some(crate::wire::AgentRepositoryRemote {
+                url: url.clone(),
+                have: vec![head.clone()],
+            }),
+        };
+        let started = std::time::Instant::now();
+        let transfer = WorkspaceTransfer::create(project.join("task"), "task", &source, &project)?;
+        let checkout = transfer.install(&source).await?;
+        println!(
+            "checkout: {} in {:?}",
+            checkout.display(),
+            started.elapsed()
+        );
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "HEAD"]).await?.trim(),
+            head
+        );
+        println!(
+            "HEAD {head}, origin {}",
+            run_git(&checkout, &["remote", "get-url", "origin"])
+                .await?
+                .trim()
+        );
+        println!(
+            "{} files",
+            run_git(&checkout, &["ls-files"]).await?.lines().count()
+        );
+        Ok(())
+    }
 }
