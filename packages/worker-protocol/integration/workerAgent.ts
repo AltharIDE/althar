@@ -1858,8 +1858,9 @@ void test(
       child.kill('SIGTERM')
       await done
     })
+    // Gives up saying why, with what the worker said, once `ms` has gone.
     const until = async (done: () => boolean, why: string, ms = 8000) => {
-      for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) {
+      for (const by = Date.now() + ms; Date.now() < by; await delay(30)) {
         if (child.exitCode !== null) throw new Error(stderr)
         if (done()) return
       }
@@ -2022,16 +2023,25 @@ const snapshotCheckout = (root: string) => {
 }
 
 void test(
-  'the native worker takes up a folder with more commands than a frame names, each where it was',
-  { timeout: 90_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  'the native worker takes up a folder with more commands and terminals than frames name, each where it was',
+  { timeout: 180_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
     const workspaces = join(root, 'workspaces')
     mkdirSync(workspaces, { mode: 0o700 })
     const checkout = snapshotCheckout(root)
     const { port, drop } = await relayTo(t, home.port)
+    // Three MCP servers of the project's, each at a path near as long as the worker takes one: its ready says them all, in
+    // most of a frame, and its taking up says them again.
+    const servers = join(root, 'mcp', ...Array.from({ length: 4 }, () => 'd'.repeat(240)))
+    mkdirSync(servers, { recursive: true })
+    const mcp = ['one', 'two', 'six'].map((name) => {
+      const executable = join(servers, `mcp-${name}`)
+      writeFileSync(executable, readFileSync('/usr/bin/true'), { mode: 0o755 })
+      return ['mcp', projectId, name, executable].join('\t')
+    })
     const config = join(root, 'agent-config')
-    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ...mcp, ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
@@ -2056,8 +2066,9 @@ void test(
       child.kill('SIGTERM')
       await done
     })
+    // Gives up saying why, with what the worker said, once `ms` has gone.
     const until = async (done: () => boolean, why: string, ms = 8000) => {
-      for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) {
+      for (const by = Date.now() + ms; Date.now() < by; await delay(30)) {
         if (child.exitCode !== null) throw new Error(stderr)
         if (done()) return
       }
@@ -2066,36 +2077,67 @@ void test(
     await until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never connected')
     const folder = await pool.start(workerId, folderOnly, { checkout })
     folder.output.resume()
-    // Seventy commands in the folder, more than a frame of the home's names, each saying its name once it is told to.
-    const ids = Array.from({ length: 70 }, (_, at) => 'proc_' + (at + 1).toString(16).padStart(32, '0'))
+    deepEqual(
+      folder.localMcp?.map(({ name, executable }) => [name, executable.length > 1000]),
+      ['one', 'two', 'six'].map((name) => [name, true]),
+    )
+    // A hundred and forty commands in the folder, each saying its name once it is told to, and twenty terminals, each of
+    // whose size the home says again as it takes them up, more frames at once than gRPC holds unread: more than two frames
+    // of the home's names, and five full frames of the worker's, the last of which once said its MCP servers too, past
+    // what a frame holds. Started ten at a time, as the worker starts each's unit in turn, and a unit waits only so long.
+    const ids = Array.from({ length: 140 }, (_, at) => 'proc_' + (at + 1).toString(16).padStart(32, '0'))
+    const shells = Array.from({ length: 20 }, (_, at) => 'proc_e' + (at + 1).toString(16).padStart(31, '0'))
     const said = new Map<string, string>()
-    // Started one after another, as a home ends a stream that leaves more than a few dozen of its frames unread.
+    const shown = new Map<string, string>()
+    const failed = (error: unknown) => {
+      throw new Error(`${String(error)}\n${stderr}`)
+    }
     const commands = []
-    for (const id of ids)
+    for (let at = 0; at < ids.length; at += 10)
       commands.push(
-        await folder
-          .startCommand({
-            id,
-            directory: '',
-            command: `while [ ! -e go ]; do sleep 0.2; done; echo ${id}; sleep 600`,
-            output: (bytes) => void said.set(id, (said.get(id) ?? '') + Buffer.from(bytes).toString()),
-          })
-          .catch((error: unknown) => {
-            throw new Error(`${String(error)}\n${stderr}`)
-          }),
+        ...(await Promise.all(
+          ids.slice(at, at + 10).map((id) =>
+            folder.startCommand({
+              id,
+              directory: '',
+              command: `while [ ! -e go ]; do sleep 0.2; done; echo ${id}; sleep 600`,
+              output: (bytes) => void said.set(id, (said.get(id) ?? '') + Buffer.from(bytes).toString()),
+            }),
+          ),
+        ).catch(failed)),
       )
+    ok(folder.startTerminal !== undefined)
+    const terminals = await Promise.all(
+      shells.map((id) =>
+        folder.startTerminal!({
+          id,
+          directory: '',
+          cols: 80,
+          rows: 24,
+          output: (bytes) => void shown.set(id, (shown.get(id) ?? '') + Buffer.from(bytes).toString()),
+          front: () => undefined,
+        }),
+      ),
+    ).catch(failed)
     let ended = 0
-    for (const command of commands)
-      void command.exit.then(
+    for (const one of [...commands, ...terminals])
+      void one.exit.then(
         () => void ended++,
         () => void ended++,
       )
-    // The connection drops; the worker connects again, and the home takes the folder up with all seventy, in frames.
+    // The connection drops; the worker connects again, and the home takes the folder up with all of them, in frames.
     drop()
     await until(() => folder.away?.() === true, 'The home never saw the connection drop')
+    for (const terminal of terminals) terminal.resize(100, 30)
     await until(() => folder.away?.() === false, 'The home never took the folder up again', 30_000)
     writeFileSync(join(folder.workspacePath, 'go'), '')
-    await until(() => ids.every((id) => said.get(id) === `${id}\n`), `Not every command spoke: ${said.size} did`, 20_000)
+    await until(() => ids.every((id) => said.get(id) === `${id}\n`), `Not every command spoke: ${said.size} did`, 30_000)
+    await Promise.all(terminals.map((terminal, at) => terminal.write(Buffer.from(`echo shell-${at}-$((6*7))\n`))))
+    await until(
+      () => shells.every((id, at) => (shown.get(id) ?? '').includes(`shell-${at}-42`)),
+      'Not every terminal answered after it was taken up',
+      20_000,
+    )
     equal(ended, 0)
     equal((await folder.stop()).outcome, AgentRunOutcome.STOPPED)
   },

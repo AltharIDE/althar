@@ -30,7 +30,6 @@ const MAX_SIDE = 4_096
 const FRONT_NAME = /^[^\x00-\x1f\x7f]{1,64}$/u
 const COMMAND_TIMEOUT = 10_000
 const HELPER_UPLOAD_TIMEOUT = 180_000
-const SEND_FAILED = 'Could not send a command frame to the worker.'
 
 export interface WorkerManagedCommand {
   readonly id: string
@@ -130,10 +129,8 @@ export const makeManagedCommands = (
   const active = new Map<string, Command>()
   const expired = () => invalid('The worker did not confirm the managed command in time.')
   const post = (payload: HomePayload) => {
-    void send(payload).catch(() => invalid(SEND_FAILED))
+    void send(payload).catch(() => invalid('Could not send a command frame to the worker.'))
   }
-  /** The ends of its commands said back to the worker so far, one after another. */
-  let acknowledged = Promise.resolve()
   // Only one selected skill projection is uploaded at a time for a workspace lease.
   let uploads = Promise.resolve()
   /** Why one more can't start here: a release's most at once, or one by its id already. */
@@ -449,12 +446,9 @@ export const makeManagedCommands = (
         command.kept.end(frame.value)
       }
       // A worker of version 2 keeps a command's end, and what it said before it, until it hears the home has them: said
-      // again on its next stream where this one drops first. Each is said back once the last has gone, so that many ending
-      // at once, as a folder's do as it stops, don't crowd a stream that ends where the worker leaves too much unread.
-      if (release.keepsAll === true) {
-        const ended = create(AgentManagedRefSchema, { runId, commandId: managed.commandId })
-        acknowledged = acknowledged.then(() => send({ case: 'managedEnded', value: ended })).catch(() => invalid(SEND_FAILED))
-      }
+      // again on its next stream where this one drops first.
+      if (release.keepsAll === true)
+        post({ case: 'managedEnded', value: create(AgentManagedRefSchema, { runId, commandId: managed.commandId }) })
     },
     close: (error: Error) => {
       for (const [id, command] of active) {

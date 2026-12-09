@@ -3,18 +3,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunOutcome } from '../../src/index.ts'
 import {
+  Call,
   connect,
   current,
   ended,
   frames,
+  helloOf,
   home,
+  homeId,
   kinds,
   last,
   projectId,
   send,
   workerId,
   workspaceId,
-  type Call,
   type Hello,
 } from './worker.ts'
 
@@ -65,6 +67,49 @@ const openFolder = async () => {
   const waiting = stream(opened.pool)
   return { ...opened, folder, runId, run, waiting, lost }
 }
+
+/** So many commands' or terminals' ids, in order. */
+const many = (count: number) => Array.from({ length: count }, (_, at) => `proc_${(at + 1).toString(16).padStart(32, '0')}`)
+
+/** Commands started in a folder, each confirmed by the worker on its stream. */
+const startCommands = (folder: Awaited<ReturnType<typeof openFolder>>['folder'], run: Call, runId: string, ids: ReadonlyArray<string>) =>
+  Promise.all(
+    ids.map(async (id) => {
+      const starting = folder.startCommand({ id, directory: '', command: 'bun run dev', output: () => undefined })
+      await settle()
+      send(run, { case: 'managedReady', value: { runId, commandId: id } })
+      return starting
+    }),
+  )
+
+/**
+ * A stream whose worker reads what the home writes only as fast as the test says: each frame stays in gRPC's hands, unread,
+ * until the worker reads it (`readAll`).
+ */
+const slowly = (call: Call) => {
+  const unread: Array<() => void> = []
+  call.write = (bytes: Buffer, done?: (error?: Error | null) => void) => {
+    call.written.push(bytes)
+    call.writableLength++
+    unread.push(() => {
+      call.writableLength--
+      done?.()
+    })
+    return true
+  }
+  return {
+    unread: () => unread.length,
+    readAll: async () => {
+      while (unread.length > 0) {
+        unread.shift()!()
+        await settle()
+      }
+    },
+  }
+}
+
+/** The commands whose ends the home said it has, on a stream, in order. */
+const acknowledged = (call: Call) => frames(call).flatMap((frame) => (frame.case === 'managedEnded' ? [frame.value.commandId] : []))
 
 /** What the home sent a command of the run on a stream, as text. */
 const typed = (call: Call, commandId: string) =>
@@ -314,39 +359,77 @@ describe('a task’s folder on a worker of version 2', () => {
     expect(ended).toBe(0)
   })
 
-  it('says back each of many commands’ ends in turn, so that ending at once they don’t crowd its stream', async () => {
-    const { folder, runId, run } = await openFolder()
-    const ids = Array.from({ length: 40 }, (_, at) => `proc_${(at + 1).toString(16).padStart(32, '0')}`)
+  it('takes up a folder with more terminals than a stream holds unread, each frame of the home’s waiting its turn', async () => {
+    const { pool, folder, runId, run } = await openFolder()
+    const ids = many(20)
     await Promise.all(
       ids.map(async (id) => {
-        const starting = folder.startCommand({ id, directory: '', command: 'bun run dev', output: () => undefined })
+        const opening = folder.startTerminal!({ id, directory: '', cols: 80, rows: 24, output: () => undefined, front: () => undefined })
         await settle()
         send(run, { case: 'managedReady', value: { runId, commandId: id } })
-        return starting
+        return opening
       }),
     )
-    // The worker reads what the home writes only as fast as it does: each frame waits until it has.
-    const unread: Array<() => void> = []
-    run.write = (bytes: Buffer, done?: (error?: Error | null) => void) => {
-      run.written.push(bytes)
-      run.writableLength++
-      unread.push(() => {
-        run.writableLength--
-        done?.()
-      })
-      return true
-    }
-    const acknowledged = () => frames(run).flatMap((frame) => (frame.case === 'managedEnded' ? [frame.value.commandId] : []))
+    run.emit('close')
+    // Its next stream, which the worker reads only so fast: taking the folder up, the home says each terminal's size and
+    // flow again, more frames than gRPC holds unread, and the rest wait their turn rather than end the stream.
+    const next = new Call()
+    const reading = slowly(next)
+    pool.connect(next as never, homeId, () => workerId)
+    send(next, helloOf({ ...current, capabilities, connectionId: otherConnection, detachedRuns: [runId] }))
+    const tookUp = ids.map((commandId) => ({ commandId, inputReceived: 0n }))
+    send(next, { case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace', helpers: tookUp } })
+    expect(folder.away?.()).toBe(false)
+    expect(reading.unread()).toBe(16)
+    await reading.readAll()
+    expect(frames(next).flatMap((frame) => (frame.case === 'terminalSize' ? [frame.value.managed?.commandId] : []))).toEqual(ids)
+    expect(ended(next)).toEqual([])
+  })
+
+  it('sends what waits its turn before its stream ends, and drops it where the stream is gone', async () => {
+    const { folder, runId, run } = await openFolder()
+    const ids = many(40)
+    await startCommands(folder, run, runId, ids)
+    const reading = slowly(run)
+    // Each ends at once, as a folder's do as it stops: the home says it has each, most of them waiting their turn.
     for (const commandId of ids)
       send(run, { case: 'managedExit', value: { managed: { runId, commandId }, outcome: AgentRunOutcome.STOPPED } })
     await settle()
-    expect(acknowledged()).toEqual(ids.slice(0, 1))
-    while (unread.length > 0) {
-      unread.shift()!()
-      await settle()
-    }
-    expect(acknowledged()).toEqual(ids)
-    expect(ended(run)).toEqual([])
+    expect([acknowledged(run).length, reading.unread()]).toEqual([16, 16])
+    // The folder ends there: what waits goes before its stream ends.
+    send(run, { case: 'exit', value: { runId, outcome: AgentRunOutcome.STOPPED } })
+    await expect(folder.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.STOPPED })
+    expect([acknowledged(run), run.ended]).toEqual([ids, true])
+
+    // Where the stream is gone, what waits has nowhere to go.
+    const other = await openFolder()
+    await startCommands(other.folder, other.run, other.runId, ids)
+    slowly(other.run)
+    for (const commandId of ids)
+      send(other.run, { case: 'managedExit', value: { managed: { runId: other.runId, commandId }, outcome: AgentRunOutcome.STOPPED } })
+    Object.assign(other.run, { writable: false })
+    other.run.emit('close')
+    await settle()
+    expect(acknowledged(other.run)).toEqual(ids.slice(0, 16))
+    expect(other.folder.away?.()).toBe(true)
+  })
+
+  it('ends a stream whose worker reads none of what the home sends', async () => {
+    const { folder, runId, run } = await openFolder()
+    const opening = folder.startTerminal!({
+      id: terminal,
+      directory: '',
+      cols: 80,
+      rows: 24,
+      output: () => undefined,
+      front: () => undefined,
+    })
+    await settle()
+    send(run, { case: 'managedReady', value: { runId, commandId: terminal } })
+    const shell = await opening
+    slowly(run)
+    for (let at = 0; at < 600; at++) shell.resize(80 + (at % 2), 24)
+    expect(ended(run)).toEqual([{ code: status.RESOURCE_EXHAUSTED, message: 'The worker is not reading its messages.' }])
   })
 
   it('refuses an answer that takes up more of them than it was asked for', async () => {

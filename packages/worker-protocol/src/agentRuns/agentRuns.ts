@@ -149,6 +149,11 @@ const MAX_BUFFERED_BYTES = 64 * 1024
 const START_TIMEOUT_MS = 30_000
 /** The most helpers a frame of a resume names, as one frame holds them (`MAX_HELLO_BYTES`); the rest follow in more. */
 const RESUME_PAGE = 64
+/** How many of a stream's frames the home leaves with gRPC at once, unread by the worker yet; the rest wait their turn. */
+const WRITE_AHEAD = 16
+/** How many wait their turn at most: a worker that leaves more unread isn't reading them, and its stream ends. */
+const MOST_WAITING = 1_024
+const NOT_READING = 'The worker is not reading its messages.'
 /** How long a start waits for a worker that runs tasks side by side to open its next waiting stream. */
 const NEXT_STREAM_MS = 10_000
 const STOP_TIMEOUT_MS = 6_000
@@ -947,6 +952,11 @@ export const makeAgentWorkerPool = (
     let sideBySide = false
     let closed = false
     let sequence = 0
+    /**
+     * Its frames to send, in order, beyond what gRPC holds for the worker to read (`WRITE_AHEAD`): a burst of the home's
+     * own, as a folder taken up with all its commands and terminals, waits its turn rather than ends the stream.
+     */
+    const waiting: Array<{ readonly bytes: Buffer; readonly done: (error?: Error | null) => void }> = []
 
     const ownsRun = (current: Run): boolean =>
       !closed &&
@@ -976,6 +986,12 @@ export const makeAgentWorkerPool = (
     const release = (error: Error): void => {
       if (closed) return
       closed = true
+      // What waits its turn goes to gRPC now, to go before the stream ends, as all went straight there before: where the
+      // stream can still be written.
+      for (const frame of waiting.splice(0)) {
+        if (call.writable === false) frame.done(error)
+        else call.write(frame.bytes, frame.done)
+      }
       clearTimeout(unheard)
       if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
@@ -1033,14 +1049,26 @@ export const makeAgentWorkerPool = (
     /** Its hello, which comes first, in time. */
     const unheard = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not say hello in time.'), 5_000)
     unheard.unref()
+    /** Hands gRPC the frames waiting, in order, while it holds fewer than `WRITE_AHEAD` the worker hasn't read. */
+    const flush = (): void => {
+      while (!closed && waiting.length > 0 && call.writableLength < WRITE_AHEAD) {
+        const next = waiting.shift()!
+        call.write(next.bytes, (error?: Error | null) => {
+          next.done(error)
+          flush()
+        })
+      }
+    }
+    /** Sends a frame after those before it, once the worker has read enough of them; settled once gRPC has it. */
     const send = (payload: AgentHomeFrame['payload']): Promise<void> =>
       new Promise((resolve, reject) => {
         if (closed) return reject(new Error('The worker connection is closed.'))
-        if (call.writableLength > 32) {
-          fail(status.RESOURCE_EXHAUSTED, 'The worker is not reading its messages.')
-          return reject(new Error('The worker is not reading its messages.'))
+        if (waiting.length >= MOST_WAITING) {
+          fail(status.RESOURCE_EXHAUSTED, NOT_READING)
+          return reject(new Error(NOT_READING))
         }
-        call.write(encode(payload), (error?: Error | null) => (error ? reject(error) : resolve()))
+        waiting.push({ bytes: encode(payload), done: (error) => (error ? reject(error) : resolve()) })
+        flush()
       })
     const sendControl = (payload: AgentHomeFrame['payload']): void => {
       void send(payload).catch(() => fail(status.UNAVAILABLE, 'Could not send an agent frame to the worker.'))

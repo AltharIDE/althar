@@ -56,8 +56,8 @@ use crate::{
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHelperResume, AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes,
-        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
+        AgentHelperResume, AgentHelperResumed, AgentHomeFrame, AgentRefsResult, AgentRunAccepted,
+        AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
         AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult,
         AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
         AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
@@ -1006,22 +1006,9 @@ async fn serve_agent(
         Serving::Resumed(wanted) => managed.resume(slot.outgoing.clone(), wanted),
         Serving::Started => Vec::new(),
     };
-    // Those it took up, as many as a frame holds each, and the rest of what it says beside the last.
-    let (last, before) = helpers
-        .chunks(RESUMED_PAGE)
-        .collect::<Vec<_>>()
-        .split_last()
-        .map_or((Vec::new(), Vec::new()), |(last, before)| {
-            (last.to_vec(), before.to_vec())
-        });
-    for page in before {
-        slot.say(WorkerMessage::Resumed(AgentRunReady {
-            run_id: run.run_id.clone(),
-            helpers: page.to_vec(),
-            more_helpers: true,
-            ..AgentRunReady::default()
-        }))
-        .await?;
+    // Those it took up, as many as a frame holds each, and then the rest of what it says, alone, as its first ready said it.
+    for page in resumed_pages(&run.run_id, &helpers) {
+        slot.say(WorkerMessage::Resumed(page)).await?;
     }
     let ready = AgentRunReady {
         run_id: run.run_id.clone(),
@@ -1030,7 +1017,7 @@ async fn serve_agent(
         setup,
         skills_path: skills_path.into(),
         mcp_commands: config.mcp_for(&run.project_id),
-        helpers: last,
+        helpers: Vec::new(),
         more_helpers: false,
     };
     slot.say(match serving {
@@ -1986,10 +1973,24 @@ async fn serve_run(
     result
 }
 
-/// The most helpers a frame of a resume names, either way: its home's ask, and the worker's answer, which says the rest
-/// of the run beside them in its last.
+/// The most helpers a frame of a resume names, either way: its home's ask, and the worker's answer, whose frames of them
+/// say nothing else, the rest of the run following alone, as its first ready said it.
 const RESUME_PAGE: usize = 64;
 const RESUMED_PAGE: usize = 32;
+
+/// The helpers a run was taken up again with, a frame of them at a time, each saying more of the run follows: none
+/// where it has none.
+fn resumed_pages(run_id: &str, helpers: &[AgentHelperResumed]) -> Vec<AgentRunReady> {
+    helpers
+        .chunks(RESUMED_PAGE)
+        .map(|page| AgentRunReady {
+            run_id: run_id.to_owned(),
+            helpers: page.to_vec(),
+            more_helpers: true,
+            ..AgentRunReady::default()
+        })
+        .collect()
+}
 
 /// The helpers its home takes up with a run, from the resume and those after it of the same run, as many as one frame
 /// holds each, until one says no more follow.
@@ -2383,6 +2384,43 @@ mod config_tests {
         assert_eq!(loaded.signed_in(), vec!["codex".to_owned()]);
         assert_eq!(loaded.release, "0.11.0");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod resumed_tests {
+    use prost::Message;
+
+    use super::{AgentHelperResumed, MAX_HELLO_BYTES, resumed_pages};
+
+    #[test]
+    fn a_run_taken_up_says_its_helpers_a_frame_at_a_time_with_nothing_else_of_it() {
+        let run_id = format!("war_{}", "1".repeat(32));
+        let helpers: Vec<_> = (0..96)
+            .map(|at| AgentHelperResumed {
+                command_id: format!("proc_{at:032x}"),
+                input_received: u64::MAX,
+            })
+            .collect();
+        let pages = resumed_pages(&run_id, &helpers);
+        assert_eq!(
+            pages
+                .iter()
+                .map(|page| page.helpers.len())
+                .collect::<Vec<_>>(),
+            [32, 32, 32]
+        );
+        // Each says more follows, and nothing of the run but its id: what else it says comes alone, as its first ready
+        // said it, so no frame of its taking up is larger than that was. A full one, at its largest, leaves most of a frame.
+        for page in &pages {
+            assert!(page.more_helpers && page.run_id == run_id);
+            assert!(page.workspace_path.is_empty() && page.skills_path.is_empty());
+            assert!(page.mcp_commands.is_empty() && page.setup.is_none() && page.tools_port == 0);
+            assert!(page.encoded_len() < MAX_HELLO_BYTES / 2);
+        }
+        let said: Vec<_> = pages.into_iter().flat_map(|page| page.helpers).collect();
+        assert_eq!(said, helpers);
+        assert!(resumed_pages(&run_id, &[]).is_empty());
     }
 }
 
