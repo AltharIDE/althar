@@ -2114,6 +2114,165 @@ void test(
   },
 )
 
+void test(
+  'the native worker keeps a task’s folder for the task: opened again in place, what the home never had set aside, its setup run until it passes, a reviewer in a copy beside it, and the branch pushed from it',
+  { timeout: 60_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t)
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    // The code host: main at a commit, which the worker fetches the task from, and pushes its branch to.
+    const host = join(root, 'host')
+    mkdirSync(host)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: host })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(host, 'README.md'), 'From the code host\n')
+    // What its setup counts its runs in, which Git ignores.
+    writeFileSync(join(host, '.gitignore'), 'setup.log\n')
+    git('add', 'README.md', '.gitignore')
+    git('commit', '--quiet', '-m', 'Published')
+    const head = git('rev-parse', 'HEAD')
+    const url = `file://${host}`
+    // Its lead echoes; its reviewer says what is in the folder it starts in.
+    const config = join(root, 'agent-config')
+    writeFileSync(
+      config,
+      [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), [projectId, 'reviewer', '/usr/bin/ls'].join('\t'), ''].join('\n'),
+      { mode: 0o600 },
+    )
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
+      if (child.exitCode !== null) throw new Error(stderr)
+      if (pool.list(projectId).some((slot) => !slot.busy)) break
+    }
+    ok(
+      pool.connected().some((one) => one.workerId === workerId && one.keepsTaskFolders === true),
+      stderr,
+    )
+    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, workspaceId }]), [])
+    const fromHost = {
+      size: 0,
+      head,
+      sha256: createHash('sha256').digest(),
+      remote: { url, have: [head] },
+      contents: async function* () {},
+    }
+    // Its setup passes only the second time it runs.
+    const setup = { directory: '', commands: ['echo ran >> setup.log; [ "$(wc -l < setup.log)" -ge 2 ]'] }
+    const open = (known?: string[]) =>
+      pool.start(workerId, folderOnly, {
+        checkout: { ...fromHost, ...(known === undefined ? {} : { known }) },
+        keep: true,
+        taskFolder: true,
+        setup,
+      })
+    let commands = 0
+    const run = async (folder: Awaited<ReturnType<typeof open>>, command: string) => {
+      let said = ''
+      commands += 1
+      const started = await folder.startCommand({
+        id: 'proc_' + commands.toString(16).padStart(32, '0'),
+        directory: '',
+        command,
+        output: (bytes) => void (said += Buffer.from(bytes).toString()),
+      })
+      const exit = await started.exit
+      equal(exit.exitCode, 0, `${command}: ${said}\n${stderr}`)
+      return said.trim()
+    }
+
+    // Made from the code host, the first time: its setup ran, and didn't pass.
+    const first = await open()
+    first.output.resume()
+    ok(first.kept !== true)
+    ok(first.workspacePath.endsWith(`${workspaceId}.task`), first.workspacePath)
+    equal(first.setup?.exitCode, 1)
+    // Its lead's work there that never came home, as a crash or a forced stop leaves it: a change, and a new file.
+    await run(first, 'echo changed there > README.md; echo only there > lost.txt')
+    equal((await first.stop()).outcome, AgentRunOutcome.STOPPED)
+
+    // Opened again, in place: the setup that didn't pass runs again, and what the home never had is set aside first.
+    const second = await open([head])
+    second.output.resume()
+    equal(second.workspacePath, first.workspacePath)
+    ok(second.kept !== true)
+    equal(second.setup?.exitCode, 0)
+    equal(second.setAside?.length, 1, stderr)
+    const aside = second.setAside?.[0]?.commit ?? ''
+    equal(
+      await run(
+        second,
+        `cat README.md; test ! -e lost.txt && echo gone; git show ${aside}:lost.txt; git show ${aside}:README.md; git rev-parse refs/althar/set-aside/${second.runId}; wc -l < setup.log`,
+      ),
+      ['From the code host', 'gone', 'only there', 'changed there', aside, '2'].join('\n'),
+    )
+    // Its reviewer starts in a copy of its own beside it, of what the round reads: not the folder, which has what its
+    // setup made.
+    ok(second.startHelper !== undefined)
+    let listed = ''
+    const reviewer = await second.startHelper({
+      id: 'proc_' + 'e'.repeat(32),
+      directory: '',
+      providerId: 'reviewer',
+      checkout: fromHost,
+      output: (bytes) => void (listed += Buffer.from(bytes).toString()),
+    })
+    await reviewer.exit
+    equal(listed.trim(), 'README.md', stderr)
+    equal(await run(second, 'ls'), ['README.md', 'setup.log'].join('\n'))
+    // The task's branch goes up from the folder: a commit its lead made there, which only the folder has.
+    const made = await run(
+      second,
+      'echo pushed > pushed.txt; git add pushed.txt; git -c user.name=Lead -c user.email=lead@althar.test commit -qm Pushed; git rev-parse HEAD',
+    )
+    ok(second.pushBranch !== undefined)
+    await second.pushBranch({ url, commit: made, branch: 'althar/kept' })
+    equal(git('rev-parse', 'refs/heads/althar/kept'), made)
+    equal((await second.stop()).outcome, AgentRunOutcome.STOPPED)
+
+    // Opened a third time, at its commit as the home has it now: set up already, so its setup doesn't run, and nothing is
+    // set aside.
+    const third = await pool.start(workerId, folderOnly, {
+      checkout: { ...fromHost, head: made, remote: { url, have: [made] }, known: [made] },
+      keep: true,
+      taskFolder: true,
+      setup,
+    })
+    third.output.resume()
+    equal(third.kept, true)
+    equal(third.setup, undefined)
+    deepEqual(third.setAside ?? [], [])
+    equal(await run(third, 'wc -l < setup.log; cat pushed.txt'), ['2', 'pushed'].join('\n'))
+    equal((await third.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
+
 /** A checkout of a project with one commit, as the home sends a task's folder: its worker snapshot's bundle. */
 const snapshotCheckout = (root: string) => {
   const repo = join(root, 'repo')
