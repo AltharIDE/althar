@@ -1741,7 +1741,7 @@ void test(
 
 void test(
   'the native worker keeps a lead, a command and a terminal going through a dropped connection, and the home takes them up again where they were',
-  { timeout: 40_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  { timeout: 70_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
     const workspaces = join(root, 'workspaces')
@@ -1769,12 +1769,16 @@ void test(
         yield bundle
       },
     }
-    // The worker reaches its home through a relay that can be cut, as a network that drops.
+    // The worker reaches its home through a relay that can be cut, as a network that drops, or go silent, as one that
+    // stops carrying anything with no word.
     const sockets = new Set<Socket>()
+    const pairs = new Set<readonly [Socket, Socket]>()
     const relay = createTcpServer((inbound) => {
       const outbound = connectTcp(home.port, '127.0.0.1')
+      const pair = [inbound, outbound] as const
       sockets.add(inbound)
       sockets.add(outbound)
+      pairs.add(pair)
       inbound.pipe(outbound)
       outbound.pipe(inbound)
       const close = () => {
@@ -1782,6 +1786,7 @@ void test(
         outbound.destroy()
         sockets.delete(inbound)
         sockets.delete(outbound)
+        pairs.delete(pair)
       }
       for (const socket of [inbound, outbound]) {
         socket.on('error', close)
@@ -1792,6 +1797,15 @@ void test(
     await once(relay, 'listening')
     const drop = () => {
       for (const socket of sockets) socket.destroy()
+    }
+    const stall = () => {
+      for (const [inbound, outbound] of pairs) {
+        inbound.unpipe(outbound)
+        outbound.unpipe(inbound)
+        inbound.pause()
+        outbound.pause()
+      }
+      pairs.clear()
     }
     t.after(() => {
       drop()
@@ -1909,6 +1923,32 @@ void test(
       numbers,
       numbers.map((_, index) => index + 1),
     )
+    equal(ended || counterEnded || terminalEnded, false)
+    ok(folder.ownsRun())
+
+    // The connection goes silent, nothing carried and nothing closed. The worker's heartbeat goes unanswered, and in
+    // fifteen seconds it gives the connection up and connects again, before HTTP/2's own keepalive would have noticed;
+    // the home takes the folder up again on the new connection, each in it where it was.
+    const stalled = Date.now()
+    const countedStalled = counted.length
+    stall()
+    await lead.write!(Buffer.from('said while silent\n'))
+    await until(() => heard.endsWith('said while silent\n'), 'The lead lost what it was told while the connection was silent', 30_000)
+    const tookUp = Date.now() - stalled
+    t.diagnostic(`Taken up again ${tookUp} ms after the connection went silent`)
+    ok(tookUp < 24_000, `Taken up again after ${tookUp} ms`)
+    ok(stderr.includes("didn't answer its worker's heartbeat"), stderr)
+    await until(() => counted.length > countedStalled + 20, 'The command stopped counting after the silence')
+    const counts = counted
+      .split('\n')
+      .filter((line) => line !== '')
+      .map(Number)
+    deepEqual(
+      counts,
+      counts.map((_, index) => index + 1),
+    )
+    await terminal.write(Buffer.from('echo after-$((6*7))\n'))
+    await until(() => shown.includes('after-42'), `The terminal stopped answering: ${JSON.stringify(shown.slice(-200))}`)
     equal(ended || counterEnded || terminalEnded, false)
     ok(folder.ownsRun())
 
