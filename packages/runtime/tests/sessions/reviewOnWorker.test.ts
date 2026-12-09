@@ -16,6 +16,7 @@ import { Plans } from '../../src/workflow/plans/plans'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import { reviewCopyOf } from '../../src/workspace/worktrees/reviewCopy'
+import { briefOf } from '../support/conflictsSupport'
 import * as Runtime from '../../src/runtime'
 import { items, repository, runtime, until, withWork } from '../support/support'
 
@@ -139,6 +140,11 @@ describe('a task’s review on its worker', () => {
       assert.deepStrictEqual(asked.reviewers, [{ providerId: 'codex', worktree: lead, copy: reviewCopyOf(lead), directory: '' }])
       const said = (yield* items(step)).filter((item) => item.kind === 'notice')
       assert.isFalse(said.some((item) => String(item.content.title ?? '').startsWith('Reviewing on the home')))
+      // Its brief sends it to the copy it starts in there, never to a path of the home's, which the worker hasn't.
+      const brief = yield* briefOf(step)
+      assert.include(brief, 'The change is in the repository you start in')
+      assert.notInclude(brief, reviewCopyOf(lead))
+      assert.notInclude(brief, lead)
     }).pipe(Effect.provide(withWorkers(workers)))
   })
 
