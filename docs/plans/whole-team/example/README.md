@@ -47,8 +47,8 @@ stages in [the example](.althar/flow.yaml) are the default.
 | `stages` | The stages, in order. | The five below |
 | `stages[].id` | The stage's name: in `spec.md`'s `owners`, `skip`, `ready` and `pullRequests`, and in a pull request's `Feature: <slug> <stage>` line. | Required |
 | `stages[].owner` | The role that owns it: `product`, `design`, `engineering`, `devops`, or one of `roles`. Whoever has that role in the project hears its handoff (ADR-111). | Required |
-| `stages[].artefact` | What the stage writes, from the feature's folder: a file, or a folder ending in `/`, done once a file in it has merged. | None |
-| `stages[].done` | When the stage is done: `merged`, its artefact merged on the default branch; `pull-requests`, its artefact and every pull request in its set merged; `never`, ongoing. | `merged`, or `never` with no artefact |
+| `stages[].artefact` | Optional. What the stage writes, from the feature's folder: a file, or a folder ending in `/`, done once a file in it has merged. A stage without one has nothing to merge, so its `done` can only be `never`. | None |
+| `stages[].done` | When the stage is done: `merged`, its artefact merged on the default branch; `pull-requests`, its artefact and every pull request in its set merged; `never`, ongoing. A stage with no artefact and a `done` other than `never` is refused when the file is read, and the project shows the error rather than guessing. | `merged` with an artefact, `never` without one |
 | `stages[].next` | The stage that comes after it. | The stage below; none after the last |
 | `roles` | The project's own roles. | None |
 | `roles[].id` | The role's name. | Required |
@@ -63,6 +63,15 @@ The default five:
 | `build` | engineering | `build.md` | `pull-requests` | `ship` |
 | `ship` | devops | `ops.md` | `merged` | `operate` |
 | `operate` | devops | none | `never` | none |
+
+**A stage that is never done,** such as `operate`, becomes current once
+every stage before it is done or skipped, and stays current. The
+timeline shows it as ongoing, "Operating since" the day the stage before
+it was done (here, when `ops.md` merged), with no check and no handoff
+after it, and its row holds what is live for the feature: its panels'
+rollout and alerts (ADR-118) and the open tasks that name it. A question
+or an incident found there starts a new task or feature; it never moves
+this one back.
 
 A project that wants Intent apart from Spec (open question 5) adds an
 `intent` stage before `spec`, owned by product, with an artefact such as

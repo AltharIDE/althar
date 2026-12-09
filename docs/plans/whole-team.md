@@ -6,7 +6,7 @@
 > canvas) and a reading of the code, for Balázs to review and work on before
 > anything is built. Its decisions are proposals:
 > [ADR-109](../decisions/proposed/109-a-role-is-a-lens-not-a-separate-app.md) to
-> [ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md).
+> [ADR-118](../decisions/proposed/118-panels-are-read-only-connectors-with-a-view-devops-first.md).
 > What lasts folds into the decision documents as each phase ships, and
 > this file is deleted when the last one does.
 
@@ -49,7 +49,7 @@ and its coordinator proposes their tasks
 | **Feature** | One intent across its whole life, above tasks. May span repositories. | `specs/<feature>/` in its home repository, optionally mirrored to a tracker project or issue. |
 | **Stage** | Spec → Design → Build → Ship → Operate by default. Each has an owner role, an artefact and the next stage. | `.althar/flow.yaml`, or the default when the file is absent. |
 | **Handoff** | A stage's artefact merged on the default branch: the next stage's owners hear it, and their coordinator proposes their tasks. | Read from the repository; shown on the feature's timeline. |
-| **Panel** | A read-only connector and a view: a cluster's health, a metric, an alert. | Althar's connectors ([ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)). |
+| **Panel** | A read-only connector and a view: a cluster's health, a metric, an alert. | Althar's connectors ([ADR-118](../decisions/proposed/118-panels-are-read-only-connectors-with-a-view-devops-first.md)). |
 
 The canvas had six stages (Intent, then Spec). Here they are five: the
 intent is the first section of `spec.md`, merged with it. A project that
@@ -240,7 +240,7 @@ flowchart LR
    (a document, as today), a canvas exported into `specs/<feature>/design/`
    on the person's word, Figma links and screenshots there. A Figma
    connector only if links and screenshots fall short (open question 1).
-5. **DevOps** ([ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)).
+5. **DevOps** ([ADR-118](../decisions/proposed/118-panels-are-read-only-connectors-with-a-view-devops-first.md)).
    Kubernetes and Prometheus panels, read-only, and the tools agents read
    them with; [Ops B, DEV-284](https://linear.app/althar/issue/DEV-284) (environments, the plan/apply gate,
    locks, a run log);
@@ -269,7 +269,7 @@ canvas group).
   reads CODEOWNERS to show who owns what, and suggests the lines, but
   enforces nothing ([ADR-112](../decisions/proposed/112-gates-live-on-the-code-host-and-the-tracker.md)).
 - **The first devops sources:** Kubernetes and Prometheus, read-only
-  ([ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)).
+  ([ADR-118](../decisions/proposed/118-panels-are-read-only-connectors-with-a-view-devops-first.md)).
 
 ## Open questions, for Balázs
 
@@ -281,7 +281,7 @@ Each has a recommendation; none is decided.
    every agent and reviewer can read today, offline and in the diff. A
    connector (reading frames and comments, exporting on change) comes
    once teams say the screenshots go stale. It would be a read-only
-   connector of [ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)'s
+   connector of [ADR-118](../decisions/proposed/118-panels-are-read-only-connectors-with-a-view-devops-first.md)'s
    kind. **Open.**
 2. **Which role comes after engineering?** *Recommended: product.* The
    chain starts with the spec, and without product's lens and stage there

@@ -14,7 +14,7 @@
   [ADR-065, Running and Up next](../scheduling.md#running-and-up-next),
   [ADR-100, a page beside the conversation](../desktop-app.md#a-web-page-beside-the-conversation),
   [ADR-110, features and stages](110-a-feature-moves-through-stages-kept-in-the-repository.md),
-  [ADR-113, panels](113-panels-are-read-only-connectors-with-a-view-devops-first.md).
+  [ADR-118, panels](118-panels-are-read-only-connectors-with-a-view-devops-first.md).
 
 ## Context
 

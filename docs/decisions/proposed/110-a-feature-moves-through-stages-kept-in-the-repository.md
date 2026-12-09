@@ -69,6 +69,9 @@ what has merged there.**
   A stage's `done` is `merged` (its artefact merged; the default),
   `pull-requests` (its artefact and every pull request in its set merged)
   or `never`; its `next` is the stage below it unless it names another.
+  A stage's `artefact` is optional, and one without it can only be
+  `never`: it is shown as ongoing once the stages before it are done, and
+  hands over nothing.
   With no file, these five are the default. A stage can be skipped per
   feature (`skip`), and a project can add, rename or drop stages. A worked
   example, Saved carts, with every file filled in and the schema's
