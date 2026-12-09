@@ -22,6 +22,7 @@ import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
+import { ownedOf } from '../../../src/workspace/workers/workerFolders'
 import { notices, runtime, tick, turns, until } from '../../support/support'
 import { checkoutThere, withOrigin } from '../../support/workerPushes'
 
@@ -551,6 +552,26 @@ describe('a task moving between the home and its workers', () => {
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
       assert.strictEqual((yield* move(task.taskId, RUNNER_2)).kind, 'placed')
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_2, runsOn: RUNNER_2, movingTo: undefined })
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('names a task’s folder for its worker to keep while its plan places it there, and no longer once it went elsewhere', () => {
+    const { workers } = fleet()
+    return Effect.gen(function* () {
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      const sql = yield* SqlClient.SqlClient
+      const [project] = yield* sql<{ id: string }>`SELECT project_id AS id FROM tasks WHERE id = ${task.taskId}`
+      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+      // On the home, it owns no folder on either worker; every project of the home's is named all the same.
+      assert.deepStrictEqual(yield* ownedOf(RUNNER_1), { projectIds: [project!.id], folders: [] })
+      yield* placedOn(task.taskId, RUNNER_1)
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_1)).folders, [{ projectId: project!.id, workspaceId: workspace!.id }])
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_2)).folders, [])
+      // Placed on the other since: its work went there, and the first lets its folder go.
+      yield* placedOn(task.taskId, RUNNER_2)
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_1)).folders, [])
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_2)).folders, [{ projectId: project!.id, workspaceId: workspace!.id }])
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 })

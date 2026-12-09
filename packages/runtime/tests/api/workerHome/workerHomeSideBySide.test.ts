@@ -35,10 +35,12 @@ const projectId = 'proj_' + '2'.repeat(32)
 /** Waits until what is asked holds. */
 const waitFor = (check: () => boolean) => until(Effect.sync(check), (holds) => holds)
 
-/** A newer worker: each start a run of its own, side by side; what the home asks of it, recorded. */
-const newerWorker = () => {
+/** A newer worker: each start a run of its own, side by side, the task's own folder where it keeps them; what the home asks of it, recorded. */
+const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   const asked = {
-    runs: [] as Array<{ providerId: string; workspaceId: string; keep: boolean }>,
+    runs: [] as Array<{ providerId: string; workspaceId: string; keep: boolean; taskFolder: boolean }>,
+    /** Each time the home told it which task folders to keep. */
+    keeps: [] as Array<{ projectIds: ReadonlyArray<string>; folders: ReadonlyArray<{ projectId: string; workspaceId: string }> }>,
     stopped: [] as Array<string>,
     /** Each push of a task's branch, by the run whose folder it ran in. */
     pushes: [] as Array<string>,
@@ -174,10 +176,22 @@ const newerWorker = () => {
     keepRuns: (handlers) => {
       kept = handlers
     },
-    connected: () => [{ workerId, busy: false, sideBySide: true, running: asked.runs.length - asked.stopped.length, capabilities }],
+    connected: () => [
+      {
+        workerId,
+        busy: false,
+        sideBySide: true,
+        running: asked.runs.length - asked.stopped.length,
+        capabilities,
+        ...(options.keepsFolders === true ? { keepsTaskFolders: true } : {}),
+      },
+    ],
     openTools: () => undefined,
     history: () => undefined,
-    keepFolders: async () => [],
+    keepFolders: async (_worker, projectIds, folders) => {
+      asked.keeps.push({ projectIds, folders })
+      return []
+    },
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
     update: () => false,
@@ -198,7 +212,12 @@ const newerWorker = () => {
       },
     ],
     start: async (_id, placement, start) => {
-      asked.runs.push({ providerId: placement.providerId, workspaceId: placement.workspaceId, keep: start?.keep === true })
+      asked.runs.push({
+        providerId: placement.providerId,
+        workspaceId: placement.workspaceId,
+        keep: start?.keep === true,
+        taskFolder: start?.taskFolder === true,
+      })
       counter += 1
       return agentOf('war_' + counter.toString().repeat(32).slice(0, 32), `/worker/${placement.workspaceId}`)
     },
@@ -317,6 +336,48 @@ it.live('opens two tasks’ folders side by side on one worker, each with no age
     yield* service.pushFrom!(push(second))
     yield* waitFor(() => worker.asked.stopped.length === 2)
     assert.strictEqual(worker.asked.pushes.length, 2)
+  }),
+)
+
+it.live('opens a task’s own folder on a worker that keeps them, and tells it which to keep as the task opens there and settles', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    // Another task of the project placed there, its folder closed: the runtime finds it so.
+    const elsewhere = [{ projectId, workspaceId: 'ws_' + 'e'.repeat(32) }]
+    service.ownedOn!(async () => ({ projectIds: [projectId], folders: elsewhere }))
+    const worktree = repository()
+    const workspaceId = 'ws_' + 'd'.repeat(32)
+    yield* Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + '1'.repeat(32))))
+    assert.isTrue(worker.asked.runs[0]?.taskFolder)
+    // Open there, it keeps the task's folder with those of the tasks placed there.
+    yield* waitFor(() => worker.asked.keeps.length === 1)
+    assert.deepStrictEqual(worker.asked.keeps[0], { projectIds: [projectId], folders: [...elsewhere, { projectId, workspaceId }] })
+    // Settled, its run there stops, and the worker keeps only the others: it lets the task's folder go.
+    service.settleFolders!([worktree])
+    yield* waitFor(() => worker.asked.stopped.length === 1 && worker.asked.keeps.length === 2)
+    assert.deepStrictEqual(worker.asked.keeps[1], { projectIds: [projectId], folders: elsewhere })
+  }),
+)
+
+it.live('opens a run’s own folder on a worker that doesn’t keep task folders, and tells it none to keep', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledgerOf().ledger,
+    )
+    service.ownedOn!(async () => ({ projectIds: [projectId], folders: [] }))
+    const worktree = repository()
+    yield* Effect.scoped(service.startCommand!(run(worktree, 'ws_' + 'd'.repeat(32), 'proc_' + '1'.repeat(32))))
+    service.settleFolders!([worktree])
+    yield* waitFor(() => worker.asked.stopped.length === 1)
+    assert.isFalse(worker.asked.runs[0]?.taskFolder)
+    assert.deepStrictEqual(worker.asked.keeps, [])
   }),
 )
 

@@ -151,6 +151,16 @@ export interface WorkerFetchSource {
   readonly header?: string
 }
 
+/**
+ * The task folders a worker is to keep, as the runtime finds them: its tasks placed there that haven't settled, each by its
+ * project and workspace, and the projects whose other task folders there it lets go (the home's; another home's beside it
+ * on the same computer aren't named).
+ */
+export interface WorkerOwned {
+  readonly projectIds: ReadonlyArray<string>
+  readonly folders: ReadonlyArray<{ readonly projectId: string; readonly workspaceId: string }>
+}
+
 export interface AssignedRepository {
   readonly workspaceId: string
   readonly worktree: string
@@ -302,6 +312,11 @@ export interface WorkerExecutionPlatform {
    * the code hosts the home is connected to. Without it, or where it finds none, the worker takes all of it from the home.
    */
   readonly fetchesFrom?: (find: (worktree: string) => Promise<WorkerFetchSource | null>) => void
+  /**
+   * Which task folders a worker keeps for the home, by worker: given once by the runtime, which knows where each task is
+   * placed and whether it settled. The home tells each worker that keeps task folders, and it lets the rest go.
+   */
+  readonly ownedOn?: (find: (workerId: string) => Promise<WorkerOwned>) => void
   /**
    * Whether a connected worker can fetch a repository from its code host, with the sign-in the home lends it (`header`) or
    * else its own, as it finds now: its check of a project. Fails with words where it can't be asked (not connected, or a

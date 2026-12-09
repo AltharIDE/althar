@@ -10,6 +10,7 @@ import { gitSignInFor, namedRemotes } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import type { WorkerExecutionPlatform, WorkerFetchSource } from '../../store/plans/workerExecution'
+import { ownedOf } from './workerFolders'
 
 /*
  * A worker gets a task's code from its code host, as T3 Code and Orca make a remote task's worktree (ADR-103, 9 Dec): it
@@ -181,8 +182,8 @@ export const withAccess = (
 
 /**
  * Where workers fetch tasks' repositories from, and what each worker's check of each project found: the worker platform is
- * given the first as the runtime starts (`fetchesFrom`), and lists of workers read the second (`accessOf`), each check
- * asked again behind them where it is old.
+ * given the first as the runtime starts (`fetchesFrom`), with which task folders each worker keeps (`ownedOn`), and lists
+ * of workers read the second (`accessOf`), each check asked again behind them where it is old.
  */
 export class WorkerFetches extends Context.Service<
   WorkerFetches,
@@ -196,6 +197,8 @@ export class WorkerFetches extends Context.Service<
       const background = yield* Background
       const context = yield* Effect.context<Connections | SqlClient.SqlClient | Instance>()
       platform?.fetchesFrom?.((worktree) => Effect.runPromise(fetchSourceOf(worktree).pipe(Effect.provideContext(context))))
+      // And which task folders each worker keeps for the home: those of its tasks placed there that are still at work.
+      platform?.ownedOn?.((workerId) => Effect.runPromise(ownedOf(workerId).pipe(Effect.provideContext(context))))
       const accessOf = keptAccess(
         (workerId, projectId) =>
           platform === undefined

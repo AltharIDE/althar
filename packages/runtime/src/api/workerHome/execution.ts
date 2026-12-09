@@ -14,6 +14,7 @@ import type {
   WorkerExecutionPlatform,
   WorkerAway,
   WorkerOpening,
+  WorkerOwned,
   WorkerSetupOutcome,
 } from '../../store/plans/workerExecution'
 import { WorkerPushFailed } from '../../store/plans/workerExecution'
@@ -358,6 +359,55 @@ export const workerExecution = (
   }
   /** Whether a worker runs tasks side by side, as its streams say: an older release runs one at a time. */
   const sideBySide = (workerId: string) => (active()?.connected() ?? []).some((one) => one.workerId === workerId && one.sideBySide === true)
+  /**
+   * Whether a worker keeps each task's folder for the task, not a run: the task's own there, made once and brought to the
+   * home's send as each run opens it, its branch pushed from it, until the home no longer names it to keep (`tellKeeps`).
+   */
+  const keepsFolders = (workerId: string) =>
+    (active()?.connected() ?? []).some((one) => one.workerId === workerId && one.keepsTaskFolders === true)
+  /** The task folders each worker is to keep, as the runtime finds them: given once by it (`ownedOn`). */
+  let ownedBy: ((workerId: string) => Promise<WorkerOwned>) | undefined
+  /** What tells each worker which task folders to keep now, by worker: one at a time, and once more where asked meanwhile. */
+  const telling = new Map<string, { again: boolean }>()
+  /**
+   * Tells a connected worker that keeps task folders which of them to keep: its tasks the runtime finds placed there and
+   * not settled, and any it has open now or readies for this home. Each other of the home's projects there it lets go,
+   * save one a run of its has open. Said in the log where it can't.
+   */
+  const tellKeeps = (workerId: string): void => {
+    const pool = active()
+    const find = ownedBy
+    if (pool === undefined || find === undefined || !keepsFolders(workerId)) return
+    const under = telling.get(workerId)
+    if (under !== undefined) {
+      under.again = true
+      return
+    }
+    const state = { again: false }
+    telling.set(workerId, state)
+    const tell = async (): Promise<void> => {
+      const owned = await find(workerId)
+      const open = holdsOn(workerId).map((hold) => ({ projectId: hold.projectId, workspaceId: hold.workspaceId }))
+      const folders = [...owned.folders, ...open]
+      const dropped = await pool.keepFolders(workerId, owned.projectIds, folders)
+      if (dropped.length > 0) void Effect.runPromise(Effect.logInfo(`${nameOf(workerId, true)} let go ${dropped.length} task folders`))
+    }
+    const round = (): Promise<void> =>
+      tell()
+        .catch((error: unknown) =>
+          Effect.runPromise(Effect.logWarning('Could not tell a worker which task folders to keep', unavailable(error))),
+        )
+        .then(() => {
+          if (!state.again) return
+          state.again = false
+          return round()
+        })
+    void round().finally(() => telling.delete(workerId))
+  }
+  /** Tells each connected worker that keeps task folders which to keep: once a task settles or moves, any of them may hold it. */
+  const tellAllKeeps = () => {
+    for (const { workerId } of active()?.connected() ?? []) tellKeeps(workerId)
+  }
   /** Whether a worker opens a task's folder with no agent of its own, kept through the home's absence. */
   const opensFolders = (workerId: string, projectId: string) =>
     (active()?.list(projectId) ?? []).some((one) => one.workerId === workerId && one.capabilities.some((cap) => cap.folderRuns === true))
@@ -803,6 +853,8 @@ export const workerExecution = (
                   ...(setup === undefined ? {} : { setup }),
                   ...(skills === undefined || folder ? {} : { skills }),
                   ...(folder ? { keep: true } : {}),
+                  // The task's own folder, where the worker keeps one: its work stays there between runs, the worker's.
+                  ...(folder && keepsFolders(workerId) ? { taskFolder: true } : {}),
                 },
               ),
             catch: failed,
@@ -860,6 +912,8 @@ export const workerExecution = (
       }).pipe(Effect.mapError(failed))
       // Its canvases, which no checkout carries, go there too.
       yield* canvasesThere(hold)
+      // The worker is in use here again: what it keeps of tasks settled or moved off it meanwhile goes now.
+      if (folder) tellKeeps(workerId)
       return hold
     })
 
@@ -1627,6 +1681,8 @@ export const workerExecution = (
         endLinger(found.hold)
         letGo(found.hold)
       }
+      // Closed, its run there stopped, the worker lets the task's folder go: it keeps those of tasks still at work alone.
+      void Promise.all(worktrees.map((worktree) => closing.get(worktree))).then(tellAllKeeps)
     },
     bar: (input) => {
       barred.add(barKey(input.workerId, input.worktree))
@@ -1636,6 +1692,8 @@ export const workerExecution = (
     },
     placed: (input) => {
       for (const worktree of input.worktrees) placedOn.set(worktree, input.workerId)
+      // Its work is where it went: the worker it left lets its folder there go.
+      tellAllKeeps()
     },
     putFiles: (input) =>
       Effect.gen(function* () {
@@ -1716,6 +1774,9 @@ export const workerExecution = (
       }),
     fetchesFrom: (find) => {
       findSource = find
+    },
+    ownedOn: (find) => {
+      ownedBy = find
     },
     checkRepository: (workerId, url, header) =>
       Effect.tryPromise({
