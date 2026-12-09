@@ -103,8 +103,8 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
           throw new Error(`Home exited ${String(code)}: ${stderr}`)
         }),
       ])
-      const ready = JSON.parse(line as string) as { workspaceId: string; workerPort: number }
-      match(ready.workspaceId, /^home_[a-f0-9]{32}$/)
+      const ready = JSON.parse(line as string) as { homeId: string; workerPort: number }
+      match(ready.homeId, /^home_[a-f0-9]{32}$/)
       equal(typeof ready.workerPort, 'number')
       return { child, ...ready }
     } finally {
@@ -118,7 +118,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
     mkdirSync(checkout)
     await exec('/usr/bin/git', ['init', '--quiet', checkout])
   }
-  const initialized = await host<{ workspaceId: string; projects: string[] }>('init', projectPilot ? ['--project', checkout] : [])
+  const initialized = await host<{ homeId: string; projects: string[] }>('init', projectPilot ? ['--project', checkout] : [])
   await host('configure-workers', [
     '--listen-port',
     '0',
@@ -136,9 +136,9 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
   const queue = async () => (await host('worker-run', ['--worker-id', worker])).attemptId ?? ''
   const query = (attempt: string) => host('worker-result', ['--attempt-id', attempt])
   const logs = (attempt: string, offset = 0) => host('worker-log', ['--attempt-id', attempt, '--offset', String(offset)])
-  const workerArgs = (home: { workerPort: number; workspaceId: string }, ca = path('home-ca.pem')) => [
+  const workerArgs = (home: { workerPort: number; homeId: string }, ca = path('home-ca.pem')) => [
     `https://localhost:${gateway?.port ?? home.workerPort}`,
-    home.workspaceId,
+    home.homeId,
     worker,
     ca,
     path('enrolled.pem'),
@@ -146,10 +146,10 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
     path('journal'),
     ...(gatewayUrl === undefined ? [] : ['--relay', `${gatewayUrl}/worker`, path('worker-token'), path('other-ca.pem')]),
   ]
-  const run = (home: { workerPort: number; workspaceId: string }, ca = path('home-ca.pem'), flags: string[] = []) =>
+  const run = (home: { workerPort: number; homeId: string }, ca = path('home-ca.pem'), flags: string[] = []) =>
     exec(binary, [...workerArgs(home, ca), ...flags], { timeout: 15000, maxBuffer: 4096 })
   const first = await start()
-  equal(first.workspaceId, initialized.workspaceId)
+  equal(first.homeId, initialized.homeId)
   if (projectPilot) {
     const [projectId] = initialized.projects
     ok(projectId)
@@ -350,7 +350,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
   }
 
   const second = await start()
-  equal(second.workspaceId, first.workspaceId)
+  equal(second.homeId, first.homeId)
   equal((await query(completed)).output, 'Linux\n')
   match((await run(second)).stdout, /DIAGNOSTIC_OUTCOME_UNKNOWN/)
   equal((await query(lost)).state, 'unknown')

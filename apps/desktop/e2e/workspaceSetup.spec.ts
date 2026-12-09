@@ -54,13 +54,13 @@ case "$last" in
   *"'status'"*)
     if [ ! -f "$state/started" ]; then ev setup failed ',"code":"SetupNotFound"'; exit 1; fi
     info=$("$program/launcher" status --json) || exit 1
-    workspace=$(printf '%s' "$info" | field workspaceId)
+    workspace=$(printf '%s' "$info" | field homeId)
     device=$(printf '%s' "$info" | field hostDeviceId)
-    early="{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"started\\"},{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"done\\",\\"workspaceId\\":\\"$workspace\\"},{\\"protocol\\":1,\\"step\\":\\"start\\",\\"state\\":\\"started\\"}"
+    early="{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"started\\"},{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"done\\",\\"homeId\\":\\"$workspace\\"},{\\"protocol\\":1,\\"step\\":\\"start\\",\\"state\\":\\"started\\"}"
     if [ -f "$state/hold-start" ]; then
       printf '{"protocol":1,"state":"running","events":[%s],"rawOutput":""}\\n' "$early"
     else
-      printf '{"protocol":1,"state":"done","events":[%s,{"protocol":1,"step":"start","state":"done"},{"protocol":1,"step":"identity","state":"done","workspaceId":"%s","hostDeviceId":"%s","version":"0.14.2","apiVersion":${API_VERSION}}],"rawOutput":""}\\n' "$early" "$workspace" "$device"
+      printf '{"protocol":1,"state":"done","events":[%s,{"protocol":1,"step":"start","state":"done"},{"protocol":1,"step":"identity","state":"done","homeId":"%s","hostDeviceId":"%s","version":"0.14.2","apiVersion":${API_VERSION}}],"rawOutput":""}\\n' "$early" "$workspace" "$device"
     fi ;;
   *"'install'"*)
     looked

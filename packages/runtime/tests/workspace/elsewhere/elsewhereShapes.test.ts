@@ -313,11 +313,11 @@ describe('tools’ stores', () => {
     // Paradev: an older install's database, before names, pull requests and times; one with no worktrees at all.
     const local = database(
       join(home, '.paradev', 'local.db'),
-      `CREATE TABLE folders (worktree_path TEXT); CREATE TABLE projects (worktree_base_dir TEXT)`,
+      `CREATE TABLE workspaces (worktree_path TEXT); CREATE TABLE projects (worktree_base_dir TEXT)`,
     )
-    local.exec(`INSERT INTO folders VALUES ('/pd/a'), ('/pd/a'), (''); INSERT INTO projects VALUES ('/pd'), ('')`)
+    local.exec(`INSERT INTO workspaces VALUES ('/pd/a'), ('/pd/a'), (''); INSERT INTO projects VALUES ('/pd'), ('')`)
     local.close()
-    database(join(home, '.paradev', 'host', 'org', 'host.db'), 'CREATE TABLE folders (id TEXT)').close()
+    database(join(home, '.paradev', 'host', 'org', 'host.db'), 'CREATE TABLE workspaces (id TEXT)').close()
 
     const stores = await readStores(placesOf(home, {}, 'darwin'))
     const by = (path: string) => stores.worktrees.find((one) => one.path === path)

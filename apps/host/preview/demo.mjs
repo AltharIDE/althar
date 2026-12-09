@@ -164,9 +164,9 @@ const demo = async () => {
       }
     }
     const { child: serving, ready } = await start()
-    equal(ready.workspaceId, home.workspaceId)
+    equal(ready.homeId, home.homeId)
     ok(ready.workerPort > 0)
-    say(`Home ready ${ready.workspaceId}`)
+    say(`Home ready ${ready.homeId}`)
 
     const command = path('check.sh')
     writeFileSync(
@@ -188,7 +188,7 @@ const demo = async () => {
       join(product, 'althar-worker'),
       [
         `https://localhost:${ready.workerPort}`,
-        ready.workspaceId,
+        ready.homeId,
         workerId,
         tls('ca.pem'),
         tls('worker.pem'),
@@ -221,7 +221,7 @@ const demo = async () => {
     await until(() => workerOutput.includes('Worker connection failed:'), 'The worker did not observe the workspace restart.')
     await configure(ready.workerPort)
     const restarted = (await start()).ready
-    equal(restarted.workspaceId, ready.workspaceId)
+    equal(restarted.homeId, ready.homeId)
     equal(restarted.workerPort, ready.workerPort)
     equal((await result(first)).state, 'succeeded')
     say('The restarted workspace kept its identity and the completed run.')

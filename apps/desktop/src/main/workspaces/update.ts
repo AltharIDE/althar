@@ -69,10 +69,11 @@ export const problemOf = (said: string, name: string) => {
   if (/could not be downloaded completely/.test(said)) return `${name} couldn’t download the update.`
   if (/No authenticated host release is available/.test(said)) return `${name} found no update it could take.`
   if (/does not match its authenticated digest/.test(said)) return `The update ${name} downloaded was damaged. Nothing changed.`
-  // Refused for a new data format: only where the window couldn't look at the release first, so it didn't ask.
-  if (/changes the API or stored-data format|moves the workspace’s data to a new format/.test(said))
+  // Refused for a new data format: only where the window couldn't look at the release first, so it didn't ask. The words
+  // are the release it runs now, which may be one from before workspaces were called so, and says home.
+  if (/changes the API or stored-data format|moves the (?:home|workspace)’s data to a new format/.test(said))
     return `The update changes how ${name} stores its data, and Althar couldn’t look at it first. Try again.`
-  if (/serves API version \d+, and this workspace serves/.test(said))
+  if (/serves API version \d+, and this (?:home|workspace) serves/.test(said))
     return `${name}’s update needs a newer Althar app. Update this app first.`
   return firstSentence(said)
 }

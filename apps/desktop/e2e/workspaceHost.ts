@@ -15,7 +15,7 @@ await Effect.runPromise(
         process.stdout.write(
           JSON.stringify({
             state: 'ready',
-            workspaceId: info.identity.workspaceId,
+            homeId: info.identity.workspaceId,
             hostDeviceId: info.hostDeviceId,
             apiVersion: API_VERSION,
             version: 'SSH desktop fixture',

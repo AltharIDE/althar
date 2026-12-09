@@ -173,7 +173,7 @@ kill_setup
 remote althar 'kill -CONT "$(cat ~/.althar-fixture-pid)"; rm ~/.althar-fixture-stage ~/.althar-fixture-pid'
 boot althar resume | grep -F '"detached":true'
 completed=$(status_contains althar '"state":"done","events":')
-identity=$(printf '%s\n' "$completed" | sed -n 's/.*"step":"identity","state":"done","workspaceId":"\([^"]*\)".*/\1/p')
+identity=$(printf '%s\n' "$completed" | sed -n 's/.*"step":"identity","state":"done","homeId":"\([^"]*\)".*/\1/p')
 [[ $identity =~ ^home_[a-f0-9]{32}$ ]]
 boot althar resume | grep -F "$identity"
 remote althar 'sh ~/.local/share/althar-host-program/launcher status --json' | grep -F "$identity"

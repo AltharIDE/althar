@@ -61,6 +61,15 @@ describe('a workspace updated from its window', () => {
     expect(() => updatedFrom(ran(1, '', 'debug1: x\nThis release changes the API or stored-data format.\n'), 'runner-1')).toThrow(
       'The update changes how runner-1 stores its data, and Althar couldn’t look at it first. Try again.',
     )
+    // The words are the release it runs, which may say home, from before workspaces were called so.
+    for (const place of ['home', 'workspace']) {
+      expect(() => updatedFrom(ran(1, '', `This release moves the ${place}’s data to a new format.\n`), 'runner-1')).toThrow(
+        'The update changes how runner-1 stores its data, and Althar couldn’t look at it first. Try again.',
+      )
+      expect(() => updatedFrom(ran(1, '', `This release serves API version 3, and this ${place} serves 2.\n`), 'runner-1')).toThrow(
+        'runner-1’s update needs a newer Althar app. Update this app first.',
+      )
+    }
     expect(() => updatedFrom(ran(null), 'runner-1')).toThrow(/took too long/)
   })
 

@@ -83,7 +83,7 @@ const otherModel: Record<AgentId, string> = {
 /**
  * A command each agent asks before running. Codex and Claude Code run
  * commands inside their sandboxes without asking, and ask only to go beyond
- * them: Codex's command writes outside the folder, and Claude's reaches
+ * them: Codex's command writes outside the workspace, and Claude's reaches
  * the network (a write outside is blocked without asking). Every answer is a
  * rejection, so neither runs.
  */

@@ -198,7 +198,7 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH wo
     vi.stubEnv('ALTHAR_HOST_SETUP_UNIT', '1')
     vi.stubEnv('INVOCATION_ID', 'test')
     at.record([
-      { step: 'setup', state: 'done', workspaceId: at.identity.workspaceId },
+      { step: 'setup', state: 'done', homeId: at.identity.workspaceId },
       { step: 'start', state: 'done' },
       { step: 'identity', state: 'started' },
     ])
@@ -212,7 +212,7 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH wo
     await expect(at.run(at.inUnit)).rejects.toThrow('stopped')
     expect((await at.read()).events.at(-1)).toMatchObject({ step: 'identity', code: 'IdentityMismatch' })
     await at.run(at.inUnit)
-    expect((await at.read()).events.at(-1)).toMatchObject({ step: 'identity', state: 'done', workspaceId: at.identity.workspaceId })
+    expect((await at.read()).events.at(-1)).toMatchObject({ step: 'identity', state: 'done', homeId: at.identity.workspaceId })
     expect(at.install).not.toHaveBeenCalled()
     expect(at.command.mock.calls.every((call) => !call[1].includes('--now'))).toBe(true)
   })
@@ -235,7 +235,7 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH wo
     vi.stubEnv('ALTHAR_HOST_SETUP_UNIT', '1')
     vi.stubEnv('INVOCATION_ID', 'test')
     at.record([
-      { step: 'setup', state: 'done', workspaceId: at.identity.workspaceId },
+      { step: 'setup', state: 'done', homeId: at.identity.workspaceId },
       { step: 'start', state: 'started' },
     ])
     at.ready.mockReturnValueOnce(Effect.fail(new HostError({ code: 'HostUnavailable', message: 'unready' })))
