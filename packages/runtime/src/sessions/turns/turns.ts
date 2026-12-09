@@ -838,6 +838,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         threadId: thread.threadId,
         sessionId: running.sessionId,
         deliveryId: turnId,
+        trail: (running.contextTrail ??= {}),
         folders: foldersOf(thread),
         sandboxed: running.requestContext.sandbox !== undefined,
         ...(thread.role === 'task' ? { lead: running.entry.definition.name, leadId: running.entry.definition.id } : {}),

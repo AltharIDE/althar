@@ -7,7 +7,7 @@ import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope
 import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient, SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
-import { compactedSpan } from '../store/threads/threads'
+import { type ContextTrail, compactedSpan } from '../store/threads/threads'
 import type { Artifacts } from '../store/artifacts/artifacts'
 import { canCompact, COMPACT, contextFull } from './briefs/compact'
 import type { AgentEntry, Agents, RuntimeConfig } from '../store/instance/config'
@@ -420,6 +420,8 @@ export interface Running {
   compacted?: symbol
   /** The agent is compacting on its own between turns. */
   nativeCompacting?: boolean
+  /** What it said of its context across the session, shared by the recorders of its turns and of the time between them. */
+  contextTrail?: ContextTrail
   /** When its turn running started, in milliseconds: what the person's wait for its first word is counted from. */
   turnStartedAt: number | null
   /**
