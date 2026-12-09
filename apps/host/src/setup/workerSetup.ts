@@ -982,9 +982,11 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   }
   // Getting it took a while, and its home may have started a task here meanwhile (it doesn't while it waits for this): the
   // worker isn't started again under one, unless the person said to update anyway. The release stays unpacked, and its
-  // home asks again once the worker is free.
-  if (asked.anyway) await stopRuns()
-  else if (await busy()) return waiting()
+  // home asks again once the worker is free. Anyway, what runs here stops first, and is seen stopped: else it runs on,
+  // on the release it has, and the worker with it.
+  if (asked.anyway) {
+    if (!(await stopRuns())) return failure('NotStopped', `The work running there couldn’t be stopped, so the worker runs on ${on}.`)
+  } else if (await busy()) return waiting()
   const was = (await readPrivate(join(folder, 'release'), 64))?.toString('utf8') ?? `${HOST_VERSION}\n`
   /** `current` pointed at `release`, and the worker started again on it, its launches, links and units its. */
   const moveTo = async (release: string, version: string) => {
@@ -997,14 +999,26 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     await systemctl('daemon-reload')
     await systemctl('restart', SERVICE)
   }
-  // One that doesn't stay up goes back to the release before, at once, rather than starting again and again, and isn't
-  // tried again.
-  await moveTo(target, `${asked.release}\n`)
-  if (!(await system.stays())) {
-    await moveTo(current, was)
+  // One that doesn't stay up, or that couldn't be started on at all (its units, systemd), goes back to the release
+  // before, at once, rather than starting again and again, and isn't tried again.
+  const up = await moveTo(target, `${asked.release}\n`).then(
+    () => system.stays(),
+    () => false,
+  )
+  if (!up) {
+    const back = await moveTo(current, was).then(
+      () => true,
+      () => false,
+    )
     await writePrivate(join(folder, DID_NOT_START), `${asked.release}\n`, true)
-    await fs.rm(target, { recursive: true, force: true })
-    return failure('DidNotStart', `Release ${asked.release} didn’t stay up on this worker, so it went back to ${was.trim()}.`)
+    // Its folder goes only where `current` no longer points at it.
+    if ((await fs.realpath(join(program, 'current')).catch(() => target)) !== target) await fs.rm(target, { recursive: true, force: true })
+    return failure(
+      'DidNotStart',
+      back
+        ? `Release ${asked.release} didn’t stay up on this worker, so it went back to ${was.trim()}.`
+        : `Release ${asked.release} didn’t stay up on this worker, and going back to ${was.trim()} failed: run its update there.`,
+    )
   }
   await fs.rm(join(folder, ASKED), { force: true })
   // The release before it stays, for a step back; older ones go.
@@ -1036,8 +1050,18 @@ const manifestAddress = async (folder: string, release: string) => {
 }
 const RELEASES = 'https://github.com/AltharIDE/althar/releases/download'
 
-/** Stops what runs here, the person having said to update anyway: its agents' runs and the commands run in its tasks' folders. */
-const stopRuns = () => systemctl('stop', 'althar-agent-*', 'althar-wpr_*').catch(() => '')
+/**
+ * Stops what runs here, the person having said to update anyway: its agents' runs and the commands run in its tasks'
+ * folders. Whether they stopped: systemd said so, and none of them runs now.
+ */
+const stopRuns = async () => {
+  try {
+    await systemctl('stop', 'althar-agent-*', 'althar-wpr_*')
+  } catch {
+    return false
+  }
+  return !(await busy())
+}
 
 /** The release it last moved to that couldn't start here, or didn't stay up: not tried again. */
 const DID_NOT_START = 'update-did-not-start'

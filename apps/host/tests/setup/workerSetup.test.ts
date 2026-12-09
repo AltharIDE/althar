@@ -8,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -80,6 +81,8 @@ beforeEach(() => {
   restore = withWorkerSystem({
     systemctl: async (args) => {
       calls.push(args)
+      // Stopped as systemd would: none of them runs after.
+      if (args[0] === 'stop' && args[1] === 'althar-agent-*') busy = ''
       return args[0] === 'list-units' ? busy : ''
     },
     signedIn: async (agent) => agent.id === 'codex',
@@ -1006,6 +1009,86 @@ describe('updating itself to a newer release', () => {
     const stopped = calls.findIndex((one) => one[0] === 'stop')
     expect(calls[stopped]).toEqual(['stop', 'althar-agent-*', 'althar-wpr_*'])
     expect(stopped).toBeLessThan(calls.findIndex((one) => one[0] === 'restart'))
+  })
+
+  it('moves anyway only once what runs here is seen stopped: else it runs on, on the release it has', async () => {
+    const { folder, program, version, sha256, fetcher } = await newerRelease()
+    const running = 'althar-agent-war_1.service loaded active running'
+    // systemd refuses the stop, or times out.
+    busy = running
+    ask(version, true)
+    const refused = withWorkerSystem({
+      systemctl: async (args) => {
+        calls.push(args)
+        if (args[0] === 'stop') throw new Error('Job for althar-agent-war_1.service timed out.')
+        return args[0] === 'list-units' ? busy : ''
+      },
+    })
+    await update(out, fetcher)
+    refused()
+    expect(said.at(-1)).toMatchObject({
+      step: 'update',
+      state: 'failed',
+      code: 'NotStopped',
+      message: `The work running there couldn’t be stopped, so the worker runs on ${HOST_VERSION}.`,
+    })
+    expect(readlinkSync(join(program, 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+    // It says it stopped them, but one runs still.
+    calls = []
+    ask(version, true)
+    const survives = withWorkerSystem({
+      systemctl: async (args) => {
+        calls.push(args)
+        return args[0] === 'list-units' ? running : ''
+      },
+    })
+    await update(out, fetcher)
+    survives()
+    expect(said.at(-1)).toMatchObject({ state: 'failed', code: 'NotStopped' })
+    expect(readlinkSync(join(program, 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+    // Unpacked all the same, for the next time it's asked.
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(true)
+  })
+
+  it('goes back to the release before where the worker can’t be started on the new one, and says so where it can’t', async () => {
+    const { folder, program, version, sha256, fetcher } = await newerRelease()
+    let restarts = 0
+    const failing = (fails: number) =>
+      withWorkerSystem({
+        systemctl: async (args) => {
+          calls.push(args)
+          if (args[0] === 'restart' && restarts++ < fails) throw new Error('Failed to restart althar-worker.service.')
+          return args[0] === 'list-units' ? busy : ''
+        },
+      })
+    // Its restart refused: back on the release before, started on it, and not tried again.
+    let back = failing(1)
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({
+      state: 'failed',
+      code: 'DidNotStart',
+      message: `Release ${version} didn’t stay up on this worker, so it went back to ${HOST_VERSION}.`,
+    })
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe(`${HOST_VERSION}\n`)
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+    expect(readFileSync(join(data, 'althar-worker', 'update-did-not-start'), 'utf8')).toBe(`${version}\n`)
+    // Neither restart taken: pointed back all the same, and said so.
+    rmSync(join(data, 'althar-worker', 'update-did-not-start'))
+    ask(version)
+    restarts = 0
+    back = failing(2)
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({
+      code: 'DidNotStart',
+      message: `Release ${version} didn’t stay up on this worker, and going back to ${HOST_VERSION} failed: run its update there.`,
+    })
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
   })
 
   it('takes anyway once: where it can’t move then, a later run waits for its tasks again', async () => {
