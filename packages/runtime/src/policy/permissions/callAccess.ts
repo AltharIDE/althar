@@ -117,6 +117,12 @@ export const callAccess = {
   GetHome: visible,
   Watch: visible,
   WatchFrom: visible,
+  // What happens now spans projects as the feed does, who is looking among it: cut to the projects a member sees.
+  WatchLive: visible,
+  // Where a connection's person looks needs `project.view` on the place's project: a thread's, or the project named.
+  // Open here only as the home, the place with no project, needs nothing, and a locator names one field; the handler
+  // finds the place and refuses one the connection doesn't see, an archived project's or another person's conversation.
+  SayPresence: open,
   WatchAttention: visible,
   GetSearchDocuments: visible,
 

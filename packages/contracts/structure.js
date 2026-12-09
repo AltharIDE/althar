@@ -67,6 +67,11 @@ export const structure = {
         "A project's ink, its tasks' branch and title names by a pattern, its lead's sandbox as its rules write it, and a link that drafts a task in it",
     },
     {
+      path: 'conformance',
+      purpose:
+        "The ./conformance entry: the protocol's cases, which any server of it runs through an adapter of its own, over the wire alone",
+    },
+    {
       path: 'testing',
       purpose: 'The ./testing entry: what the tests of the contract and of its clients share, never imported by what ships',
     },

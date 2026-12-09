@@ -215,8 +215,17 @@ export const moveToEnd = (projectId: ProjectId, threadId: string, id: string, af
     )
   })
 
-/** Replaces an item's content, with what its kind keeps (`itemContent.ts`). */
-export const updateItem = <K extends ItemKind>(projectId: ProjectId, id: string, kind: K, content: ItemContent<K>) =>
+/**
+ * Replaces an item's content, with what its kind keeps (`itemContent.ts`). Unless `logged` is false, as for a message
+ * saved while it streams, which watching clients have from the live lane, the change goes on its project's log.
+ */
+export const updateItem = <K extends ItemKind>(
+  projectId: ProjectId,
+  id: string,
+  kind: K,
+  content: ItemContent<K>,
+  { logged = true }: { readonly logged?: boolean } = {},
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const ledger = yield* Ledger
@@ -234,7 +243,7 @@ export const updateItem = <K extends ItemKind>(projectId: ProjectId, id: string,
           subjectId: subjectOf(kind, content),
           step: stepOf(kind, content),
         })
-        yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: revision })
+        if (logged) yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: revision })
         return was !== undefined && was.kind === 'tool_call' && was.status !== status ? was.threadId : null
       }),
     )
@@ -456,9 +465,18 @@ const skillsRead = (place: ItemPlace, content: ToolCallContent) =>
     })
   })
 
-/** How often a message being streamed is written: every so many characters, or so many milliseconds. */
-const WRITE_EVERY_CHARACTERS = 2_000
+/**
+ * How often a message being streamed is written: every so many characters, or so many milliseconds, so a crash loses
+ * only its last few seconds. Those saves go on no log: clients watching have it from the live lane as it streams.
+ */
+export const WRITE_EVERY_CHARACTERS = 2_000
 const WRITE_EVERY_MILLIS = 2_000
+
+/**
+ * What a card shows of an agent's message (read/queries/standing.ts): its first line, to 400 characters. A save while
+ * it streams goes on the log only where this moved, so a card read meanwhile says what the item says.
+ */
+export const shownOfMessage = (text: string) => text.trim().split('\n')[0]?.slice(0, 400) ?? ''
 
 /**
  * How long what changes of a running tool call, other than where it stands,
@@ -538,6 +556,8 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
         text: string
         written: number
         writtenAt: number
+        /** What a card shows of it, as the log last said it (`shownOfMessage`). */
+        shown: string
         /** Pictures and files it handed back between its words. */
         handed: HandedNow
       }
@@ -610,6 +630,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
         text,
         written: text.length,
         writtenAt: yield* Clock.currentTimeMillis,
+        shown: shownOfMessage(text),
         handed: NOTHING,
       }
       gathering = open
@@ -624,11 +645,16 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       if (open.answer === undefined && answer !== undefined) open.answer = answer
       const now = yield* Clock.currentTimeMillis
       open.text += text
-      // A long message is written as it grows, so a crash loses only its last few seconds.
+      // A long message is written as it grows, so a crash loses only its last few seconds; logged only where what a card
+      // shows of a message moved, as it is when it is made and once written whole. A thought no card shows.
       if (open.text.length - open.written >= WRITE_EVERY_CHARACTERS || now - open.writtenAt >= WRITE_EVERY_MILLIS) {
-        yield* updateItem(place.projectId, open.id, open.kind, withHanded(said(open), open.handed))
+        const shown = shownOfMessage(open.text)
+        yield* updateItem(place.projectId, open.id, open.kind, withHanded(said(open), open.handed), {
+          logged: open.kind === 'agent_message' && shown !== open.shown,
+        })
         open.written = open.text.length
         open.writtenAt = now
+        open.shown = shown
       }
     })
 
@@ -642,6 +668,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       yield* updateItem(place.projectId, open.id, open.kind, withHanded(said(open), open.handed))
       open.written = open.text.length
       open.writtenAt = yield* Clock.currentTimeMillis
+      open.shown = shownOfMessage(open.text)
     })
 
   /**

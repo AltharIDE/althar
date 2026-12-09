@@ -43,7 +43,7 @@ import { queriesKit, type Store } from './kit'
 import { linkReads } from './links'
 import { objectReads } from './objects'
 import { taskReads } from './tasks'
-import { threadReads } from './thread'
+import { type LookedAt, threadReads } from './thread'
 import { workerReads } from './workers'
 
 /*
@@ -88,6 +88,11 @@ export class Queries extends Context.Service<
       page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
     ): Effect.Effect<ThreadSnapshot, SqlError.SqlError | NotFound>
     item(threadId: string, itemId: string): Effect.Effect<ThreadItem, SqlError.SqlError | NotFound>
+    /**
+     * A place someone may look at, as who looks is told it: a thread, with its project, its task where it is one's, and
+     * whose it is where it is a coordinator's; or a project alone. None where it is gone or its project archived.
+     */
+    lookedAt(place: { readonly projectId?: string; readonly threadId?: string }): Effect.Effect<LookedAt | undefined, SqlError.SqlError>
     /** One item as a window reads it, by id: null for one the thread keeps for Althar and never shows. */
     shown(threadId: string, itemId: string): Effect.Effect<ThreadItem | null, SqlError.SqlError | NotFound>
     /** What a command in a thread printed, as kept when it ended. */

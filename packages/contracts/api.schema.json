@@ -13964,6 +13964,36 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["Presence"],
+              "type": "string"
+            },
+            "actorId": {
+              "type": "string"
+            },
+            "at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PresencePlace"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "id", "actorId", "deviceId", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "allOf": [
                 {
                   "not": {
@@ -13978,7 +14008,300 @@
                       "PlanUsage",
                       "CloudAccount",
                       "Drafting",
-                      "Output"
+                      "Output",
+                      "Presence"
+                    ]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
+    "HeardLiveLaneEvent": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Streaming"],
+              "type": "string"
+            },
+            "agentId": {
+              "type": "string"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "enum": ["agent_message", "agent_thought"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["agent_message", "agent_thought"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            "offset": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sequence": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "threadId", "itemId", "sequence", "kind", "agentId", "text"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Context"],
+              "type": "string"
+            },
+            "size": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "used": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "threadId", "used", "size"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Background"],
+              "type": "string"
+            },
+            "background": {
+              "items": {
+                "$ref": "#/$defs/BackgroundCommand"
+              },
+              "type": "array"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "threadId", "background"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Launches"],
+              "type": "string"
+            },
+            "launches": {
+              "items": {
+                "$ref": "#/$defs/Launch"
+              },
+              "type": "array"
+            },
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "projectId", "launches"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Terminals"],
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "terminals": {
+              "items": {
+                "$ref": "#/$defs/ShownTerminal"
+              },
+              "type": "array"
+            }
+          },
+          "required": ["_tag", "projectId", "terminals"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PlanUsage"],
+              "type": "string"
+            },
+            "usage": {
+              "$ref": "#/$defs/PlanUsage"
+            }
+          },
+          "required": ["_tag", "usage"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CloudAccount"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Drafting"],
+              "type": "string"
+            },
+            "drafts": {
+              "items": {
+                "$ref": "#/$defs/Draft"
+              },
+              "type": "array"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "threadId", "drafts"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Output"],
+              "type": "string"
+            },
+            "dropped": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "threadId", "itemId", "text", "dropped"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Presence"],
+              "type": "string"
+            },
+            "actorId": {
+              "type": "string"
+            },
+            "at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PresencePlace"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "id", "actorId", "deviceId", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": [
+                      "Streaming",
+                      "Context",
+                      "Background",
+                      "Launches",
+                      "Terminals",
+                      "PlanUsage",
+                      "CloudAccount",
+                      "Drafting",
+                      "Output",
+                      "Presence"
                     ]
                   }
                 }
@@ -20069,6 +20392,43 @@
         }
       },
       "required": ["did", "path", "branch", "files"],
+      "type": "object"
+    },
+    "PresencePlace": {
+      "additionalProperties": true,
+      "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taskId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["projectId", "threadId", "taskId"],
       "type": "object"
     },
     "Preset": {
@@ -38805,6 +39165,44 @@
         "type": "object"
       }
     },
+    "SayPresence": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "ScheduleCloudDeletion": {
       "admin": false,
       "error": {
@@ -42363,6 +42761,16 @@
               }
             ]
           },
+          "live": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "objects": {
             "anyOf": [
               {
@@ -42418,6 +42826,16 @@
               }
             ]
           },
+          "live": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "objects": {
             "anyOf": [
               {
@@ -42438,6 +42856,34 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HeardEvent"
+      }
+    },
+    "WatchLive": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "stream",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "deltas": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/HeardLiveLaneEvent"
       }
     },
     "WorkToward": {

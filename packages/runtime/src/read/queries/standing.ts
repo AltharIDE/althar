@@ -50,6 +50,7 @@ import { Sessions } from '../../sessions/sessions'
 import { teamLeadsOf } from '../../sessions/teamLead'
 import { stopSaid, suspendedOf } from '../../workflow/tasks/stopSaid'
 import { contentOf, type ItemContent } from '../../store/threads/itemContent'
+import { shownOfMessage } from '../../store/threads/threads'
 import { placeOf, type PlacesRead, ReadAt, SHOWN_BRANCH, type QueriesKit, type Store, WorktreeDetails } from './kit'
 
 /*
@@ -639,7 +640,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           : {
               at: lastSaid.createdAt,
               by: lastSaid.kind === 'user_message' ? ('person' as const) : ('lead' as const),
-              said: (lastSaid.text ?? '').trim().split('\n')[0]?.slice(0, 200) ?? '',
+              said: shownOfMessage(lastSaid.text ?? '').slice(0, 200),
             }
       // An aside's answer: its lead's latest report, unless the person asked it more since, when it is what its lead said
       // after they last did. Words its lead adds after reporting, with nothing asked between, only acknowledge the report.
@@ -659,7 +660,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         task.shelf !== 'scratch'
           ? undefined
           : askedSince || reported === ''
-            ? (since?.text ?? '').trim().split('\n')[0]?.slice(0, 400) || (reported === '' ? undefined : reported)
+            ? shownOfMessage(since?.text ?? '') || (reported === '' ? undefined : reported)
             : reported
       // An aside opened with + whose person hasn't said anything in it yet: its lead waits for their first words.
       const [unsaid] =

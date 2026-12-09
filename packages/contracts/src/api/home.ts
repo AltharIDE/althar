@@ -180,17 +180,6 @@ export const HomeSnapshot = Schema.Struct({
 })
 export type HomeSnapshot = typeof HomeSnapshot.Type
 
-/**
- * What changes, as it happens. `Changed` says a record changed, from one of
- * the home's logs, with its place there and, when it belongs to one, its
- * thread: a client reads again what shows it, and keeps the place as the
- * log's position. `SnapshotRequired` says a log can't be gone on with from
- * where the client stood in it. `Streaming` is an agent's message or thought
- * as far as it has come, whole each time, before the store has all of it: a
- * client shows it in place of the item's text. `Context` is how full the
- * context of the agent on a thread is, as it last said. Neither is in a log,
- * so they have no place.
- */
 /** Who does a step of a plan being drafted, once the coordinator has written it and Althar knows the model. */
 export const DraftStep = Schema.Struct({
   agentId: Schema.String,
@@ -227,95 +216,178 @@ export const Draft = Schema.Struct({
 })
 export type Draft = typeof Draft.Type
 
+/** A change from one of the home's logs (`WatchEvent`). */
+const ChangedEvent = Schema.Struct({
+  _tag: Schema.Literal('Changed'),
+  /** Where the change is in the home's one order, to tell which of two came first. A client watches again from its positions, never from this. */
+  cursor: Cursor,
+  /**
+   * The log it is on, its project's or, where it is of none, the home's, and its place there, one after the place
+   * before it: what a client keeps as the log's position.
+   */
+  log: FeedLog,
+  sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  checkpoint: FeedCheckpoint,
+  aggregateType: Schema.String,
+  aggregateId: Schema.String,
+  projectId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  /** On a task's change that was a rename: the title it was given, and whether an agent (a lead or the coordinator) gave it, not the person. */
+  renamedTo: Schema.optional(Schema.String),
+  renamedByAgent: Schema.optional(Schema.Boolean),
+  /**
+   * To a watch that asked for objects (`objects`): what the change moved of the kinds it asked for, as the home made
+   * them (sync, Phase 1), each saying where the home's order stood as it was made (`at`), which for a card can be
+   * before this change (sync/objects.ts). Each goes once a batch, with the last of its changes that moved it, so one
+   * that moved again later in the batch comes with the later change. Absent where it moved none the watch asked for,
+   * or where the home can't tell cheaply what it moved: a client reads again what it touched, as before.
+   */
+  objects: Schema.optional(FeedObjects),
+  /**
+   * To a watch of whoever made it: the command that caused it, which a press the client still holds lets go on (sync
+   * 1.5). Absent where none did, as Althar's own work, and to everyone else's watches.
+   */
+  command: Schema.optional(CommandId),
+})
+
+/** An agent's message or thought as far as it has come (`WatchEvent`). */
+const StreamingEvent = Schema.Struct({
+  _tag: Schema.Literal('Streaming'),
+  threadId: Schema.String,
+  itemId: Schema.String,
+  /** Where the thread places the item, so a window with a cleared view can tell whether it is in it. */
+  sequence: Schema.Int,
+  /** What it is and who is saying it, so a client can show it before it has read the item; one it doesn't know, it reads when it lands. */
+  kind: OpenLiterals(['agent_message', 'agent_thought'], 'unknown'),
+  agentId: Schema.String,
+  /** Its text as far as it has come; to a watch that asked for `deltas`, what came after `offset`. */
+  text: Schema.String,
+  /**
+   * To a watch that asked for `deltas`: how much of the item's text came
+   * before `text`, which the same watch sent already. 0 sends it whole,
+   * as the first time an item streams on that watch.
+   */
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+})
+
+/**
+ * A log a watch can't go on with from where the client stood in it, while every other goes on: the client reads
+ * again what the log shows (a project's screens; for the home's own, the projects, the home, connections and
+ * settings) and keeps `position`, where the watch goes on in it. Its place there was another database's or ahead of
+ * the log (`elsewhere`), is older than the log keeps (`too_old`), or isn't the log's change there now (`mismatch`);
+ * the log moved under the watch (`moved`); or the client held no place in a log with changes in it (`unheld`).
+ */
+const SnapshotRequiredEvent = Schema.Struct({
+  _tag: Schema.Literal('SnapshotRequired'),
+  log: FeedLog,
+  why: OpenLiterals(['moved', 'elsewhere', 'mismatch', 'too_old', 'unheld'], 'unknown'),
+  /** Where the watch goes on in the log; null where the home has no such log, which the client forgets. */
+  position: Schema.NullOr(FeedPosition),
+})
+
+/** Where a client's person is looking: a project, a thread in it and the task it is of, where it is one's; all null, the home. */
+export const PresencePlace = Schema.Struct({
+  projectId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  taskId: Schema.NullOr(Schema.String),
+})
+export type PresencePlace = typeof PresencePlace.Type
+
+/**
+ * How long a presence lasts, in milliseconds, unless its client says it again (`SayPresence`): a client says it again
+ * well within it, every third of it, and a home lets go of one it hasn't heard again by then.
+ */
+export const PRESENCE_LASTS = 60_000
+
+/**
+ * Who is looking at what (shape plan, "What screens show"): one connection of a client, by an id the home gives it for
+ * as long as it is connected, as a device can have two windows open, and whose and which device it is. `at` is where
+ * it looks as it last said; null once it went: its connection closed, or it wasn't said again within `PRESENCE_LASTS`.
+ * Never in a log: a watch of what happens now is told each as it changes, and every one there is as it begins.
+ */
+const PresenceEvent = Schema.Struct({
+  _tag: Schema.Literal('Presence'),
+  id: Schema.String,
+  actorId: Schema.String,
+  deviceId: Schema.String,
+  at: Schema.NullOr(PresencePlace),
+})
+
+/** How full the context of the agent on a thread is, as it last said. */
+const ContextEvent = Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields })
+/** What the session on a thread has left running, whole each time it changes. */
+const BackgroundEvent = Schema.Struct({
+  _tag: Schema.Literal('Background'),
+  threadId: Schema.String,
+  background: Schema.Array(BackgroundCommand),
+})
+/** What Althar runs of a project itself, whole each time it changes. */
+const LaunchesEvent = Schema.Struct({ _tag: Schema.Literal('Launches'), projectId: Schema.String, launches: Schema.Array(Launch) })
+/** A project's terminals, whole each time one opens, closes, ends or starts or ends a program in front. */
+const TerminalsEvent = Schema.Struct({
+  _tag: Schema.Literal('Terminals'),
+  projectId: Schema.String,
+  terminals: Schema.Array(ShownTerminal),
+})
+/** Every account's plan usage, whole each time it changes. */
+const PlanUsageEvent = Schema.Struct({ _tag: Schema.Literal('PlanUsage'), usage: PlanUsage })
+/**
+ * This computer's Althar account changed: who is signed in, or why they aren't. Nothing of it, as every client hears
+ * the feed: the person's own window reads it again (`GetCloudAccount`).
+ */
+const CloudAccountEvent = Schema.Struct({ _tag: Schema.Literal('CloudAccount') })
+/** The tasks a coordinator thread is drafting now, as far as written, whole each time they change. */
+const DraftingEvent = Schema.Struct({ _tag: Schema.Literal('Drafting'), threadId: Schema.String, drafts: Schema.Array(Draft) })
+/** A command's output as far as it has come, while it runs: its last lines, whole each time, and how many came before them. */
+const OutputEvent = Schema.Struct({
+  _tag: Schema.Literal('Output'),
+  threadId: Schema.String,
+  itemId: Schema.String,
+  text: Schema.String,
+  dropped: Schema.Number,
+})
+
+/**
+ * What happens now, on a lane apart from the logs (shape plan, 1.3): an agent's streaming, how full its context is, what
+ * runs, what is being drafted, and who is looking. None of it is in a log, so none has a place: a client that drops
+ * loses only the moment. A watch that begins is told at once what is being drafted and who is looking; the rest it
+ * hears as it next changes, and what it shows meanwhile it reads (an agent's message, as the store has it so far).
+ * `WatchLive` sends this alone, so the logs' batches and it never wait on each other; `Watch` and `WatchFrom` send it
+ * too unless told not to (`live`). A connection hears it of the projects it sees, and never its own presence.
+ */
+export const LiveLaneEvent = Schema.Union([
+  StreamingEvent,
+  ContextEvent,
+  BackgroundEvent,
+  LaunchesEvent,
+  TerminalsEvent,
+  PlanUsageEvent,
+  CloudAccountEvent,
+  DraftingEvent,
+  OutputEvent,
+  PresenceEvent,
+])
+export type LiveLaneEvent = typeof LiveLaneEvent.Type
+
+/**
+ * What changes, as it happens. `Changed` says a record changed, from one of the home's logs, with its place there and,
+ * when it belongs to one, its thread: a client reads again what shows it, and keeps the place as the log's position.
+ * `SnapshotRequired` says a log can't be gone on with from where the client stood in it. Beside them, unless told not to,
+ * the live lane (`LiveLaneEvent`), which is in no log, so has no place.
+ */
 export const WatchEvent = Schema.Union([
-  Schema.Struct({
-    _tag: Schema.Literal('Changed'),
-    /** Where the change is in the home's one order, to tell which of two came first. A client watches again from its positions, never from this. */
-    cursor: Cursor,
-    /**
-     * The log it is on, its project's or, where it is of none, the home's, and its place there, one after the place
-     * before it: what a client keeps as the log's position.
-     */
-    log: FeedLog,
-    sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-    checkpoint: FeedCheckpoint,
-    aggregateType: Schema.String,
-    aggregateId: Schema.String,
-    projectId: Schema.NullOr(Schema.String),
-    threadId: Schema.NullOr(Schema.String),
-    /** On a task's change that was a rename: the title it was given, and whether an agent (a lead or the coordinator) gave it, not the person. */
-    renamedTo: Schema.optional(Schema.String),
-    renamedByAgent: Schema.optional(Schema.Boolean),
-    /**
-     * To a watch that asked for objects (`objects`): what the change moved of the kinds it asked for, as the home made
-     * them (sync, Phase 1), each saying where the home's order stood as it was made (`at`), which for a card can be
-     * before this change (sync/objects.ts). Each goes once a batch, with the last of its changes that moved it, so one
-     * that moved again later in the batch comes with the later change. Absent where it moved none the watch asked for,
-     * or where the home can't tell cheaply what it moved: a client reads again what it touched, as before.
-     */
-    objects: Schema.optional(FeedObjects),
-    /**
-     * To a watch of whoever made it: the command that caused it, which a press the client still holds lets go on (sync
-     * 1.5). Absent where none did, as Althar's own work, and to everyone else's watches.
-     */
-    command: Schema.optional(CommandId),
-  }),
-  Schema.Struct({
-    _tag: Schema.Literal('Streaming'),
-    threadId: Schema.String,
-    itemId: Schema.String,
-    /** Where the thread places the item, so a window with a cleared view can tell whether it is in it. */
-    sequence: Schema.Int,
-    /** What it is and who is saying it, so a client can show it before it has read the item; one it doesn't know, it reads when it lands. */
-    kind: OpenLiterals(['agent_message', 'agent_thought'], 'unknown'),
-    agentId: Schema.String,
-    /** Its text as far as it has come; to a watch that asked for `deltas`, what came after `offset`. */
-    text: Schema.String,
-    /**
-     * To a watch that asked for `deltas`: how much of the item's text came
-     * before `text`, which the same watch sent already. 0 sends it whole,
-     * as the first time an item streams on that watch.
-     */
-    offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  }),
-  /**
-   * A log a watch can't go on with from where the client stood in it, while every other goes on: the client reads
-   * again what the log shows (a project's screens; for the home's own, the projects, the home, connections and
-   * settings) and keeps `position`, where the watch goes on in it. Its place there was another database's or ahead of
-   * the log (`elsewhere`), is older than the log keeps (`too_old`), or isn't the log's change there now (`mismatch`);
-   * the log moved under the watch (`moved`); or the client held no place in a log with changes in it (`unheld`).
-   */
-  Schema.Struct({
-    _tag: Schema.Literal('SnapshotRequired'),
-    log: FeedLog,
-    why: OpenLiterals(['moved', 'elsewhere', 'mismatch', 'too_old', 'unheld'], 'unknown'),
-    /** Where the watch goes on in the log; null where the home has no such log, which the client forgets. */
-    position: Schema.NullOr(FeedPosition),
-  }),
-  Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields }),
-  /** What the session on a thread has left running, whole each time it changes. */
-  Schema.Struct({ _tag: Schema.Literal('Background'), threadId: Schema.String, background: Schema.Array(BackgroundCommand) }),
-  /** What Althar runs of a project itself, whole each time it changes. */
-  Schema.Struct({ _tag: Schema.Literal('Launches'), projectId: Schema.String, launches: Schema.Array(Launch) }),
-  /** A project's terminals, whole each time one opens, closes, ends or starts or ends a program in front. */
-  Schema.Struct({ _tag: Schema.Literal('Terminals'), projectId: Schema.String, terminals: Schema.Array(ShownTerminal) }),
-  /** Every account's plan usage, whole each time it changes. */
-  Schema.Struct({ _tag: Schema.Literal('PlanUsage'), usage: PlanUsage }),
-  /**
-   * This computer's Althar account changed: who is signed in, or why they aren't. Nothing of it, as every client hears
-   * the feed: the person's own window reads it again (`GetCloudAccount`).
-   */
-  Schema.Struct({ _tag: Schema.Literal('CloudAccount') }),
-  /** The tasks a coordinator thread is drafting now, as far as written, whole each time they change. */
-  Schema.Struct({ _tag: Schema.Literal('Drafting'), threadId: Schema.String, drafts: Schema.Array(Draft) }),
-  /** A command's output as far as it has come, while it runs: its last lines, whole each time, and how many came before them. */
-  Schema.Struct({
-    _tag: Schema.Literal('Output'),
-    threadId: Schema.String,
-    itemId: Schema.String,
-    text: Schema.String,
-    dropped: Schema.Number,
-  }),
+  ChangedEvent,
+  StreamingEvent,
+  SnapshotRequiredEvent,
+  ContextEvent,
+  BackgroundEvent,
+  LaunchesEvent,
+  TerminalsEvent,
+  PlanUsageEvent,
+  CloudAccountEvent,
+  DraftingEvent,
+  OutputEvent,
+  PresenceEvent,
 ])
 export type WatchEvent = typeof WatchEvent.Type
 
@@ -329,6 +401,10 @@ export type HeardEvent = typeof HeardEvent.Type
 
 /** Whether a client knows the event it heard. */
 export const isKnownEvent = (event: HeardEvent): event is WatchEvent => event._tag !== 'Unknown'
+
+/** An event of the live lane as a client hears it (`WatchLive`): one of a type it doesn't know is `Unknown`, passed over. */
+export const HeardLiveLaneEvent = OpenUnion('_tag', LiveLaneEvent.members, 'Unknown')
+export type HeardLiveLaneEvent = typeof HeardLiveLaneEvent.Type
 
 /** A part of the whole, 0 to 1. */
 const Part = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
@@ -409,11 +485,17 @@ export const HomeApi = RpcGroup.make(
    * One it holds no place in that has changes already is read again from where it stands (`SnapshotRequired`,
    * `unheld`), whenever it began; so is a log its place can't go on from, and the others go on as they were. Refused
    * whole, as `SnapshotRequired` (`elsewhere`), for places of another home. With `deltas`, as `Watch`. With `objects`,
-   * each change comes with what it moved of the kinds asked for (`Changed`'s `objects`), as `Watch`.
+   * each change comes with what it moved of the kinds asked for (`Changed`'s `objects`), as `Watch`. With `live: false`,
+   * as `Watch`.
    */
   stream(
     'WatchFrom',
-    { positions: FeedPositions, deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted) },
+    {
+      positions: FeedPositions,
+      deltas: Schema.optional(Schema.Boolean),
+      objects: Schema.optional(ObjectsWanted),
+      live: Schema.optional(Schema.Boolean),
+    },
     HeardEvent,
     { socket: true },
   ),
@@ -439,7 +521,30 @@ export const HomeApi = RpcGroup.make(
    * (`WatchFrom`). With `deltas`, an agent's message as it streams comes as what was added since this watch last sent
    * it (`Streaming`'s `offset`), not whole each time. With `objects`, each change comes with what it moved of the kinds
    * asked for, and of a thread's items those of the threads named, which a client puts in what it holds rather than read
-   * again; a kind it doesn't know is passed over. A client that asks for none is sent none.
+   * again; a kind it doesn't know is passed over. A client that asks for none is sent none. Each sends what happens now
+   * beside the changes (the live lane), unless `live: false`, for a client that hears it apart (`WatchLive`).
    */
-  stream('Watch', { deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted) }, HeardEvent, { socket: true }),
+  stream(
+    'Watch',
+    { deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted), live: Schema.optional(Schema.Boolean) },
+    HeardEvent,
+    { socket: true },
+  ),
+  /**
+   * What happens now, alone (the live lane, shape plan 1.3): an agent's streaming, what runs, what is being drafted, and
+   * who else is looking, from the moment it is asked: what is being drafted and who is looking told at once, the rest as
+   * it next changes. Never logged, and apart from the logs' watch, so neither waits on the other. Dropped, the next is
+   * told the same again, as each is then. With `deltas`, as `Watch`.
+   */
+  stream('WatchLive', { deltas: Schema.optional(Schema.Boolean) }, HeardLiveLaneEvent, { socket: true }),
+  /**
+   * Where this connection's person is looking now: a thread (a task's, or a project's conversation), a project, or, with
+   * neither, the home. Heard by the home's other connections that watch what happens now and see the place (`Presence`),
+   * and never logged. A place gone, archived or another person's conversation is refused (`NotFound`).
+   * It lasts `PRESENCE_LASTS` unless said again, and goes with the connection. A call, not a command: a command's receipt
+   * is kept in the store, and nothing of this is.
+   */
+  call('SayPresence', { projectId: Schema.optional(Schema.String), threadId: Schema.optional(Schema.String) }, Schema.Void, {
+    socket: true,
+  }),
 ).middleware(ClientAuthority)

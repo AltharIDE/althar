@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import {
   API_VERSION,
   type ApiHandlers,
@@ -9,7 +11,7 @@ import {
   codedError,
 } from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Effect, Option, Queue, Stream } from 'effect'
+import { Effect, Option, Queue, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../agents/accounts/accounts'
@@ -18,11 +20,14 @@ import { type AgentEntry, Agents, RuntimeConfig } from '../store/instance/config
 import { machineFacts } from './clients/homeFolders'
 import { Instance } from '../store/instance/instance'
 import { MachineLoad } from '../read/usage/machineLoad'
-import { deltasFor, Live, newestOf, watchedKey, watchedOf } from '../store/instance/live'
+import { deltasFor, Live, newestOf, type Watched, watchedKey, watchedOf } from '../store/instance/live'
+import { Presence } from '../store/instance/presence'
+import { NotFound } from '../kit/errors/errors'
 import { missedReports } from '../agents/models/missedReports'
 import { Models } from '../agents/models/models'
 import { Installs } from '../agents/installs/installs'
 import { Queries } from '../read/queries/queries'
+import type { LookedAt } from '../read/queries/thread'
 import { Busy } from '../workflow/busy/busy'
 import { timestamp } from '../store/records/records'
 import { afterOpen, startup } from '../kit/background/startup'
@@ -50,6 +55,12 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
     const agents = yield* Agents
     const config = yield* RuntimeConfig
     const busy = yield* Busy
+    const presence = yield* Presence
+    // This connection, as who is looking is told by it (`Presence`): its own presence goes as it closes.
+    const connection = randomUUID()
+    yield* Effect.addFinalizer(() => presence.leave(connection))
+    // What it says of where it looks, one at a time, so the last said is the place that stands.
+    const saying = Semaphore.makeUnsafe(1)
     /*
      * An agent, with its accounts: each check starts the agent's own status
      * command, in the account's home. An agent that couldn't be looked at
@@ -257,24 +268,47 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
         return { start: Math.min(now, ...after), sent, said }
       })
     /*
-     * What is happening now, for one watch: an agent's message or thought as
-     * far as it has streamed, before the store has all of it; how full its
-     * context is, as it says; a command's output; and what the runtime sends
-     * whole as it changes. Each is whole, so a watch that falls behind is sent
-     * the newest of each (`newestOf`), and nothing piles up for a window that
-     * stopped reading. With `deltas`, a message comes as what was added since
-     * this watch last sent it, not whole every time to every window.
+     * What is happening now, for one watch (the live lane): an agent's message
+     * or thought as far as it has streamed, before the store has all of it;
+     * how full its context is, as it says; a command's output; who else is
+     * looking at what; and what the runtime sends whole as it changes. Each is
+     * whole, so a watch that falls behind is sent the newest of each
+     * (`newestOf`), and nothing piles up for a window that stopped reading.
+     * With `deltas`, a message comes as what was added since this watch last
+     * sent it, not whole every time to every window.
      */
-    const streaming = (deltas: boolean): Stream.Stream<WatchEvent> =>
+    const streaming = (deltas: boolean): Stream.Stream<Watched> =>
       Stream.unwrap(
         Effect.gen(function* () {
-          // Listening first, then what is being drafted now: nothing between is missed, and a newer draft takes its place.
+          // Listening first, then what is being drafted and who is looking now: nothing between is missed, and a newer
+          // one of each takes its place.
           const subscribed = yield* live.subscribe
-          const now = yield* live.drafting
-          const events = Stream.flatMap(Stream.concat(Stream.fromIterable(now), subscribed), (event) => {
-            const shown = watchedOf(event)
-            return shown === undefined ? Stream.empty : Stream.make(shown)
-          })
+          const now = [...(yield* live.drafting), ...(yield* presence.now)]
+          // The presences this watch was told of, in a place it sees: told again where one goes or moves out of sight.
+          const told = new Set<string>()
+          const shown = (event: Parameters<typeof watchedOf>[0]) =>
+            Effect.gen(function* () {
+              const watched = watchedOf(event)
+              // Who this connection's own person is looking at, it knows.
+              if (watched === undefined || (watched._tag === 'Presence' && watched.id === connection)) return undefined
+              if (watched._tag !== 'Presence')
+                return !('threadId' in watched) || (yield* sees({ threadId: watched.threadId })) ? watched : undefined
+              const { at } = watched
+              const seen =
+                at !== null &&
+                ((at.threadId === null && at.projectId === null) ||
+                  (yield* sees(at.threadId === null ? { projectId: at.projectId ?? '' } : { threadId: at.threadId })))
+              if (seen) {
+                told.add(watched.id)
+                return watched
+              }
+              // Gone, or moved where this connection doesn't see: told it went, where it was told of it.
+              return told.delete(watched.id) ? { ...watched, at: null } : undefined
+            })
+          const events = Stream.concat(Stream.fromIterable(now), subscribed).pipe(
+            Stream.mapEffect(shown),
+            Stream.filter((event): event is Watched => event !== undefined),
+          )
           const newest = yield* newestOf(events, watchedKey)
           if (!deltas) return newest
           const sent = deltasFor()
@@ -284,13 +318,42 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
           })
         }),
       )
+    /** The changes, and what happens now beside them unless the client hears that apart (`WatchLive`). */
+    const withLive = (changed: Stream.Stream<WatchEvent, ApiError>, live: boolean | undefined, deltas: boolean | undefined) =>
+      live === false ? changed : Stream.merge(changed, streaming(deltas === true))
+    /**
+     * Whether this connection sees a place, as the feed shows it: a project not archived, and a thread in one, unless it
+     * is another person's coordinator thread. Each place is looked up once a connection, on the readers; one that can't
+     * be read isn't seen.
+     */
+    const placesSeen = new Map<string, LookedAt | undefined>()
+    const lookUp = (place: { readonly projectId?: string; readonly threadId?: string }) =>
+      Effect.gen(function* () {
+        const key = place.threadId ?? `project:${place.projectId ?? ''}`
+        if (placesSeen.has(key)) return placesSeen.get(key)
+        const found = yield* queries.lookedAt(place)
+        placesSeen.set(key, found)
+        return found
+      })
+    const seenBy = (at: LookedAt | undefined) => at !== undefined && (at.owner === null || at.owner === identity.actorId)
+    const sees = (place: { readonly projectId?: string; readonly threadId?: string }) =>
+      Effect.map(lookUp(place), seenBy).pipe(Effect.orElseSucceed(() => false))
+    /** Where a client says its person looks: a thread's project and task, found by the thread; a project; or the home. */
+    const placeOf = (projectId: string | undefined, threadId: string | undefined) =>
+      Effect.gen(function* () {
+        if (threadId === undefined && projectId === undefined) return { projectId: null, threadId: null, taskId: null }
+        const at = yield* queries.lookedAt(threadId === undefined ? { projectId: projectId ?? '' } : { threadId })
+        if (at === undefined || !seenBy(at))
+          return yield* new NotFound(threadId === undefined ? { kind: 'project', id: projectId ?? '' } : { kind: 'thread', id: threadId })
+        return { projectId: at.projectId, threadId: at.threadId, taskId: at.taskId }
+      })
     return {
-      WatchFrom: ({ positions, deltas, objects }) =>
+      WatchFrom: ({ positions, deltas, objects, live }) =>
         Stream.unwrap(
           Effect.gen(function* () {
             // Another home's places, or another database's of this home: none of its logs goes on from them here.
             if (positions.homeId !== instance.homeId) return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
-            return Stream.merge(changes(api(from(positions.logs)), objects), streaming(deltas === true))
+            return withLive(changes(api(from(positions.logs)), objects), live, deltas)
           }),
         ),
       Status: ({ recheck }) =>
@@ -322,10 +385,21 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
       GetLoad: () => api(machine.now),
       GetPlaces: () => api(busy.places),
       GetMissedReports: () => api(missedReports),
-      Watch: ({ deltas, objects }) =>
-        Stream.merge(
+      Watch: ({ deltas, objects, live }) =>
+        withLive(
           changes(api(Effect.map(queries.cursor, (start) => ({ start, sent: new Map<string, number>(), said: [] }))), objects, true),
-          streaming(deltas === true),
+          live,
+          deltas,
+        ),
+      // Its own request, so neither it nor the logs' watch waits for the client to take the other's batches.
+      WatchLive: ({ deltas }) => streaming(deltas === true),
+      SayPresence: ({ projectId, threadId }) =>
+        api(
+          saying.withPermits(1)(
+            Effect.flatMap(placeOf(projectId, threadId), (at) =>
+              presence.say(connection, { actorId: identity.actorId, deviceId: identity.deviceId }, at),
+            ),
+          ),
         ),
     } satisfies Partial<ApiHandlers>
   })

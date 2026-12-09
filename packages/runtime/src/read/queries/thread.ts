@@ -108,6 +108,15 @@ const ROUND_ASK = `(i.kind = 'user_message' AND coalesce(u.state, 'delivered') =
   OR (i.kind = 'step_result' AND i.step IN ('review', 'publish'))
   OR i.kind = 'arrival'`
 
+/** A place someone looks at (`Presence`): its project, the thread and its task, and whose the thread is, a coordinator's. */
+export interface LookedAt {
+  readonly projectId: string
+  readonly threadId: string | null
+  readonly taskId: string | null
+  /** Whose coordinator's thread it is; null for a task's, which is everyone's who sees the project. */
+  readonly owner: string | null
+}
+
 /** A thread as its screen shows it: a task's, with its head, or a project's coordinator's; each a page of its items at a time. */
 export const threadReads = (
   { run, onReaders, instance, readAt, live, launches, itemRows, linksOf, gitOf, worktreesOf }: QueriesKit,
@@ -1122,8 +1131,23 @@ export const threadReads = (
       } satisfies CoordinatorSnapshot
     })
 
+  const lookedAt = ({ projectId, threadId }: { readonly projectId?: string; readonly threadId?: string }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      if (threadId !== undefined) {
+        const [found] = yield* sql<{ projectId: string; taskId: string | null; owner: string | null }>`
+          SELECT t.project_id, t.task_id, t.owner_actor_id AS owner
+          FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL WHERE t.id = ${threadId}`
+        return found === undefined ? undefined : ({ ...found, threadId } satisfies LookedAt)
+      }
+      if (projectId === undefined) return undefined
+      const [found] = yield* sql<{ id: string }>`SELECT id FROM projects WHERE id = ${projectId} AND archived_at IS NULL`
+      return found === undefined ? undefined : ({ projectId, threadId: null, taskId: null, owner: null } satisfies LookedAt)
+    })
+
   return {
     thread: (threadId, page) => run(onReaders(thread(threadId, page))),
+    lookedAt: (place) => run(onReaders(lookedAt(place))),
     coordinator: (projectId, page) => run(onReaders(coordinator(projectId, page))),
   } satisfies Partial<Queries['Service']>
 }

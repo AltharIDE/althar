@@ -512,6 +512,19 @@ Decided on 8 December 2026.
   home's own for a change with no project (migration 0121). `WatchFrom`
   resumes from a place in each, as the reads a client watches from give
   them, and one log is read again on its own (API version 2).
+- **1.3 is built.** What is streaming and who is looking where are the live
+  lane, never logged. A message is still saved as it streams, so a crash
+  loses only seconds, but its log has it only as it is made, once written
+  whole, and where its first line, which a card shows, moved. `WatchLive`
+  is the lane alone, apart from the changes on the wire, and a watch of the
+  changes leaves it out with `live: false`. A client says where its person
+  looks (`SayPresence`); the home keeps it in memory until the connection
+  closes or it isn't said again within a minute, and the other clients that
+  see the place hear it. The desktop says the task or project on show;
+  nothing shows presence yet.
+- **1.4 is built.** The protocol's conformance cases are the contract's
+  `./conformance` entry, said over the wire alone, and the runtime runs them
+  against a runtime in process (`tests/api/conformance.test.ts`).
 
 ## Sources
 

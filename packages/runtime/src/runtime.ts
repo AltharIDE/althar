@@ -40,6 +40,7 @@ import { FollowUps } from './store/records/followUps'
 import { Launches } from './workspace/launches/launches'
 import { PtySpawner, Terminals } from './workspace/launches/terminals'
 import { Live } from './store/instance/live'
+import { Presence } from './store/instance/presence'
 import { MachineLoad } from './read/usage/machineLoad'
 import { Overlaps } from './coordinator/overlaps'
 import { PageTools } from './coordinator/tools/pageTools'
@@ -201,7 +202,9 @@ export const layer = (options: RuntimeLayerOptions) => {
   // The models each agent offers, read from its sessions, or asked of it once: sessions name them to the coordinator.
   // Whether the computer is online, as the app says, and whether an agent's service answers (ADR-060).
   // What of the person's own setup their agents load, read as Settings opens (agents/tools/setupHealth.ts).
-  const catalog = Layer.mergeAll(AgentCatalog.layer, SetupHealth.layer(setupTalk)).pipe(Layer.provideMerge(base))
+  // Who is looking at what, in memory, told on Live as it changes (store/instance/presence.ts).
+  const present = Presence.layer.pipe(Layer.provideMerge(base))
+  const catalog = Layer.mergeAll(AgentCatalog.layer, SetupHealth.layer(setupTalk)).pipe(Layer.provideMerge(present))
   const connected = startupLayer('connectivity', Connectivity.layer).pipe(Layer.provideMerge(catalog))
   const able = Layer.mergeAll(
     startupLayer('limits', Limits.layer),
