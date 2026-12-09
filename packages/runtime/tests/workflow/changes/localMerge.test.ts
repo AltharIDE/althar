@@ -12,8 +12,10 @@ import { Changes } from '../../../src/workflow/changes/changes'
 import { coAuthorLine } from '../../../src/connections/codeHosts/credit'
 import { NotFound } from '../../../src/kit/errors/errors'
 import { forgetTold, tell } from '../../../src/kit/git/forks'
-import { applyMerge, applyMerges, checkedOut, conflictsOf, planMerge, undoMerge } from '../../../src/workflow/changes/localMerge'
+import { applyMerge, applyMerges, conflictsOf, planMerge, undoMerge } from '../../../src/workflow/changes/localMerge'
+import { checkedOut } from '../../../src/kit/git/git'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { Launches } from '../../../src/workspace/launches/launches'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { words } from '../../../src/store/words/words'
@@ -532,10 +534,52 @@ describe('merging a task here', () => {
       // Planned with nothing in the way; then the person writes the file the merge brings in web's own checkout.
       meanwhile.before = () => writeFileSync(join(roots[1] ?? '', 'retry.ts'), 'mine\n')
       const refused = yield* Effect.flip(mergeHere(task.taskId, heads))
-      assert.deepInclude(refused, { _tag: 'CantMerge', why: 'busy', repository: worktrees[1]?.slug })
+      assert.deepInclude(refused, { _tag: 'CantMerge', why: 'busy', repository: worktrees[1]?.slug, checkedOut: 'main' })
       // Nothing moved, in either repository.
       assert.isFalse(git(roots[0] ?? '', 'ls-tree', '--name-only', 'main').includes('retry.ts'))
       assert.strictEqual(readFileSync(join(roots[1] ?? '', 'retry.ts'), 'utf8'), 'mine\n')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('names the branch whose working tree is in the way, a linked one outside the project’s clone, and a terminal opens there', () =>
+    Effect.gen(function* () {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
+      const roots = ['api', 'web'].map((name) => {
+        const root = join(folder, name)
+        mkdirSync(root)
+        git(root, 'init', '-q', '-b', 'main')
+        commit(root, 'README.md', `# ${name}\n`)
+        return root
+      })
+      const { task, worktrees } = yield* taskIn(roots, folder)
+      const heads = worktrees.map((one) => ({ repository: one.slug, head: commit(one.path, 'retry.ts', `retry ${one.slug}\n`) }))
+      // web's clone is on a branch of its own; its main is checked out in a worktree of the person's, elsewhere, with the
+      // file the merge brings written there and not committed.
+      const web = roots[1] ?? ''
+      git(web, 'switch', '-q', '-c', 'mine')
+      const elsewhere = join(realpathSync(mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))), 'web-main')
+      git(web, 'worktree', 'add', '-q', elsewhere, 'main')
+      writeFileSync(join(elsewhere, 'retry.ts'), 'mine\n')
+      const refused = yield* Effect.flip(mergeHere(task.taskId, heads))
+      assert.deepInclude(refused, { _tag: 'CantMerge', why: 'untracked', repository: worktrees[1]?.slug, checkedOut: 'main' })
+      // The terminal for it opens in that very working tree, not the project's clone of web.
+      const [row] = yield* (yield* SqlClient.SqlClient)<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${task.taskId}`
+      const projectId = row?.projectId ?? assert.fail('no project')
+      const at = yield* (yield* Launches).terminalFolder({
+        projectId,
+        taskId: null,
+        repository: worktrees[1]?.slug ?? '',
+        checkedOut: 'main',
+      })
+      assert.strictEqual(at.path, elsewhere)
+      // A branch no working tree has: the repository's own checkout.
+      const none = yield* (yield* Launches).terminalFolder({
+        projectId,
+        taskId: null,
+        repository: worktrees[1]?.slug ?? '',
+        checkedOut: 'nowhere',
+      })
+      assert.strictEqual(none.path, web)
     }).pipe(Effect.provide(runtime())),
   )
 

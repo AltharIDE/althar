@@ -1236,8 +1236,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             SELECT k.state, k.title, k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.id = ${taskId}`
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
-      const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string>; repository?: string } = {}) =>
-        new CantMerge({ taskId, why, detail, ...said })
+      const cant = (
+        why: CantMerge['why'],
+        detail = '',
+        said: { into?: string; files?: ReadonlyArray<string>; repository?: string; checkedOut?: string } = {},
+      ) => new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
       // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
       // it, its tip has the task's head, which would be taken for its base, and what merged for nothing of its own to push.
@@ -1293,8 +1296,18 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const { repository, plan } of plans)
         if (plan.kind === 'busy')
           return yield* plan.untracked.length > 0
-            ? cant('untracked', plan.checkout, { into: into(repository), files: plan.untracked, repository: repository.slug })
-            : cant('busy', plan.checkout, { into: into(repository), files: plan.files, repository: repository.slug })
+            ? cant('untracked', plan.checkout, {
+                into: into(repository),
+                files: plan.untracked,
+                repository: repository.slug,
+                checkedOut: repository.base,
+              })
+            : cant('busy', plan.checkout, {
+                into: into(repository),
+                files: plan.files,
+                repository: repository.slug,
+                checkedOut: repository.base,
+              })
       for (const { repository, plan } of plans)
         if (plan.kind === 'submodule')
           return yield* cant('submodule', named(repository, plan.submodule), {
@@ -1320,6 +1333,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
               into: into(refused.repository),
               files: refused.problem?.kind === 'busy' ? refused.problem.files : [],
               repository: refused.repository.slug,
+              checkedOut: refused.repository.base,
             })
       const moved = plans.filter(({ plan }) => plan.kind === 'move')
       for (const { settle } of moved) yield* settle

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type Product, type Service, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
+import { ApiError, type Product, type Service, THREAD_LINK_FEATURE, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 import { Brand, IssuePriority, IssueStatus } from '@althar/ui/foundations'
 
 import { useConnections } from '../../../../src/renderer/features/connections/useConnections'
@@ -330,6 +330,50 @@ describe('connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitLab' })).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it('opens on the one of two servers on a host the task’s remote names, by its address, and its token page over plain http', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const gitlab = {
+      ...connectionList.products[0]!,
+      product: 'gitlab' as const,
+      service: 'gitlab' as const,
+      name: 'GitLab',
+      tracker: true,
+      hostedUrl: 'https://gitlab.com',
+      tokenPrefixes: ['glpat-'],
+    }
+    const placeAt = (webUrl: string, project: string) => ({
+      product: 'gitlab' as const,
+      webUrl,
+      project,
+      remote: 'origin',
+      repositories: ['team/api'],
+    })
+    const places = [placeAt('http://git.fnt.test:8443/gitlab', 'old'), placeAt('http://git.fnt.test:8443', 'new')]
+    const tokens = 'http://git.fnt.test:8443/-/user_settings/personal_access_tokens?name=Althar+for+new&scopes=api'
+    const { client } = fakeClient({
+      listConnections: vi.fn(async () => ({ ...connectionList, products: [gitlab], places })),
+      getConnectGuide: vi.fn(async () => ({
+        service: 'gitlab' as const,
+        places,
+        clis: [],
+        email: null,
+        tokenPages: [{ product: 'gitlab' as const, webUrl: 'http://git.fnt.test:8443', url: tokens }],
+      })),
+      findServer: vi.fn(async (input: { readonly webUrl: string }) => ({
+        product: 'gitlab' as const,
+        webUrl: input.webUrl,
+        reason: null,
+        tokenPage: input.webUrl === 'http://git.fnt.test:8443' ? tokens : null,
+      })),
+    })
+    withServices(<ConnectPanel service="gitlab" instanceUrl="http://git.fnt.test:8443" onClose={vi.fn()} />, client)
+    expect(await screen.findByLabelText('Server address')).toHaveProperty('value', 'http://git.fnt.test:8443')
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a token' }))
+    await userEvent.click(screen.getByRole('button', { name: /token page$/ }))
+    expect(open).toHaveBeenCalledWith(tokens, '_blank', THREAD_LINK_FEATURE)
     open.mockRestore()
   })
 

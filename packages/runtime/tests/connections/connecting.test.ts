@@ -454,6 +454,45 @@ describe('connecting', () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.live('tells two servers on one host apart by the port and path their remotes name: found, connected, and its API’s path', () => {
+    const gitlab = makeFakeService({ product: 'gitlab' })
+    const first = 'https://git.twin.test:8443'
+    const second = 'https://git.twin.test:9443/gitlab'
+    const fetch: Fetch = async (url) => {
+      if (url === `${first}/api/v4/version` || url === `${second}/api/v4/version`)
+        return new Response(JSON.stringify({ version: '17.4.0', revision: 'abc' }))
+      if (url === 'https://git.twin.test:9443/api/v4/version') return new Response('<html></html>', { status: 404 })
+      throw new Error('No network in tests')
+    }
+    const layer = runtime(
+      ':memory:',
+      {},
+      { connectors: connectorsOf([{ ...products.gitlab, make: () => ({ host: gitlab, tracker: gitlab }) }], { fetch }) },
+    )
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const instance = yield* Instance
+      const onFirst = `${first}/team/api.git`
+      const onSecond = `${second}/team/api.git`
+      // The first found doesn't stand for the second, on the same host.
+      assert.isTrue(yield* connections.learnServers([onFirst]))
+      assert.isTrue(yield* connections.learnServers([onSecond]))
+      assert.strictEqual((yield* connections.placeOf(onFirst))?.server, first)
+      assert.deepInclude(yield* connections.placeOf(onSecond), { server: second, path: ['team', 'api'], url: `${second}/team/api` })
+      // Connected on the first, it is the first's remote it reaches; the second's still needs connecting.
+      yield* connections.connectToken({ product: 'gitlab', webUrl: first, token: 'glpat-first', actorId: instance.personId })
+      assert.deepInclude(yield* connections.hostOf([onFirst]), { path: ['team', 'api'] })
+      assert.isNull(yield* connections.hostOf([onSecond]))
+      assert.isNull((yield* connections.placeOf(onSecond))?.connection ?? null)
+      assert.strictEqual((yield* connections.placeOf(onSecond))?.server, second)
+      // Connected on the second too: its repository is found by the path its API knows, under the server's own.
+      yield* connections.connectToken({ product: 'gitlab', webUrl: second, token: 'glpat-second', actorId: instance.personId })
+      const there = yield* connections.hostOf([onSecond])
+      assert.deepInclude(there, { path: ['team', 'api'], remote: onSecond })
+      assert.notStrictEqual(there?.connectionId, (yield* connections.hostOf([onFirst]))?.connectionId)
+    }).pipe(Effect.provide(layer))
+  })
+
   it.live(
     'asks the server a web remote names, its port and the path it lives under included, and opens GitLab’s page for a merge request there',
     () => {

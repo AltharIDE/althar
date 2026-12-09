@@ -76,6 +76,8 @@ export interface FootStore {
     readonly where: string
     /** In a project of several, the repository it opens in, by its name or slug: the first without. */
     readonly repository?: string
+    /** Its working tree that has this branch checked out, a linked one too: the runtime finds it. */
+    readonly checkedOut?: string
   }) => string
   /** Closes it: a terminal and what runs in it; a run stopped, or one that ended cleared. */
   readonly dismiss: (choice: Choice) => void
@@ -277,7 +279,7 @@ export const makeFootStore = (
       globalThis.localStorage?.setItem(HEIGHT_KEY, String(Math.round(height)))
       set({ height })
     },
-    openTerminal: ({ taskId, launchId, where, repository }) => {
+    openTerminal: ({ taskId, launchId, where, repository, checkedOut }) => {
       const id = newTerminalId()
       opening.set(id, {
         id,
@@ -304,6 +306,7 @@ export const makeFootStore = (
             taskId,
             ...(launchId === undefined ? {} : { launchId }),
             ...(repository === undefined ? {} : { repository }),
+            ...(checkedOut === undefined ? {} : { checkedOut }),
             cols: Math.max(2, session.cols),
             rows: Math.max(2, session.rows),
           })

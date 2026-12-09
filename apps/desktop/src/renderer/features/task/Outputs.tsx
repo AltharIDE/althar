@@ -1,7 +1,7 @@
 import type { ChangeSummary, ChangedFile, TaskRepositoryMerged, ThreadSnapshot } from '@althar/contracts'
 import { doing, type Doing } from './outputs/actions'
 import { Failure } from './Failure'
-import type { ErrorMore } from './useTask'
+import type { ErrorMore, MergeBlocked } from './useTask'
 import { BrandMark, type Brand, ChangeState, CheckState, modKey } from '@althar/ui/foundations'
 import {
   ChangeSet,
@@ -26,6 +26,7 @@ import { type MergeStanding, shownQueued } from '../../data/merges'
 import { changeNoun, productBrand, productName } from '../../shared/words/products'
 import { offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
 import { commitsToShip } from '../../shared/tasks/shipping'
+import { openHostPage } from '../../shared/window/links'
 import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
@@ -246,16 +247,16 @@ export function Outputs({
   /** Pushes what it merged here to the remotes its branches follow. */
   onPushHere?: () => void
   /**
-   * Pushes its branch to its repositories' remotes, with the person's own git, no connection needed; given `open`, then opens
-   * that page, the host's own for a new pull request from it, where Althar can't open one.
+   * Pushes its branch to its repositories' remotes, with the person's own git, no connection needed; given `open`, only that
+   * repository's (by its slug), then opens its page, the host's own for a new pull request from it, where Althar can't open one.
    */
-  onPushBranch: (open?: string) => void
+  onPushBranch: (open?: { readonly repository: string; readonly url: string }) => void
   /** Opens where the project's code host is connected. */
   onConnect: () => void
   /** The error is a merge here refused for what the person has in their own checkout, in that repository (by its slug): the way on is offered beside it. */
-  mergeBlocked?: { readonly repository: string | null } | null
-  /** Opens a terminal in the project's own checkout of that repository (by its slug; the first where null), where that is what holds a merge here back. */
-  onOpenCheckout?: (repository: string | null) => void
+  mergeBlocked?: MergeBlocked | null
+  /** Opens a terminal in the checkout that holds a merge here back: of that repository (the first where null), the working tree that has that branch. */
+  onOpenCheckout?: (blocked: MergeBlocked) => void
   /**
    * For a task whose one repository is only on this computer: the code hosts
    * it can go on (connected, or to connect first), and, once one is chosen,
@@ -795,7 +796,7 @@ export function Outputs({
         {onOpenCheckout !== undefined && (
           <>
             {' '}
-            <Button size="small" onClick={() => onOpenCheckout(mergeBlocked.repository)}>
+            <Button size="small" onClick={() => onOpenCheckout(mergeBlocked)}>
               {text.openCheckout}
             </Button>
           </>
@@ -874,14 +875,21 @@ export function Outputs({
                         files: filesIn(task.files, repo.repository, several),
                         // In a task of several, what each needs, by its remote: so one with no line says why.
                         ...(task.here.length > 1 ? needsOf(repo) : {}),
-                        // Where Althar can't open it, the host's own page for one, quietly beside connecting it.
-                        ...(page === null || host?.connected === true
+                        // Where Althar can't open it, the host's own page for one, quietly beside connecting it: opening
+                        // it pushes the branch first where its remote lacks some, unless its commits wait for Ship, when
+                        // the page waits too rather than show a pull request without them.
+                        ...(page === null || host?.connected === true || (!whole && waitsForShip)
                           ? {}
                           : {
                               newPullRequest: {
                                 url: page,
                                 ...hostOfPage(page, host),
-                                ...(whole ? {} : { onOpen: () => onPushBranch(page), busy: acting === doing.pushBranch }),
+                                ...(whole
+                                  ? { onFollow: () => openHostPage(page) }
+                                  : {
+                                      onOpen: () => onPushBranch({ repository: repo.repository, url: page }),
+                                      busy: acting === doing.pushBranch,
+                                    }),
                               },
                             }),
                       }

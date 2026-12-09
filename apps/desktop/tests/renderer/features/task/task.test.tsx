@@ -40,7 +40,7 @@ import {
   streamed,
   usual,
 } from '../../../fixtures'
-import type { ChangedFile, ThreadItem } from '@althar/contracts'
+import { type ChangedFile, THREAD_LINK_FEATURE, type ThreadItem } from '@althar/contracts'
 import type { PageState } from '../../../../src/main/browser/page'
 import { forgetPages, pages } from '../../../../src/renderer/features/browser/pages'
 import { forgetChosenFaces } from '../../../../src/renderer/features/task/chosenFaces'
@@ -1305,14 +1305,9 @@ describe('a task', () => {
     expect(outputs.getByRole('button', { name: 'Push to origin' })).toBeTruthy()
     // The repository not on its remote yet: its page, once its branch went up, never before.
     await userEvent.click(outputs.getByRole('button', { name: 'Push and open on Codeberg' }))
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://codeberg.org/me/web/compare/main...x', '_blank'))
-    expect(client.pushBranch).toHaveBeenCalledWith({
-      taskId: 't1',
-      heads: [
-        { repository: 'api', head: 'api-head' },
-        { repository: 'web', head: 'web-head' },
-      ],
-    })
+    await waitFor(() => expect(open).toHaveBeenCalledWith('https://codeberg.org/me/web/compare/main...x', '_blank', THREAD_LINK_FEATURE))
+    // Only that repository's branch: api's isn't published unasked.
+    expect(client.pushBranch).toHaveBeenCalledExactlyOnceWith({ taskId: 't1', heads: [{ repository: 'web', head: 'web-head' }] })
     expect(vi.mocked(client.pushBranch).mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0] ?? 0)
     open.mockRestore()
   })
@@ -1496,8 +1491,9 @@ describe('a task', () => {
           why: 'busy',
           into: 'frontend’s main',
           files: ['baseline.ts'],
-          detail: '/work/frontend',
+          detail: '/work/frontend-main',
           repository: 'frontend',
+          checkedOut: 'main',
         },
       }),
     )
@@ -1507,7 +1503,11 @@ describe('a task', () => {
     expect(await outputs.findByText(/uncommitted changes to baseline\.ts/)).toBeTruthy()
     // The second repository's checkout is in the way: the terminal opens there, not in the project's first.
     await userEvent.click(outputs.getByRole('button', { name: 'Open a terminal there' }))
-    await waitFor(() => expect(client.openTerminal).toHaveBeenCalledWith(expect.objectContaining({ taskId: null, repository: 'frontend' })))
+    await waitFor(() =>
+      expect(client.openTerminal).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: null, repository: 'frontend', checkedOut: 'main' }),
+      ),
+    )
     // A push refused after it: that is the error now, with no terminal beside it.
     await userEvent.click(outputs.getByRole('button', { name: 'Push to origin' }))
     expect(await outputs.findByText('origin/althar/add-a-retry refused the push: protected branch.')).toBeTruthy()

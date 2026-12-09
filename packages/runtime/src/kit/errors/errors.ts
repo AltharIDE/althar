@@ -318,6 +318,8 @@ export class CantMerge extends Schema.TaggedError<CantMerge>()('CantMerge', {
   files: Schema.optional(Schema.Array(Schema.String)),
   /** The repository whose checkout is in the way, by its slug: where the person puts it right. */
   repository: Schema.optional(Schema.String),
+  /** The branch that checkout has checked out, which the merge moves: it finds that working tree, a linked one too. */
+  checkedOut: Schema.optional(Schema.String),
 }) {}
 
 /**

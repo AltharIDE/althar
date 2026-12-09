@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
+import { THREAD_LINK_FEATURE } from '@althar/contracts'
 
 import { author, repository } from '../tests/repository'
 import { launch, openFirstProject, shown, sizeWindow, startTask, still } from './support'
@@ -11,14 +12,16 @@ import { launch, openFirstProject, shown, sizeWindow, startTask, still } from '.
 /*
  * A task whose repository is on a company's own GitLab that no one connected
  * (DEV-212), in a real window with the fake agent and a fake GitLab at
- * https://gitlab.fnt.test: its Change card names GitLab, as asking the server
- * found it, and leads to connecting that very server, its address filled in,
- * with a token made there; and once connected, the merge request the person
- * opened on GitLab's own page meanwhile is the task's, not a second one. The card's screenshots, light
- * and dark, go in test-results/selfHostedGitLab/ at the repository's root.
+ * http://gitlab.fnt.test, plain http as a company's own server may be: its
+ * Change card names GitLab, as asking the server found it, and leads to
+ * connecting that very server, its address filled in, with a token made there;
+ * its pages, plain http and all, may go to the person's browser; and once
+ * connected, the merge request the person opened on its page meanwhile is the
+ * task's, not a second one. The card's screenshots,
+ * light and dark, go in test-results/selfHostedGitLab/ at the repository's root.
  */
 
-const SERVER = 'https://gitlab.fnt.test'
+const SERVER = 'http://gitlab.fnt.test'
 const SHOTS = join('..', '..', 'test-results', 'selfHostedGitLab')
 
 const git = (cwd: string, ...args: Array<string>) =>
@@ -67,6 +70,12 @@ test('a company’s own GitLab no one connected: the card leads to connecting it
   })
   try {
     await sizeWindow(electronApp, page, 1500, 900)
+    // Nothing goes to the person's real browser: what would is kept to look at.
+    await electronApp.evaluate(({ shell }) => {
+      const sent: Array<string> = []
+      ;(globalThis as unknown as { sent: Array<string> }).sent = sent
+      shell.openExternal = async (url: string) => void sent.push(url)
+    })
     await openFirstProject(electronApp, page, repo)
     await expect(page.getByRole('heading', { name: 'engine', level: 1 })).toBeVisible()
 
@@ -92,6 +101,13 @@ test('a company’s own GitLab no one connected: the card leads to connecting it
     await expect(card.getByText(/No code host/)).toHaveCount(0)
     await shoot(page, card, 'unconnected')
 
+    // Its page over plain http goes to the person's browser as the card opens it, a code host's page worked out from the
+    // remote (openHostPage); the window's other links keep the narrower rule, which refuses plain http to the web.
+    const pageAt = `${SERVER}/fnt/engine/-/merge_requests/new`
+    await page.evaluate((url) => void window.open(url, '_blank'), pageAt)
+    await page.evaluate(([url, feature]) => void window.open(url, '_blank', feature), [pageAt, THREAD_LINK_FEATURE] as const)
+    await expect.poll(() => electronApp.evaluate(() => (globalThis as unknown as { sent: Array<string> }).sent)).toEqual([pageAt])
+
     // The person pushes its branch with their own git, and opens its merge request on GitLab's own page.
     git(work.path, 'push', '-q', remote, work.branch)
     writeFileSync(opened, JSON.stringify({ title: 'Prompt debugging', source: work.branch, headSha: git(work.path, 'rev-parse', 'HEAD') }))
@@ -104,6 +120,11 @@ test('a company’s own GitLab no one connected: the card leads to connecting it
     await panel.getByRole('button', { name: 'Make a token' }).click()
     await expect(panel.getByText(/single sign-on/)).toBeVisible()
     await expect(panel.getByText('Opens with the api scope ticked.')).toBeVisible()
+    // Its token page, on that server over plain http, goes to the person's browser.
+    await panel.getByRole('button', { name: /token page$/ }).click()
+    await expect
+      .poll(() => electronApp.evaluate(() => (globalThis as unknown as { sent: Array<string> }).sent))
+      .toEqual([pageAt, expect.stringMatching(/^http:\/\/gitlab\.fnt\.test\/-\/user_settings\/personal_access_tokens\?/)])
     await panel.getByRole('button', { name: 'Paste it myself' }).click()
     await panel.getByLabel('Paste it').fill('glpat-e2e')
     await panel.getByRole('button', { name: 'Check' }).click()

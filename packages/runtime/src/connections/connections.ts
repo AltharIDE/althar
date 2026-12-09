@@ -1344,14 +1344,29 @@ export class Connections extends Context.Service<
         return ref.path.length > 2 ? `${web.origin}/${encodeURIComponent(ref.path[0] ?? '')}` : web.origin
       }
 
-      /** The code host that answered on a host, of those asked; null where none did, or none was asked yet. */
-      const serverFoundAt = (host: string) =>
-        [...servers.values()].find(
-          (found) => found !== null && hostnameOf(found.webUrl) === host && infoOf(found.product)?.host === true,
+      /**
+       * The code host that answered where a remote is, of those asked: on its host, and for a web remote its port, under the
+       * path it names (`instanceAt`); null where none did, or none was asked yet.
+       */
+      const serverFoundAt = (written: string, ref: RemoteRef) =>
+        instanceAt(
+          [...servers.values()].flatMap((found) => (found !== null && infoOf(found.product)?.host === true ? [found] : [])),
+          ref,
+          written,
         ) ?? null
 
       /** The services whose code runs on a company's own servers too: each asked in turn of a host no one knows. */
       const ownCodeServices = [...new Set(connectors.products.filter((info) => info.host && info.selfHosted).map((info) => info.service))]
+
+      /** A web address's port, empty for its scheme's own; null for a remote over SSH, whose port isn't the server's web one. */
+      const webPortOf = (address: string): string | null => {
+        if (!/^https?:\/\//i.test(address.trim())) return null
+        try {
+          return new URL(address.trim()).port
+        } catch {
+          return null
+        }
+      }
 
       /** An instance's own path on its host: `gitlab` for a server at tools.example.org/gitlab. */
       const basePathOf = (webUrl: string): ReadonlyArray<string> => {
@@ -1363,13 +1378,20 @@ export class Connections extends Context.Service<
       }
 
       /**
-       * The instance a remote is on, of those known on its host: the one whose
-       * own path the remote's starts with, the longest; else the one at the
-       * host's root, as an SSH remote, which doesn't say the path, is read;
-       * else the only one there. None where that leaves several.
+       * The instance a remote is on, of those known on its host, and on its
+       * port where the remote is a web address (`written`, as reached), so two
+       * servers on one host's ports are two: the one whose own path the
+       * remote's starts with, the longest; else the one at the host's root, as
+       * an SSH remote, which doesn't say the path, is read; else the only one
+       * there. None where that leaves several.
        */
-      const instanceAt = <A extends { readonly webUrl: string }>(known: ReadonlyArray<A>, ref: RemoteRef): A | undefined => {
-        const here = known.filter((at) => hostnameOf(at.webUrl) === ref.host)
+      const instanceAt = <A extends { readonly webUrl: string }>(
+        known: ReadonlyArray<A>,
+        ref: RemoteRef,
+        written?: string,
+      ): A | undefined => {
+        const port = written === undefined ? null : webPortOf(written)
+        const here = known.filter((at) => hostnameOf(at.webUrl) === ref.host && (port === null || webPortOf(at.webUrl) === port))
         const under = here
           .map((at) => ({ at, base: basePathOf(at.webUrl) }))
           .filter(({ base }) => base.length > 0 && base.every((segment, index) => ref.path[index]?.toLowerCase() === segment.toLowerCase()))
@@ -1428,19 +1450,20 @@ export class Connections extends Context.Service<
               }),
             { concurrency: 4 },
           )
-          // The hosts no product is known on, asked what they are, a few at a time.
+          // The servers no product is known on, asked what they are, a few at a time: each where its remote says it is.
           if (service !== undefined) {
             const unknown = new Set<string>()
+            const coding = known.filter((at) => infoOf(at.product)?.host === true)
             for (const binding of read)
               for (const remote of binding.remotes) {
                 const ref = parseRemote(remote.url)
-                const coded = ref !== null && known.some((at) => infoOf(at.product)?.host === true && hostnameOf(at.webUrl) === ref.host)
-                if (ref !== null && !coded && ref.host.includes('.')) unknown.add(ref.host)
+                if (ref !== null && instanceAt(coding, ref, remote.url) === undefined && ref.host.includes('.'))
+                  unknown.add(serverAddressOf(remote.url, ref))
               }
             yield* Effect.forEach(
               [...unknown],
-              (host) =>
-                Effect.map(serverAt(service, `https://${host}`), (found) => {
+              (address) =>
+                Effect.map(serverAt(service, address), (found) => {
                   if (found !== null) known.push(found)
                 }),
               { concurrency: 4 },
@@ -1454,7 +1477,7 @@ export class Connections extends Context.Service<
           for (const binding of read)
             for (const remote of binding.remotes) {
               const ref = parseRemote(remote.url)
-              const at = ref === null ? undefined : instanceAt(candidates, ref)
+              const at = ref === null ? undefined : instanceAt(candidates, ref, remote.url)
               if (ref === null || at === undefined) continue
               if (service !== undefined && infoOf(at.product)?.service !== service) continue
               const key = `${binding.project} ${at.product} ${at.webUrl}`
@@ -1886,44 +1909,66 @@ export class Connections extends Context.Service<
           return yield* reachedRemote(remote, (host) => known.has(host))
         })
 
-      /** A connection's code host, where it is on a remote's host. */
-      const hostAt = (row: Row, ref: RemoteRef) => (hostnameOf(row.webUrl) === ref.host ? adaptersOf(row).host : undefined)
+      /**
+       * A connection's code host, where the remote is on its instance (`instanceAt`, of those of its state on the host), with
+       * the repository's path there: under the instance's own path, as its API reads it (`team/api` for a remote at
+       * host/gitlab/team/api on a server at host/gitlab).
+       */
+      const hostAt = (
+        candidates: ReadonlyArray<Row>,
+        ref: RemoteRef & { readonly written: string },
+      ): { readonly row: Row; readonly host: CodeHost; readonly path: ReadonlyArray<string> } | undefined => {
+        const row = instanceAt(
+          candidates.filter((one) => adaptersOf(one).host !== undefined),
+          ref,
+          ref.written,
+        )
+        const host = row === undefined ? undefined : adaptersOf(row).host
+        return row === undefined || host === undefined ? undefined : { row, host, path: pageOf(row.product, row.webUrl, ref.path).path }
+      }
 
       const hostOf = (remotes: ReadonlyArray<string>, options: { readonly fromCli?: boolean } = {}) =>
         Effect.gen(function* () {
           const all = yield* rows
           const refs = (yield* Effect.forEach(remotes, reached)).flatMap((written, at) => {
             const ref = parseRemote(written)
-            return ref === null ? [] : [{ ...ref, remote: remotes[at] ?? written }]
+            return ref === null ? [] : [{ ...ref, written, remote: remotes[at] ?? written }]
           })
-          for (const ref of refs)
-            for (const row of all) {
-              const host = row.state === 'ready' ? hostAt(row, ref) : undefined
-              if (host !== undefined) return { connectionId: row.id, host, path: ref.path, remote: ref.remote }
-            }
+          const ready = all.filter((row) => row.state === 'ready')
+          for (const ref of refs) {
+            const at = hostAt(ready, ref)
+            if (at !== undefined) return { connectionId: at.row.id, host: at.host, path: at.path, remote: ref.remote }
+          }
           // None ready there: one that needs signing in again, made with gh's or glab's sign-in, takes the tool's again where it can.
           if (options.fromCli === true)
-            for (const ref of refs)
-              for (const row of all) {
-                if (row.state !== 'reauth_required' || hostAt(row, ref) === undefined) continue
-                yield* fromCli(row).pipe(Effect.orElseSucceed(() => null))
-                // Ready now: its tool's sign-in took over, or another call's did meanwhile.
-                const now = yield* rowOf(row.id).pipe(Effect.orElseSucceed(() => null))
-                const host = now?.state === 'ready' ? hostAt(now, ref) : undefined
-                if (host !== undefined) return { connectionId: row.id, host, path: ref.path, remote: ref.remote }
-              }
+            for (const ref of refs) {
+              const again = hostAt(
+                all.filter((row) => row.state === 'reauth_required'),
+                ref,
+              )
+              if (again === undefined) continue
+              yield* fromCli(again.row).pipe(Effect.orElseSucceed(() => null))
+              // Ready now: its tool's sign-in took over, or another call's did meanwhile.
+              const now = yield* rowOf(again.row.id).pipe(Effect.orElseSucceed(() => null))
+              const at = now?.state === 'ready' ? hostAt([now], ref) : undefined
+              if (at !== undefined) return { connectionId: at.row.id, host: at.host, path: at.path, remote: ref.remote }
+            }
           return null
         })
 
       const placeOf = (remote: string) =>
         Effect.gen(function* () {
-          const ref = parseRemote(yield* reached(remote))
+          const written = yield* reached(remote)
+          const ref = parseRemote(written)
           if (ref === null) return null
-          const here = (yield* rows).filter((row) => hostnameOf(row.webUrl) === ref.host && infoOf(row.product)?.host === true)
+          // The connections on the instance the remote is on: on its host, and its port and the path it names.
+          const coding = (yield* rows).filter((row) => infoOf(row.product)?.host === true)
+          const instance = instanceAt(coding, ref, written)
+          const here = instance === undefined ? [] : coding.filter((row) => row.webUrl === instance.webUrl)
           const row = here.find((candidate) => candidate.state === 'ready') ?? here[0]
           const hostedThere = hostedOf(connectors.products).get(ref.host)
           // No one connected there, and no hosted service: a company's own server, where asking it found one.
-          const found = row === undefined && hostedThere === undefined ? serverFoundAt(ref.host) : null
+          const found = row === undefined && hostedThere === undefined ? serverFoundAt(written, ref) : null
           const product = row?.product ?? hostedThere ?? found?.product
           const info = product === undefined ? undefined : infoOf(product)
           const connection = row === undefined ? null : toInfo(row)
@@ -1947,13 +1992,22 @@ export class Connections extends Context.Service<
 
       const learnServers = (remotes: ReadonlyArray<string>) =>
         Effect.gen(function* () {
-          const known = yield* knownHosts
+          const hosted = hostedOf(connectors.products)
+          const coding = (yield* rows).filter((row) => infoOf(row.product)?.host === true)
           let learned = false
           for (const remote of remotes) {
             const written = yield* reached(remote)
             const ref = parseRemote(written)
-            // A folder, a name with no domain (a host in ssh's config), or one Althar knows a code host on already.
-            if (ref === null || !ref.host.includes('.') || known.has(ref.host) || serverFoundAt(ref.host) !== null) continue
+            // A folder, a name with no domain (a host in ssh's config), a hosted service's, or a server Althar knows a code
+            // host on already: connected or found there, on its port and the path it names, so another on the same host is asked.
+            if (
+              ref === null ||
+              !ref.host.includes('.') ||
+              hosted.has(ref.host) ||
+              instanceAt(coding, ref, written) !== undefined ||
+              serverFoundAt(written, ref) !== null
+            )
+              continue
             const address = serverAddressOf(written, ref)
             for (const service of ownCodeServices) {
               const asked = servers.has(`${service} ${address}`)

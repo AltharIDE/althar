@@ -39,9 +39,16 @@ export interface PullRequest {
   /**
    * For work on its branch, where Althar can't open its pull request: the host's page for a new one from it, and the host's
    * name where known, a quiet link. With `onOpen`, its remote lacks some of the branch: pressed, it pushes the branch first
-   * (`busy` meanwhile), then opens the page, so a pull request made there isn't missing a commit.
+   * (`busy` meanwhile), then opens the page, so a pull request made there isn't missing a commit. Without it, a link; with
+   * `onFollow`, followed that way rather than the browser's, where the app opens such a page its own way.
    */
-  newPullRequest?: { readonly url: string; readonly host?: string; readonly onOpen?: () => void; readonly busy?: boolean }
+  newPullRequest?: {
+    readonly url: string
+    readonly host?: string
+    readonly onOpen?: () => void
+    readonly onFollow?: () => void
+    readonly busy?: boolean
+  }
   /** In a task of several, what this repository needs before its pull request can open, in a few words: 2 commits not pushed. */
   needs?: string
   /** Where it lives on the code host; a link only when it is http or https. */
@@ -380,7 +387,20 @@ function HostPage({
 }) {
   if (page.onOpen === undefined)
     return (
-      <a className={s.page} href={page.url} target="_blank" rel="noreferrer">
+      <a
+        className={s.page}
+        href={page.url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={
+          page.onFollow === undefined
+            ? undefined
+            : (event) => {
+                event.preventDefault()
+                page.onFollow?.()
+              }
+        }
+      >
         {t.newPullRequest(page.host)}
         <Icon name="external" size={10} />
       </a>

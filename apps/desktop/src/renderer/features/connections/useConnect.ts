@@ -14,7 +14,8 @@ import {
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { hostOf, type StepKind, tokenWay, type Way, waysOf } from './ways'
+import { hostOf, serverWayAt, type StepKind, tokenWay, type Way, waysOf } from './ways'
+import { openHostPage } from '../../shared/window/links'
 
 /*
  * Connecting a service, a step at a time (docs/architecture/06, "Signing
@@ -136,6 +137,16 @@ export interface ConnectModel {
 
 const emptyAddress = { typed: null, found: null, finding: false } as const
 
+/**
+ * Opens a page of the walk in the person's browser. One over plain http is a company's own server's, as its token page,
+ * which no hosted service is: it goes out as a code host's page worked out from a remote does, where the window's
+ * narrower rule for links would refuse it.
+ */
+const openPage = (url: string): void => {
+  if (/^http:\/\//i.test(url.trim())) openHostPage(url)
+  else window.open(url, '_blank')
+}
+
 export const useConnect = ({ service, again: againId = null, server = false, instanceUrl, onClose }: ConnectOptions): ConnectModel => {
   const { client, cache, host } = useServices()
   const listRead = useQuery(reads(client).connections())
@@ -183,8 +194,7 @@ export const useConnect = ({ service, again: againId = null, server = false, ins
     instanceUrl === undefined ||
     products.some((option) => option.hostedUrl !== null && hostOf(option.hostedUrl) === hostOf(instanceUrl))
       ? null
-      : (found.ways.find((one) => one.kind === 'server' && one.webUrl !== null && hostOf(one.webUrl) === hostOf(instanceUrl)) ??
-        found.server)
+      : (serverWayAt(found.ways, instanceUrl) ?? found.server)
   /* A token's way to the instance a way without one (gh's sign-in, the browser's) connected, taken to put right what that sign-in can't do. */
   const [detour, setDetour] = useState<Way | null>(null)
   const [at, setAt] = useState(0)
@@ -466,10 +476,10 @@ export const useConnect = ({ service, again: againId = null, server = false, ins
     setAt(next.steps.indexOf('paste'))
   }, [goTo, instance, products, reset, way])
   const pasteMyself = toPaste
-  const open = useCallback((url: string) => void window.open(url, '_blank'), [])
+  const open = useCallback((url: string) => openPage(url), [])
   const openAndPaste = useCallback(
     (url: string) => {
-      window.open(url, '_blank')
+      openPage(url)
       setRefused(null)
       setCheck(null)
       setConnection(null)

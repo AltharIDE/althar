@@ -2,7 +2,7 @@ import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ChangedFile, ChangeSummary, ThreadSnapshot } from '@althar/contracts'
+import { type ChangedFile, type ChangeSummary, THREAD_LINK_FEATURE, type ThreadSnapshot } from '@althar/contracts'
 
 import { Outputs } from '../../../../src/renderer/features/task/Outputs'
 import type { ShipModel } from '../../../../src/renderer/features/task/outputs/ShipControl'
@@ -44,8 +44,8 @@ const show = (
   snap: ThreadSnapshot,
   props: {
     error?: string | null
-    mergeBlocked?: { readonly repository: string | null } | null
-    onOpenCheckout?: (repository: string | null) => void
+    mergeBlocked?: { readonly repository: string | null; readonly checkedOut: string | null } | null
+    onOpenCheckout?: (blocked: { readonly repository: string | null; readonly checkedOut: string | null }) => void
     merging?: string | null
     mergeRefused?: string | null
     doing?: string | null
@@ -607,14 +607,38 @@ describe('what a task changed, card by card', () => {
       // GitLab lacks a commit: its page is pressed, not followed, and the branch goes up first.
       expect(within(card).queryByRole('link', { name: /Open on GitLab/ })).toBeNull()
       await userEvent.click(within(card).getByRole('button', { name: 'Push and open on GitLab' }))
-      expect(onPushBranch).toHaveBeenCalledWith(page('engine'))
+      expect(onPushBranch).toHaveBeenCalledWith({ repository: 'fnt/engine', url: page('engine') })
       expect(onMergeHere).not.toHaveBeenCalled()
     })
 
-    it('links the host’s page as it is where its remote has all of the branch', () => {
-      show(task({ commits: 1, files: [FILE], here: [repo('engine', { pushed: true, ahead: 0 })] }, { host: GITLAB }))
+    it('pushes nothing for the host’s page while the branch’s commits wait for Ship, and links it once its remote has them all', async () => {
+      const held = { since: '2026-11-10T09:00:00.000Z', commits: 1 }
+      const { onPushBranch } = show(
+        task({ commits: 1, files: [FILE], held, here: [repo('engine', { pushed: true, ahead: 1 })] }, { host: GITLAB }),
+      )
+      const card = screen.getByRole('article', { name: snapshot().task.title })
+      expect(within(card).getByText('Connect GitLab to ship these commits.')).toBeTruthy()
+      expect(within(card).queryByRole('button', { name: /Push and open/ })).toBeNull()
+      expect(within(card).queryByRole('link', { name: /Open on GitLab/ })).toBeNull()
+      expect(onPushBranch).not.toHaveBeenCalled()
+      cleanup()
+      show(task({ commits: 1, files: [FILE], held, here: [repo('engine', { pushed: true, ahead: 0 })] }, { host: GITLAB }))
       expect(screen.getByRole('link', { name: 'Open on GitLab' }).getAttribute('href')).toBe(page('engine'))
+    })
+
+    it('links the host’s page as it is where its remote has all of the branch, opened as a page worked out from its remote', async () => {
+      const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+      // A company's own GitLab over plain http, which the window's other links may not open.
+      const plain = 'http://git.fnt.local/fnt/engine/-/merge_requests/new'
+      const engine = repo('engine', { pushed: true, ahead: 0 })
+      const remote = engine.remote === null ? null : { ...engine.remote, newPullRequest: plain }
+      show(task({ commits: 1, files: [FILE], here: [{ ...engine, remote }] }, { host: { ...GITLAB, webUrl: 'http://git.fnt.local' } }))
+      const link = screen.getByRole('link', { name: 'Open on GitLab' })
+      expect(link.getAttribute('href')).toBe(plain)
       expect(screen.queryByRole('button', { name: /Push and open/ })).toBeNull()
+      await userEvent.click(link)
+      expect(opened).toHaveBeenCalledWith(plain, '_blank', THREAD_LINK_FEATURE)
+      opened.mockRestore()
     })
 
     it('says what each repository of several needs: its commits, all of it, or none of a remote', () => {
@@ -653,12 +677,12 @@ describe('what a task changed, card by card', () => {
     ]
     show(task({ commits: 1, files: [FILE], here }, { host: null }), {
       error: 'Your frontend’s main checkout has uncommitted changes to baseline.ts.',
-      mergeBlocked: { repository: 'fnt/frontend' },
+      mergeBlocked: { repository: 'fnt/frontend', checkedOut: 'main' },
       onOpenCheckout,
     })
     expect(screen.getByRole('alert').textContent).toContain('Your frontend’s main checkout has uncommitted changes to baseline.ts.')
     await userEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Open a terminal there' }))
-    expect(onOpenCheckout).toHaveBeenCalledWith('fnt/frontend')
+    expect(onOpenCheckout).toHaveBeenCalledWith({ repository: 'fnt/frontend', checkedOut: 'main' })
   })
 
   it('offers no terminal beside an error that isn’t a merge held back by the checkout', () => {

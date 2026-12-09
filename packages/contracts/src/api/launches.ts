@@ -166,8 +166,10 @@ export const LaunchesApi = RpcGroup.make(
    * Opens a terminal, by the id the client gave it, so the client shows it
    * at once: in the folder the run named ran in, else in the task's
    * worktree, else in the project's repository: in a project of several,
-   * the one `repository` names (its name or slug), else the first. One by
-   * that id already open is the one returned.
+   * the one `repository` names (its name or slug), else the first; with
+   * `checkedOut`, that repository's working tree that has this branch
+   * checked out, a linked one too, as git lists it (its own checkout where
+   * none has). One by that id already open is the one returned.
    */
   command(
     'OpenTerminal',
@@ -177,6 +179,7 @@ export const LaunchesApi = RpcGroup.make(
       taskId: Schema.NullOr(Schema.String),
       launchId: Schema.optional(Schema.String),
       repository: Schema.optional(Schema.String),
+      checkedOut: Schema.optional(Schema.String),
       cols: TerminalSize,
       rows: TerminalSize,
     },

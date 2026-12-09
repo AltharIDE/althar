@@ -25,7 +25,7 @@ import { startOf } from '../projects/startsFrom'
 import { bringBackThen } from '../worktrees/bringBack'
 import { thisDevice } from '../../store/words/device'
 import { Fetches, type Wanted } from '../../connections/codeHosts/fetches'
-import { git } from '../../kit/git/git'
+import { checkedOut, git } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { filesNamed } from './keptRuns'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -272,14 +272,17 @@ export class Launches extends Context.Service<
      * Where a terminal opens: the folder the run named ran in, while it is
      * there; else the task's worktree, or the project's own repository, at
      * the folder in it the project is about; of several, the one `repository`
-     * names, else the first. With where that is, in words: the run's, the
-     * task's title, or the repository's name.
+     * names, else the first; with `checkedOut`, the project's working tree
+     * of it that has that branch checked out, a linked one too, as git
+     * lists it. With where that is, in words: the run's, the task's title,
+     * or the repository's name.
      */
     terminalFolder(input: {
       readonly projectId: string
       readonly taskId: string | null
       readonly launchId?: string
       readonly repository?: string
+      readonly checkedOut?: string
     }): Effect.Effect<
       {
         readonly path: string
@@ -1895,7 +1898,7 @@ export class Launches extends Context.Service<
           }),
         stopAll,
         ofProject: (projectId) => Effect.sync(() => ofProject(projectId)),
-        terminalFolder: ({ projectId, taskId, launchId, repository }) =>
+        terminalFolder: ({ projectId, taskId, launchId, repository, checkedOut: holding }) =>
           provide(
             Effect.gen(function* () {
               const launch = launchId === undefined ? undefined : (launches.get(launchId) ?? leftBehind.get(launchId))
@@ -1944,9 +1947,18 @@ export class Launches extends Context.Service<
                 return yield* taskId === null ? launchRefused({ why: 'project_off_computer' }) : launchRefused({ why: 'task_off_computer' })
               const sql = yield* SqlClient.SqlClient
               const [task] = taskId === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${taskId}`
+              // The project's working tree that has the branch: asked of its repository's git, so it is one of that
+              // repository's, wherever it is; none, or gone, and it is the repository's own checkout.
+              const there =
+                taskId !== null || holding === undefined || !existsSync(place.root)
+                  ? null
+                  : yield* checkedOut(place.root, holding).pipe(Effect.orElseSucceed(() => null))
               // A finished task's folder that was removed opens in its repository's own folder, as its runs say (ADR-056).
               return {
-                path: within(place.binding, existsSync(place.root) ? place.root : place.binding.repository),
+                path: within(
+                  place.binding,
+                  there !== null && existsSync(there) ? there : existsSync(place.root) ? place.root : place.binding.repository,
+                ),
                 where: task?.title ?? place.binding.name,
               }
             }),

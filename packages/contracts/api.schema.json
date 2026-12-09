@@ -8634,6 +8634,16 @@
               "enum": ["CantMerge"],
               "type": "string"
             },
+            "checkedOut": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "detail": {
               "type": "string"
             },
@@ -35732,6 +35742,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "checkedOut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cols": {
             "maximum": 2000,
             "minimum": 2,
