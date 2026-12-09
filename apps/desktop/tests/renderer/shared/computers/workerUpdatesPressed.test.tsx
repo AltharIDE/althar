@@ -139,17 +139,18 @@ describe('what was pressed, over the reads', () => {
     act(() => reads[0]?.settle(home(worker('a'), worker('b'))))
     await waitFor(() => expect(state('a')).toBe('offer'))
 
+    // Asked at once, and never said to be got before its updater runs.
     await userEvent.click(screen.getByRole('button', { name: 'Update both' }))
-    expect([state('a'), state('b')]).toEqual(['running', 'running'])
+    expect([state('a'), state('b')]).toEqual(['afterTask', 'afterTask'])
     // The poll goes out before the home has recorded either, and comes back saying neither: both stay asked.
     await userEvent.click(screen.getByRole('button', { name: 'Read' }))
     await act(async () => reads[1]?.settle(home(worker('a'), worker('b'))))
-    expect([state('a'), state('b')]).toEqual(['running', 'running'])
+    expect([state('a'), state('b')]).toEqual(['afterTask', 'afterTask'])
 
-    // The home took a's: a read sent after says it; b's still holds as pressed, though that read doesn't have it.
+    // The home took a's, and told it: a read sent after says it; b's still holds as pressed, though that read doesn't have it.
     await act(async () => asks.a.settle())
     await act(async () => reads[2]?.settle(home(worker('a', { update: { state: 'started' } }), worker('b'))))
-    expect([state('a'), state('b')]).toEqual(['running', 'running'])
+    expect([state('a'), state('b')]).toEqual(['running', 'afterTask'])
     await act(async () => asks.b.settle())
     await act(async () =>
       reads[3]?.settle(home(worker('a', { update: { state: 'started' } }), worker('b', { update: { state: 'started' } }))),
@@ -225,7 +226,7 @@ describe('what was pressed, over the reads', () => {
     // Update: taken, then its read fails; it stays asked, never Update again, until a read comes in.
     await userEvent.click(screen.getByRole('button', { name: 'Update both' }))
     await waitFor(() => expect(vi.mocked(client.getWorkers).mock.calls.length).toBeGreaterThan(3))
-    expect([state('a'), state('b')]).toEqual(['running', 'running'])
+    expect([state('a'), state('b')]).toEqual(['afterTask', 'afterTask'])
     expect(screen.getByTestId('held').textContent).toBe('2')
     act(() => {
       down = false

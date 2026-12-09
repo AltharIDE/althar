@@ -33,8 +33,16 @@ describe('a fleet’s update, said once', () => {
       line: 'Once the poll is done, before its next task.',
       cancel: 'ada',
     })
+    // No task of its home's to name: asked and not yet told, or told and something of its own still runs there.
     expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2' })])).toMatchObject({
-      line: 'Before its next task.',
+      title: 'Asking ada to update',
+      line: 'It updates once nothing runs on it.',
+      anyway: ['ada'],
+    })
+    expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2', busy: true })])).toMatchObject({
+      title: 'ada updates once it’s free',
+      line: 'Something still runs on it.',
+      anyway: ['ada'],
     })
     expect(fleetUpdate([worker('ada', { state: 'whenOnline', to: '2' })])).toMatchObject({
       state: 'waiting',
@@ -129,7 +137,7 @@ describe('a fleet’s update, said once', () => {
     expect(shortUpdate({ state: 'done', version: '2' }, 'ada')).toBe('Updated to 2')
     expect(shortUpdate({ state: 'failed', to: '2', message: 'no' }, 'ada')).toBe('Couldn’t update')
     expect(shortUpdate({ state: 'byItself', to: '2' }, 'ada')).toBe('Can update to 2 by hand')
-    expect(shortUpdate({ state: 'afterTask', to: '2' }, 'ada')).toBe('Updates once its tasks are done')
+    expect(shortUpdate({ state: 'afterTask', to: '2' }, 'ada')).toBe('Updates once it’s free')
     expect(shortUpdate({ state: 'whenOnline', to: '2' }, 'ada')).toBe('Updates when it connects')
   })
 })

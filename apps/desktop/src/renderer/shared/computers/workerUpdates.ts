@@ -150,18 +150,16 @@ export const workerUpdateOf = (
   const update = worker.update
   switch (update?.state) {
     case 'asked':
-      // Not yet between runs: after its tasks; away: once it connects; else its home is asking it now.
-      return !worker.connected
-        ? { state: 'whenOnline', to }
-        : tasksOf(worker).length > 0
-          ? { state: 'afterTask', to, ...anyway }
-          : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
+      // Asked and not yet told: away, once it connects; else once nothing runs there, before its next task. Nothing is
+      // got until its updater runs (`started`), so it never shows as getting, and Update anyway moves it now.
+      return !worker.connected ? { state: 'whenOnline', to } : { state: 'afterTask', to, ...anyway }
     case 'waiting':
-      // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows.
+      // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows; where
+      // it knows none, that something still runs on it.
       return !worker.connected
         ? { state: 'whenOnline', to }
         : update.for === undefined || update.for.length === 0
-          ? { state: 'afterTask', to, ...anyway }
+          ? { state: 'afterTask', to, ...anyway, ...(tasksOf(worker).length === 0 ? { busy: true } : {}) }
           : { state: 'afterTask', to, ...anyway, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
       // Its updater restarts it: gone from its home meanwhile.

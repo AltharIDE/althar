@@ -21,6 +21,8 @@ export type WorkerUpdateView =
       readonly waitsFor?: readonly WorkerUpdateWait[] | undefined
       /** False where Update anyway can't move it sooner: its updater waits for its runs whatever it's told. */
       readonly anyway?: boolean | undefined
+      /** Told, it said something still runs on it that is none of the tasks its home knows there. */
+      readonly busy?: boolean | undefined
     }
   /** Asked while it's offline: it updates once it connects. */
   | { readonly state: 'whenOnline'; readonly to: string }
@@ -73,6 +75,12 @@ export interface WorkerUpdateText {
   anyway: string
   afterTask: {
     one: (name: string) => string
+    /** Asked, and not yet told, with no task of its home's at work there: it's told once nothing runs on it. */
+    asking: (name: string) => string
+    asked: string
+    /** It said something still runs on it that is none of its home's tasks: Update anyway stops it. */
+    free: (name: string) => string
+    busy: string
     many: (count: number) => string
     line: (tasks: readonly string[]) => string
     /** It waits for what the person runs in these tasks' folders there: theirs to stop. */
@@ -103,7 +111,7 @@ export const workerUpdateText: WorkerUpdateText = {
   short: {
     offer: (to) => `Can update to ${to}`,
     byItself: (to) => `Can update to ${to} by hand`,
-    afterTask: () => 'Updates once its tasks are done',
+    afterTask: () => 'Updates once it’s free',
     whenOnline: () => 'Updates when it connects',
     done: (to) => `Updated to ${to}`,
     failed: () => 'Couldn’t update',
@@ -133,6 +141,10 @@ export const workerUpdateText: WorkerUpdateText = {
   anyway: 'Stops the work running there now.',
   afterTask: {
     one: (name) => `${name} updates once its tasks are done`,
+    asking: (name) => `Asking ${name} to update`,
+    asked: 'It updates once nothing runs on it.',
+    free: (name) => `${name} updates once it’s free`,
+    busy: 'Something still runs on it.',
     many: (count) => `${workers(count)} update after their tasks`,
     line: (tasks) =>
       tasks.length === 0
@@ -251,17 +263,23 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
       case 'afterTask': {
         const waits = (why: WorkerUpdateWait['why']) => (update.waitsFor ?? []).filter((one) => one.why === why).map((one) => one.title)
         const [unsent, commands] = [waits('unsent'), waits('commands')]
+        // No task to name: asked and not yet told, or told and something still runs on it; never tasks it hasn't.
+        const free = titles(single).length === 0 && (update.waitsFor ?? []).length === 0
         return {
           state: 'waiting',
           one: single,
-          title: t.afterTask.one(name),
+          title: !free ? t.afterTask.one(name) : update.busy === true ? t.afterTask.free(name) : t.afterTask.asking(name),
           // What it truly waits for, and what the person can do about it, before the tasks at work there.
           line:
             unsent.length > 0
               ? t.afterTask.unsent(unsent)
               : commands.length > 0
                 ? t.afterTask.commands(commands)
-                : t.afterTask.line(titles(single)),
+                : !free
+                  ? t.afterTask.line(titles(single))
+                  : update.busy === true
+                    ? t.afterTask.busy
+                    : t.afterTask.asked,
           ids: [],
           cancel: single.id,
           ...(update.anyway === false ? {} : { anyway: [single.id] }),

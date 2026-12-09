@@ -51,12 +51,15 @@ describe('a worker’s update', () => {
       to: '0.3.4',
       waitsFor: [{ title: 'Worker row load', why: 'commands' }],
     })
-    expect(workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4' })
+    // Waiting for none of its home's tasks: something of its own still runs on it.
+    expect(workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4', busy: true })
+    expect(workerUpdateOf(worker({ busy: true, task, update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4' })
     // One of 0.3.4 or before: its updater waits for its runs whatever it's told, so Update anyway can't move it.
     expect(workerUpdateOf(worker({ update: { state: 'waiting' }, takesNamedRelease: undefined }), '0.3.4')).toEqual({
       state: 'afterTask',
       to: '0.3.4',
       anyway: false,
+      busy: true,
     })
     expect(workerUpdateOf(worker({ connected: false, update: { state: 'waiting' } }), '0.3.4')).toEqual({
       state: 'whenOnline',
@@ -64,8 +67,31 @@ describe('a worker’s update', () => {
     })
   })
 
+  // hermes-box's said "Getting 0.4.0", with a moving bar and no Update anyway, while it was only asked and its worker waited.
+  it('never says an update asked and not yet told is being got: it waits, with a way past it', () => {
+    const asked = workerUpdateOf(worker({ update: { state: 'asked' } }), '0.4.0')
+    expect(asked).toEqual({ state: 'afterTask', to: '0.4.0' })
+    const row = workersRow(fleetUpdate([{ id: 'a', name: 'hermes-box', update: asked }]), 1, vi.fn(), vi.fn(), vi.fn())
+    expect(row).toMatchObject({
+      tone: 'quiet',
+      title: 'Asking hermes-box to update',
+      line: 'It updates once nothing runs on it.',
+      end: { kind: 'press', label: 'Update anyway' },
+    })
+    // Its worker said something still runs on it, none of its home's tasks: said, never "its tasks".
+    const waited = workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.4.0')
+    expect(workersRow(fleetUpdate([{ id: 'a', name: 'hermes-box', update: waited }]), 1, vi.fn(), vi.fn(), vi.fn())).toMatchObject({
+      tone: 'quiet',
+      title: 'hermes-box updates once it’s free',
+      line: 'Something still runs on it.',
+      end: { kind: 'press', label: 'Update anyway' },
+    })
+    // Only once its updater runs is it being got.
+    expect(workerUpdateOf(worker({ update: { state: 'started' } }), '0.4.0')).toEqual({ state: 'running', to: '0.4.0', step: 'getting' })
+  })
+
   it('follows what its home says of an update asked for', () => {
-    expect(workerUpdateOf(worker({ update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'running', to: '0.3.0', step: 'getting' })
+    expect(workerUpdateOf(worker({ update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'afterTask', to: '0.3.0' })
     expect(workerUpdateOf(worker({ busy: true, task, update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'afterTask', to: '0.3.0' })
     expect(workerUpdateOf(worker({ connected: false, update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'whenOnline', to: '0.3.0' })
     // Its updater restarts it: gone from its home meanwhile.

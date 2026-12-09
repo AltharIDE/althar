@@ -282,7 +282,7 @@ describe('Computers, with updates', () => {
     expect(onUpdate).toHaveBeenCalledWith([WORKER_FREE.id])
     // The module of the one offered doesn't say it again; the one waiting says so.
     expect(screen.queryByText('Can update to 0.3.0')).toBeNull()
-    expect(screen.getByText('Updates once its tasks are done')).toBeTruthy()
+    expect(screen.getByText('Updates once it’s free')).toBeTruthy()
   })
 
   it('says Updating where Free would be while its updater runs, and its release beside the newest, opened out', () => {
