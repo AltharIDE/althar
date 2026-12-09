@@ -200,7 +200,7 @@ What isn't alike, as read on 31 October 2026:
 | --- | --- | --- | --- |
 | Running only what failed again | Bitbucket Cloud | A check there is a whole pipeline, and it runs again whole | A new pipeline on the same commit, and the coordinator is told it runs whole |
 | Running a failed check again, and its log (`checkLogs`) | Bitbucket Data Center | Can't: its builds are another service's | Said, with the build's link |
-| A merge queue | GitHub without one on the branch, GitLab without merge trains, Bitbucket Cloud without one, and Data Center | GitHub's and GitLab's are the project's settings, and Data Center has none | Althar's merge line stands in, one merge at a time into each branch (ADR-081, task 5), with auto-merge as its merge on GitLab and on Data Center from 8.15 |
+| A merge queue | GitHub without one on the branch, GitLab without merge trains, Bitbucket Cloud without one, and Data Center | GitHub's and GitLab's are the project's settings, and Data Center has none | Althar's merge line stands in, one merge at a time into each branch (ADR-081, task 5), with auto-merge as its merge on GitHub where the repository allows it, on GitLab, and on Data Center from 8.15 |
 | Reopening a closed one | Bitbucket Cloud | Can't: declining is final | Closing is asked-for there |
 | A draft release | GitLab, Bitbucket Cloud and Data Center | Can't: GitLab's releases have no draft, and Bitbucket has no releases | ADR-081, task 8, publishing as each host does |
 | Approving a run | Bitbucket Cloud and Data Center | Can't: a manual step on Cloud has no API, and Data Center's builds are another service's | The person's press, linked |
@@ -397,7 +397,11 @@ request that names the issue links it.
   queue on the branch, Bitbucket Cloud's (one of its `merge-queues`
   not `INACTIVE`, `DRAINING` or `SUSPENDED`, entered by its merge call,
   which on such a branch queues it; a workspace that won't say has none), GitLab's merge trains
-  (Premium's `merge_trains_enabled`), and auto-merge: GitLab's on every tier (both
+  (Premium's `merge_trains_enabled`), and auto-merge: GitHub's where the
+  repository allows it (`autoMergeAllowed`) and the branch has no queue, by
+  `gh pr merge --auto`'s rule (a pull request whose `mergeStateStatus` is
+  `CLEAN`, `HAS_HOOKS` or `UNSTABLE` merges at once at its head, any other
+  gets `enablePullRequestAutoMerge` at the head read), GitLab's on every tier (both
   `auto_merge` and the older `merge_when_pipeline_succeeds` are sent), Data
   Center's from 8.15 by its `application-properties`. `enqueue` and
   `leaveQueue` enter and leave the queue or train at the head read, and

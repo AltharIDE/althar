@@ -729,6 +729,17 @@ export const WorkersUpdating: Story = {
   },
 }
 
+/** One that waits for its task to move to its workspace's release: Cancel, or Update anyway, which stops that task. */
+export const WorkerWaitsForItsTask: Story = {
+  args: {
+    onUpdate: fn(),
+    onCancelUpdate: fn(),
+    onUpdateAnyway: fn(),
+    newest: '0.3.0',
+    workers: { enabled: true, list: [behind(WORKER_AT_WORK, { state: 'afterTask', to: '0.3.0' }), WORKER_FREE] },
+  },
+}
+
 /** One opened out whose update failed: why, Try again, the command to run there folded under it, its release beside the newest. */
 export const WorkerUpdateFailed: Story = {
   args: {

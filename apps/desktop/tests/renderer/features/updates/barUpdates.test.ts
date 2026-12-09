@@ -22,6 +22,7 @@ const worker = (more: Partial<WorkspaceWorker> = {}): WorkspaceWorker => ({
   task: null,
   release: '0.2.2',
   updatesOnRequest: true,
+  takesNamedRelease: true,
   ...more,
 })
 const task = { taskId: 'task_1', threadId: 'thr_1', title: 'Repair token refresh', project: 'Kestrel' }
@@ -51,6 +52,12 @@ describe('a worker’s update', () => {
       waitsFor: [{ title: 'Worker row load', why: 'commands' }],
     })
     expect(workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4' })
+    // One of 0.3.4 or before: its updater waits for its runs whatever it's told, so Update anyway can't move it.
+    expect(workerUpdateOf(worker({ update: { state: 'waiting' }, takesNamedRelease: undefined }), '0.3.4')).toEqual({
+      state: 'afterTask',
+      to: '0.3.4',
+      anyway: false,
+    })
     expect(workerUpdateOf(worker({ connected: false, update: { state: 'waiting' } }), '0.3.4')).toEqual({
       state: 'whenOnline',
       to: '0.3.4',
@@ -190,5 +197,17 @@ describe('the rows', () => {
       workersRow(fleetUpdate([{ id: 'a', name: 'a', update: { state: 'running', to: '0.3.0', step: 'getting' } }]), 1, onUpdate, vi.fn()),
     ).toMatchObject({ tone: 'running', end: { kind: 'steps', at: 0 }, hides: false })
     expect(workersRow(null, 0, onUpdate, vi.fn())).toBeNull()
+  })
+
+  it('offer Update anyway for workers waiting for their tasks, and Cancel for one waiting to connect', () => {
+    const anyway = vi.fn()
+    const cancel = vi.fn()
+    const atWork = { id: 'a', name: 'a', tasks: [{ title: 'Payout export' }], update: { state: 'afterTask', to: '0.3.0' } } as const
+    const row = workersRow(fleetUpdate([atWork]), 1, vi.fn(), cancel, anyway)
+    expect(row).toMatchObject({ tone: 'quiet', end: { kind: 'press', label: 'Update anyway' } })
+    if (row?.end?.kind === 'press') row.end.onPress()
+    expect(anyway).toHaveBeenCalledWith(['a'])
+    const away = workersRow(fleetUpdate([{ id: 'b', name: 'b', update: { state: 'whenOnline', to: '0.3.0' } }]), 1, vi.fn(), cancel, anyway)
+    expect(away).toMatchObject({ end: { kind: 'cancel' } })
   })
 })

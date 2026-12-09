@@ -292,14 +292,16 @@ export class ShipRefused extends Schema.TaggedError<ShipRefused>()('ShipRefused'
 }) {}
 
 /**
- * A task's work its worker still has and hasn't sent back: nothing of the workspace's copy behind it is shipped, merged or
- * pushed, nor its folder removed, until it has. The worker by its name, and why: its folder open there and its last
- * changes not sent (`unsent`), or kept there while it isn't connected (`kept`).
+ * A task's work on its worker didn't reach its code host: its worker pushes the task's branch there itself (its checkout is
+ * the task's own copy of the work), and nothing of the workspace's copy behind it is shipped, merged or pushed, nor its folder
+ * removed, until it has. The worker by its name, and why: it isn't connected (`kept`), its release can't push (`old`), it
+ * isn't signed in to the host for git (`sign_in`), or the host refused (`push`), in what git said there (`said`).
  */
 export class NotInWorkspace extends Schema.TaggedError<NotInWorkspace>()('NotInWorkspace', {
   taskId: Schema.String,
   name: Schema.String,
-  why: Schema.Literals(['unsent', 'kept']),
+  why: Schema.Literals(['kept', 'old', 'sign_in', 'push']),
+  said: Schema.optional(Schema.String),
 }) {}
 
 /**

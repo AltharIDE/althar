@@ -99,7 +99,7 @@ import {
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
 import { keepSnapshot } from '../../store/records/linkSnapshots'
-import { backFirst } from '../../store/plans/workerExecution'
+import { backFirst } from '../../workspace/workers/workerPush'
 import { change, fact, timestamp } from '../../store/records/records'
 import { guardPush } from '../../policy/rules/repositoryGuard'
 import type { Sessions } from '../../sessions/sessions'

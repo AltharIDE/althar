@@ -39,7 +39,10 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -182,6 +185,8 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   updateOf: () => undefined,
   refusedFor: () => undefined,
   retryUpdate: () => undefined,
+  holdUpdatesWhile: () => undefined,
+  release: undefined,
   stopRun: () => false,
   keepRuns: () => undefined,
   list: () => [

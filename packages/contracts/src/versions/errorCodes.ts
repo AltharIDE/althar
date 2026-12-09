@@ -41,10 +41,11 @@ const MergeRefusal = OpenLiterals(
 )
 
 /**
- * Why a task's work on its worker hasn't come back, as the runtime's NotInWorkspace says it: its folder open there and its last
- * changes not sent (`unsent`), or kept there while the worker isn't connected (`kept`).
+ * Why a task's work on its worker didn't reach its code host, as the runtime's NotInWorkspace says it: the worker isn't connected
+ * (`kept`), its release can't push (`old`), it isn't signed in to the host for git (`sign_in`), or the host refused the push
+ * (`push`). A workspace of the release before said `unsent`, its last work not copied workspace yet, which this one never does.
  */
-const NotInWorkspaceWhy = OpenLiterals(['unsent', 'kept'], 'unknown')
+const NotInWorkspaceWhy = OpenLiterals(['unsent', 'kept', 'old', 'sign_in', 'push'], 'unknown')
 
 /** Why a task has no pull request to open: at work, settled, one open, nothing new, changes not committed, or conflicts. */
 const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts'], 'unknown')
@@ -210,10 +211,16 @@ export const ErrorCode = OpenUnion(
       detail: Schema.String,
     }),
     /**
-     * A task's work its worker still has and hasn't sent back, so nothing of it ships, merges or is pushed, nor its folder
-     * removed, on the workspace's copy behind it: why, and the worker by its name.
+     * A task's work on its worker that didn't reach its code host, so nothing of it ships, merges or is pushed, nor its
+     * folder removed, on the workspace's copy behind it: why, the worker by its name, and what git said there (`said`), the
+     * host's own words where it refused.
      */
-    Schema.Struct({ _tag: Schema.Literal('NotInWorkspace'), why: NotInWorkspaceWhy, name: Schema.String }),
+    Schema.Struct({
+      _tag: Schema.Literal('NotInWorkspace'),
+      why: NotInWorkspaceWhy,
+      name: Schema.String,
+      said: Schema.optional(Schema.String),
+    }),
     /**
      * A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
      * release's words list; and as a workspace of the release before listed them in words (`files`: a.ts, b.ts and 3 more),

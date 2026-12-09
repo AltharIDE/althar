@@ -1,5 +1,5 @@
 import { type UpdateRow, updateReadyText } from '@althar/ui/chrome'
-import { type FleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
+import { type FleetUpdate, WORKER_UPDATE_COMMAND, workerUpdateText } from '@althar/ui/setup'
 import { type WorkspaceUpdateOffer, workspaceWelcomeText } from '@althar/ui/screens'
 
 import type { UpdateModel } from '../../shared/window/useUpdate'
@@ -142,10 +142,13 @@ export const workersRow = (
   count: number,
   onUpdate: (ids: readonly string[]) => void,
   onCancel: (id: string) => void,
+  /** Updates these workers now, stopping the work at them: where they wait for their tasks. */
+  onAnyway?: (ids: readonly string[]) => void,
 ): UpdateRow | null => {
   if (fleet === null) return null
   const base = { kind: 'workers', title: fleet.title, line: fleet.line, who: fleet.one?.name ?? rowsText.workers(count) } as const
   const cancel = fleet.cancel
+  const anyway = fleet.anyway ?? []
   switch (fleet.state) {
     case 'offer':
     case 'failed':
@@ -163,7 +166,12 @@ export const workersRow = (
       return {
         ...base,
         tone: 'quiet',
-        ...(cancel === undefined ? {} : { end: { kind: 'cancel', onPress: () => onCancel(cancel) } }),
+        // Waiting for its tasks: Update anyway, which stops them; else, waiting to connect, Cancel.
+        ...(anyway.length > 0 && onAnyway !== undefined
+          ? { end: { kind: 'press', label: workerUpdateText.press.anyway, onPress: () => onAnyway(anyway) } }
+          : cancel === undefined
+            ? {}
+            : { end: { kind: 'cancel', onPress: () => onCancel(cancel) } }),
         hides: true,
       }
     case 'running':

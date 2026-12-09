@@ -3,7 +3,13 @@ import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
 import { until } from '@althar/testing/effect'
-import { AgentRunOutcome, AgentWorkerUpdateOutcome, WORKER_VERSION_REFUSED, type AgentWorkerHello } from '@althar/worker-protocol'
+import {
+  AgentRunOutcome,
+  AgentWorkerUpdateOutcome,
+  WORKER_PROTOCOL_VERSION,
+  WORKER_VERSION_REFUSED,
+  type AgentWorkerHello,
+} from '@althar/worker-protocol'
 import { isWorkerBusy, WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
@@ -32,7 +38,10 @@ const hello = (workerId: string, release: string, updatesOnRequest = true, sideB
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: updatesOnRequest,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -80,42 +89,70 @@ const said = (outcome: AgentWorkerUpdateOutcome, more: { version?: string; messa
   },
 })
 
-/** A workspace listening for workers, with one enrolled, and a way to connect it. */
-const aHome = Effect.gen(function* () {
-  const root = workerTestDirectory()
-  const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
-  mkdirSync(paths.profile, { mode: 0o700 })
-  const certificate = workerCertificates(root)
-  yield* configureWorkers(paths, {
-    version: 1,
-    address: '127.0.0.1',
-    port: 0,
-    ca: certificate('home-ca.pem'),
-    certificate: certificate('home.pem'),
-    key: certificate('home.key'),
-  })
-  const workerId = yield* Effect.promise(async () => {
-    const ledger = await openWorkerStore(paths.profile, workspaceId, Date.now)
-    try {
-      return ledger.enroll(await workerCertificate(certificate('enrolled.pem')), projectId)
-    } finally {
-      ledger.close()
-    }
-  })
-  const listener = yield* listenWorkers(paths, workspaceId)
-  if (listener === undefined) return yield* Effect.die('The worker listener was not started')
-  const workspace = workerExecution(
-    () => listener.agentWorkers,
-    () => listener,
-  )
-  const connect = () =>
-    Effect.acquireRelease(
-      Effect.sync(() => testAgentWorker(listener.port, certificate)),
-      (worker) => Effect.sync(() => worker.close()),
+/** A workspace listening for workers, bringing them to `release` where it names one, with one enrolled, and a way to connect it. */
+const homeOf = (release?: string) =>
+  Effect.gen(function* () {
+    const root = workerTestDirectory()
+    const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees'), ...(release === undefined ? {} : { release }) }
+    mkdirSync(paths.profile, { mode: 0o700 })
+    const certificate = workerCertificates(root)
+    yield* configureWorkers(paths, {
+      version: 1,
+      address: '127.0.0.1',
+      port: 0,
+      ca: certificate('home-ca.pem'),
+      certificate: certificate('home.pem'),
+      key: certificate('home.key'),
+    })
+    const workerId = yield* Effect.promise(async () => {
+      const ledger = await openWorkerStore(paths.profile, workspaceId, Date.now)
+      try {
+        return ledger.enroll(await workerCertificate(certificate('enrolled.pem')), projectId)
+      } finally {
+        ledger.close()
+      }
+    })
+    const listener = yield* listenWorkers(paths, workspaceId)
+    if (listener === undefined) return yield* Effect.die('The worker listener was not started')
+    const workspace = workerExecution(
+      () => listener.agentWorkers,
+      () => listener,
     )
-  const standing = () => workspace.enrolled?.()?.find((one) => one.workerId === workerId)
-  return { workerId, listener, workspace, connect, standing }
-})
+    const connect = () =>
+      Effect.acquireRelease(
+        Effect.sync(() => testAgentWorker(listener.port, certificate)),
+        (worker) => Effect.sync(() => worker.close()),
+      )
+    const standing = () => workspace.enrolled?.()?.find((one) => one.workerId === workerId)
+    return { workerId, listener, workspace, connect, standing }
+  })
+const aHome = homeOf()
+
+it.live('brings a worker that connects on another release to its own, and updates one at work anyway where asked', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { workerId, workspace, connect, standing } = yield* homeOf('0.3.1')
+      assert.strictEqual(workspace.release?.(), '0.3.1')
+      const worker = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => worker.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      // Named at once as it connects, nobody asking: its own release, between runs.
+      const told = yield* Effect.promise(() => worker.read())
+      assert.deepInclude(told?.case === 'update' ? told.value : undefined, { release: '0.3.1', anyway: false })
+      assert.deepInclude(standing(), { busy: true, update: { state: 'started' } })
+      worker.send(said(AgentWorkerUpdateOutcome.WAITING))
+      yield* until(Effect.sync(standing), (one) => one?.update?.state === 'waiting')
+      // The person says to update anyway: told again now, whatever runs there.
+      yield* workspace.update!(workerId, true)
+      const anyway = yield* Effect.promise(() => worker.read())
+      assert.deepInclude(anyway?.case === 'update' ? anyway.value : undefined, { release: '0.3.1', anyway: true })
+      worker.close()
+      yield* until(Effect.sync(standing), (one) => one?.connected === false)
+      const back = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.1'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true, release: '0.3.1', update: { state: 'done', version: '0.3.1' } })
+    }),
+  ),
+)
 
 it.live('asks an idle worker at once, keeps work off it while it updates, and is done when it comes back on a new release', () =>
   Effect.scoped(
@@ -373,16 +410,22 @@ it.live('says which of a worker and its workspace to update where the protocol i
       // Updated past its workspace: refused in words that say the workspace is the one to update, and said in its list.
       const ahead = yield* connect()
       const refused = yield* Effect.promise(() =>
-        ahead.hello({ ...hello(workerId, '0.4.0'), version: 2 }).then(
+        ahead.hello({ ...hello(workerId, '0.4.0'), version: WORKER_PROTOCOL_VERSION + 1 }).then(
           () => undefined,
           (error: unknown) => error,
         ),
       )
       assert.include(refused, { details: WORKER_VERSION_REFUSED.workspace })
       assert.deepInclude(standing(), { connected: false, behind: 'workspace' })
-      // Back on its workspace's version, it connects, and nothing is said of it.
+      // A version behind its workspace, it connects all the same, and is said to be the one to update.
+      const older = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => older.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true, behind: 'worker' })
+      older.close()
+      // On its workspace's own version, on a connection of its own, nothing is said of it.
       const back = yield* connect()
-      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      const current = { ...hello(workerId, '0.3.0'), version: WORKER_PROTOCOL_VERSION, connectionId: 'wcn_' + 'a'.repeat(32) }
+      assert.strictEqual((yield* Effect.promise(() => back.hello(current)))?.case, 'hello')
       assert.deepInclude(standing(), { connected: true })
       assert.notProperty(standing(), 'behind')
     }),

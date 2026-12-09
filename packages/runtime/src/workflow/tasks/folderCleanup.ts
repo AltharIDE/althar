@@ -31,7 +31,7 @@ import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
 import { diskOf } from '../../workspace/worktrees/room'
 import { Sessions } from '../../sessions/sessions'
 import { addItem } from '../../store/threads/threads'
-import { notInWorkspaceAt } from '../../store/plans/workerExecution'
+import { workerCalled } from '../../workspace/workers/workerRun'
 
 /*
  * Finished tasks' folders, removed to free the disk (ADR-056). A task is
@@ -488,15 +488,18 @@ export class FolderCleanup extends Context.Service<
       }
 
       /**
-       * Its lead's work on a worker that hasn't come back into it yet, as things stand, without asking the worker: what
-       * would come into it once the worker sends it, lost with the folder; its folder there still open counts.
+       * Its lead's work on a worker that its worker still has and hasn't pushed, as things stand, without asking the worker:
+       * the task's folder there open, or kept there while the worker is away. It goes up from there, and comes into this one.
        */
-      const notInWorkspaceIn = (candidate: Candidate) =>
-        notInWorkspaceAt(
-          config.workers,
-          candidate.folders.filter((folder) => folder.access === 'write'),
-          true,
-        )
+      const notInWorkspaceIn = (candidate: Candidate): { readonly name: string; readonly why: 'kept' | 'push' } | null => {
+        for (const folder of candidate.folders) {
+          if (folder.access !== 'write') continue
+          const away = config.workers?.away?.(folder.path)
+          if (away?.why === 'open' || away?.why === 'kept')
+            return { name: workerCalled(config.workers, folder.projectId, away.workerId), why: away.why === 'kept' ? 'kept' : 'push' }
+        }
+        return null
+      }
 
       /** A merged change with commits after its pull request: not finished after all. */
       const unshippedOf = (candidate: Candidate) =>

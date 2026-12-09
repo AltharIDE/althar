@@ -232,9 +232,9 @@ describe('a worker’s control stream', () => {
     const other = connect()
     hello(other, { workerId: `wrk_${'9'.repeat(32)}` })
     expect(ended(other)).toEqual([{ code: status.PERMISSION_DENIED, message: 'WrongWorker' }])
-    const old = connect()
-    hello(old, { minVersion: 2, maxVersion: 2 })
-    expect(ended(old)[0]?.code).toBe(status.INVALID_ARGUMENT)
+    const ahead = connect()
+    hello(ahead, { minVersion: 3, maxVersion: 3 })
+    expect(ended(ahead)[0]?.code).toBe(status.INVALID_ARGUMENT)
   })
 
   it('ends where the worker is unenrolled mid-stream, says nothing in five seconds, or ends before it finished', async () => {

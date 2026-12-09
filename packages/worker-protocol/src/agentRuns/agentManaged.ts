@@ -19,7 +19,7 @@ import { deferred, type Deferred } from './deferred.ts'
 import { MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { askedWhenFree } from './ledgerFrames.ts'
-import { HELPER_GONE, makeKeptHelper, type KeptHelper } from './agentKept.ts'
+import { HELPER_GONE, makeKeptHelper, type HelperStream, type KeptHelper } from './agentKept.ts'
 
 /** The most commands, helpers and terminals at once in a folder on a worker of an older release; a newer one runs as many as it has room for. */
 export const OLDER_WORKER_COMMANDS = 8
@@ -112,15 +112,17 @@ export const makeManagedCommands = (
   /** The most one checkout sent to it may be: more where the worker keeps the project's history (agentCheckout.ts). */
   checkoutLimit = MAX_WORKER_BUNDLE_BYTES,
   /**
-   * What else its release takes: terminals; and the most it runs at once in the folder, where it has a most, as an older
-   * release does (OLDER_WORKER_COMMANDS).
+   * What else its release takes: terminals; the most it runs at once in the folder, where it has a most, as an older
+   * release does (OLDER_WORKER_COMMANDS); and whether it keeps its commands and terminals through a dropped connection, as
+   * its helpers, where its run is kept (`keep`): a worker of version 2 does.
    */
-  release: { readonly terminals?: boolean; readonly most?: number } = { most: OLDER_WORKER_COMMANDS },
+  release: { readonly terminals?: boolean; readonly most?: number; readonly keepsAll?: boolean } = { most: OLDER_WORKER_COMMANDS },
   /** Whether `ownsRun` failed only because another connection held the workspace's worker ledger for a moment. */
   busy: (error: unknown) => boolean = () => false,
   /**
-   * The helpers of a run its worker keeps through a dropped connection, by id, as they outlive each of its streams: those
-   * started here join it once ready, and those taken up again here are given back (`adopt`). None for any other run.
+   * The helpers of a run its worker keeps through a dropped connection, by id, as they outlive each of its streams (its
+   * commands and terminals too, where it keeps all): those started here join it once ready, and those taken up again here
+   * are given back (`adopt`). None for any other run.
    */
   keep?: Map<string, KeptHelper>,
 ) => {
@@ -159,7 +161,10 @@ export const makeManagedCommands = (
     const assets = helper && input.skills !== undefined ? workerSkillBundle(input.skills) : undefined
     const transfer = checkout !== undefined || assets !== undefined
     const managed = create(AgentManagedRefSchema, { runId, commandId: input.id })
-    const kept = helper && keep !== undefined ? makeKeptHelper(input.id, checkout !== undefined, input.output) : undefined
+    const kept =
+      keep !== undefined && (helper || release.keepsAll === true)
+        ? makeKeptHelper(input.id, checkout !== undefined, input.output)
+        : undefined
     const record: Command = {
       ready: deferred(),
       exit: deferred(),
@@ -181,7 +186,7 @@ export const makeManagedCommands = (
         const result = await record.exit.promise
         if (result.outcome === AgentRunOutcome.UNCONFIRMED) throw new Error('The worker could not confirm that the command stopped.')
       },
-      ...(kept !== undefined
+      ...(kept !== undefined && helper
         ? { write: kept.write }
         : helper
           ? {
@@ -256,12 +261,16 @@ export const makeManagedCommands = (
     }
     return record.ready.promise
   }
-  /** How a kept helper's record here reaches its worker: what it is sent, a frame at a time, and its stop. */
-  const streamOf = (id: string, record: Command) => {
+  /**
+   * How a kept helper's, command's or terminal's record here reaches its worker: what it is sent, a frame at a time, its
+   * stop, a terminal's shape and a command's previews.
+   */
+  const streamOf = (id: string, record: Command): HelperStream => {
     const managed = create(AgentManagedRefSchema, { runId, commandId: id })
+    const running = () => ownsRun() && active.get(id) === record && record.phase === 'running'
     return {
       send: async (data: Uint8Array) => {
-        if (!ownsRun() || active.get(id) !== record || record.phase !== 'running') throw new Error('The worker helper has stopped.')
+        if (!running()) throw new Error('The worker helper has stopped.')
         await send({ case: 'helperInput', value: create(AgentManagedInputSchema, { managed, data }) })
       },
       stop: () => {
@@ -271,6 +280,19 @@ export const makeManagedCommands = (
         record.timeout = setTimeout(expired, COMMAND_TIMEOUT).unref()
         post({ case: 'managedStop', value: managed })
       },
+      shape: ({ cols, rows, held }) => {
+        if (!running()) return
+        post({ case: 'terminalSize', value: create(AgentTerminalSizeSchema, { managed, cols, rows }) })
+        post({ case: 'terminalFlow', value: create(AgentTerminalFlowSchema, { managed, paused: held }) })
+      },
+      ...(previews === undefined
+        ? {}
+        : {
+            preview: (port: number, signal?: AbortSignal) =>
+              !Number.isInteger(port) || port < 1 || port > 65_535
+                ? Promise.reject(new Error('Choose a valid worker preview port.'))
+                : previews.open(id, port, running, signal),
+          }),
     }
   }
   /** A terminal in the folder: its shell's output as it comes, what is typed to it, its size, until it ends or is stopped. */
@@ -284,11 +306,18 @@ export const makeManagedCommands = (
     const side = (value: number) => Math.min(MAX_SIDE, Math.max(1, Math.floor(Number.isFinite(value) ? value : 1)))
     const managed = create(AgentManagedRefSchema, { runId, commandId: input.id })
     const running = () => ownsRun() && active.get(input.id) === record && record.phase === 'running'
+    const opened = { cols: side(input.cols), rows: side(input.rows), held: false }
+    // Kept through a dropped connection with its run, where its worker keeps all: what it prints and is typed, its own.
+    const kept =
+      keep !== undefined && release.keepsAll === true
+        ? makeKeptHelper(input.id, false, input.output, { shape: opened, front: input.front })
+        : undefined
     const record: Command = {
       ready: deferred(),
       exit: deferred(),
-      output: input.output,
-      front: input.front,
+      output: kept?.deliver ?? input.output,
+      front: kept?.front ?? input.front,
+      ...(kept === undefined ? {} : { kept }),
       phase: 'starting',
       checkout: false,
       delivery: new AbortController(),
@@ -318,9 +347,17 @@ export const makeManagedCommands = (
     active.set(input.id, record)
     post({
       case: 'terminalStart',
-      value: create(AgentTerminalStartSchema, { managed, directory: input.directory, cols: side(input.cols), rows: side(input.rows) }),
+      value: create(AgentTerminalStartSchema, { managed, directory: input.directory, cols: opened.cols, rows: opened.rows }),
     })
     await record.ready.promise
+    if (kept !== undefined)
+      return {
+        exit: kept.exit,
+        stop: kept.stop,
+        write: kept.write,
+        resize: (cols, rows) => kept.shape({ cols: side(cols), rows: side(rows) }),
+        hold: (held) => kept.shape({ held }),
+      }
     return {
       exit: record.exit.promise,
       stop: record.stop,
@@ -364,10 +401,15 @@ export const makeManagedCommands = (
         }
         const kept = command.kept
         if (kept !== undefined && keep !== undefined) {
-          // Its conversation outlives this stream: what it is sent and says, and its end, are its own (agentKept.ts).
+          // What it says outlives this stream: what it is sent and says, and its end, are its own (agentKept.ts).
           kept.bind(streamOf(commandId, command), 0)
           keep.set(commandId, kept)
-          command.ready.resolve({ exit: kept.exit, stop: kept.stop, write: kept.write, ownsProcess: () => !kept.settled() })
+          command.ready.resolve({
+            exit: kept.exit,
+            stop: kept.stop,
+            ownsProcess: () => !kept.settled(),
+            ...(command.write === undefined ? (previews === undefined ? {} : { preview: kept.preview }) : { write: kept.write }),
+          })
           return
         }
         command.ready.resolve({
@@ -403,6 +445,10 @@ export const makeManagedCommands = (
         keep?.delete(managed.commandId)
         command.kept.end(frame.value)
       }
+      // A worker of version 2 keeps a command's end, and what it said before it, until it hears the workspace has them: said
+      // again on its next stream where this one drops first.
+      if (release.keepsAll === true)
+        post({ case: 'managedEnded', value: create(AgentManagedRefSchema, { runId, commandId: managed.commandId }) })
     },
     close: (error: Error) => {
       for (const [id, command] of active) {
@@ -417,14 +463,16 @@ export const makeManagedCommands = (
       active.clear()
     },
     /**
-     * This stream ended and its run's worker keeps it: its helpers at work go on there, kept for the next stream to take up
-     * (`adopt`); anything else of it ends here, as `close` ends it.
+     * This stream ended and its run's worker keeps it: its helpers at work go on there (its commands and terminals too,
+     * where it keeps all), kept for the next stream to take up (`adopt`); anything else of it ends here, as `close` ends it.
      */
     detach: (error: Error) => {
       for (const [id, command] of active) {
         const kept = command.kept
         if (kept !== undefined && command.phase === 'running') {
           clearTimeout(command.timeout)
+          // Its previews were this stream's: one opened again goes through the next.
+          previews?.close(id)
           kept.unbind()
           continue
         }
@@ -439,15 +487,16 @@ export const makeManagedCommands = (
       active.clear()
     },
     /**
-     * A kept helper taken up again on this stream, its worker having taken `inputReceived` of what it was sent: what comes
-     * of it arrives here, and what is sent to it goes from here, the rest of what it was sent first. False where that rest
-     * isn't kept: it is stopped.
+     * A kept helper, command or terminal taken up again on this stream, its worker having taken `inputReceived` of what it
+     * was sent: what comes of it arrives here, and what is sent to it goes from here, the rest of what it was sent first.
+     * False where that rest isn't kept: it is stopped.
      */
     adopt: (kept: KeptHelper, inputReceived: number): boolean => {
       const record: Command = {
         ready: deferred(),
         exit: deferred(),
         output: kept.deliver,
+        ...(kept.front === undefined ? {} : { front: kept.front }),
         phase: 'running',
         checkout: kept.checkout,
         delivery: new AbortController(),

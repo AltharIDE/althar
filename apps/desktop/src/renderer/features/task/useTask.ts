@@ -325,6 +325,8 @@ export interface TaskModel {
   readonly mergeHere: () => Promise<void>
   /** Pushes what it merged here to the remotes its default branches follow. */
   readonly pushHere: () => Promise<void>
+  /** Try again, where its worker's last push failed: the worker pushes its branch, and the workspace takes it in. */
+  readonly pushFromWorker: () => Promise<void>
   /** Pushes its branch to its repositories' remotes, up to the heads shown, with the person's own git. */
   readonly pushBranch: () => Promise<void>
   /**
@@ -982,6 +984,13 @@ export const useTask = (threadId: string): TaskModel => {
       }, doing.mergeHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere({ taskId: snapshot.task.id })), doing.pushHere),
+    // Shown gone at once, as the push it asks for would leave it; back, with the worker's reason, where that push fails too.
+    pushFromWorker: () =>
+      act(
+        async () => (snapshot === null ? undefined : client.pushFromWorker({ taskId: snapshot.task.id })),
+        doing.pushFromWorker,
+        (task) => ({ ...task, notInWorkspace: null }),
+      ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushBranch: () =>
       act(async () => {

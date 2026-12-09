@@ -13,6 +13,7 @@ import { PrivateFileError } from '@althar/runtime/privateFiles'
 import { Effect } from 'effect'
 
 import { HostError, storageFailure } from '../config/errors'
+import { HOST_VERSION } from '../config/version'
 import { hostStatus } from '../service/status'
 import { readWorkspaceId } from '../updates/store'
 import { openWorkerStore } from './workerStore'
@@ -27,12 +28,15 @@ export const workerFailure = (error: unknown) =>
 export const configureWorkers = (options: WorkerWorkspacePaths, config: WorkerConfiguration | undefined) =>
   configure(options, config).pipe(Effect.mapError(workerFailure))
 
+/** Its workers, brought to its own release as they connect: one version for the workspace and its workers. */
+const ownRelease = (options: WorkerWorkspacePaths): WorkerWorkspacePaths => ({ ...options, release: HOST_VERSION })
+
 export const listenWorkers = (options: WorkerWorkspacePaths, workspaceId: string) =>
-  listen(options, workspaceId).pipe(Effect.mapError(workerFailure))
+  listen(ownRelease(options), workspaceId).pipe(Effect.mapError(workerFailure))
 
 /** Opens the workspace's worker port now, as its own authority: the person added a worker from a window. */
 export const openWorkers = (options: WorkerWorkspacePaths, workspaceId: string) =>
-  open(options, workspaceId).pipe(Effect.mapError(workerFailure))
+  open(ownRelease(options), workspaceId).pipe(Effect.mapError(workerFailure))
 
 export const workerCertificate = async (path: string) => {
   try {

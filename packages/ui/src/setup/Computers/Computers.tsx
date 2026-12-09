@@ -502,6 +502,8 @@ export interface ComputersProps {
   onUpdate?: ((ids: readonly string[]) => void) | undefined
   /** Takes back an update asked of a worker that hasn't started. */
   onCancelUpdate?: ((id: string) => void) | undefined
+  /** Updates these workers now, though they're at work: what runs there stops. */
+  onUpdateAnyway?: ((ids: readonly string[]) => void) | undefined
   /** The newest release published, where it's known: beside a worker's own, opened out. */
   newest?: string | undefined
   /** The workspace's projects, for a worker's projects to be picked from. */
@@ -547,6 +549,7 @@ export function Computers({
   onAtOnce,
   onUpdate,
   onCancelUpdate,
+  onUpdateAnyway,
   newest,
   allProjects,
   onProjects,
@@ -593,6 +596,7 @@ export function Computers({
           onAtOnce={onAtOnce === undefined ? undefined : (count) => onAtOnce(worker.id, count)}
           onUpdate={onUpdate}
           onCancelUpdate={onCancelUpdate}
+          onUpdateAnyway={onUpdateAnyway}
           newest={newest}
           allProjects={allProjects}
           onProjects={onProjects === undefined ? undefined : (ids) => onProjects(worker.id, ids)}
@@ -628,7 +632,7 @@ export function Computers({
         {...(list.length > 0 ? { action: <LinkButton onClick={onAdd}>{t.add}</LinkButton> } : {})}
       >
         <div className={s.workers}>
-          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           <div className={s.grid}>
             {workers === null ? (
               <span className={s.line}>{t.reading}</span>
@@ -723,6 +727,7 @@ function WorkerSheet({
   onAtOnce,
   onUpdate,
   onCancelUpdate,
+  onUpdateAnyway,
   newest,
   allProjects,
   onProjects,
@@ -745,6 +750,7 @@ function WorkerSheet({
   onAtOnce: ((count: number | null) => void) | undefined
   onUpdate: ((ids: readonly string[]) => void) | undefined
   onCancelUpdate: ((id: string) => void) | undefined
+  onUpdateAnyway: ((ids: readonly string[]) => void) | undefined
   newest: string | undefined
   allProjects: readonly { id: string; name: string }[] | undefined
   onProjects: ((projectIds: readonly string[]) => void) | undefined
@@ -775,7 +781,7 @@ function WorkerSheet({
     <div className={tt.opened}>
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
         <div className={s.body}>
-          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           {/* Offline: what it found of its way back, and what to do, before anything else about it. */}
           {worker.state === 'offline' && worker.away?.reach !== undefined && (
             <WorkerReachStrip reach={worker.away.reach} onCheck={onReach} />

@@ -21,7 +21,11 @@ import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../../store/instance/config'
 import { git, treeOf } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
-import { type CapturedWorkerCheckout, taskWorker } from '../../store/plans/workerExecution'
+import { taskWorker } from '../../store/plans/workerExecution'
+import { Connections } from '../../connections/connections'
+import { Ledger } from '@althar/persistence-sqlite'
+import { refusalWords } from '../../store/tools/toolRefusal'
+import { fromWorker } from '../../workspace/workers/workerPush'
 import { prepareWorkerFolder } from './workerFolder'
 
 type Bundle = Effect.Success<ReturnType<typeof prepareWorkerFolder>>
@@ -54,7 +58,10 @@ export class WorkerSnapshots extends Context.Service<
       const root = yield* Effect.scope
       const instance = yield* Instance
       const sql = yield* SqlClient.SqlClient
-      const workers = (yield* RuntimeConfig).workers
+      const config = yield* RuntimeConfig
+      const workers = config.workers
+      const connections = yield* Connections
+      const ledger = yield* Ledger
       const exports = new Map<string, Exported>()
       const reservations = new Map<string, number>()
       let active = 0
@@ -98,46 +105,33 @@ export class WorkerSnapshots extends Context.Service<
                     return yield* noSnapshot()
                   const workerId = yield* taskWorker(input.taskId)
                   if (workerId === null) return yield* noSnapshot()
-                  let captures: ReadonlyMap<string, CapturedWorkerCheckout> | undefined
-                  // Nothing of the task open on its worker: the workspace's copy is all of its work, unless its folder there closed
-                  // before its last changes came back.
-                  const open = workers?.holds?.({ projectId: input.projectId, workerId, worktree: first.path }) ?? true
-                  // Asked of the worker, a copy the workspace knows is behind isn't given as the worker's; asked of the workspace, it is.
-                  const behind =
-                    open || input.source !== 'worker'
-                      ? undefined
-                      : folders.map(({ path }) => workers?.behind?.(path)).find((one) => one !== undefined)
-                  if (behind !== undefined) return yield* blocked('behind', behind)
-                  if (input.source === 'worker' && open) {
-                    const capture = workers?.captureCheckouts
-                    if (capture === undefined) return yield* blocked('unavailable')
-                    captures = yield* capture({ projectId: input.projectId, workerId, worktree: first.path }).pipe(
-                      Effect.mapError((error) => blocked('worker_said', error.message)),
+                  // Asked of the worker, its work goes up from there first and comes into the workspace's copy, as its branch then is;
+                  // asked of the workspace, its copy as it stands. A folder there that took with it what wasn't pushed says so.
+                  if (input.source === 'worker') {
+                    const unpushed = yield* fromWorker(input.taskId).pipe(
+                      Effect.provideService(Connections, connections),
+                      Effect.provideService(Ledger, ledger),
+                      Effect.provideService(Instance, instance),
+                      Effect.provideService(RuntimeConfig, config),
                     )
+                    if (unpushed !== null) return yield* blocked('worker_said', refusalWords(unpushed))
+                    const behind = folders.map(({ path }) => workers?.behind?.(path)).find((one) => one !== undefined)
+                    if (behind !== undefined) return yield* blocked('behind', behind)
                   }
                   const bundles = new Map<string, Bundle>()
                   let remaining = MAX_WORKER_SET_BYTES
                   for (const folder of folders) {
-                    const captured = captures?.get(folder.path)
-                    if (captures !== undefined && captured === undefined) return yield* blocked('unstaged')
-                    const bundle = yield* prepareWorkerFolder(
-                      folder.path,
-                      { maxBytes: Math.min(MAX_WORKER_BUNDLE_BYTES, remaining) },
-                      true,
-                      captured?.index,
-                    )
+                    const bundle = yield* prepareWorkerFolder(folder.path, { maxBytes: Math.min(MAX_WORKER_BUNDLE_BYTES, remaining) }, true)
                     bundles.set(folder.id, bundle)
                     remaining -= bundle.size
                   }
                   for (const folder of folders) {
                     const bundle = bundles.get(folder.id)!
                     const head = yield* git(folder.path, 'rev-parse', '--verify', 'HEAD')
-                    const captured = captures?.get(folder.path)
                     if (
                       bundle.head !== head ||
                       bundle.tree !== (yield* treeOf(folder.path)) ||
-                      (captured !== undefined && (bundle.head !== captured.head || bundle.tree !== captured.tree)) ||
-                      bundle.index !== (captured?.index ?? (yield* git(folder.path, 'write-tree')))
+                      bundle.index !== (yield* git(folder.path, 'write-tree'))
                     )
                       return yield* blocked('moved')
                   }

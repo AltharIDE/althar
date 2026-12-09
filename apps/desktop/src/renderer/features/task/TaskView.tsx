@@ -241,6 +241,7 @@ export const text = {
   /** Puts the task's page beside its conversation, and takes it away. */
   pageKbd: 'p',
   dismiss: 'Dismiss',
+  tryAgain: 'Try again',
   files: (count: number) => (count === 1 ? '1 file' : `${count} files`),
   reviewDiff: 'Review the changes',
   diffKey: modKey('D'),
@@ -1552,8 +1553,15 @@ export function TaskView({
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
                 </div>
               )}
-              {/* Its lead's last work still on its worker: why Ship and Merge wait, until it comes back. */}
-              {snapshot.task.notInWorkspace != null && <div>{snapshot.task.notInWorkspace}</div>}
+              {/* Its worker's last push of its branch failed: why, in the host's words, until one goes. */}
+              {snapshot.task.notInWorkspace != null && (
+                <div>
+                  {snapshot.task.notInWorkspace}{' '}
+                  <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
+                    {text.tryAgain}
+                  </LinkButton>
+                </div>
+              )}
               {line !== null && <div>{line}</div>}
               {pinned.back}
             </>

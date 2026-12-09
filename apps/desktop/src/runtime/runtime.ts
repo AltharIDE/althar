@@ -31,6 +31,8 @@ import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
 import { workersForProfile } from './workers'
+// The worker release built from the same commit as this app (apps/host's package): the one its workers run.
+import hostPackage from '../../../host/package.json'
 
 /*
  * The runtime, in Electron's utility process (ADR-003). It opens the profile,
@@ -328,7 +330,8 @@ const program = Effect.gen(function* () {
       : undefined
   parent.postMessage({ type: 'startup-stage', stage: 'data' })
   const workerWorkspace = yield* workersForProfile(
-    { profile, worktrees: options.worktreeRoot },
+    // Its workers, brought to the worker release built beside this app as they connect: one release for both.
+    { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
       parent.postMessage({ type: 'usage', usage: { name: 'worker_connection', properties: { outcome } }, usageAt: Date.now() })
     },

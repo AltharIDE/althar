@@ -114,10 +114,11 @@ export const WorkerUpdateWait = Schema.Struct({
 export type WorkerUpdateWait = typeof WorkerUpdateWait.Type
 
 /**
- * Where an update the person asked of a worker stands on its workspace: asked (until it connects; connected, it waits), started
- * (told to the worker, so no longer taken back), waiting (something runs there: the workspace's work, which it says where it
- * knows it, or the worker's own; it's told as soon as that's over, and takes no new task meanwhile), or how it ended: on a
- * new release (`done`), with nothing newer it trusts (`current`), or failed, and why. One that ended is said for a while,
+ * Where a worker's update to its workspace's own release stands on its workspace, asked as it connected on another or by the person:
+ * asked (until it connects; connected, it waits), started (told to the worker, so no longer taken back), waiting
+ * (something runs there: the workspace's work, which it says where it knows it, or the worker's own; it's told as soon as
+ * that's over, or at once where the person says to update anyway, and takes no new task meanwhile), or how it ended: on a
+ * new release (`done`), on the one named already (`current`), or failed, and why. One that ended is said for a while,
  * then not at all.
  */
 export const WorkerUpdate = Schema.Union([
@@ -178,12 +179,17 @@ export const WorkspaceWorker = Schema.Struct({
   /** It updates when its workspace asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
   updatesOnRequest: Schema.optionalKey(Schema.Boolean),
   /**
+   * Its updater takes its workspace's release and moves anyway where the person says (`UpdateWorker` `anyway`): one of 0.3.4
+   * or before updates to the newest release it finds, and only between its runs.
+   */
+  takesNamedRelease: Schema.optionalKey(Schema.Boolean),
+  /**
    * Of it and its workspace, the one to update for the protocol they speak, where one is: connected, the worker, a version
    * behind its workspace, which serves it all the same; not, the one whose version keeps it from connecting. None from an
    * older workspace; `unknown`, one a newer workspace names that this client doesn't.
    */
   behind: Schema.optionalKey(OpenLiterals(['worker', 'workspace'], 'unknown')),
-  /** Where an update the person asked of it stands, where one was. */
+  /** Where its update to its workspace's release stands, where one was asked. */
   update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */
   readiness: Schema.optionalKey(WorkerReadiness),
@@ -216,6 +222,11 @@ export const WorkspaceWorkers = Schema.Struct({
   adds: Schema.optionalKey(Schema.Boolean),
   /** Where a worker may reach the workspace now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
   addresses: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * The worker release the workspace brings its workers to as they connect, its own (0.3.5); none from an older workspace, which
+   * named none.
+   */
+  release: Schema.optionalKey(Schema.String),
 })
 
 export type WorkspaceWorkers = typeof WorkspaceWorkers.Type
@@ -253,10 +264,11 @@ export const WorkersApi = RpcGroup.make(
   /** Takes a worker out of this workspace: its certificate is no longer accepted, and it gets no more work. */
   command('RemoveWorker', { workerId: WorkerId }, Schema.Void, { socket: true, admin: true }),
   /**
-   * Asks a worker to update now, as its hourly timer would: at once where it is between runs, else once its run ends or
-   * it connects. Its update unfolds on `WorkspaceWorker.update`. Refused for a worker that can't be asked.
+   * Asks a worker to update to the workspace's own release now, as the workspace does as it connects on another: at once where it is
+   * between runs, else once its run ends or it connects; `anyway`, at once whatever runs there, which stops. Its update
+   * unfolds on `WorkspaceWorker.update`. Refused for a worker that can't be asked.
    */
-  command('UpdateWorker', { workerId: WorkerId }, Schema.Void, { socket: true }),
+  command('UpdateWorker', { workerId: WorkerId, anyway: Schema.optionalKey(Schema.Boolean) }, Schema.Void, { socket: true }),
   /** Takes back an update asked of a worker that hasn't started yet. */
   command('CancelWorkerUpdate', { workerId: WorkerId }, Schema.Void, { socket: true }),
   /**

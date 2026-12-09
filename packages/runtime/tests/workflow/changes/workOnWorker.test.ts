@@ -2,7 +2,6 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { type ProjectWorker, readyText, readyWordOf } from '@althar/contracts'
-import { AgentRequestFailed } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -15,16 +14,17 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Runs } from '../../../src/workflow/runs/runs'
 import { Sessions } from '../../../src/sessions/sessions'
-import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
+import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { ask, cards, git, hostOf, mergeHere, opened, PASSED, taskBranch, worktreeOf } from '../../support/conflictsSupport'
 import { fakeConnectors, hosted, repository, runtime, until } from '../../support/support'
+import { checkoutThere, commitThere, pushedFrom, withOrigin, type WorkerPush } from '../../support/workerPushes'
 
 /*
- * A task whose lead worked on a worker, with its last work still there: the
- * worker isn't connected, so it hasn't come back. Nothing of the workspace's copy
- * behind it ships, merges or is pushed, nor does its folder go once it is
- * finished, until it has; its card says why, and reads not ready to accept.
- * Once it has come back, each goes as it would.
+ * A task whose lead worked on a worker, with its last work still there: the worker's checkout is the task's own copy of
+ * it, and the worker sends its commits back over its own connection before the workspace ships, merges or pushes it. While the
+ * worker isn't connected it can't, so nothing of the workspace's copy behind it ships, merges or is pushed, nor does its folder
+ * go once it is finished; its card says why, and reads not ready to accept. Once the worker sends, each goes as it would,
+ * on what it sent, from the workspace's copy.
  */
 
 const workerId = 'wrk_' + '7'.repeat(32)
@@ -42,34 +42,37 @@ const hermes: ProjectWorker = {
   },
 }
 
-/** What the workspace is told of a task's work its worker kept while it wasn't connected: why its last changes aren't here. */
-const KEPT = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back. Ship and Merge wait for it.'
+/** What the task's card says while its worker isn't connected to push its work. */
+const KEPT = 'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.'
 
 /**
- * A worker that keeps the task's last work while it isn't connected, as the workspace's record of it says, and sends it
- * workspace once it is (`back`): until then, a checkpoint asked of it fails.
+ * A worker that keeps the task's checkout while it isn't connected, as the workspace's record of it says, and pushes its branch
+ * from there once it is (`back`): until then, a push asked of it fails as one of a worker away does. Its checkout is made
+ * from the workspace's copy as a start sends it (`checkoutOf`), where the lead's work since is.
  */
 const keeping = () => {
   let connected = false
-  let asked = 0
+  let checkout: string | undefined
+  const pushes: Array<{ readonly worktree: string }> = []
   const platform: WorkerExecutionPlatform = {
     list: () => [hermes],
     open: () => Effect.die('Nothing opens on the worker here.'),
-    checkpointWorktree: () =>
-      Effect.suspend(() => {
-        asked += 1
-        return connected
-          ? Effect.void
-          : Effect.fail(
-              new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'hermes-box isn’t connected.' }),
-            )
+    pushFrom: (input) =>
+      Effect.suspend((): WorkerPush => {
+        pushes.push({ worktree: input.worktree })
+        if (!connected)
+          return Effect.fail(
+            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t send the task’s work here now.' }),
+          )
+        return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
     away: () => (connected ? undefined : { workerId, why: 'kept' }),
   }
   return {
     platform,
     back: () => void (connected = true),
-    asked: () => asked,
+    pushes,
+    checkoutOf: (worktree: string) => (checkout ??= checkoutThere(worktree)),
   }
 }
 
@@ -116,38 +119,43 @@ const ship = (taskId: string) =>
   })
 
 describe('a task whose last work is still on its worker', () => {
-  it.live('holds Ship, its card saying why and not ready to accept, and ships once the work has come back', () => {
+  it.live('holds Ship while its worker can’t push, its card saying why, and ships what the worker pushes once it can', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)
     const worker = keeping()
     return Effect.gen(function* () {
       const { projectId, taskId, threadId } = yield* opened(working, '')
       yield* placed(taskId, threadId)
-      // What the lead committed since its pull request opened came back with an earlier sync, and waits to go up.
+      // What the lead committed on the worker since its pull request opened: there only, and waiting to go up.
       const { path } = yield* worktreeOf(taskId)
       const pushed = git(bare, 'rev-parse', taskBranch(bare) ?? '')
-      writeFileSync(join(path, 'retry.txt'), 'twice\n')
-      git(path, 'add', '-A')
-      git(path, 'commit', '-q', '-m', 'Retry twice')
+      const there = worker.checkoutOf(path)
+      const retry = commitThere(there, 'retry.txt', 'twice\n', 'Retry twice')
+      // Its turn's end asks it for its work already, where the project pushes by itself: away, nothing comes.
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotInWorkspace', 'kept', 'hermes-box'])
+      // Asked to send its work from the task's folder there, over its own connection.
+      assert.deepInclude(worker.pushes, { worktree: path })
       const [held] = yield* cards(projectId)
       assert.strictEqual(held?.notInWorkspace, KEPT)
       assert.strictEqual(readyWordOf(held!), readyText.blocked)
-      assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotInWorkspace', 'kept', 'hermes-box'])
       // Nothing of the workspace's copy went up.
       assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), pushed)
       worker.back()
+      yield* ship(taskId)
+      // The worker sent its work over its own connection, and the workspace's copy is at it; Ship publishes the branch from there,
+      // as for a task here, and what went is all of it.
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
+      yield* until(
+        Effect.sync(() => git(bare, 'rev-parse', taskBranch(bare) ?? '')),
+        (head) => head === retry,
+      )
       const [home] = yield* cards(projectId)
       assert.isUndefined(home?.notInWorkspace)
       assert.notStrictEqual(readyWordOf(home!), readyText.blocked)
-      yield* ship(taskId)
-      yield* until(
-        Effect.sync(() => [git(bare, 'rev-parse', taskBranch(bare) ?? '')]),
-        ([there]) => there === git(path, 'rev-parse', 'HEAD'),
-      )
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 
-  it.live('holds the merge of its pull request, and merges once the work has come back', () => {
+  it.live('holds the merge of its pull request, and merges what the worker pushed once it can', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)
     const worker = keeping()
@@ -156,35 +164,50 @@ describe('a task whose last work is still on its worker', () => {
       yield* placed(taskId, threadId)
       const [card] = yield* cards(projectId)
       const url = card?.change?.url ?? ''
-      const head = git(bare, 'rev-parse', taskBranch(bare) ?? '')
+      const { path } = yield* worktreeOf(taskId)
+      const seen = git(bare, 'rev-parse', taskBranch(bare) ?? '')
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
       const changes = yield* Changes
-      assert.deepStrictEqual(tagOf(yield* Effect.flip(changes.merge(taskId, head, url))), ['NotInWorkspace', 'kept', 'hermes-box'])
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(changes.merge(taskId, seen, url))), ['NotInWorkspace', 'kept', 'hermes-box'])
       assert.strictEqual((yield* cards(projectId))[0]?.change?.state, 'open')
+      assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), seen)
       worker.back()
-      yield* changes.merge(taskId, head, url)
+      // What the person saw isn't all of it: the worker's push went first, and the pull request's head moved on with it.
+      assert.strictEqual(tagOf(yield* Effect.flip(changes.merge(taskId, seen, url)))[0], 'ChangedSinceSeen')
+      assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), retry)
+      assert.notStrictEqual((yield* cards(projectId))[0]?.change?.state, 'merged')
+      yield* changes.merge(taskId, retry, url)
       yield* until(cards(projectId), (all) => all[0]?.change?.state === 'merged')
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 
-  it.live('holds its merge here, and merges once the work has come back', () => {
-    const working = repository()
+  it.live('holds its merge here, and merges once the worker has pushed its work', () => {
+    const { working, origin } = withOrigin()
     const worker = keeping()
     return Effect.gen(function* () {
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]', true)
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const taskId = ready?.taskId ?? ''
       yield* placed(taskId, ready?.threadId ?? '')
+      const { path } = yield* worktreeOf(taskId)
+      const seen = git(path, 'rev-parse', 'HEAD')
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
       const main = git(working, 'rev-parse', 'main')
       assert.deepStrictEqual(tagOf(yield* Effect.flip(mergeHere(taskId))), ['NotInWorkspace', 'kept', 'hermes-box'])
       assert.strictEqual(git(working, 'rev-parse', 'main'), main)
       worker.back()
       yield* mergeHere(taskId)
+      // The worker sent its work first, over its own connection, nothing of it to the project's remote, and the workspace took it:
+      // nothing of the lead's work there is left behind. What the person saw merged.
+      assert.strictEqual(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/althar'), '')
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
       assert.notStrictEqual(git(working, 'rev-parse', 'main'), main)
-      assert.isAbove(worker.asked(), 1)
+      assert.strictEqual(git(working, 'merge-base', '--is-ancestor', seen, 'main'), '')
+      assert.isAbove(worker.pushes.length, 1)
     }).pipe(Effect.provide(onRuntime(worker.platform)))
   })
 
-  it.live('keeps its folder once it is finished, by itself and by hand, and lets it go once the work has come back', () => {
+  it.live('keeps its folder once it is finished, by itself and by hand, and lets it go once the worker has none of it', () => {
     const worker = keeping()
     return Effect.gen(function* () {
       const projects = yield* Projects
@@ -202,7 +225,7 @@ describe('a task whose last work is still on its worker', () => {
       git(worktree, 'add', '.')
       git(worktree, 'commit', '-q', '-m', 'Add a retry')
       yield* sql`UPDATE tasks SET state = 'done', settled_at = ${new Date(Date.now() - 86_400_000).toISOString()} WHERE id = ${task.taskId}`
-      // As it finishes, by itself: it stays, as more of it is still to come into it.
+      // As it finishes, by itself: it stays, as its worker still keeps work of it that may not have gone up.
       yield* cleanup.sweep
       assert.isTrue(existsSync(worktree))
       assert.deepStrictEqual((yield* cleanup.list).folders, [])

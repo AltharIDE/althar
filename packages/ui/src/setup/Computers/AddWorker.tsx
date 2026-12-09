@@ -145,7 +145,7 @@ export const addWorkerText: AddWorkerText = {
   downloading: (done, all) => `Downloading · ${done} of ${all} MB`,
   checked: (version) => `${version}, signature checked`,
   enrolled: (workspace) => `Signed by ${workspace}`,
-  started: 'Starts with the machine, updates itself',
+  started: 'Starts with the machine, updates as it connects',
   firstTime: 'First time on this machine',
   isThisKey: (name) => `Is this ${name}’s key?`,
   keyWhere: {

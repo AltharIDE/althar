@@ -1,6 +1,6 @@
 import { X509Certificate, createPrivateKey, createPublicKey } from 'node:crypto'
-import { execFile, spawn } from 'node:child_process'
-import { constants, existsSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -16,7 +16,7 @@ import { Effect, Schema } from 'effect'
 
 import { HOST_VERSION } from '../config/version'
 import { privateDirectory, readPrivate, writePrivate } from '../config/privateFiles'
-import { authenticateRelease, verifyRelease } from '../updates/release'
+import { authenticateRelease } from '../updates/release'
 import { downloadRelease, getUpdateBytes } from '../updates/network'
 import { extractRelease } from '../updates/archive'
 import { bringProgram, workerAgentsIn } from '../worker/workerAgents'
@@ -50,17 +50,17 @@ import {
  * - `sign-in --agent <id> --way <browser|device>`: the agent's own program first, where it isn't on the worker yet
  *   (adopted from a release here, or downloaded); then its own sign-in, as Althar runs it on a workspace, its steps said as
  *   JSON lines; a code pasted back comes in on stdin.
- * - `update`: its timer's, hourly: a newer signed worker release, from where the workspace's come from, verified, unpacked
- *   and switched to while the worker runs no task and none can start, and the worker started again on it; and its check
- *   again. One that knows it comes as its base, without the agents' own programs, and readies those of the agents signed
- *   in here by its own commands (`prepare`) before the worker moves to it. A task that started while it got the release
- *   keeps it from switching: the release stays unpacked, and a later update, once no task runs, switches to it without
- *   getting it again.
+ * - `update`: the release its workspace names as the worker connects on another (`update-to`, kept by the worker), that
+ *   version exactly, signed by the key it was installed with: unpacked into a folder of its own and switched to while the
+ *   worker runs no task, or at once where the person said to update anyway, and the worker started again on it. It comes
+ *   as its base, without the agents' own programs, and readies those of the agents signed in here by its own commands
+ *   (`prepare`) before the worker moves to it. A task that started while it got the release keeps it from switching: the
+ *   release stays unpacked, and its workspace asks again once the worker is free. Nothing else runs it: no timer, no feed.
  * - `prepare`: the programs of the agents signed in here, for this release: each adopted or downloaded. One that can't
  *   be is said, and the worker moves all the same; its check brings it later.
- * - The updater holds back a release past the protocol its workspace speaks, as its worker keeps it from its workspace's hello,
- *   and one that couldn't start here: it checks the new release's worker starts before moving to it, and goes back to
- *   the release before where the worker's service doesn't stay up on it, at once, rather than starting it again and again.
+ * - The updater holds back a release that couldn't start here: it checks the new release's worker starts before moving
+ *   to it, and goes back to the release before where the worker's service doesn't stay up on it, at once, rather than
+ *   starting it again and again.
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (worker/workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
  *   worker's service runs it (`althar-worker-check.service`), and the window's Check again runs it over SSH.
@@ -89,6 +89,10 @@ const unitsFolder = (env: NodeJS.ProcessEnv = process.env) => join(env.XDG_CONFI
 const SERVICE = 'althar-worker.service'
 /** Its check, as a unit of its own: started each time the worker's service starts. */
 const CHECK_SERVICE = 'althar-worker-check.service'
+/** Its update, which the worker starts as its workspace asks (apps/worker's update.rs). */
+const UPDATE_SERVICE = 'althar-worker-update.service'
+/** The hourly timer releases before this one updated on: removed where it's still there (`dropTimer`). */
+const OLD_TIMER = 'althar-worker-update.timer'
 
 /** The system's processor, as releases name it. */
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64'
@@ -247,11 +251,6 @@ export interface WorkerSystem {
   readonly starts: (release: string) => Promise<boolean>
   /** Whether the worker's service stays up once started again on a release: running a while after, not restarting itself. */
   readonly stays: () => Promise<boolean>
-  /**
-   * Runs `work` with no run starting here meanwhile (`holdingRuns`): what it said, or false, without running it, where a
-   * run holds the worker.
-   */
-  readonly alone: (work: () => Promise<boolean>) => Promise<boolean>
   /** How `reach` tries an address (worker/workerReach.ts), and this computer's own network. */
   readonly dial?: Dial
   readonly network?: () => OwnNetwork
@@ -318,30 +317,6 @@ const staysUp = async () => {
   return (await shown()).active === 'active'
 }
 
-/**
- * Runs `work` holding `lock` exclusive, taken without waiting: the lock each of the worker's runs holds shared from the
- * moment its workspace places it here to its end (apps/worker's `agent_reservation.rs`). A run its workspace places meanwhile can't
- * take it, so the worker turns it away as busy and its workspace places it again. False, without running `work`, where a run
- * holds it. Opened here as the worker opens it, private, so a worker that finds it made here still takes it; `flock`
- * locks what's open here, and it's let go as it closes.
- */
-export const holdingRuns = async (lock: string, work: () => Promise<boolean>) => {
-  const file = await fs.open(lock, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
-  try {
-    const taken = await new Promise<boolean>((resolve, reject) => {
-      const locking = spawn('/usr/bin/flock', ['--exclusive', '--nonblock', '3'], { stdio: ['ignore', 'ignore', 'ignore', file.fd] })
-      locking.on('error', reject)
-      locking.on('exit', (code) => resolve(code === 0))
-    })
-    return taken && (await work())
-  } finally {
-    await file.close()
-  }
-}
-
-/** Where the worker's runs hold it: the login's own runtime folder, as the worker finds it. */
-const RUNS_LOCK = join('/run/user', String(process.geteuid?.()), 'althar-worker-agent.lock')
-
 let system: WorkerSystem = {
   systemctl: async (args) => (await run('systemctl', ['--user', ...args], { timeout: 30_000 })).stdout,
   signedIn: async (agent) => signedInAs((await Effect.runPromise(signInCheck(agent, process.execPath))).status),
@@ -360,7 +335,6 @@ let system: WorkerSystem = {
       () => false,
     ),
   stays: staysUp,
-  alone: (work) => holdingRuns(RUNS_LOCK, work),
 }
 /** For tests: the system it runs on, in part; puts it back when called. */
 export const withWorkerSystem = (given: Partial<WorkerSystem>) => {
@@ -388,7 +362,7 @@ const renderUnits = (folder: string, program: string, [entry, ...rest]: Awaited<
   const node = [join(current, 'node', 'bin', 'node'), join(current, entry), ...rest].join(' ')
   return {
     // Each time it starts, its check runs again beside it: what an administrator let since (the sandbox's AppArmor rule,
-    // a kernel switch) is said to the workspace within seconds, not at the next hourly update.
+    // a kernel switch) is said to the workspace within seconds.
     [SERVICE]: `[Unit]
 Description=Althar worker
 Wants=network-online.target
@@ -411,23 +385,13 @@ Description=Althar worker check
 Type=oneshot
 ExecStart=${node} check
 `,
-    'althar-worker-update.service': `[Unit]
+    // Its update, to the release its workspace names as it connects (`update`): started by the worker alone, never on a timer.
+    [UPDATE_SERVICE]: `[Unit]
 Description=Althar worker update
 
 [Service]
 Type=oneshot
 ExecStart=${node} update
-`,
-    'althar-worker-update.timer': `[Unit]
-Description=Check for a newer Althar worker every hour
-
-[Timer]
-OnBootSec=10min
-OnUnitActiveSec=1h
-RandomizedDelaySec=10min
-
-[Install]
-WantedBy=timers.target
 `,
   }
 }
@@ -438,6 +402,18 @@ const writeUnits = async (folder: string, program: string) => {
   await fs.mkdir(units, { recursive: true, mode: 0o700 })
   const commands = await commandsOf(join(program, 'current'))
   for (const [name, text] of Object.entries(renderUnits(folder, program, commands))) await writePrivate(join(units, name), text, true)
+}
+
+/**
+ * The hourly timer a release before this one updated the worker on, stopped and gone: its workspace brings it to its own
+ * release as it connects now. Run by its check, which each start of the worker runs on the release it moved to.
+ */
+const dropTimer = async () => {
+  const timer = join(unitsFolder(), OLD_TIMER)
+  if (!existsSync(timer)) return
+  await systemctl('disable', '--now', OLD_TIMER).catch(() => '')
+  await fs.rm(timer, { force: true })
+  await systemctl('daemon-reload').catch(() => '')
 }
 
 /** A failure in its own words, by its code; said at `step` where that isn't the command's own. */
@@ -538,10 +514,10 @@ export const enroll = async (raw: unknown, out: (text: string) => void, first: R
   await linkAll(folder, current)
   const { agents: found } = await checkAgents(folder)
   await writeUnits(folder, program)
+  await dropTimer()
   await systemctl('daemon-reload')
-  await systemctl('enable', SERVICE, 'althar-worker-update.timer')
+  await systemctl('enable', SERVICE)
   await systemctl('restart', SERVICE)
-  await systemctl('start', 'althar-worker-update.timer')
   say(out, { step: 'start', state: 'done', workerId: grant.workerId, agents: found })
   // A test run, so what would fail a task fails here: the sandbox started, and each signed-in agent started once.
   await check(out).catch((error: unknown) =>
@@ -571,6 +547,7 @@ export const check = async (out: (text: string) => void, wanted: ReadonlyArray<s
   const folder = workerFolder()
   const current = join(programFolder(), 'current')
   say(out, { step: 'check', state: 'started' })
+  await dropTimer().catch(() => undefined)
   // An agent signed in here whose program went missing comes back first, as an update would have brought it.
   await prepareAgents(running(), out, wanted).catch(() => 0)
   if (wanted.length > 0) await writeAgents(folder, current)
@@ -823,7 +800,7 @@ export const bringAgent = async (id: string, out: (text: string) => void) => {
 /**
  * The programs of the agents signed in here, there for `release` before the worker runs on it: each adopted from a
  * release here that carries it, else downloaded. The updater runs it with the new release's own commands, whose pins
- * are the ones it needs; the hourly check runs it too, for one that went missing. An agent that can't be brought is
+ * are the ones it needs; its check runs it too, for one that went missing. An agent that can’t be brought is
  * said, and the rest go on; how many couldn't is what it returns.
  */
 export const prepareAgents = async (release: string, out: (text: string) => void, wanted: ReadonlyArray<string> = []) => {
@@ -902,44 +879,57 @@ export const signIn = async (id: string, way: SignInWay, out: (text: string) => 
 }
 
 /**
- * The newer signed worker release, where there is one: verified against the key the worker was installed with. A worker
- * installed from a workspace's release, before workers had their own, moves to the worker's own release of the same version.
+ * The release its workspace named (`update-to`, which the worker keeps as its workspace asks: apps/worker's update.rs), got and moved
+ * to: that version exactly, a worker release signed by the key the worker was installed with, into a folder of its own
+ * (`bundle-<sha256>`, which nothing changes once it is there), and the worker started again on it. Its workspace names its own
+ * release as the worker connects on another, so the two run one release; an older one, where the workspace is older, too.
+ * Nothing runs it otherwise: no timer, no feed of newer releases. While a task runs here it says so and waits, its workspace
+ * asking again once it's free, unless the person said to update anyway: then what runs here stops, and it moves now.
  */
 export const update = async (out: (text: string) => void, fetcher: typeof fetch = fetch) => {
+  const folder = workerFolder()
+  const asked = await askedRelease(folder)
+  // None named, as by an older workspace: nothing to move to.
+  if (asked === undefined) return noUpdate(out)
   const program = programFolder()
   const current = await fs.realpath(join(program, 'current'))
   const keys = [(await fs.readFile(join(current, '.release-key'), 'utf8')).trim()]
   const installed = authenticateRelease(await fs.readFile(join(current, '.manifest')), keys, ARCH)
-  const moving = (installed.manifest.product ?? 'host') === 'host'
-  const feed = (await readPrivate(join(workerFolder(), 'update-feed'), 2048))?.toString('utf8').trim()
-  const bytes = feed === undefined || feed === '' ? await latestManifest(fetcher) : await getUpdateBytes(feed, 262_144, fetcher)
-  let verified: ReturnType<typeof verifyRelease>
-  try {
-    verified = verifyRelease(bytes, {
-      keys,
-      arch: installed.manifest.arch,
-      now: Date.now(),
-      minimumSequence: installed.manifest.sequence,
-      installedVersion: HOST_VERSION,
-      product: 'worker',
-      sameRelease: moving,
-    })
-  } catch {
+  // The one installed: nothing to move to. A worker installed from a workspace’s release, before workers had their own, moves
+  // to the worker’s own of the same release.
+  const on = installed.manifest.version
+  if (asked.release === on && installed.manifest.product === 'worker') {
+    await fs.rm(join(folder, ASKED), { force: true })
     return noUpdate(out)
   }
-  const folder = workerFolder()
-  // None past the protocol its workspace speaks, as its last hello said (apps/worker's update.rs), else past the one it speaks
-  // now: a worker ahead of its workspace is refused there until Althar on the workspace updates. Nor one that couldn't start here.
-  const workspaceSpeaks =
-    Number((await readPrivate(join(folder, HOME_PROTOCOL), 64).catch(() => null))?.toString('utf8').trim() ?? '') ||
-    installed.manifest.workerProtocol
-  const ahead =
-    verified.manifest.workerProtocol !== undefined && workspaceSpeaks !== undefined && verified.manifest.workerProtocol > workspaceSpeaks
-  const failedHere =
-    (await readPrivate(join(folder, DID_NOT_START), 64).catch(() => null))?.toString('utf8').trim() === verified.manifest.version
-  if (ahead || failedHere) return noUpdate(out, { held: verified.manifest.version, why: ahead ? 'workspace' : 'did-not-start' })
-  const waiting = () => say(out, { step: 'update', state: 'waiting', version: verified.manifest.version })
-  if (await busy()) return waiting()
+  // Said once: a later run (Update on the worker by hand) takes the same release, and waits for its tasks again.
+  if (asked.anyway) await writePrivate(join(folder, ASKED), `${asked.release}\n`, true)
+  const failure = (code: string, message: string) => say(out, { step: 'update', state: 'failed', code, version: asked.release, message })
+  let bytes: Uint8Array
+  try {
+    bytes = await getUpdateBytes(await manifestAddress(folder, asked.release), 262_144, fetcher)
+  } catch {
+    return failure('NoRelease', `Release ${asked.release} isn’t published for this worker, so it runs on ${on}.`)
+  }
+  let verified: ReturnType<typeof authenticateRelease>
+  try {
+    verified = authenticateRelease(bytes, keys, installed.manifest.arch)
+    const now = Date.now()
+    if (
+      verified.manifest.version !== asked.release ||
+      verified.manifest.product !== 'worker' ||
+      Date.parse(verified.manifest.publishedAt) > now + 300_000 ||
+      Date.parse(verified.manifest.expiresAt) <= now
+    )
+      throw new Error('Not the release asked for.')
+  } catch {
+    return failure('ReleaseRejected', `Release ${asked.release} failed its check here, so the worker runs on ${on}.`)
+  }
+  // One that couldn't start here, or didn't stay up, isn't tried again: its workspace names another once it updates.
+  if ((await readPrivate(join(folder, DID_NOT_START), 64).catch(() => null))?.toString('utf8').trim() === asked.release)
+    return noUpdate(out, { held: asked.release, why: 'did-not-start' })
+  const waiting = () => say(out, { step: 'update', state: 'waiting', version: asked.release })
+  if (!asked.anyway && (await busy())) return waiting()
   // A release that knows it comes as its base, without the agents' own programs: those of the agents signed in here are
   // readied by its own commands before the worker moves to it (`prepare`). One from before comes whole.
   const first = verified.manifest.base ?? {
@@ -955,19 +945,13 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
       missing = (await system.prepare(release)) ?? []
       return true
     } catch {
-      // Not moved to: the worker runs on as it was, and tries again at its next check.
-      say(out, {
-        step: 'update',
-        state: 'failed',
-        code: 'NotReady',
-        version: verified.manifest.version,
-        message: 'The agents signed in here couldn’t be readied for the new release. The worker runs on as it was.',
-      })
+      // Not moved to: the worker runs on as it was, and its workspace asks again as it next connects.
+      failure('NotReady', 'The agents signed in here couldn’t be readied for the new release. The worker runs on as it was.')
       return false
     }
   }
-  // Got and unpacked by an update a task kept from switching to it (below): it's there whole, as a release only comes to
-  // its folder once it is, and is readied again, for an agent signed in since.
+  // Got and unpacked before, by an update a task kept from moving to it, or the release before it: it's there whole, as a
+  // release only comes to its folder once it is, and is readied again, for an agent signed in since.
   const staged = await fs.stat(target).then(
     (stat) => stat.isDirectory(),
     () => false,
@@ -993,16 +977,17 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   }
   // One whose worker can't start here at all (its processor, a library it needs) isn't moved to, nor tried again.
   if (!(await system.starts(target))) {
-    await writePrivate(join(folder, DID_NOT_START), `${verified.manifest.version}\n`, true)
+    await writePrivate(join(folder, DID_NOT_START), `${asked.release}\n`, true)
     await fs.rm(target, { recursive: true, force: true })
-    return say(out, {
-      step: 'update',
-      state: 'failed',
-      code: 'DidNotStart',
-      version: verified.manifest.version,
-      message: `Release ${verified.manifest.version} couldn’t start on this worker. The worker runs on as it was.`,
-    })
+    return failure('DidNotStart', `Release ${asked.release} couldn’t start on this worker. The worker runs on as it was.`)
   }
+  // Getting it took a while, and its workspace may have started a task here meanwhile (it doesn't while it waits for this): the
+  // worker isn't started again under one, unless the person said to update anyway. The release stays unpacked, and its
+  // workspace asks again once the worker is free. Anyway, what runs here stops first, and is seen stopped: else it runs on,
+  // on the release it has, and the worker with it.
+  if (asked.anyway) {
+    if (!(await stopRuns())) return failure('NotStopped', `The work running there couldn’t be stopped, so the worker runs on ${on}.`)
+  } else if (await busy()) return waiting()
   const was = (await readPrivate(join(folder, 'release'), 64))?.toString('utf8') ?? `${HOST_VERSION}\n`
   /** `current` pointed at `release`, and the worker started again on it, its launches, links and units its. */
   const moveTo = async (release: string, version: string) => {
@@ -1015,49 +1000,76 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     await systemctl('daemon-reload')
     await systemctl('restart', SERVICE)
   }
-  // Getting it took a while, and its workspace may have started a task here meanwhile: the worker isn't started again under
-  // it, nor under one its workspace has placed and is still sending its checkout, which has no unit yet. Switched with no run
-  // starting until the worker is up again on it, and seen to stay up (`alone`): one that doesn't goes back to the release
-  // before, at once, rather than starting again and again, and isn't tried again. The release stays unpacked, for an
-  // update once the worker is free.
-  let stayed = true
-  const switched = await system.alone(async () => {
-    if (await busy()) return false
-    await moveTo(target, `${verified.manifest.version}\n`)
-    stayed = await system.stays()
-    if (!stayed) await moveTo(current, was)
-    return true
-  })
-  if (!switched) return waiting()
-  if (!stayed) {
-    await writePrivate(join(folder, DID_NOT_START), `${verified.manifest.version}\n`, true)
-    await fs.rm(target, { recursive: true, force: true })
-    return say(out, {
-      step: 'update',
-      state: 'failed',
-      code: 'DidNotStart',
-      version: verified.manifest.version,
-      message: `Release ${verified.manifest.version} didn’t stay up on this worker, so it went back to ${was.trim()}.`,
-    })
+  // One that doesn't stay up, or that couldn't be started on at all (its units, systemd), goes back to the release
+  // before, at once, rather than starting again and again, and isn't tried again.
+  const up = await moveTo(target, `${asked.release}\n`)
+    .then(() => system.stays())
+    .catch(() => false)
+  if (!up) {
+    const back = await moveTo(current, was).then(
+      () => true,
+      () => false,
+    )
+    await writePrivate(join(folder, DID_NOT_START), `${asked.release}\n`, true)
+    // Its folder goes only where `current` no longer points at it.
+    if ((await fs.realpath(join(program, 'current')).catch(() => target)) !== target) await fs.rm(target, { recursive: true, force: true })
+    return failure(
+      'DidNotStart',
+      back
+        ? `Release ${asked.release} didn’t stay up on this worker, so it went back to ${was.trim()}.`
+        : `Release ${asked.release} didn’t stay up on this worker, and going back to ${was.trim()} failed: run its update there.`,
+    )
   }
+  await fs.rm(join(folder, ASKED), { force: true })
   // The release before it stays, for a step back; older ones go.
   // By name: `current` is a real path, which a folder reached through a link doesn't spell the same.
   for (const entry of await fs.readdir(program))
     if (entry.startsWith('bundle-') && entry !== basename(target) && entry !== basename(current))
       await fs.rm(join(program, entry), { recursive: true, force: true })
   // An agent signed in here that couldn't be brought for it: the worker moved all the same, and its check brings it later.
-  say(out, { step: 'update', state: 'done', version: verified.manifest.version, ...(missing.length > 0 ? { missing } : {}) })
+  say(out, { step: 'update', state: 'done', version: asked.release, ...(missing.length > 0 ? { missing } : {}) })
 }
 
-/** Where its worker keeps the protocol its workspace speaks (apps/worker's update.rs `HOME_PROTOCOL`). */
-const HOME_PROTOCOL = 'home-protocol'
+/** Beside `signed-in`: the release its workspace last named (apps/worker's update.rs `ASKED`), and whether to move whatever runs. */
+const ASKED = 'update-to'
+
+/** The release its workspace named, where it named one. */
+const askedRelease = async (folder: string) => {
+  const lines = ((await readPrivate(join(folder, ASKED), 128).catch(() => null))?.toString('utf8') ?? '').split('\n')
+  const release = lines[0]?.trim() ?? ''
+  return /^\d{1,9}\.\d{1,9}\.\d{1,9}$/u.test(release) ? { release, anyway: lines[1]?.trim() === 'anyway' } : undefined
+}
+
+/**
+ * Where a release's worker manifest is: beside the workspace's on Althar's releases page, under its own tag, or under the
+ * address `release-base` names, for a lab's releases of its own.
+ */
+const manifestAddress = async (folder: string, release: string) => {
+  const base = (await readPrivate(join(folder, 'release-base'), 2048).catch(() => null))?.toString('utf8').trim()
+  return `${base === undefined || base === '' ? RELEASES : base.replace(/\/+$/u, '')}/host-v${release}/althar-worker-linux-${ARCH}.json`
+}
+const RELEASES = 'https://github.com/AltharIDE/althar/releases/download'
+
+/**
+ * Stops what runs here, the person having said to update anyway: its agents' runs and the commands run in its tasks'
+ * folders. Whether they stopped: systemd said so, and none of them runs now.
+ */
+const stopRuns = async () => {
+  try {
+    await systemctl('stop', 'althar-agent-*', 'althar-wpr_*')
+  } catch {
+    return false
+  }
+  return !(await busy())
+}
+
 /** The release it last moved to that couldn't start here, or didn't stay up: not tried again. */
 const DID_NOT_START = 'update-did-not-start'
 
-/** No release to move to: said, with the one it holds back and why where it does; and its check again. */
-const noUpdate = async (out: (text: string) => void, held?: { readonly held: string; readonly why: 'workspace' | 'did-not-start' }) => {
+/** No release to move to: said, with the one it holds back where it does; and its check again. */
+const noUpdate = async (out: (text: string) => void, held?: { readonly held: string; readonly why: 'did-not-start' }) => {
   say(out, { step: 'update', state: 'current', version: HOST_VERSION, ...held })
-  // Hourly, and not while it works: its check again, for what changed on it (a lead's fix, a sign-in run out).
+  // Not while it works: its check again, for what changed on it (a lead's fix, a sign-in run out).
   if (!(await busy())) await check(out).catch(() => undefined)
 }
 
@@ -1069,26 +1081,6 @@ const releasesHere = async (program: string, current?: string) => {
     .filter((entry) => current === undefined || entry !== basename(current))
     .map((entry) => join(program, entry))
   return current === undefined ? others : [current, ...others]
-}
-
-const latestManifest = async (fetcher: typeof fetch) => {
-  const asset = `althar-worker-linux-${ARCH}.json`
-  const listed = JSON.parse(
-    new TextDecoder().decode(
-      await getUpdateBytes('https://api.github.com/repos/AltharIDE/althar/releases?per_page=30', 2_097_152, fetcher),
-    ),
-  ) as ReadonlyArray<{
-    tag_name?: string
-    draft?: boolean
-    prerelease?: boolean
-    assets?: ReadonlyArray<{ name?: string; browser_download_url?: string }>
-  }>
-  for (const release of listed) {
-    if (release.draft === true || release.prerelease === true || !/^host-v\d+\.\d+\.\d+$/u.test(release.tag_name ?? '')) continue
-    const url = release.assets?.find((one) => one.name === asset)?.browser_download_url
-    if (url !== undefined) return getUpdateBytes(url, 262_144, fetcher)
-  }
-  throw failed('NoRelease', 'No release to update to.')
 }
 
 /**

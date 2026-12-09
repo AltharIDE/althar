@@ -35,6 +35,16 @@ durable decision, workflow revision, external-system mapping, or knowledge
 claim. Althar's defensible layer is the persistent record and authority
 model above those sessions.
 
+### T3 Code and Orca
+
+The closest rivals, read from their source on 8 Dec 2026. Both keep a remote
+task's worktree where it runs and push from there, judge a remote alive by
+its connection rather than by each run, bring a remote's own server to their
+version as they connect, and merge through GitHub's auto-merge and merge
+queue. Where Althar's own machinery was worse it now follows them, and what
+stays custom says why: [Aligning with T3 Code and
+Orca](../research/aligning-with-t3-code-and-orca.md).
+
 ### Agent Orchestrator
 
 Agent Orchestrator is strong prior art for:

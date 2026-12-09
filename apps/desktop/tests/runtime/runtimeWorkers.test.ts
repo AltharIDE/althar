@@ -9,6 +9,7 @@ import { Effect } from 'effect'
 import { vi } from 'vitest'
 
 import { AgentRunOutcome, type AgentWorkerHello } from '../../../../packages/worker-protocol/src/index.ts'
+import { withWorkerLeavingGrace } from '../../../../packages/worker-protocol/src/agentRuns/agentRuns.ts'
 import { testAgentWorker } from '../../../../packages/worker-protocol/integration/workerAgentClient'
 import { workerCertificates } from '../../../../packages/worker-protocol/integration/workerCertificates'
 import { workersForProfile } from '../../src/runtime/workers'
@@ -18,7 +19,10 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -89,6 +93,11 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
         }
       })
       const changes: string[] = []
+      // A worker is said gone once it hasn't come back for a while: a short while here.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => withWorkerLeavingGrace(50)),
+        (restore) => Effect.sync(restore),
+      )
       const home = yield* workersForProfile(paths, (outcome) => void changes.push(outcome))
       assert.deepStrictEqual(home.execution.list(projectId), [])
       yield* Effect.scoped(

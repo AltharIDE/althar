@@ -131,6 +131,7 @@ export const workspaceWorkers = (
         ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
         ...(worker.release === undefined ? {} : { release: worker.release }),
         ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+        ...(worker.takesNamedRelease === true ? { takesNamedRelease: true } : {}),
         ...(worker.behind === undefined ? {} : { behind: worker.behind }),
         ...(update === undefined ? {} : { update }),
         ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
@@ -152,7 +153,14 @@ export const workspaceWorkers = (
       }
     })
     const addresses = platform?.addresses?.() ?? null
-    return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies WorkspaceWorkers
+    const release = platform?.release?.()
+    return {
+      enabled: true,
+      workers,
+      ...adds,
+      ...(addresses === null ? {} : { addresses: [...addresses] }),
+      ...(release === undefined ? {} : { release }),
+    } satisfies WorkspaceWorkers
   })
 
 /** A worker the workspace enrolled as the window names it: as the person added it, else by its system and the end of its id. */
