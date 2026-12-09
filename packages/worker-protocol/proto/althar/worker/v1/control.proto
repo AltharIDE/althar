@@ -48,6 +48,10 @@ message AgentWorkerFrame {
     AgentRefsResult refs_result = 21;
     // Its answer to a repository_check, on the same stream.
     AgentRepositoryChecked repository_checked = 22;
+    // Its answer to a folders_keep, on the same stream.
+    AgentTaskFoldersKept folders_kept = 23;
+    // Its answer to a branch_push, on the run's stream.
+    AgentBranchPushed branch_pushed = 24;
   }
 }
 
@@ -109,6 +113,15 @@ message AgentHomeFrame {
     // Asks a worker of version 2 whether it can fetch a repository from its code host (repository_checked): its check of
     // a project. Sent on the stream that waits for work.
     AgentRepositoryCheck repository_check = 31;
+    // Which task folders a worker that keeps them (keeps_task_folders) is to keep: each other it keeps of the projects
+    // named it lets go. Sent on the stream that waits for work, as the worker connects and once a task settles or moves;
+    // the worker says which it let go (folders_kept).
+    AgentTaskFoldersKeep folders_keep = 32;
+    // Pushes a commit of a repository of the run's task folder to its code host, as the task's branch, with the sign-in
+    // the home lends: the task's Ship, from the computer that owns its work. The commit is there already, the run's own
+    // or one the home brought (refs_put). The worker says how it went (branch_pushed). Sent only to one that keeps task
+    // folders.
+    AgentBranchPush branch_push = 33;
   }
 }
 
@@ -161,6 +174,56 @@ message AgentWorkerHello {
   // (AgentRepositoryCheck). One that doesn't say so takes the whole of a task's
   // code from its home, whatever version it speaks.
   bool fetches_from_code_host = 20;
+  // It keeps a task's folder for the task, not a run: a start that names it (AgentRunStart.task_folder) opens the one it
+  // keeps where it has it, brought to what the start sends, and makes it only where it hasn't; it stays through the
+  // run's end, the home's restart and the worker's own, until the home no longer names it to keep (folders_keep). It
+  // pushes the task's branch from there (branch_push).
+  bool keeps_task_folders = 21;
+}
+
+// A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
+message AgentTaskFolder {
+  string project_id = 1;
+  string workspace_id = 2;
+}
+
+// The task folders of `project_ids` the worker keeps: `folders`. Any other it keeps of those projects it lets go, save
+// one a run has open, which goes once a later keep leaves it out. Folders of a project not named stay as they are:
+// another home's, beside this one on the same computer, are never this one's to name.
+message AgentTaskFoldersKeep {
+  string keep_id = 1;
+  repeated string project_ids = 2;
+  repeated AgentTaskFolder folders = 3;
+}
+
+message AgentTaskFoldersKept {
+  string keep_id = 1;
+  // Those it let go.
+  repeated AgentTaskFolder dropped = 2;
+}
+
+// A commit pushed to a branch of a code host from a repository of the run's task folder (the task's own, by an empty
+// workspace_id, or one of its set's), never forced unless `leased`: then it replaces what the branch has there only where
+// that is still `lease` (git's --force-with-lease; empty for a branch that must not be there yet). The sign-in the home
+// lends goes as `header`, as a fetch's does (AgentRepositoryRemote).
+message AgentBranchPush {
+  string run_id = 1;
+  string push_id = 2;
+  string workspace_id = 3;
+  string url = 4;
+  string header = 5;
+  string commit = 6;
+  string branch = 7;
+  bool leased = 8;
+  string lease = 9;
+}
+
+message AgentBranchPushed {
+  string run_id = 1;
+  string push_id = 2;
+  bool pushed = 3;
+  // Where it wasn't: git's words, for the task's card.
+  string problem = 4;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -296,6 +359,10 @@ message AgentRunStart {
   // they keep them (kept_helpers, keeps_helpers). Only for a run with no agent of its own. A worker of version 2 keeps
   // every run so, its commands and terminals too, and has none with an agent of its own.
   bool keep = 10;
+  // To a worker that keeps task folders: opens the task's own folder, the one it keeps where it has it, brought to the
+  // source in place (what Git ignores there, as what its setup made, kept as it is, and no setup run again), and made
+  // from the source only where it hasn't. A run of the task alone has it open at a time.
+  bool task_folder = 11;
 }
 
 message AgentRunResume {
@@ -427,6 +494,9 @@ message AgentRunReady {
   // same run, as a frame holds only so many. This one carries only them; the last, which says no more follow, says the
   // rest, and the run is taken up with it.
   bool more_helpers = 8;
+  // Its task's folder was kept here already (AgentRunStart.task_folder), brought to the source in place, and no setup
+  // run.
+  bool kept = 9;
 }
 
 // A tool registered by name on the execution worker for this project.

@@ -4,8 +4,10 @@
 //! What the home lends is one HTTP header git sends (`http.extraHeader`), its code host connection's or its own git's,
 //! given to git in its environment for the one command and never written down here. Without it, the worker's git runs
 //! as the person set it up here, their global configuration and credential helpers included (`gh auth setup-git` writes
-//! one). Either way it never asks: with no terminal, a helper that would prompt fails, and git's own words say why. A
-//! fetch only reads: nothing of the task's goes to the host from here (`install_git_guard`).
+//! one). Either way it never asks: with no terminal, a helper that would prompt fails, and git's own words say why.
+//!
+//! The task's branch goes up from here too, from the folder the worker keeps for the task, as its home says once the
+//! person ships it (`push`): its lead can't push it itself (`install_git_guard`).
 
 use std::{
     env, io,
@@ -25,6 +27,9 @@ const CHECK_TIME: Duration = Duration::from_secs(30);
 /// ids together: a large project's first, into an empty copy, takes a while. The home waits a minute more for a start
 /// (`REMOTE_FETCH_MS` in the worker protocol), so it never gives up on one still within this.
 const FETCH_TIME: Duration = Duration::from_secs(60 * 60);
+/// How long a push of a task's branch may take: the home waits a little longer for its answer (`BRANCH_PUSH_MS` in the
+/// worker protocol).
+const PUSH_TIME: Duration = Duration::from_secs(10 * 60);
 /// The most of git's words a refusal carries.
 const MOST_SAID: usize = 400;
 
@@ -228,6 +233,94 @@ async fn check_at(url: &str, header: &str) -> Result<(), String> {
     let mut git = signed_in_git(Path::new("/"), url, header);
     git.args(["ls-remote", "--heads", "--", url]);
     run(git, CHECK_TIME).await.map(drop)
+}
+
+/// A branch the home pushes to: a name git takes as one, and no option.
+pub(crate) fn valid_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 255
+        && !branch.starts_with(['-', '/', '.'])
+        && !branch.ends_with(['/', '.'])
+        && !branch.ends_with(".lock")
+        && !branch.contains("..")
+        && !branch.contains("//")
+        && !branch.contains("@{")
+        && !branch.contains("/.")
+        && !branch
+            .bytes()
+            .any(|b| b.is_ascii_control() || b" ~^:?*[\\".contains(&b))
+}
+
+/// Pushes `commit` of a task's folder (`folder`, one repository's checkout) to `branch` of `url`, signed in as a fetch
+/// is, never forced, unless `lease` names the commit the branch must still be on there (empty for none at all): then it
+/// replaces only that, so what someone else pushed meanwhile is never lost. Pushed from `scratch`, a repository of its
+/// own made beside the folder, which reads the folder's objects and nothing of its configuration: its lead may have
+/// written that, and nothing it wrote sends the header anywhere. Where it can't, git's words.
+pub(crate) async fn push(
+    scratch: &Path,
+    folder: &Path,
+    url: &str,
+    header: &str,
+    commit: &str,
+    branch: &str,
+    lease: Option<&str>,
+) -> Result<(), String> {
+    if !valid_url(url)
+        || !valid_header(header)
+        || !crate::agent_history::object_id(commit)
+        || !valid_branch(branch)
+        || lease.is_some_and(|lease| !lease.is_empty() && !crate::agent_history::object_id(lease))
+    {
+        return Err("The home asked for a push this worker can't make.".to_owned());
+    }
+    let made = async {
+        let objects = folder.join(".git/objects").canonicalize()?;
+        let objects = objects
+            .to_str()
+            .filter(|path| !path.contains(['\n', '\r']))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Its folder's path can't be read",
+                )
+            })?
+            .to_owned();
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(scratch)?;
+        let format = if commit.len() == 64 {
+            "--object-format=sha256"
+        } else {
+            "--object-format=sha1"
+        };
+        crate::agent_history::run_git(
+            scratch,
+            &["init", "--quiet", "--bare", "--template=", format],
+        )
+        .await?;
+        std::fs::write(scratch.join("objects/info/alternates"), objects + "\n")?;
+        io::Result::Ok(())
+    };
+    let pushed = match made.await {
+        Err(error) => Err(format!("This worker couldn't ready its push: {error}")),
+        Ok(()) if !has(scratch, commit).await => {
+            Err("The task's folder on this worker doesn't have the commit to push.".to_owned())
+        }
+        Ok(()) => {
+            let mut git = signed_in_git(scratch, url, header);
+            git.args(["push", "--quiet", "--no-verify"]);
+            if let Some(lease) = lease {
+                git.arg(format!("--force-with-lease=refs/heads/{branch}:{lease}"));
+            }
+            git.args(["--", url, &format!("{commit}:refs/heads/{branch}")]);
+            run(git, PUSH_TIME).await.map(drop)
+        }
+    };
+    if let Err(error) = std::fs::remove_dir_all(scratch)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("Couldn't remove {}: {error}", scratch.display());
+    }
+    pushed
 }
 
 /// Whether `copy` has `commit`.
@@ -685,5 +778,112 @@ mod tests {
         );
         assert!(took >= budget, "{took:?}");
         assert!(took < budget + Duration::from_secs(1), "{took:?}");
+    }
+
+    #[test]
+    fn pushes_only_to_a_branch_git_takes_as_one() {
+        for good in ["althar/fix-the-thing", "main", "feature/a.b_c-d"] {
+            assert!(valid_branch(good), "{good}");
+        }
+        for bad in [
+            "", "-f", "/a", "a/", "a..b", "a.lock", "a b", "a:b", "a~1", "a^", "a@{1}", ".a",
+            "a/.b", "a//b",
+        ] {
+            assert!(!valid_branch(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pushes_a_task_s_branch_from_its_folder_never_forced_unless_leased() {
+        let (temp, url, base) = host().await;
+        let host = temp.path().join("work");
+        // The host takes pushes to its checked-out branch's neighbours only: a bare copy of it is the code host here.
+        let bare = temp.path().join("host.git");
+        git(
+            temp.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                host.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        )
+        .await;
+        let url_bare = format!("file://{}", bare.canonicalize().unwrap().display());
+        drop(url);
+        // The task's folder: the host's commit, and two of the task's own on it.
+        let folder = temp.path().join("folder");
+        git(
+            temp.path(),
+            &["clone", "--quiet", &url_bare, folder.to_str().unwrap()],
+        )
+        .await;
+        std::fs::write(folder.join("b.txt"), "two").unwrap();
+        git(&folder, &["add", "b.txt"]).await;
+        git(&folder, &["commit", "--quiet", "-m", "two"]).await;
+        let first = git(&folder, &["rev-parse", "HEAD"]).await;
+        // What its lead may write in the folder's own configuration is never read: here, an address that goes nowhere.
+        git(
+            &folder,
+            &["config", "url.file:///nowhere.insteadOf", &url_bare],
+        )
+        .await;
+        let scratch = temp.path().join(".scratch");
+        let pushed = |commit: String, lease: Option<String>| {
+            let (scratch, folder, url) = (scratch.clone(), folder.clone(), url_bare.clone());
+            async move {
+                push(
+                    &scratch,
+                    &folder,
+                    &url,
+                    "",
+                    &commit,
+                    "althar/task",
+                    lease.as_deref(),
+                )
+                .await
+            }
+        };
+        pushed(first.clone(), Some(String::new())).await.unwrap();
+        assert_eq!(
+            git(&bare, &["rev-parse", "refs/heads/althar/task"]).await,
+            first
+        );
+        assert!(!scratch.exists(), "its scratch goes once it pushed");
+        // Rewritten (its commits credited, say), it goes only as a lease on what the host has.
+        git(
+            &folder,
+            &["commit", "--quiet", "--amend", "-m", "two, credited"],
+        )
+        .await;
+        let credited = git(&folder, &["rev-parse", "HEAD"]).await;
+        // A branch that must not be there yet, there: refused.
+        assert!(pushed(credited.clone(), Some(String::new())).await.is_err());
+        let refused = pushed(credited.clone(), None).await.unwrap_err();
+        assert!(!refused.is_empty());
+        assert!(
+            pushed(credited.clone(), Some(base.clone())).await.is_err(),
+            "a lease on what isn't there"
+        );
+        pushed(credited.clone(), Some(first)).await.unwrap();
+        assert_eq!(
+            git(&bare, &["rev-parse", "refs/heads/althar/task"]).await,
+            credited
+        );
+        // A commit the folder hasn't: said so.
+        let missing = "1".repeat(40);
+        assert!(
+            pushed(missing, None)
+                .await
+                .unwrap_err()
+                .contains("doesn't have")
+        );
+        // Nothing it can't take as git's own.
+        assert!(
+            push(&scratch, &folder, &url_bare, "", &credited, "--force", None)
+                .await
+                .is_err()
+        );
     }
 }

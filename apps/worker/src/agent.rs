@@ -37,7 +37,7 @@ use crate::{
     agent_managed::ManagedCommands,
     agent_readiness::readiness_from,
     agent_refs::RefsTransfer,
-    agent_reservation::{Reservation, agent_service, reserve},
+    agent_reservation::{Reservation, agent_service, hold_folder, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
         check_again_after, check_agents, install_given_tools, tools_of, worker_environment,
@@ -48,7 +48,7 @@ use crate::{
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
-    cleanup::forget_run,
+    cleanup::{forget_run, keep_task_folders, task_folder},
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
     home_addresses::HomeAddresses,
@@ -56,15 +56,15 @@ use crate::{
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHelperResume, AgentHelperResumed, AgentHomeFrame, AgentRefsResult,
-        AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted, AgentRunBytes,
-        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
+        AgentBranchPush, AgentBranchPushed, AgentHelperResume, AgentHelperResumed, AgentHomeFrame,
+        AgentRefsResult, AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted,
+        AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
         AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult,
-        AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
-        AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdate, AgentWorkerUpdateOutcome,
-        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
-        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
-        agent_worker_frame::Payload as WorkerMessage,
+        AgentTaskFolder, AgentTaskFoldersKeep, AgentTaskFoldersKept, AgentWorkerCapability,
+        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
+        AgentWorkerReadiness, AgentWorkerUpdate, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
+        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -392,9 +392,21 @@ impl AgentConfig {
         }) {
             return Err(invalid("No agent was configured for this project"));
         }
+        let sent = run.source.is_some() || !run.repositories.is_empty();
+        // The task's own, kept across its runs until its home lets it go (`forget_task_folders`): made from what its home
+        // sends the first time, and brought to it in place after.
+        if run.task_folder {
+            if !sent {
+                return Err(invalid("A task's folder is made from what its home sends"));
+            }
+            return Ok(self
+                .root
+                .join(&run.project_id)
+                .join(task_folder(&run.workspace_id)));
+        }
         // A new attempt never replaces a checkout that might contain
         // unsynchronized changes from an interrupted agent.
-        let folder = if run.source.is_some() || !run.repositories.is_empty() {
+        let folder = if sent {
             format!("{}-{}", run.workspace_id, run.run_id)
         } else {
             run.workspace_id.clone()
@@ -773,6 +785,8 @@ impl Slot {
                     Some(HomeMessage::Heartbeat(heartbeat)) => self.acknowledge(heartbeat)?,
                     // Answered beside whatever the stream is at: a check reads the code host and writes nothing here.
                     Some(HomeMessage::RepositoryCheck(check)) => self.check_repository(check)?,
+                    // As is a keep: it lets go only folders no run has open.
+                    Some(HomeMessage::FoldersKeep(keep)) => self.keep_folders(keep)?,
                     Some(other) => return Ok(other),
                     None => return Err(invalid("The home closed the agent worker stream").into()),
                 }
@@ -801,6 +815,87 @@ impl Slot {
         });
         Ok(())
     }
+}
+
+impl Slot {
+    /// Lets go the task folders its home no longer names to keep (cleanup.rs), answered on this stream once they went.
+    fn keep_folders(&self, keep: AgentTaskFoldersKeep) -> Result<(), Failure> {
+        if !valid_id(&keep.keep_id, "wfk_")
+            || keep
+                .project_ids
+                .iter()
+                .any(|project| !valid_id(project, "proj_"))
+            || keep.folders.iter().any(|folder| {
+                !valid_id(&folder.project_id, "proj_") || !valid_id(&folder.workspace_id, "ws_")
+            })
+        {
+            return Err(invalid("The home sent an invalid list of task folders to keep").into());
+        }
+        let outgoing = self.outgoing.clone();
+        let root = self.workspace_root.clone();
+        tokio::spawn(async move {
+            let kept: Vec<(String, String)> = keep
+                .folders
+                .into_iter()
+                .map(|folder| (folder.project_id, folder.workspace_id))
+                .collect();
+            let projects = keep.project_ids;
+            let dropped =
+                tokio::task::spawn_blocking(move || keep_task_folders(&root, &projects, &kept))
+                    .await
+                    .unwrap_or_default();
+            let answer = WorkerMessage::FoldersKept(AgentTaskFoldersKept {
+                keep_id: keep.keep_id,
+                dropped: dropped
+                    .into_iter()
+                    .map(|(project_id, workspace_id)| AgentTaskFolder {
+                        project_id,
+                        workspace_id,
+                    })
+                    .collect(),
+            });
+            // Gone meanwhile, the stream takes no answer: what went went, and the home says what to keep again.
+            let _ = send(&outgoing, answer).await;
+        });
+        Ok(())
+    }
+}
+
+/// Pushes a commit of a repository of the run's task folder to its code host, as its home asked (agent_remote.rs), and
+/// says how it went.
+async fn push_branch(
+    outgoing: Sender,
+    folder: Option<PathBuf>,
+    scratch: PathBuf,
+    push: AgentBranchPush,
+) -> io::Result<()> {
+    let pushed = match &folder {
+        None => {
+            Err("This run's folder on the worker isn't its task's own, to push from.".to_owned())
+        }
+        Some(folder) => {
+            crate::agent_remote::push(
+                &scratch,
+                folder,
+                &push.url,
+                &push.header,
+                &push.commit,
+                &push.branch,
+                push.leased.then_some(push.lease.as_str()),
+            )
+            .await
+        }
+    };
+    send(
+        &outgoing,
+        WorkerMessage::BranchPushed(AgentBranchPushed {
+            run_id: push.run_id,
+            push_id: push.push_id,
+            pushed: pushed.is_ok(),
+            problem: pushed.err().unwrap_or_default(),
+        }),
+    )
+    .await
 }
 
 /// Its heartbeat unanswered too long: the connection is given up, and the stream that found it so ends in error.
@@ -989,11 +1084,11 @@ async fn wait_for_setup(
     }
 }
 
-/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again, with
-/// the helpers its home takes up with it.
+/// How a run is being served: started on this stream, its setup to run first unless its task's folder was kept here
+/// (`kept`), or a kept run taken up on it again, with the helpers its home takes up with it.
 #[derive(PartialEq, Eq)]
 enum Serving {
-    Started,
+    Started { kept: bool },
     Resumed(Vec<AgentHelperResume>),
 }
 
@@ -1013,9 +1108,9 @@ async fn serve_agent(
         .root
         .to_str()
         .ok_or_else(|| invalid("The workspace path must be UTF-8"))?;
-    let setup = if *serving == Serving::Started {
+    let setup = if let Serving::Started { kept } = *serving {
         unit_start(&mut unit.input).await?;
-        if run.setup.is_some() {
+        if run.setup.is_some() && !kept {
             match wait_for_setup(slot, unit, &run.run_id).await? {
                 Some(result) => Some(result),
                 None => return Ok((AgentRunOutcome::Stopped, None)),
@@ -1029,7 +1124,7 @@ async fn serve_agent(
     // Taken up again: the helpers its home names go on here, from what it has of each; any other stops.
     let helpers = match serving {
         Serving::Resumed(wanted) => managed.resume(slot.outgoing.clone(), wanted),
-        Serving::Started => Vec::new(),
+        Serving::Started { .. } => Vec::new(),
     };
     // Those it took up, as many as a frame holds each, and then the rest of what it says, alone, as its first ready said it.
     for page in resumed_pages(&run.run_id, &helpers) {
@@ -1044,9 +1139,10 @@ async fn serve_agent(
         mcp_commands: config.mcp_for(&run.project_id),
         helpers: Vec::new(),
         more_helpers: false,
+        kept: *serving == Serving::Started { kept: true },
     };
     slot.say(match serving {
-        Serving::Started => WorkerMessage::Ready(ready),
+        Serving::Started { .. } => WorkerMessage::Ready(ready),
         Serving::Resumed(_) => WorkerMessage::Resumed(ready),
     })
     .await?;
@@ -1141,6 +1237,23 @@ async fn serve_agent(
                         files.spawn(finish_refs(slot.outgoing.clone(), done));
                     }
                 }
+                Some(HomeMessage::BranchPush(push)) if files.len() < MAX_FILE_WORK => {
+                    if push.run_id != run.run_id || !valid_id(&push.push_id, "wbp_") {
+                        return Err(invalid("This run can't push the branch it was asked to").into());
+                    }
+                    // A run's own folder, as an older home opened it, isn't the task's to push from: said so.
+                    let folder = workspace
+                        .checkout(&push.workspace_id)
+                        .filter(|_| run.task_folder)
+                        .map(Path::to_owned);
+                    let scratch = workspace
+                        .root
+                        .with_file_name(format!(".{}.push-{}", run.run_id, &push.push_id[4..]));
+                    files.spawn(push_branch(slot.outgoing.clone(), folder, scratch, push));
+                }
+                // Asked of the worker, not the run, on whichever of its streams: answered beside the run.
+                Some(HomeMessage::RepositoryCheck(check)) => slot.check_repository(check)?,
+                Some(HomeMessage::FoldersKeep(keep)) => slot.keep_folders(keep)?,
                 Some(HomeMessage::ManagedStart(request)) => managed.start(request)?,
                 Some(HomeMessage::TerminalStart(request)) => managed.terminal(request)?,
                 Some(HomeMessage::TerminalSize(request)) => managed.terminal_size(request)?,
@@ -1485,6 +1598,9 @@ async fn watch_slot(
             // It fetches a task's repository from its code host itself, with the sign-in its home lends, and answers
             // its home's repository checks (agent_remote.rs).
             fetches_from_code_host: true,
+            // It keeps each task's folder for the task, not a run, until its home says to let it go, and pushes the task's
+            // branch from there (cleanup.rs, agent_remote.rs).
+            keeps_task_folders: true,
             journal_id,
             capacity: worker_capacity(&config.root),
             reserve_before_transfer: true,
@@ -1764,7 +1880,7 @@ async fn execute(
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
-    let reservation = match reserve(&run.run_id) {
+    let mut reservation = match reserve(&run.run_id) {
         Ok(reserved) => reserved,
         Err(error) => {
             slot.problem = Some(failure("Could not reserve this worker", &error));
@@ -1785,6 +1901,23 @@ async fn execute(
             ),
         )
         .await??;
+    }
+    // A task's own folder is this run's alone while it is open: no other run opens it, nor does its home let it go.
+    if run.task_folder {
+        match hold_folder(&path) {
+            Ok(Some(held)) => reservation.hold(held),
+            Ok(None) => {
+                slot.problem = Some(
+                    "This task's folder is open in another of its runs on this worker.".into(),
+                );
+                return Ok((AgentRunOutcome::StartFailed, None));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                slot.problem = Some(failure("Could not open the task's folder", &error));
+                return Ok((AgentRunOutcome::StartFailed, None));
+            }
+        }
     }
     let descriptor: Option<AgentWorkspaceSetup> = if let Some(source) = &run.setup {
         match receive_descriptor(slot, &run.run_id, source, DESCRIPTOR_BYTES, |message| {
@@ -1828,8 +1961,8 @@ async fn execute(
         } else {
             None
         };
-    let workspace = match stage_workspace(slot, run, path).await {
-        Ok(Some(path)) => path,
+    let (workspace, kept) = match stage_workspace(slot, run, path).await {
+        Ok(Some(staged)) => staged,
         Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
         Err(error) => {
             let said = failure("Could not stage the agent checkout", &error);
@@ -1847,8 +1980,26 @@ async fn execute(
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
+    // A task's folder kept here had its setup run as it was made: what it made is there still.
+    // Made now, it is held as one kept is.
+    if run.task_folder && !kept {
+        match hold_folder(&workspace.root) {
+            Ok(Some(held)) => reservation.hold(held),
+            Ok(None) => {
+                slot.problem = Some(
+                    "This task's folder is open in another of its runs on this worker.".into(),
+                );
+                return Ok((AgentRunOutcome::StartFailed, None));
+            }
+            Err(error) => {
+                slot.problem = Some(failure("Could not open the task's folder", &error));
+                return Ok((AgentRunOutcome::StartFailed, None));
+            }
+        }
+    }
     let setup = match descriptor
         .as_ref()
+        .filter(|_| !kept)
         .map(|given| SetupPlan::from_wire(&workspace, given))
         .transpose()
     {
@@ -1899,7 +2050,7 @@ async fn execute(
             managed: None,
             listener: None,
         },
-        Serving::Started,
+        Serving::Started { kept },
     )
     .await
 }
@@ -2156,11 +2307,13 @@ async fn receive_descriptor<T: Message + Default>(
     Ok(Some(T::decode(bytes.as_slice())?))
 }
 
+/// The run's folder, made from what its home sends, or, for its task's own folder kept here, brought to that in place:
+/// and whether it was kept.
 async fn stage_workspace(
     slot: &mut Slot,
     run: &AgentRunStart,
     path: PathBuf,
-) -> Result<Option<AgentWorkspace>, Failure> {
+) -> Result<Option<(AgentWorkspace, bool)>, Failure> {
     if !run.repositories.is_empty() {
         if run.source.is_some() {
             return Err(invalid("Choose a single source or a repository set").into());
@@ -2171,13 +2324,19 @@ async fn stage_workspace(
         if path.canonicalize()? != path || !path.is_dir() {
             return Err(invalid("The assigned worker workspace is unavailable").into());
         }
-        return Ok(Some(AgentWorkspace::single(path)));
+        return Ok(Some((AgentWorkspace::single(path), false)));
     };
     let project = path
         .parent()
         .ok_or_else(|| invalid("The assigned worker workspace is unavailable"))?
         .to_owned();
-    let mut transfer = WorkspaceTransfer::create(path, &run.run_id, source, &project)?;
+    let mut transfer = if run.task_folder {
+        let staging = project.join(format!(".{}.import", run.run_id));
+        WorkspaceTransfer::for_task(path, staging, source, &project)?
+    } else {
+        WorkspaceTransfer::create(path, &run.run_id, source, &project)?
+    };
+    let kept = transfer.kept();
     while !transfer.complete() {
         match slot.message().await? {
             HomeMessage::Checkout(frame)
@@ -2190,7 +2349,7 @@ async fn stage_workspace(
         }
     }
     tokio::select! {
-        result = transfer.install(source) => Ok(Some(AgentWorkspace::single(result?))),
+        result = transfer.install(source) => Ok(Some((AgentWorkspace::single(result?), kept))),
         message = slot.message() => match message? {
             HomeMessage::Stop(stop) if stop.run_id == run.run_id => Ok(None),
             _ => Err(invalid("The home sent an unexpected frame during checkout").into()),
@@ -2202,8 +2361,13 @@ async fn stage_workspace_set(
     slot: &mut Slot,
     run: &AgentRunStart,
     path: PathBuf,
-) -> Result<Option<AgentWorkspace>, Failure> {
-    let group = WorkspaceSet::new(path, &run.run_id, &run.workspace_id, &run.repositories)?;
+) -> Result<Option<(AgentWorkspace, bool)>, Failure> {
+    let group = if run.task_folder {
+        WorkspaceSet::for_task(path, &run.run_id, &run.workspace_id, &run.repositories)?
+    } else {
+        WorkspaceSet::new(path, &run.run_id, &run.workspace_id, &run.repositories)?
+    };
+    let kept = group.kept();
     let mut uploads = group.uploads(&run.repositories)?;
     for (transfer, _) in &mut uploads {
         while !transfer.complete() {
@@ -2225,7 +2389,7 @@ async fn stage_workspace_set(
         group.publish()
     };
     tokio::select! {
-        result = install => Ok(Some(result?)),
+        result = install => Ok(Some((result?, kept))),
         message = slot.message() => match message? {
             HomeMessage::Stop(stop) if stop.run_id == run.run_id => Ok(None),
             _ => Err(invalid("The home sent a frame while installing a repository set").into()),

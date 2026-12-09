@@ -89,6 +89,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     connected: () => [],
     openTools: () => undefined,
     history: () => undefined,
+    keepFolders: async () => [],
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
     update: () => false,

@@ -65,6 +65,8 @@ pub(crate) struct WorkspaceSet {
     project: PathBuf,
     destination: PathBuf,
     installed: AgentWorkspace,
+    /// The task's own folder, kept here from an earlier run: each repository's send is brought into it where it is.
+    kept: bool,
 }
 
 impl WorkspaceSet {
@@ -73,6 +75,27 @@ impl WorkspaceSet {
         run_id: &str,
         primary: &str,
         repos: &[AgentWorkspaceRepository],
+    ) -> io::Result<Self> {
+        Self::make(destination, run_id, primary, repos, false)
+    }
+
+    /// A set for a task's own folder, which the worker keeps across the task's runs: where it is here already, each of
+    /// its repositories is brought to its send in place, and one it lacks is made there.
+    pub(crate) fn for_task(
+        destination: PathBuf,
+        run_id: &str,
+        primary: &str,
+        repos: &[AgentWorkspaceRepository],
+    ) -> io::Result<Self> {
+        Self::make(destination, run_id, primary, repos, true)
+    }
+
+    fn make(
+        destination: PathBuf,
+        run_id: &str,
+        primary: &str,
+        repos: &[AgentWorkspaceRepository],
+        keeps: bool,
     ) -> io::Result<Self> {
         if !(2..=MAX_REPOSITORIES).contains(&repos.len()) {
             return Err(invalid());
@@ -109,12 +132,17 @@ impl WorkspaceSet {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error),
         }
-        if project.canonicalize()? != project
-            || !project.is_dir()
-            || fs::symlink_metadata(&destination).is_ok()
-        {
+        if project.canonicalize()? != project || !project.is_dir() {
             return Err(invalid());
         }
+        let kept = match fs::symlink_metadata(&destination) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Ok(found) if keeps && found.is_dir() && destination.canonicalize()? == destination => {
+                true
+            }
+            Ok(_) => return Err(invalid()),
+            Err(error) => return Err(error),
+        };
         let staging = project.join(format!(".{run_id}.workspaces"));
         private_directory(&staging)?;
         let installed = AgentWorkspace {
@@ -126,7 +154,13 @@ impl WorkspaceSet {
             project: project.to_owned(),
             destination,
             installed,
+            kept,
         })
+    }
+
+    /// Whether the task's folder was here already, kept from an earlier run.
+    pub(crate) fn kept(&self) -> bool {
+        self.kept
     }
 
     pub(crate) fn uploads<'a>(
@@ -137,18 +171,34 @@ impl WorkspaceSet {
             .iter()
             .map(|entry| {
                 let source = entry.source.as_ref().ok_or_else(invalid)?;
-                let transfer = WorkspaceTransfer::create(
-                    self.staging.join(&entry.directory),
-                    &entry.workspace_id,
-                    source,
-                    &self.project,
-                )?;
+                let transfer = if self.kept {
+                    WorkspaceTransfer::for_task(
+                        self.destination.join(&entry.directory),
+                        self.staging.join(format!(".{}.import", entry.workspace_id)),
+                        source,
+                        &self.project,
+                    )?
+                } else {
+                    WorkspaceTransfer::create(
+                        self.staging.join(&entry.directory),
+                        &entry.workspace_id,
+                        source,
+                        &self.project,
+                    )?
+                };
                 Ok((transfer, source))
             })
             .collect()
     }
 
     pub(crate) fn publish(self) -> io::Result<AgentWorkspace> {
+        // Kept, each repository was brought, or made, where it is.
+        if self.kept {
+            return Ok(AgentWorkspace {
+                root: self.installed.root.clone(),
+                repositories: self.installed.repositories.clone(),
+            });
+        }
         renameat_with(
             CWD,
             &self.staging,

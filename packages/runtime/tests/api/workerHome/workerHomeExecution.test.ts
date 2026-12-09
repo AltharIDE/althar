@@ -65,6 +65,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         connected: () => [],
         openTools: () => undefined,
         history: () => undefined,
+        keepFolders: async () => [],
         checkRepository: () => Promise.reject(new Error('Not asked here.')),
         remove: () => false,
         update: () => false,
@@ -359,6 +360,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
       connected: () => [],
       openTools: () => undefined,
       history: () => undefined,
+      keepFolders: async () => [],
       checkRepository: () => Promise.reject(new Error('Not asked here.')),
       remove: () => false,
       update: () => false,
@@ -502,6 +504,7 @@ it.live(
         connected: () => [],
         openTools: () => undefined,
         history: () => ({ keeps: true, commits: [], maxBytes: 64 * 1024 * 1024, fetches: true }),
+        keepFolders: async () => [],
         checkRepository: async (_, url, header) => {
           checked.push([url, header])
           return access

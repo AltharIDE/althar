@@ -22,6 +22,7 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
   // A worker of version 1: each stream a connection of its own.
   connectionId: '',
   fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
   moreDetached: false,
   takesNamedRelease: false,
   anyProject: false,

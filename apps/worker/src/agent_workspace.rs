@@ -31,6 +31,9 @@ pub(crate) struct WorkspaceTransfer {
     archive: BufWriter<File>,
     digest: Context,
     remaining: u32,
+    /// The task's own folder, which the worker keeps across its runs, there already: the send is brought into it in
+    /// place rather than made a checkout of its own.
+    kept: bool,
 }
 
 pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
@@ -47,6 +50,32 @@ impl WorkspaceTransfer {
         run_id: &str,
         source: &AgentWorkspaceSource,
         project: &Path,
+    ) -> io::Result<Self> {
+        let parent = destination
+            .parent()
+            .ok_or_else(|| invalid("No project directory"))?;
+        let staging = parent.join(format!(".{run_id}.import"));
+        Self::make(destination, staging, source, project, false)
+    }
+
+    /// A send for a task's own folder, which the worker keeps across the task's runs until its home lets it go: where the
+    /// folder is here already, the send is brought into it in place (`install`), what Git ignores there kept as it is.
+    /// Staged in `staging`, a new folder of its own.
+    pub(crate) fn for_task(
+        destination: PathBuf,
+        staging: PathBuf,
+        source: &AgentWorkspaceSource,
+        project: &Path,
+    ) -> io::Result<Self> {
+        Self::make(destination, staging, source, project, true)
+    }
+
+    fn make(
+        destination: PathBuf,
+        staging: PathBuf,
+        source: &AgentWorkspaceSource,
+        project: &Path,
+        keeps: bool,
     ) -> io::Result<Self> {
         if (source.size == 0 && (source.remote.is_none() || !source.index.is_empty()))
             || (source.size > 0 && source.sha256.len() != 32)
@@ -72,18 +101,28 @@ impl WorkspaceTransfer {
         if project.canonicalize()? != project || !project.is_dir() {
             return Err(invalid("The worker project directory is unavailable"));
         }
-        if fs::symlink_metadata(&destination).is_ok() {
-            return Err(invalid(
-                "A worker workspace already exists; keep it for recovery",
-            ));
-        }
+        let kept = match fs::symlink_metadata(&destination) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            // The task's own folder, a folder and no link: brought to the send where it is.
+            Ok(found) if keeps && found.is_dir() && destination.canonicalize()? == destination => {
+                true
+            }
+            Ok(_) if keeps => {
+                return Err(invalid("The task's folder on this worker is unavailable"));
+            }
+            Ok(_) => {
+                return Err(invalid(
+                    "A worker workspace already exists; keep it for recovery",
+                ));
+            }
+            Err(error) => return Err(error),
+        };
         // Said before a byte of it is written, where the disk hasn't the room: never the system's own words from halfway.
         room_for(
             parent,
             u64::from(source.size).saturating_add(KEPT_FREE),
             "this task’s files from its home need",
         )?;
-        let staging = parent.join(format!(".{run_id}.import"));
         private_directory(&staging)?;
         let archive = match OpenOptions::new()
             .mode(0o600)
@@ -104,7 +143,13 @@ impl WorkspaceTransfer {
             archive: BufWriter::new(archive),
             digest: Context::new(&SHA256),
             remaining: source.size,
+            kept,
         })
+    }
+
+    /// Whether the folder it brings the send into was here already: kept from an earlier run of the task.
+    pub(crate) fn kept(&self) -> bool {
+        self.kept
     }
 
     pub(crate) fn put(&mut self, data: &[u8]) -> io::Result<()> {
@@ -133,19 +178,7 @@ impl WorkspaceTransfer {
         }
         self.archive.flush()?;
         self.archive.get_ref().sync_all()?;
-        let checkout = self.staging.join("checkout");
-        private_directory(&checkout)?;
         let sha256 = source.head.len() == 64;
-        let object_format = if sha256 {
-            "--object-format=sha256"
-        } else {
-            "--object-format=sha1"
-        };
-        run_git(
-            &checkout,
-            &["init", "--quiet", "--template=", object_format],
-        )
-        .await?;
         // The project's copy of the history takes the send in, whole or only what it lacked, and the checkout is
         // fetched from the copy.
         let history = History::open(&self.project, sha256).await?;
@@ -166,7 +199,11 @@ impl WorkspaceTransfer {
                 .take_with(&self.staging.join("source.bundle"), staged)
                 .await?
         };
-        let installed = self.check_out(&checkout, &history, &taken, source).await;
+        let installed = if self.kept {
+            self.bring(&history, &taken, source).await
+        } else {
+            self.check_out(&history, &taken, source, sha256).await
+        };
         history
             .settle(taken, installed.is_ok().then_some(source.head.as_str()))
             .await;
@@ -175,11 +212,19 @@ impl WorkspaceTransfer {
 
     async fn check_out(
         &self,
-        checkout: &Path,
         history: &History,
         taken: &crate::agent_history::Taken,
         source: &AgentWorkspaceSource,
+        sha256: bool,
     ) -> io::Result<PathBuf> {
+        let checkout = &self.staging.join("checkout");
+        private_directory(checkout)?;
+        let object_format = if sha256 {
+            "--object-format=sha256"
+        } else {
+            "--object-format=sha1"
+        };
+        run_git(checkout, &["init", "--quiet", "--template=", object_format]).await?;
         // The checkout holds what the copy holds once more, as a pack, and its files beside it: about twice the copy.
         let needed = history
             .stored_bytes()
@@ -227,8 +272,52 @@ impl WorkspaceTransfer {
     }
 }
 
-/// Published changes flow through the home, which holds the person's approvals: nothing goes to the code host from here.
-/// Fetching does, with this worker's own sign-in, as the project's repository came from there.
+impl WorkspaceTransfer {
+    /// Brings the task's own folder, kept here from an earlier run, to what its home sent: its commit the send's, its
+    /// files the send's, what the home staged staged, and what Git ignores there (built dependencies, what its setup made)
+    /// kept as it is. What else it holds that the send doesn't goes: its home took all of the folder's work at its last
+    /// sync, before its run there closed, and what the home sends is that, and what the home did to it since.
+    async fn bring(
+        &self,
+        history: &History,
+        taken: &crate::agent_history::Taken,
+        source: &AgentWorkspaceSource,
+    ) -> io::Result<PathBuf> {
+        let folder = &self.destination;
+        history.fetch_into(folder, taken).await?;
+        let started = if source.size == 0 {
+            "FETCH_HEAD"
+        } else {
+            "FETCH_HEAD^"
+        };
+        let parent = run_git(folder, &["rev-parse", "--verify", started]).await?;
+        if parent.trim() != source.head {
+            return Err(invalid(
+                "The Git snapshot does not match the expected starting commit",
+            ));
+        }
+        // Off any branch its lead made, so the reset moves none, and out of a rebase it left: neither is the home's.
+        let head = run_git(folder, &["rev-parse", "--verify", "HEAD"]).await?;
+        run_git(folder, &["update-ref", "--no-deref", "HEAD", head.trim()]).await?;
+        let _ = run_git(folder, &["rebase", "--quit"]).await;
+        run_git(folder, &["reset", "--quiet", "--hard", "FETCH_HEAD"]).await?;
+        // Neither `-x` nor a second `-f`: what Git ignores stays, and so does a repository of its own inside.
+        run_git(folder, &["clean", "--quiet", "-d", "--force"]).await?;
+        run_git(folder, &["reset", "--quiet", "--mixed", &source.head]).await?;
+        history.stage_into(folder, taken, &source.index).await?;
+        // Its code host as `origin` as its home says it now, its branches as the copy last fetched them.
+        if let Some(remote) = &source.remote {
+            let _ = run_git(folder, &["remote", "remove", "origin"]).await;
+            run_git(folder, &["remote", "add", "origin", &remote.url]).await?;
+            history.branches_into(folder, &remote.url).await?;
+        }
+        Ok(folder.clone())
+    }
+}
+
+/// What its agents do goes to the code host only through the home, which holds the person's approvals: a push of the
+/// lead's own is refused. The worker pushes the task's branch itself, from here, once its home says to (agent_remote.rs).
+/// Fetching goes to the code host, with this worker's own sign-in, as the project's repository came from there.
 async fn install_git_guard(checkout: &Path) -> io::Result<()> {
     let hooks = checkout.join(".git/althar-hooks");
     private_directory(&hooks)?;
@@ -640,6 +729,103 @@ mod tests {
             .await?
             .trim()
             .to_owned())
+    }
+
+    #[tokio::test]
+    async fn brings_a_task_s_kept_folder_to_its_home_s_send_in_place() -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let host = fixture.path().join("host");
+        private_directory(&host)?;
+        run_git(&host, &["init", "--quiet", "--template=", "-b", "main"]).await?;
+        fs::write(host.join("README.md"), "one\n")?;
+        fs::write(host.join(".gitignore"), "node_modules/\n")?;
+        run_git(&host, &["add", "README.md", ".gitignore"]).await?;
+        let first = commit_in(&host, "one").await?;
+        let url = format!("file://{}", host.canonicalize()?.display());
+        let project = fixture.path().join("project");
+        private_directory(&project)?;
+        let project = project.canonicalize()?;
+        let source = |head: &str| AgentWorkspaceSource {
+            size: 0,
+            sha256: Vec::new(),
+            head: head.to_owned(),
+            index: String::new(),
+            remote: Some(crate::wire::AgentRepositoryRemote {
+                url: url.clone(),
+                have: vec![head.to_owned()],
+                header: String::new(),
+            }),
+        };
+        let folder = project.join("ws.task");
+        let made = WorkspaceTransfer::for_task(
+            folder.clone(),
+            project.join(".one.import"),
+            &source(&first),
+            &project,
+        )?;
+        assert!(!made.kept());
+        made.install(&source(&first)).await?;
+        // Its lead's run: dependencies built, which Git ignores, a branch of its own, and a file it left about.
+        fs::create_dir(folder.join("node_modules"))?;
+        fs::write(folder.join("node_modules/built.js"), "built")?;
+        run_git(&folder, &["switch", "--quiet", "-c", "lead"]).await?;
+        let lead = commit_in(&folder, "the lead's").await?;
+        fs::write(folder.join("stray.txt"), "left about")?;
+        fs::write(folder.join("README.md"), "changed\n")?;
+        // The home's copy took it all, and moved on: what it sends now is the task.
+        fs::write(host.join("README.md"), "two\n")?;
+        run_git(&host, &["add", "README.md"]).await?;
+        let second = commit_in(&host, "two").await?;
+        let again = WorkspaceTransfer::for_task(
+            folder.clone(),
+            project.join(".two.import"),
+            &source(&second),
+            &project,
+        )?;
+        assert!(again.kept());
+        assert_eq!(again.install(&source(&second)).await?, folder);
+        assert_eq!(
+            run_git(&folder, &["rev-parse", "HEAD"]).await?.trim(),
+            second
+        );
+        assert_eq!(fs::read_to_string(folder.join("README.md"))?, "two\n");
+        assert_eq!(
+            run_git(&folder, &["status", "--porcelain"]).await?.trim(),
+            ""
+        );
+        // What Git ignores stays; what it doesn't, and the send hasn't, goes; the lead's branch is as it left it.
+        assert_eq!(
+            fs::read_to_string(folder.join("node_modules/built.js"))?,
+            "built"
+        );
+        assert!(!folder.join("stray.txt").exists());
+        assert_eq!(
+            run_git(&folder, &["rev-parse", "refs/heads/lead"])
+                .await?
+                .trim(),
+            lead
+        );
+        assert_eq!(
+            run_git(&folder, &["rev-parse", "refs/remotes/origin/main"])
+                .await?
+                .trim(),
+            second
+        );
+        // Nothing of its staging is left beside it.
+        assert!(!project.join(".two.import").exists());
+        // A link where the task's folder goes is no folder of the task's.
+        let link = project.join("link.task");
+        std::os::unix::fs::symlink(&folder, &link)?;
+        assert!(
+            WorkspaceTransfer::for_task(
+                link,
+                project.join(".three.import"),
+                &source(&second),
+                &project
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     #[tokio::test]

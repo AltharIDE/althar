@@ -177,6 +177,7 @@ const newerWorker = () => {
     connected: () => [{ workerId, busy: false, sideBySide: true, running: asked.runs.length - asked.stopped.length, capabilities }],
     openTools: () => undefined,
     history: () => undefined,
+    keepFolders: async () => [],
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
     update: () => false,

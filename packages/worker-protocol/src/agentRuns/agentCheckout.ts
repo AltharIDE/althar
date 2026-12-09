@@ -70,6 +70,20 @@ export const validRemoteUrl = (url: string): boolean =>
     /^ssh:\/\/[^/]+\//u.test(url) ||
     /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^/]/u.test(url))
 
+/** A branch a worker pushes a task to: a name git takes as one, and no option (`valid_branch` in the worker's agent_remote.rs). */
+export const validBranchName = (branch: string): boolean =>
+  branch.length > 0 &&
+  branch.length <= 255 &&
+  !/^[-/.]/u.test(branch) &&
+  !/[/.]$/u.test(branch) &&
+  !branch.endsWith('.lock') &&
+  !branch.includes('..') &&
+  !branch.includes('//') &&
+  !branch.includes('@{') &&
+  !branch.includes('/.') &&
+  // eslint-disable-next-line no-control-regex -- A branch name has no control characters.
+  !/[\x00-\x20\x7f~^:?*[\\]/u.test(branch)
+
 const validRemote = (remote: WorkerRemote): boolean =>
   validRemoteUrl(remote.url) &&
   remote.have.length <= MAX_REMOTE_HAVE &&
