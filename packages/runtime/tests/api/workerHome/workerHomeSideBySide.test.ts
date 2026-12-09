@@ -109,9 +109,9 @@ const newerWorker = () => {
           .map(([at, text]) => ({ path: at.slice(path.length + 1), size: text.length })),
       startCommand: async ({ command, output, directory }) => {
         // A push of the task's branch from the folder: it goes, all of it committed there unless said otherwise.
-        if (command.includes('althar-pushed')) {
+        if (command.includes('althar-sent')) {
           asked.pushes.push(runId)
-          output(Buffer.from(`althar-pushed ${'c'.repeat(40)}${failing.dirtyIn.has(directory) ? ' dirty' : ''}\n`))
+          output(Buffer.from(`althar-sent ${'c'.repeat(40)} none${failing.dirtyIn.has(directory) ? ' dirty' : ''}\n`))
           return {
             exit: Promise.resolve({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.EXITED, exitCode: 0 }),
             stop: async () => undefined,
@@ -245,8 +245,7 @@ const push = (worktree: string) => ({
   workerId,
   projectId,
   worktree,
-  url: 'https://github.test/meridian/api.git',
-  branch: 'althar/retry',
+  known: [],
 })
 const run = (worktree: string, workspaceId: string, id: string) => ({
   workerId,

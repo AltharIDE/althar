@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { dirname, isAbsolute, posix } from 'node:path'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { acceptWorkerPatch, prepareWorkerRefs, prepareWorkerWorkspace, type WorkerGitState, type WorkerSendLimits } from './workerWorkspace'
@@ -13,7 +15,7 @@ import type {
   WorkerOpening,
   WorkerSetupOutcome,
 } from '../../store/plans/workerExecution'
-import { WORK_REF, WorkerPushFailed } from '../../store/plans/workerExecution'
+import { WorkerPushFailed } from '../../store/plans/workerExecution'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import {
   HELPER_GONE,
@@ -57,35 +59,41 @@ export const TAKEN_UP_FOR = Duration.minutes(10)
 const STARTS_FOR = Duration.seconds(30)
 /** How long the task waits for a folder its worker kept to be taken up as the worker's stream comes back, before it opens one. */
 const TAKING_UP_FOR = Duration.seconds(20)
-/** What a worker's push says last once its branch is on the host: the commit it pushed, and whether anything isn't committed. */
-const PUSHED_LINE = /^althar-pushed ([0-9a-f]{40}|[0-9a-f]{64})( dirty)?$/mu
-/** What git says where the worker has no sign-in for the host, or the host doesn't take it. */
-const SIGNED_OUT =
-  /terminal prompts disabled|could not read (?:Username|Password)|Authentication failed|Invalid username or password|Permission denied \(publickey|Host key verification failed|returned error: 40[13]/u
-/** As much of what a push says as is kept to show. */
-const PUSH_SAID_MOST = 16_384
-/** A word for a shell, as it is. */
-const shellWord = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
 /**
- * The script a worker pushes a task's branch with, in the task's folder there (`pushIn`), to its own ref on the host
- * (`WORK_REF`), forced, as nobody else writes there: what it pushed last, with `dirty` where something there isn't
- * committed. Never asks for a password: one it hasn't is said as git says it.
+ * What a worker's send of a task's work says: the commit its checkout is at, whether its commits come as a bundle or the home
+ * has them all already (`none`), and whether anything there isn't committed; the bundle follows, base64, to its end line.
  */
-export const pushScript = (url: string, branch: string) =>
+const SENT_LINE = /^althar-sent ([0-9a-f]{40}|[0-9a-f]{64}) (bundle|none)( dirty)?\r?$/mu
+const SENT_END = /^althar-sent-end\r?$/mu
+/** The most of a send's own words kept to show where it fails. */
+const SEND_SAID_MOST = 16_384
+/** The most a send may bring, base64 as it comes: a task's commits the home hasn't, not a repository's history. */
+const SEND_MOST = Math.ceil((MAX_WORKER_BUNDLE_BYTES * 4) / 3) + 1_048_576
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u
+/**
+ * The script a worker sends a task's work home with, in the task's folder there (`pushIn`): its checkout's commits the
+ * home doesn't have (`known` are what it has), as a git bundle, base64 so a terminal between carries it as it is; nothing
+ * where the home has its head already. Nothing goes to the code host: what the person hasn't let go up stays between the
+ * worker and the home, and the home publishes it after what holds it.
+ */
+export const sendScript = (known: ReadonlyArray<string>) =>
   [
     'set -e',
-    'export GIT_TERMINAL_PROMPT=0',
     "h=$(git rev-parse --verify 'HEAD^{commit}')",
-    'f=$(git rev-parse --show-object-format)',
-    'o=$(git rev-parse --path-format=absolute --git-path objects)',
     'd=$(git status --porcelain | head -c 1)',
+    'not=""',
+    `for c in ${known.filter((one) => COMMIT.test(one)).join(' ')}; do`,
+    '  git cat-file -e "$c^{commit}" 2>/dev/null || continue',
+    '  if git merge-base --is-ancestor "$h" "$c"; then echo "althar-sent $h none${d:+ dirty}"; exit 0; fi',
+    '  not="$not ^$c"',
+    'done',
     // Where the worker's own temporary folder is, as a sandboxed or macOS login has it: not always /tmp.
-    't=$(mktemp -d "${TMPDIR:-/tmp}/althar-push.XXXXXX")',
+    't=$(mktemp -d "${TMPDIR:-/tmp}/althar-send.XXXXXX")',
     `trap 'rm -rf "$t"' EXIT`,
-    'git init -q --bare --object-format="$f" "$t"',
-    `printf '%s\\n' "$o" > "$t/objects/info/alternates"`,
-    `git -C "$t" push --porcelain --no-verify ${shellWord(url)} "+$h":${shellWord(`${WORK_REF}${branch}`)}`,
-    'echo "althar-pushed $h${d:+ dirty}"',
+    'git bundle create "$t/b" HEAD $not 2>"$t/e" || { cat "$t/e"; exit 1; }',
+    'echo "althar-sent $h bundle${d:+ dirty}"',
+    'base64 < "$t/b"',
+    'echo althar-sent-end',
   ].join('\n')
 /** What git said of a push that didn't go, as the host said it where it did: its own lines, not its progress. */
 const gitSaid = (said: string) => {
@@ -1233,12 +1241,12 @@ export const workerExecution = (
       }),
     )
   /**
-   * Pushes the task's branch from a folder on its worker: the checkout's HEAD, to `branch` at `url`, from a bare repository
-   * of its own over the checkout's objects, so the checkout's own git config (which keeps its agents from pushing) has no say
-   * and the worker's own sign-in for git does: gh's, a credential store's or SSH's, as it was set up there. What it pushed,
-   * and whether anything there isn't committed, which stays there; else why not, in what git said there.
+   * Has a folder on its worker send the task's work home: its checkout's commits the home doesn't have (`known`), as a git
+   * bundle over the worker's own connection, written to a file here, which the home fetches from. Nothing goes to the code
+   * host. What it sent, whether anything there isn't committed, which stays there, and the bundle, none where the home has
+   * its head already; else why not, in what git said there.
    */
-  const pushIn = (found: { readonly hold: Hold; readonly directory: string }, url: string, branch: string) =>
+  const pushIn = (found: { readonly hold: Hold; readonly directory: string }, known: ReadonlyArray<string>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const name = nameOf(found.hold.workerId, true)
@@ -1249,20 +1257,25 @@ export const workerExecution = (
             letGo(found.hold)
           }),
         )
-        let said = ''
+        const parts: Array<string> = []
+        let size = 0
+        let tooBig = false
         const decoder = new TextDecoder()
         const process = yield* startIn(
           found,
           {
             id: `proc_${randomUUID().replaceAll('-', '')}`,
             directory: '',
-            command: pushScript(url, branch),
+            command: sendScript(known),
             output: (bytes) => {
-              if (said.length < PUSH_SAID_MOST) said += decoder.decode(bytes, { stream: true })
+              const text = decoder.decode(bytes, { stream: true })
+              size += text.length
+              if (size > SEND_MOST) tooBig = true
+              else parts.push(text)
             },
           },
-          (reason) => new AgentStartFailed({ command: 'git push', reason }),
-          // A move bars the folder before it pushes from there: the push is how the move takes the task's work along.
+          (reason) => new AgentStartFailed({ command: 'git bundle', reason }),
+          // A move bars the folder before it sends from there: the send is how the move takes the task's work along.
           true,
         ).pipe(
           Effect.mapError(
@@ -1274,14 +1287,30 @@ export const workerExecution = (
           ),
         )
         const exit = yield* Effect.promise(() => process.exit.catch(() => undefined))
-        said += decoder.decode()
-        const pushed = PUSHED_LINE.exec(said)
-        if (exit?.outcome === AgentRunOutcome.EXITED && exit.exitCode === 0 && pushed?.[1] !== undefined)
-          return { commit: pushed[1], dirty: pushed[2] !== undefined }
+        parts.push(decoder.decode())
+        const said = parts.join('')
         if (exit === undefined || exit.outcome !== AgentRunOutcome.EXITED)
-          return yield* new WorkerPushFailed({ why: 'away', said: `${name} stopped before it said whether the push went.` })
-        const lines = gitSaid(said)
-        return yield* new WorkerPushFailed({ why: SIGNED_OUT.test(said) ? 'sign_in' : 'refused', said: lines })
+          return yield* new WorkerPushFailed({ why: 'away', said: `${name} stopped before it sent the task’s work.` })
+        if (tooBig)
+          return yield* new WorkerPushFailed({
+            why: 'refused',
+            said: `The task’s commits there are more than ${Math.round(MAX_WORKER_BUNDLE_BYTES / 1_048_576)} MB that this computer doesn’t have.`,
+          })
+        const sent = SENT_LINE.exec(said)
+        if (exit.exitCode !== 0 || sent?.[1] === undefined)
+          return yield* new WorkerPushFailed({ why: 'refused', said: gitSaid(said.slice(0, SEND_SAID_MOST)) })
+        const commit = sent[1]
+        const dirty = sent[3] !== undefined
+        if (sent[2] === 'none') return { commit, dirty, bundle: null }
+        const from = sent.index + sent[0].length
+        const end = SENT_END.exec(said.slice(from))
+        if (end === null)
+          return yield* new WorkerPushFailed({ why: 'away', said: `${name} stopped before it sent all of the task’s work.` })
+        const bytes = Buffer.from(said.slice(from, from + end.index), 'base64')
+        const folder = yield* Effect.promise(() => mkdtemp(join(tmpdir(), 'althar-sent-')))
+        const bundle = join(folder, 'work.bundle')
+        yield* Effect.promise(() => writeFile(bundle, bytes, { mode: 0o600 }))
+        return { commit, dirty, bundle }
       }),
     )
   /** What a send to a worker for a project may leave out and how large it may be, as the worker said it on its stream. */
@@ -1701,7 +1730,8 @@ export const workerExecution = (
     pushFrom: (input) =>
       Effect.gen(function* () {
         const name = nameOf(input.workerId, true)
-        const away = () => new WorkerPushFailed({ why: 'away', said: `${name} isn’t connected, so it can’t push the task’s branch now.` })
+        const away = () =>
+          new WorkerPushFailed({ why: 'away', said: `${name} isn’t connected, so it can’t send the task’s work here now.` })
         let found = holdAt(input)
         // Kept there while its stream comes back, as after a dropped connection or a restart: waited for, a reconnect's time.
         for (let waited = 0; waited < Duration.toMillis(TAKING_UP_FOR); waited += 100) {
@@ -1712,7 +1742,7 @@ export const workerExecution = (
         }
         if (found === undefined) return keptAt(input.worktree) === undefined ? ('here' as const) : yield* away()
         if (found.hold.agent.away?.() === true) return yield* away()
-        const pushed = yield* pushIn(found, input.url, input.branch)
+        const pushed = yield* pushIn(found, input.known)
         // All of it there is on its host now: the folder may close once nothing uses it. Held only by its taking up after a
         // restart (`lingering`), nothing writes there: what went up is all of it.
         const using = found.hold.agents - (found.hold.lingering === true ? 1 : 0) + found.hold.commands

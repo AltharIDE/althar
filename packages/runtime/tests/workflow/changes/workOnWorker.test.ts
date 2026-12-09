@@ -21,10 +21,10 @@ import { checkoutThere, commitThere, pushedFrom, withOrigin, type WorkerPush } f
 
 /*
  * A task whose lead worked on a worker, with its last work still there: the worker's checkout is the task's own copy of
- * it, and the worker pushes its branch to the code host itself before the home ships, merges or pushes it. While the
+ * it, and the worker sends its commits home over its own connection before the home ships, merges or pushes it. While the
  * worker isn't connected it can't, so nothing of the home's copy behind it ships, merges or is pushed, nor does its folder
- * go once it is finished; its card says why, and reads not ready to accept. Once the worker pushes, each goes as it
- * would, on what it pushed.
+ * go once it is finished; its card says why, and reads not ready to accept. Once the worker sends, each goes as it would,
+ * on what it sent, from the home's copy.
  */
 
 const workerId = 'wrk_' + '7'.repeat(32)
@@ -43,7 +43,7 @@ const hermes: ProjectWorker = {
 }
 
 /** What the task's card says while its worker isn't connected to push its work. */
-const KEPT = 'hermes-box isn’t connected, so it can’t push the task’s branch now. Try again once it’s back.'
+const KEPT = 'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.'
 
 /**
  * A worker that keeps the task's checkout while it isn't connected, as the home's record of it says, and pushes its branch
@@ -53,16 +53,16 @@ const KEPT = 'hermes-box isn’t connected, so it can’t push the task’s bran
 const keeping = () => {
   let connected = false
   let checkout: string | undefined
-  const pushes: Array<{ readonly url: string; readonly branch: string }> = []
+  const pushes: Array<{ readonly worktree: string }> = []
   const platform: WorkerExecutionPlatform = {
     list: () => [hermes],
     open: () => Effect.die('Nothing opens on the worker here.'),
     pushFrom: (input) =>
       Effect.suspend((): WorkerPush => {
-        pushes.push({ url: input.url, branch: input.branch })
+        pushes.push({ worktree: input.worktree })
         if (!connected)
           return Effect.fail(
-            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t push the task’s branch now.' }),
+            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t send the task’s work here now.' }),
           )
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
@@ -134,8 +134,8 @@ describe('a task whose last work is still on its worker', () => {
       // Nothing said of it before anything asks it to push.
       assert.isUndefined((yield* cards(projectId))[0]?.notHome)
       assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotHome', 'kept', 'hermes-box'])
-      // Asked to push its branch to the host the task's pull request is on, as the home would.
-      assert.deepInclude(worker.pushes, { url: bare, branch: taskBranch(bare) ?? '' })
+      // Asked to send its work from the task's folder there, over its own connection.
+      assert.deepInclude(worker.pushes, { worktree: path })
       const [held] = yield* cards(projectId)
       assert.strictEqual(held?.notHome, KEPT)
       assert.strictEqual(readyWordOf(held!), readyText.blocked)
@@ -143,9 +143,8 @@ describe('a task whose last work is still on its worker', () => {
       assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), pushed)
       worker.back()
       yield* ship(taskId)
-      // The worker pushed its work to Althar's own ref, and the home's copy is at it; Ship publishes the branch from there, as
-      // for a task here, and what went is all of it.
-      assert.strictEqual(git(bare, 'rev-parse', `refs/althar/work/${taskBranch(bare) ?? ''}`), retry)
+      // The worker sent its work over its own connection, and the home's copy is at it; Ship publishes the branch from there,
+      // as for a task here, and what went is all of it.
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
       yield* until(
         Effect.sync(() => git(bare, 'rev-parse', taskBranch(bare) ?? '')),
@@ -199,9 +198,9 @@ describe('a task whose last work is still on its worker', () => {
       assert.strictEqual(git(working, 'rev-parse', 'main'), main)
       worker.back()
       yield* mergeHere(taskId)
-      // The worker pushed its branch first, to Althar's own ref on the project's remote as the person's git reaches it, and the
-      // home took it: nothing of the lead's work there is left behind. What the person saw merged.
-      assert.strictEqual(git(origin, 'rev-parse', `refs/althar/work/${git(path, 'branch', '--show-current')}`), retry)
+      // The worker sent its work first, over its own connection, nothing of it to the project's remote, and the home took it:
+      // nothing of the lead's work there is left behind. What the person saw merged.
+      assert.strictEqual(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/althar'), '')
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
       assert.notStrictEqual(git(working, 'rev-parse', 'main'), main)
       assert.strictEqual(git(working, 'merge-base', '--is-ancestor', seen, 'main'), '')

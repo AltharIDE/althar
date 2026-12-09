@@ -6,14 +6,14 @@ import { join } from 'node:path'
 import { realPath } from '@althar/testing'
 import { Effect } from 'effect'
 
-import { WORK_REF, type WorkerExecutionPlatform, WorkerPushFailed } from '../../src/store/plans/workerExecution'
+import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../src/store/plans/workerExecution'
 import { repository } from './support'
 
 /*
- * A task's checkout on its worker, as the worker has it, and its push from there (workspace/workers/workerPush.ts): the
- * worker's checkout is the task's own copy of its work, and the worker pushes its branch to the code host itself, to a ref of
- * Althar's own there that no pull request follows (`WORK_REF`), as the script it runs in the task's folder there does
- * (`pushScript`, which api/workerHome's tests run itself). The branch itself goes up from the home's copy.
+ * A task's checkout on its worker, as the worker has it, and its send from there (workspace/workers/workerPush.ts): the
+ * worker's checkout is the task's own copy of its work, and the worker sends its commits the home doesn't have as a git
+ * bundle over its own connection, as the script it runs in the task's folder there does (`sendScript`, which
+ * api/workerHome's tests run itself). Nothing goes to the code host: the branch goes up from the home's copy.
  */
 
 /** What a push from a task's folder on its worker gives the home, as the worker platform says it (`pushFrom`). */
@@ -58,19 +58,36 @@ export const commitThere = (checkout: string, file: string, text: string, messag
 }
 
 /**
- * The worker's push from its checkout, as its script there does it: its HEAD to Althar's own ref for `branch` at `url`
- * (`WORK_REF`), forced, as nobody else writes there, and never asking for a password. What it pushed, and whether anything
+ * The worker's send from its checkout, as its script there does it: its HEAD, with its commits the home doesn't have
+ * (`known`) as a git bundle in a file here, or none where the home has the head already. What it sent, and whether anything
  * there isn't committed; else why not, in what git said there.
  */
-export const pushedFrom = (checkout: string, input: { readonly url: string; readonly branch: string }): WorkerPush =>
-  Effect.suspend(() => {
+export const pushedFrom = (checkout: string, input: { readonly known: ReadonlyArray<string> }): WorkerPush =>
+  Effect.suspend((): WorkerPush => {
     try {
-      execFileSync('git', ['push', '--porcelain', '--no-verify', input.url, `+HEAD:${WORK_REF}${input.branch}`], {
-        cwd: checkout,
-        stdio: 'pipe',
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      })
-      return Effect.succeed({ commit: git(checkout, 'rev-parse', 'HEAD'), dirty: git(checkout, 'status', '--porcelain') !== '' })
+      const commit = git(checkout, 'rev-parse', 'HEAD')
+      const dirty = git(checkout, 'status', '--porcelain') !== ''
+      const has = (one: string) => {
+        try {
+          git(checkout, 'cat-file', '-e', `${one}^{commit}`)
+          return true
+        } catch {
+          return false
+        }
+      }
+      const shared = input.known.filter(has)
+      const isAncestor = (one: string) => {
+        try {
+          git(checkout, 'merge-base', '--is-ancestor', commit, one)
+          return true
+        } catch {
+          return false
+        }
+      }
+      if (shared.some(isAncestor)) return Effect.succeed({ commit, dirty, bundle: null })
+      const bundle = join(realPath(mkdtempSync(join(tmpdir(), 'althar-sent-'))), 'work.bundle')
+      git(checkout, 'bundle', 'create', bundle, 'HEAD', ...shared.map((one) => `^${one}`))
+      return Effect.succeed({ commit, dirty, bundle })
     } catch (error) {
       const { stdout, stderr } = error as { readonly stdout?: Buffer; readonly stderr?: Buffer }
       const said = `${stdout?.toString() ?? ''}${stderr?.toString() ?? ''}`.trim()

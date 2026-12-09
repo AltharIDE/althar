@@ -430,7 +430,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         const push = service.pushFrom
         if (push === undefined) return assert.fail('The worker should push a task’s branch')
         for (const change of [{ workerId: 'another worker' }, { projectId: 'another project' }, { worktree: 'missing' }])
-          assert.strictEqual(yield* push({ ...input, ...change, url: 'https://github.test/meridian/api.git', branch: 'main' }), 'here')
+          assert.strictEqual(yield* push({ ...input, ...change, known: [] }), 'here')
         const problem = 'Could not start the configured agent: permission denied.'
         outcome({ ...exit, outcome: AgentRunOutcome.START_FAILED, problem })
         assert.deepStrictEqual(yield* running.transport.exited, { code: null, signal: null, reason: problem })

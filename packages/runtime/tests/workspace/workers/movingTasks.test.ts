@@ -179,7 +179,7 @@ describe('a task moving between the home and its workers', () => {
       failPush('refused', '! [rejected] HEAD -> althar/wander (fetch first)')
       assert.strictEqual(
         yield* refusal(task.taskId, 'home', { fromLastTurn: true }),
-        `${stays}: runner-1 couldn’t push the task’s branch. ! [rejected] HEAD -> althar/wander (fetch first).`,
+        `${stays}: runner-1 couldn’t send the task’s work here. ! [rejected] HEAD -> althar/wander (fetch first).`,
       )
       // Its folder there is never closed, so the worker keeps it, and it may open there again.
       assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1', 'unbar runner-1'])
@@ -191,9 +191,9 @@ describe('a task moving between the home and its workers', () => {
       // Not connected, it can't push at all: only then does its branch as it was last pushed do, as the person said.
       connected.delete(RUNNER_1)
       asked.length = 0
-      failPush('away', 'runner-1 isn’t connected, so it can’t push the task’s branch now.')
+      failPush('away', 'runner-1 isn’t connected, so it can’t send the task’s work here now.')
       assert.include(yield* refusal(task.taskId, 'home'), 'couldn’t bring its work home just now, so it stays there.')
-      failPush('away', 'runner-1 isn’t connected, so it can’t push the task’s branch now.')
+      failPush('away', 'runner-1 isn’t connected, so it can’t send the task’s work here now.')
       const moved = yield* move(task.taskId, 'home', { fromLastTurn: true })
       assert.strictEqual(moved.kind, 'placed')
       assert.include(asked, 'close runner-1 from its last push')

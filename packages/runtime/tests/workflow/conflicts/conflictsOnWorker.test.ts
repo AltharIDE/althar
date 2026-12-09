@@ -117,7 +117,7 @@ const worker = (
         if (typeof pushes !== 'string') pushes.asked = (pushes.asked ?? 0) + 1
         if ((typeof pushes === 'string' ? pushes : pushes.now) === 'fail')
           return Effect.fail(
-            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t push the task’s branch now.' }),
+            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t send the task’s work here now.' }),
           )
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
@@ -180,7 +180,7 @@ describe('a task on a worker bringing its branch up to date', () => {
       // resolved the first time. The branch itself goes up from the home's copy, as a task's here does.
       const { path } = yield* worktreeOf(taskId)
       const merged = git(checkout() ?? '', 'rev-parse', 'HEAD')
-      assert.strictEqual(git(origin, 'rev-parse', `refs/althar/work/${git(path, 'branch', '--show-current')}`), merged)
+      assert.strictEqual(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/althar'), '')
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), merged)
       assert.strictEqual(git(path, 'merge-base', '--is-ancestor', main, 'HEAD'), '')
       assert.deepStrictEqual(
@@ -292,7 +292,7 @@ describe('a task on a worker bringing its branch up to date', () => {
       yield* titled(threadId, waiting)
       const waits = (yield* notices(threadId)).filter((notice) => notice.title === waiting)
       assert.lengthOf(waits, 1)
-      assert.include(waits[0]?.description, 'hermes-box isn’t connected, so it can’t push the task’s branch now.')
+      assert.include(waits[0]?.description, 'hermes-box isn’t connected, so it can’t send the task’s work here now.')
       // Nothing settled on the home's copy, and its card says why, not that it is being resolved.
       assert.deepStrictEqual(
         (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),

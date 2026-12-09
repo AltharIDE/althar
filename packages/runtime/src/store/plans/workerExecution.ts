@@ -16,13 +16,6 @@ import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../instance/config'
 
 /** A task’s accepted plan is the authority for where its processes run. */
-/**
- * Where a worker's push of a task's branch goes on its code host: a ref of Althar's own beside the branch, which no pull
- * request follows, so nothing is published by it. The home fetches it, and publishes the branch itself after what holds it
- * (Held for Ship, the person's word, the pull request's own source), as it does a task that works here.
- */
-export const WORK_REF = 'refs/althar/work/'
-
 export const taskWorker = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -331,17 +324,17 @@ export interface WorkerExecutionPlatform {
     },
   ) => Effect.Effect<'brought' | 'later', AgentRequestFailed>
   /**
-   * Pushes a task's branch from its folder on its worker, where its work is (the worker's checkout is the task's own copy
-   * of it): its HEAD, to `branch` at `url` on the code host, with the worker's own git sign-in there. What it pushed, and
-   * whether anything there isn't committed (`dirty`), which stays there; `here` where nothing of the task is on the worker,
-   * the home's copy then being all of it. Fails with why, in the host's words where it refused.
+   * Has a task's folder on its worker send its work home, where its work is (the worker's checkout is the task's own copy of
+   * it): its HEAD, with the commits of it the home doesn't have (`known` are commits it has) as a git bundle over the
+   * worker's own connection, in a file here (`bundle`, null where the home has the head already). Nothing goes to the code
+   * host. Whether anything there isn't committed (`dirty`), which stays there; `here` where nothing of the task is on the
+   * worker, the home's copy then being all of it. Fails with why, in git's words there.
    */
   readonly pushFrom?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
-      readonly url: string
-      readonly branch: string
+      readonly known: ReadonlyArray<string>
     },
-  ) => Effect.Effect<{ readonly commit: string; readonly dirty: boolean } | 'here', WorkerPushFailed>
+  ) => Effect.Effect<{ readonly commit: string; readonly dirty: boolean; readonly bundle: string | null } | 'here', WorkerPushFailed>
   readonly openHelper?: (input: AssignedHelper) => Effect.Effect<WorkerExecution, AgentStartFailed, Scope.Scope>
   /**
    * Holds a free worker for a task's workspace while its lead starts there, so no other start takes it in between: let go
