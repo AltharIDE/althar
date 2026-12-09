@@ -183,6 +183,8 @@ const newerWorker = () => {
     updateOf: () => undefined,
     refusedFor: () => undefined,
     retryUpdate: () => undefined,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
     stopRun: () => false,
     list: () => [
       {

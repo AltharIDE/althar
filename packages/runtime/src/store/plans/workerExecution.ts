@@ -196,6 +196,8 @@ export interface EnrolledWorkerState {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** Its updater takes its home's release, and moves anyway where asked; one of 0.3.4 or before doesn't. */
+  readonly takesNamedRelease?: boolean
   /**
    * Of it and its home, the one to update for the protocol they speak: connected, the worker, a version behind its home,
    * which serves it all the same; not, the one whose version kept it from connecting.
@@ -252,10 +254,15 @@ export interface WorkerExecutionPlatform {
   readonly enrolled?: () => ReadonlyArray<EnrolledWorkerState> | null
   /** Where a worker may reach the home now, `host:port`, best first; null where it takes no workers yet. */
   readonly addresses?: () => ReadonlyArray<string> | null
+  /** The worker release the home brings its workers to as they connect; none where it names none. */
+  readonly release?: () => string | undefined
   /** Takes a worker out of this home for good: its certificate is no longer accepted. Fails with words to show. */
   readonly revoke?: (workerId: string) => Effect.Effect<void, string>
-  /** Asks a worker to update now, or takes that back while it hasn't started. Fails with words to show. */
-  readonly update?: (workerId: string) => Effect.Effect<void, string>
+  /**
+   * Asks a worker to update to the home's release now (between its runs, or `anyway`, whatever runs there), or takes that
+   * back while it hasn't started. Fails with words to show.
+   */
+  readonly update?: (workerId: string, anyway?: boolean) => Effect.Effect<void, string>
   readonly cancelUpdate?: (workerId: string) => Effect.Effect<void, string>
   /** Adding workers, where the home does that itself; none where an operator enrolls them by command. */
   readonly admin?: WorkerAdmin

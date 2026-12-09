@@ -126,11 +126,12 @@ export const withWorkerLeavingGrace = (graceMs: number) => {
 }
 
 /**
- * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
- * home holds it for no task, or connects; said as waiting while it is connected, as it then waits for what runs there);
- * started (told to the worker: it can't be taken back then); waiting (the worker said something of its own runs: asked
- * again soon, on the same stream); or how it ended: on a new release, with nothing newer, or failed, and why. Asked or
- * waiting, it takes no new task: it updates before its next.
+ * Where a worker's update stands, by worker, on its home: the home's own release, named as the worker connects on another
+ * (or as the person asks again): asked (until the worker is between runs and the home holds it for no task, or connects;
+ * said as waiting while it is connected, as it then waits for what runs there); started (told to the worker: it can't be
+ * taken back then); waiting (the worker said something of its own runs: asked again soon, on the same stream); or how it
+ * ended: on a new release, on the one named already, or failed, and why. Asked or waiting, it takes no new task: it
+ * updates before its next, unless the person says to update anyway.
  */
 export type WorkerUpdate =
   | { readonly state: 'asked' }
@@ -140,9 +141,8 @@ export type WorkerUpdate =
   | { readonly state: 'current'; readonly version?: string }
   | { readonly state: 'failed'; readonly message: string }
 
-/** Asked of a worker that can't be asked: an older one, or one set up by hand, which updates on its own timer, if it has one. */
-export const WORKER_UPDATE_UNSUPPORTED =
-  'This worker can’t be asked to update: it updates on its own within the hour, or the way it was set up.'
+/** Asked of a worker that can't be asked: one set up by hand, or from before workers could be. */
+export const WORKER_UPDATE_UNSUPPORTED = 'This worker can’t be asked to update: update it the way it was set up.'
 export const WORKER_UPDATE_LOST = 'It began updating and hasn’t come back since.'
 const MAX_CAPABILITIES = 32
 const MAX_BUFFERED_BYTES = 64 * 1024
@@ -442,6 +442,8 @@ export interface AvailableAgentWorker {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** Its updater takes the release its home names, and moves anyway where asked; one of 0.3.4 or before doesn't. */
+  readonly takesNamedRelease?: boolean
   /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
   readonly behind?: boolean
   /** What its own check found, where it has checked. */
@@ -515,10 +517,11 @@ interface Slot {
   /** Takes up again a run the home kept through its last stream ending, its helpers with it. Only while it waits for work. */
   readonly reattach: (run: KeptRun) => void
   /**
-   * Tells it to update now, where it is idle, says it can, and its home holds it for no task: busy until it says how that
-   * went, or restarts. The update counts as started from then: it can't be taken back.
+   * Tells it to update to its home's release now, where it is idle, says it can, and its home holds it for no task, or
+   * whatever runs there where `now` (the person said to update anyway): busy until it says how that went, or restarts.
+   * The update counts as started from then: it can't be taken back.
    */
-  readonly update: () => boolean
+  readonly update: (now?: boolean) => boolean
   /**
    * Stops the run it holds, where the home holds it no longer: confirmed stopped, the slot frees; unconfirmed, the stream
    * ends and the run stays outstanding, for the worker to reconcile when it reconnects. False where it holds none now.
@@ -527,7 +530,10 @@ interface Slot {
 }
 
 /** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
-type Said = Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
+type Said = Pick<
+  AvailableAgentWorker,
+  'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'takesNamedRelease' | 'behind'
+>
 
 /**
  * A worker's connection to its home, as its streams name it: one heartbeat, on whichever of them waits for work, keeps
@@ -689,6 +695,11 @@ export const makeAgentWorkerPool = (
     readonly takesKeptRuns?: boolean
     /** The protocol version it speaks: its own, but in a test of a home a version ahead of its workers. */
     readonly version?: number
+    /**
+     * The release it brings its workers to, its own (0.3.5): named to each that connects on another, which updates to it
+     * before its next task. None names none, as a home before this did.
+     */
+    readonly release?: string
   } = {},
 ) => {
   const protocol = options.version ?? WORKER_PROTOCOL_VERSION
@@ -840,6 +851,8 @@ export const makeAgentWorkerPool = (
   }
   /** Whether the home holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
   let held: (workerId: string) => boolean = () => false
+  /** Updates the person said to make anyway, by worker: told at once, whatever runs there. */
+  const anyway = new Set<string>()
   /**
    * An update asked of a worker connected now, not yet told, or one it said it waits for: it updates before its next task,
    * so nothing new starts there (no run, no task's folder) until it has updated, failed, or the person took it back.
@@ -854,7 +867,16 @@ export const makeAgentWorkerPool = (
    */
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
-    if ((state === 'asked' || state === 'waiting') && !holdingAny(workerId))
+    if (state !== 'asked' && state !== 'waiting') return
+    // Anyway: on the stream of it that waits for work, whatever runs on its others. A run's stream serves only its run:
+    // where none waits, the next that does is told (a worker side by side keeps one waiting).
+    if (anyway.has(workerId)) {
+      void streamsOf(workerId)
+        .find((one) => one.idle())
+        ?.update(true)
+      return
+    }
+    if (!holdingAny(workerId))
       streamsOf(workerId)
         .find((one) => one.idle())
         ?.update()
@@ -883,11 +905,16 @@ export const makeAgentWorkerPool = (
     leaving.set(workerId, timer)
   }
   /** A worker's first stream said hello: connected, unless it never left, its last stream having ended only a moment ago. */
-  const firstStreamSaidHello = (workerId: string): void => {
+  /** Its first stream since it was said gone, or ever: whether it connected now, rather than came back within its lease. */
+  const firstStreamSaidHello = (workerId: string): boolean => {
     const pending = leaving.get(workerId)
-    if (pending === undefined) return reportConnection('connected', workerId)
+    if (pending === undefined) {
+      reportConnection('connected', workerId)
+      return true
+    }
     clearTimeout(pending)
     leaving.delete(workerId)
+    return false
   }
   /** Each worker's latest connection of version 2, by worker: one older than it is over. */
   const connections = new Map<string, Connection>()
@@ -1648,6 +1675,7 @@ export const makeAgentWorkerPool = (
             ...(hello.anyProject ? { anyProject: true } : {}),
             ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
             ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+            ...(hello.takesNamedRelease ? { takesNamedRelease: true } : {}),
             ...(speaks < protocol ? { behind: true } : {}),
           })
           connection = on
@@ -1712,32 +1740,34 @@ export const makeAgentWorkerPool = (
               resume(owed, wanted)
             },
             reattach,
-            update: () => {
+            update: (asked = false) => {
+              if (closed || slot === undefined || updating.has(slot.workerId) || slot.said.updatesOnRequest !== true) return false
+              // Between runs, unless the person said to update anyway, to a worker whose updater can: then whatever runs
+              // there stops. An older one's waits for its runs all the same.
+              const now = asked && slot.said.takesNamedRelease === true
               if (
-                closed ||
-                slot === undefined ||
-                run !== undefined ||
-                recovering !== undefined ||
-                resuming !== undefined ||
-                updating.has(slot.workerId) ||
-                holdingAny(slot.workerId) ||
-                slot.said.updatesOnRequest !== true ||
-                held(slot.workerId)
+                !now &&
+                (run !== undefined ||
+                  recovering !== undefined ||
+                  resuming !== undefined ||
+                  holdingAny(slot.workerId) ||
+                  held(slot.workerId))
               )
                 return false
               updating.add(slot.workerId)
               updatingHere = true
+              anyway.delete(slot.workerId)
               stopRetry(slot.workerId)
               // Told now: started, from the home's side, and no longer the person's to take back.
               setUpdate(slot.workerId, { state: 'started' })
-              sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema) })
+              sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema, { release: options.release ?? '', anyway: now }) })
               return true
             },
           }
           const streams = slots.get(workerId) ?? new Set<Slot>()
           streams.add(slot)
           slots.set(workerId, streams)
-          if (streams.size === 1) firstStreamSaidHello(workerId)
+          const connected = streams.size === 1 && firstStreamSaidHello(workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {
@@ -1753,7 +1783,7 @@ export const makeAgentWorkerPool = (
               takesLargeCheckpoints: true,
               // A kept run's helpers are taken up again with it (reattach): its worker keeps them through the stream ending.
               keepsHelpers: true,
-              // Its own, where it serves a worker a version behind: the worker's updater takes no release past it.
+              // Its own, where it serves a worker a version behind: an older worker's updater took no release past it.
               homeVersion: protocol,
             }),
           })
@@ -1767,10 +1797,32 @@ export const makeAgentWorkerPool = (
             asked !== undefined &&
             (asked.update.state === 'asked' || asked.update.state === 'started' || asked.update.state === 'waiting')
           ) {
-            if (hello.release !== '' && asked.from !== undefined && hello.release !== asked.from)
+            if (hello.release !== '' && (hello.release === options.release || (asked.from !== undefined && hello.release !== asked.from)))
               setUpdate(workerId, { state: 'done', version: hello.release })
             else if (!hello.updatesOnRequest) setUpdate(workerId, { state: 'failed', message: WORKER_UPDATE_UNSUPPORTED })
-            else if (recovering === undefined && resuming === undefined) slot.update()
+            else if (recovering === undefined && resuming === undefined) {
+              // Told before and back on the same release: told again here, its updater going on where it was.
+              if (asked.update.state === 'started') slot.update()
+              else dispatch(workerId)
+            }
+          }
+          // Its home's own release, named as it connects on another, or comes back from an update on another: it updates
+          // to it before its next task. Each new connection names it again. A worker whose updater takes none of its
+          // home's (0.3.4 and before) is asked all the same, and takes no new task meanwhile, so its updater finds no
+          // run holding it: it moves to the newest release, which takes its home's, named as it comes back.
+          const was = updates.get(workerId)?.update.state
+          if (
+            options.release !== undefined &&
+            hello.updatesOnRequest &&
+            hello.release !== '' &&
+            hello.release !== options.release &&
+            (connected || was === 'done') &&
+            was !== 'asked' &&
+            was !== 'started' &&
+            was !== 'waiting'
+          ) {
+            updates.set(workerId, { update: { state: 'asked' }, from: hello.release, at: performance.now(), waits: 0 })
+            if (recovering === undefined && resuming === undefined) dispatch(workerId)
           }
           return
         }
@@ -2299,18 +2351,26 @@ export const makeAgentWorkerPool = (
      * its run or once it connects). Refused for one connected that can't be asked. What it ran when asked tells its new
      * release by; `release` is what the home last knew of one that isn't connected.
      */
-    update: (workerId: string, release?: string, isHeld?: (workerId: string) => boolean): boolean => {
+    update: (workerId: string, release?: string, isHeld?: (workerId: string) => boolean, now = false): boolean => {
       if (isHeld !== undefined) held = isHeld
       const slot = latest(workerId)
       if (slot !== undefined && slot.said.updatesOnRequest !== true) return false
       const was = updates.get(workerId)?.update.state
       if (was !== 'asked' && was !== 'started' && was !== 'waiting')
         updates.set(workerId, { update: { state: 'asked' }, from: slot?.said.release ?? release, at: performance.now(), waits: 0 })
+      // Anyway: told on its next stream, or now where it's connected, whatever runs there.
+      if (now && was !== 'started') anyway.add(workerId)
       // Asked again while it waits: now, not at its retry.
       stopRetry(workerId)
       dispatch(workerId)
       return true
     },
+    /** What holds a worker's update back: a task its home readies there. Told an update once that's let go (`retryUpdate`). */
+    holdUpdatesWhile: (isHeld: (workerId: string) => boolean): void => {
+      held = isHeld
+    },
+    /** The release it brings its workers to, where it names one. */
+    release: options.release,
     /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
     retryUpdate: (workerId: string): void => dispatch(workerId),
     /** Of a worker it refused for the protocol it speaks and its home, the one to update; none for one it serves. */
@@ -2320,6 +2380,7 @@ export const makeAgentWorkerPool = (
       const state = updates.get(workerId)?.update.state
       if (state !== 'asked' && state !== 'waiting') return false
       stopRetry(workerId)
+      anyway.delete(workerId)
       updates.delete(workerId)
       return true
     },

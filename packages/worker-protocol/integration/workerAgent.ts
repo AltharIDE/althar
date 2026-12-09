@@ -217,6 +217,7 @@ const hello = (
     release: '',
     reserveBeforeTransfer: false,
     updatesOnRequest: false,
+    takesNamedRelease: false,
     keepsHistory: false,
     histories: [],
     workerId: id,
