@@ -17,6 +17,7 @@ import { Installs, isInstalled } from '../installs/installs'
 import { Instance } from '../../store/instance/instance'
 import {
   agentsOff,
+  agentsPaused,
   blockedModelsOf,
   clearDefaultEffort,
   defaultEffortsOf,
@@ -71,6 +72,8 @@ export interface AgentModels {
   readonly blocked: ReadonlyArray<string>
   /** The person turned the agent off as a whole: none of its models takes work, whatever `blocked` says (`takesWork`). */
   readonly off: boolean
+  /** Every account of the agent is paused: it takes no new work as a whole, though its switch is on (DEV-327). */
+  readonly paused: boolean
   /** Being asked now, for an agent not seen before. */
   readonly probing: boolean
   /** It takes images in a message, as it said when last asked or started; null until it has said. */
@@ -90,15 +93,15 @@ export interface OfferedModel {
 }
 
 /** What an agent's settings say it offers, and what it is on. */
-type Offered = Omit<AgentModels, 'probing' | 'defaults' | 'blocked' | 'off'>
+type Offered = Omit<AgentModels, 'probing' | 'defaults' | 'blocked' | 'off' | 'paused'>
 
 /**
  * Whether work may go to an agent's model, as the person left it: the agent isn't turned off, nor the model switched off for
  * it. A model left out (null) is the agent's own default, which only the agent being off rules out. The one rule every
  * picker, plan, fallback and hand-on goes by, so each leaves out the same.
  */
-export const takesWork = (offered: Pick<AgentModels, 'off' | 'blocked'> | undefined, model: string | null): boolean =>
-  offered?.off !== true && (model === null || offered?.blocked.includes(model) !== true)
+export const takesWork = (offered: Pick<AgentModels, 'off' | 'paused' | 'blocked'> | undefined, model: string | null): boolean =>
+  offered?.off !== true && offered?.paused !== true && (model === null || offered?.blocked.includes(model) !== true)
 
 /** How long starting an agent to ask it its settings may take. */
 const PROBE_TIMEOUT = Duration.seconds(30)
@@ -645,7 +648,7 @@ export class Models extends Context.Service<
           return last ?? null
         })
 
-      const of = (entry: AgentEntry, off: ReadonlyArray<string>) =>
+      const of = (entry: AgentEntry, off: ReadonlyArray<string>, paused: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const { definition } = entry
           const previous = lastEntries.get(definition.id)
@@ -662,7 +665,7 @@ export class Models extends Context.Service<
           // Turned off, it isn't started to ask what it offers: its latest session says, for its models' switches.
           if (off.includes(definition.id)) {
             const now = latest === undefined ? {} : { model: latest.model, effort: latest.effort }
-            return { ...seen, ...now, defaults, blocked, off: true, probing: false }
+            return { ...seen, ...now, defaults, blocked, off: true, paused: paused.includes(definition.id), probing: false }
           }
           // Each of its accounts, in the person's order; one removed counts no more.
           const list = yield* accounts.of(definition.id)
@@ -679,19 +682,23 @@ export class Models extends Context.Service<
           if (merged === undefined) {
             // None has said yet: its latest session says until one does.
             const now = latest === undefined ? {} : { model: latest.model, effort: latest.effort }
-            return { ...seen, ...now, defaults, blocked, off: false, probing: asking }
+            return { ...seen, ...now, defaults, blocked, off: false, paused: paused.includes(definition.id), probing: asking }
           }
           // What it is on, where an account still offers it; otherwise what the first account starts on.
           const now =
             latest?.model != null && merged.models.some((model) => model.id === latest.model)
               ? { model: latest.model, effort: latest.effort }
               : {}
-          return { ...merged, ...now, defaults, blocked, off: false, probing: asking }
+          return { ...merged, ...now, defaults, blocked, off: false, paused: paused.includes(definition.id), probing: asking }
         })
 
       return Models.of({
         catalog: Effect.provide(
-          Effect.suspend(() => Effect.flatMap(agentsOff, (off) => Effect.forEach(agents.list, (entry) => of(entry, off)))),
+          Effect.suspend(() =>
+            Effect.flatMap(Effect.zip(agentsOff, agentsPaused), ([off, paused]) =>
+              Effect.forEach(agents.list, (entry) => of(entry, off, paused)),
+            ),
+          ),
           context,
         ),
         setDefaultEffort: (input) =>

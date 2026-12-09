@@ -48,6 +48,8 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             yield* planUsage.retell
           }),
         ),
+      // Paused, it takes no new work; a conversation on it finishes its turn and moves on (`Limits`), so nothing is stopped here.
+      PauseAccount: ({ accountId, paused }) => api(accounts.pause(accountId, paused)),
       OrderAccounts: ({ agentId, accountIds }) => api(accounts.order(agentId, accountIds)),
       FindAccounts: ({ agentId }) =>
         api(

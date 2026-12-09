@@ -24,6 +24,7 @@ import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
+import { applyRules } from '../../src/workflow/changes/rulesChange'
 import { SignIns } from '../../src/agents/accounts/signIns'
 import { Coordinator } from '../../src/coordinator/coordinator'
 import { suggestedCoordinator } from '../../src/agents/models/coordinatorChoice'
@@ -1111,6 +1112,105 @@ describe('an agent the person turned off as a whole', () => {
       assert.deepStrictEqual(yield* limits.standing({ agentId: 'opencode', model: goSol.id, projectId }), { kind: 'ok' })
       assert.strictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.agentId, 'opencode')
     }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+})
+
+describe('an account the person paused', () => {
+  const sessionsOn = (threadId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ agentId: string; model: string | null; accountId: string | null }>`
+        SELECT agent_id, model, account_id FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at, rowid`,
+    )
+  const another = (agentId: string, name: string) =>
+    Effect.flatMap(Accounts, (accounts) => accounts.add({ agentId, name, folder: mkdtempSync(join(tmpdir(), 'althar-pause-')) }))
+
+  it.live('lets a conversation on it finish its turn, then moves it to the agent’s next account, naming both', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask()
+      yield* task.start
+      yield* ready(task.projectId)
+      const first = yield* sessionsOn(task.threadId)
+      assert.deepStrictEqual(
+        first.map((one) => [one.agentId, one.accountId]),
+        [['claude-code', main!.id]],
+      )
+      // Paused after its turn: nothing is stopped, the session stays live on it until something is said to it.
+      yield* accounts.pause(main!.id, true)
+      assert.lengthOf(yield* sessionsOn(task.threadId), 1)
+      yield* (yield* Sessions).send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId: task.threadId, body: 'Go on.' })
+      const on = yield* until(sessionsOn(task.threadId), (rows) => rows.length > 1)
+      // The same agent and model, on the next allowed account.
+      assert.deepStrictEqual(on.at(-1), { agentId: 'claude-code', model: claude.id, accountId: work.id })
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('is paused')))
+      const line = said.find((one) => one.includes('is paused')) ?? ''
+      assert.include(line, '(main)')
+      assert.include(line, '(Work)')
+    }).pipe(Effect.provide(withAgents({}))),
+  )
+
+  it.live('starts a project that stays on the first account on the next one allowed, saying why', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask()
+      yield* applyRules(task.projectId as ProjectId, { accountStrategy: 'first' }, (yield* Instance).personId)
+      yield* accounts.pause(main!.id, true)
+      yield* task.start
+      const on = yield* until(sessionsOn(task.threadId), (rows) => rows.length > 0)
+      assert.strictEqual(on[0]?.accountId, work.id)
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('as the first account')))
+      assert.match(
+        said.find((line) => line.includes('is paused')) ?? '',
+        /\(main\) is paused, so .*\(Work\) takes the work as the first account\.$/,
+      )
+    }).pipe(Effect.provide(withAgents({}))),
+  )
+
+  it.live('treats an agent with every account paused as off: planned work takes a fallback and nobody is asked to sign in', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: goSol.id })
+      const accounts = yield* Accounts
+      const second = yield* another('opencode', 'Work')
+      for (const account of yield* accounts.of('opencode')) yield* accounts.pause(account.id, true)
+      assert.isTrue((yield* accounts.of('opencode')).every((one) => one.paused))
+      assert.isDefined(second)
+      // Every account paused: work planned on it goes where a fallback would send it, and the thread says why.
+      yield* task.start
+      const [on] = yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      assert.deepStrictEqual(on, { agentId: 'codex', model: sol.id })
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('paused')))
+      assert.include(said, 'Every Fake opencode account is paused: GPT Strong carries on through Fake codex.')
+      // Never asked to sign in to an account it paused.
+      assert.notInclude(said.join('\n'), 'signed out')
+      assert.strictEqual(yield* (yield* SignIns).of('opencode'), 'signed_in')
+      // The agent isn't turned off: its switch is on, and its accounts stay signed in.
+      assert.isFalse((yield* (yield* Models).catalog).find((agent) => agent.agentId === 'opencode')?.off ?? true)
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+
+  it.live('is no reviewer, takeover or stand-in: work goes to the agent’s other accounts, or to another agent', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const task = yield* startTask('Review independently [lead:finish] [review:pass]', 'codex')
+      const [main] = yield* accounts.of('codex')
+      const work = yield* another('codex', 'Work')
+      yield* accounts.pause(main!.id, true)
+      yield* task.start
+      yield* ready(task.projectId)
+      const sql = yield* SqlClient.SqlClient
+      const reviews = yield* sql<{ agentId: string; accountId: string | null }>`
+        SELECT s.agent_id, s.account_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND t.kind = 'step' ORDER BY s.started_at, s.rowid`
+      // The review runs on the account that is allowed, never the paused one.
+      assert.isAbove(reviews.length, 0)
+      assert.isTrue(reviews.every((one) => one.accountId !== main!.id))
+      assert.strictEqual(reviews[0]?.accountId, work.id)
+    }).pipe(Effect.provide(withAgents({}))),
   )
 })
 

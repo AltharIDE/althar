@@ -44,6 +44,7 @@ import { FolderCleanup } from '../../workflow/tasks/folderCleanup'
 import { homeWorkers } from '../../workspace/workers/homeWorkers'
 import { Instance } from '../../store/instance/instance'
 import { Models } from '../../agents/models/models'
+import { type Account, Accounts } from '../../agents/accounts/accounts'
 import type { PlanUsage } from '../../agents/accounts/planUsage'
 import type { Sessions } from '../../sessions/sessions'
 import { turnAgentOff } from '../../sessions/turningOff'
@@ -83,7 +84,17 @@ import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { agentTools } from '../../agents/tools/agentTools'
-import { agentsTurnedOff, changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
+import {
+  accountsPaused,
+  agentsTurnedOff,
+  changesOf,
+  defaultEfforts,
+  inWords,
+  modelsTurnedOff,
+  plainNames,
+  said,
+  type Names,
+} from './settingWords'
 
 /*
  * Settings, as the person changes them on the Settings screens, for the
@@ -151,6 +162,7 @@ type Needs =
   | FolderCleanup
   | Automations
   | Models
+  | Accounts
   | Connections
   | Agents
   | RuntimeConfig
@@ -281,6 +293,9 @@ const field = (
 })
 
 const SWITCH = 'true or false'
+
+/** An account as the paused list names it: its agent's id and its own name, as Settings › Agents shows it. */
+const keyOfAccount = (account: Account) => `${account.agentId}/${account.name}`
 
 /**
  * Whether a default route for Ship asks less of the person than the one before: merging where it didn't, or no review
@@ -775,7 +790,7 @@ export class SettingsTools extends Context.Service<
           id: 'althar/agents',
           title: 'Agents',
           scope: 'althar',
-          note: "Signing an agent's accounts in or out is the person's.",
+          note: "Signing an agent's accounts in or out is the person's. Pausing an account, so no new work goes to it in any project, and resuming it, is yours to do when asked: it stays signed in, and its usage is still read.",
           fields: {
             efforts: field(
               'Default efforts',
@@ -795,12 +810,23 @@ export class SettingsTools extends Context.Service<
               Schema.Array(Schema.String),
               { say: agentsTurnedOff },
             ),
+            pausedAccounts: field(
+              'Accounts paused',
+              'the whole list of the accounts paused, each as "agent id/account name" (the account\'s name in Settings › Agents): no new work, fallback, takeover, stand-in or review goes to a paused account in any project, though it stays signed in and its usage is read; a conversation on it moves on after its turn: ["claude-code/Personal"]',
+              Schema.Array(Schema.String),
+              { say: accountsPaused },
+            ),
           },
           read: () =>
             Effect.gen(function* () {
               const catalog = yield* (yield* Models).catalog
+              const accounts = yield* Accounts
               return {
                 agentsOff: catalog.filter((agent) => agent.off).map((agent) => agent.agentId),
+                pausedAccounts: (yield* Effect.forEach(catalog, (agent) => accounts.of(agent.agentId)))
+                  .flat()
+                  .filter((one) => one.paused)
+                  .map(keyOfAccount),
                 efforts: Object.fromEntries(
                   catalog.flatMap((agent) => agent.defaults.map((one) => [`${agent.agentId}/${one.model}`, one.effort])),
                 ),
@@ -823,6 +849,17 @@ export class SettingsTools extends Context.Service<
               if (agentsOff !== undefined)
                 for (const agent of catalog)
                   if (agent.off !== agentsOff.includes(agent.agentId)) yield* turnAgentOff(agent.agentId, !agent.off)
+              const paused = change['pausedAccounts'] as ReadonlyArray<string> | undefined
+              if (paused !== undefined) {
+                const accounts = yield* Accounts
+                const every = (yield* Effect.forEach(catalog, (agent) => accounts.of(agent.agentId))).flat()
+                for (const key of paused)
+                  if (!every.some((one) => keyOfAccount(one) === key))
+                    return yield* new ToolRefused({
+                      message: `Althar has no account ${key}. Name each as "agent id/account name": ${every.map(keyOfAccount).join(', ')}.`,
+                    })
+                for (const one of every) if (one.paused !== paused.includes(keyOfAccount(one))) yield* accounts.pause(one.id, !one.paused)
+              }
               for (const [agentId, off] of Object.entries(
                 (change['turnedOff'] as Record<string, ReadonlyArray<string>> | undefined) ?? {},
               )) {
@@ -1652,6 +1689,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   cancelAccountSignIn: 'person: an agent’s accounts and their sign-ins',
   renameAccount: 'person: an agent’s accounts and their sign-ins',
   orderAccounts: 'person: an agent’s accounts and their sign-ins',
+  pauseAccount: 'althar/agents.pausedAccounts',
   removeAccount: 'person: an agent’s accounts and their sign-ins',
   signOutAccount: 'person: an agent’s accounts and their sign-ins',
   // althar/account

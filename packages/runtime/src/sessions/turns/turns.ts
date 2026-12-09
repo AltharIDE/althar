@@ -190,6 +190,11 @@ export interface SessionTurnsDependencies {
    * it was; where nothing can take it, the thread says so once.
    */
   readonly leaveOff: (running: Running) => Effect.Effect<boolean, never, Store>
+  /**
+   * Its account paused, with its agent's other accounts open: the move of its thread, from its next turn, to the next allowed
+   * one, the same model in a new session from a brief, saying both; none where it isn't paused or nothing else is open.
+   */
+  readonly leavePaused: (running: Running) => Effect.Effect<Effect.Effect<void, never, Store> | undefined, never, Store>
   readonly takeOver: (
     previous: Running,
     next: { readonly agentId: string; readonly model?: string; readonly effort?: string },
@@ -437,11 +442,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
         running.offTried = false
       }
-      // Its folder moved: a fresh session there takes up what is said now, handed the work so far.
+      // Its folder moved: a fresh session there takes up what is said now, handed the work so far. Or its account paused, the
+      // turn that was under way ended: what waits goes on another account of the agent's.
+      let leaving: Effect.Effect<void, never, Store> | undefined
       if (running.moved && running.handover === 'none' && (yield* hasWork())) {
         running.moved = false
+        leaving = dependencies.handOver(running, 'moved')
+      } else if (running.handover === 'none' && (yield* hasWork())) leaving = yield* dependencies.leavePaused(running)
+      if (leaving !== undefined) {
         running.handover = 'under_way'
-        yield* Effect.forkIn(run(dependencies.handOver(running, 'moved')), sessionsScope)
+        yield* Effect.forkIn(run(leaving), sessionsScope)
         return false
       }
       const waiting = yield* sql<{

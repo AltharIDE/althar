@@ -38,6 +38,8 @@ export interface Account {
   readonly position: number
   /** What made its home, when Althar didn't. */
   readonly adoptedFrom: string | null
+  /** The person paused it: signed in and in its place, but no new work goes to it until they resume it (DEV-327). */
+  readonly paused: boolean
   /** Copilot CLI's selected authentication host, kept independently of shell environment variables. */
   readonly signInHost?: string
 }
@@ -105,6 +107,8 @@ export class Accounts extends Context.Service<
      * its sign-in. Where the agent has no tool that signs out, it is refused; where it didn't sign out, the line that does.
      */
     signOut(accountId: string): Effect.Effect<void, AccountRefused | SignOutFailed | NotFound | SqlError.SqlError>
+    /** Pauses an account, or resumes it: kept as it is, signed in and in its place, but no new work goes to a paused one. */
+    pause(accountId: string, paused: boolean): Effect.Effect<void, NotFound | Failure>
     /** Puts an agent's accounts in the order given; any left out keep theirs, after. */
     order(agentId: string, accountIds: ReadonlyArray<string>): Effect.Effect<void, Failure>
     /** Folders known switchers keep the agent's accounts in that aren't accounts here yet. */
@@ -129,7 +133,12 @@ export class Accounts extends Context.Service<
        * An account as read, with the host it signs in to where its agent's sign-in takes one (`strategy.signInHost`): the
        * one kept for it, else the first its variables name here.
        */
-      const withHost = ({ host, ...account }: Account & { readonly host: string | null }): Account => {
+      const withHost = ({
+        host,
+        paused,
+        ...read
+      }: Omit<Account, 'paused'> & { readonly paused: number | boolean; readonly host: string | null }): Account => {
+        const account: Account = { ...read, paused: Boolean(paused) }
         const variables = definitionOf(account.agentId)?.strategy.signInHost?.variables
         const selected =
           variables === undefined
@@ -150,8 +159,8 @@ export class Accounts extends Context.Service<
       const rows = (agentId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const accounts = yield* sql<Account & { host: string | null }>`
-            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, h.value AS host
+          const accounts = yield* sql<Omit<Account, 'paused'> & { paused: number; host: string | null }>`
+            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, a.paused, h.value AS host
             FROM agent_accounts a LEFT JOIN settings h ON h.key = 'copilot.cli.host:' || a.id
             WHERE a.device_id = ${instance.deviceId} AND a.agent_id = ${agentId} AND a.removed_at IS NULL
             ORDER BY a.position, a.created_at`
@@ -161,14 +170,19 @@ export class Accounts extends Context.Service<
       const record = (account: Account, type: string, revision: number, payload: unknown) =>
         fact({ aggregateType: 'agent_account', aggregateId: account.id, revision, type, payload, actorId: instance.personId })
 
-      const insert = (input: Omit<Account, 'id' | 'position'>) =>
+      const insert = (input: Omit<Account, 'id' | 'position' | 'paused'>) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const id = yield* newId(Ids.agentAccount)
           const [last] = yield* sql<{ position: number | null }>`
             SELECT max(position) AS position FROM agent_accounts
             WHERE device_id = ${instance.deviceId} AND agent_id = ${input.agentId} AND removed_at IS NULL`
-          const account: Account = { ...input, id, position: last?.position === null || last === undefined ? 0 : last.position + 1 }
+          const account: Account = {
+            ...input,
+            id,
+            paused: false,
+            position: last?.position === null || last === undefined ? 0 : last.position + 1,
+          }
           yield* sql`INSERT INTO agent_accounts ${sql.insert({
             id,
             agentId: account.agentId,
@@ -227,8 +241,8 @@ export class Accounts extends Context.Service<
       const removedUsual = (agentId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [row] = yield* sql<Account & { host: string | null }>`
-            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, NULL AS host FROM agent_accounts a
+          const [row] = yield* sql<Omit<Account, 'paused'> & { paused: number; host: string | null }>`
+            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, a.paused, NULL AS host FROM agent_accounts a
             WHERE a.device_id = ${instance.deviceId} AND a.agent_id = ${agentId} AND a.home IS NULL AND a.removed_at IS NOT NULL
             ORDER BY a.removed_at DESC LIMIT 1`
           return row === undefined ? undefined : withHost(row)
@@ -258,8 +272,8 @@ export class Accounts extends Context.Service<
       const get = (accountId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [account] = yield* sql<Account & { host: string | null }>`
-            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, h.value AS host
+          const [account] = yield* sql<Omit<Account, 'paused'> & { paused: number; host: string | null }>`
+            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, a.paused, h.value AS host
             FROM agent_accounts a LEFT JOIN settings h ON h.key = 'copilot.cli.host:' || a.id
             WHERE a.id = ${accountId} AND a.device_id = ${instance.deviceId} AND a.removed_at IS NULL`
           return account === undefined ? yield* new NotFound({ kind: 'account', id: accountId }) : withHost(account)
@@ -439,6 +453,20 @@ export class Accounts extends Context.Service<
                 Effect.gen(function* () {
                   const revision = yield* change('agent_accounts', account.id, { name: trimmed })
                   yield* record(account, 'agent_account.renamed', revision, { name: trimmed })
+                }),
+              )
+            }),
+          ),
+        pause: (accountId, paused) =>
+          provide(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient
+              const account = yield* get(accountId)
+              if (account.paused === paused) return
+              yield* sql.withTransaction(
+                Effect.gen(function* () {
+                  const revision = yield* change('agent_accounts', account.id, { paused: paused ? 1 : 0 })
+                  yield* record(account, paused ? 'agent_account.paused' : 'agent_account.resumed', revision, {})
                 }),
               )
             }),

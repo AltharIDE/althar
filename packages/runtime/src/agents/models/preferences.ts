@@ -37,12 +37,45 @@ export const agentsOff = Effect.gen(function* () {
   return rows.map((row) => row.agentId)
 })
 
-/** Whether the person turned the agent off as a whole (`agentsOff`). */
-export const isAgentOff = (agentId: string) =>
+/**
+ * The agents whose every account the person paused (DEV-327): they take no new work, as when turned off, though their switch
+ * stays on, their accounts stay signed in and their usage is still read. The person is never asked to sign in to one.
+ */
+export const agentsPaused = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const rows = yield* sql<{ agentId: string }>`
+    SELECT agent_id FROM agent_accounts WHERE removed_at IS NULL GROUP BY agent_id HAVING min(paused) = 1 ORDER BY agent_id`
+  return rows.map((row) => row.agentId)
+})
+
+/** The agents that take no new work: turned off (`agentsOff`), or with every account paused (`agentsPaused`). */
+export const agentsTakingNoWork = Effect.gen(function* () {
+  const off = yield* agentsOff
+  const paused = yield* agentsPaused
+  return [...new Set([...off, ...paused])].toSorted()
+})
+
+/** Whether the person turned the agent off with its switch (`agentsOff`), whatever its accounts are. */
+export const isAgentSwitchedOff = (agentId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ one: number }>`SELECT 1 AS one FROM agent_blocks WHERE agent_id = ${agentId}`
     return row !== undefined
+  })
+
+/** Whether every account of the agent is paused (`agentsPaused`). */
+export const isAgentPaused = (agentId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ one: number }>`
+      SELECT 1 AS one FROM agent_accounts WHERE agent_id = ${agentId} AND removed_at IS NULL GROUP BY agent_id HAVING min(paused) = 1`
+    return row !== undefined
+  })
+
+/** Whether the agent takes no new work as a whole: the person turned it off, or paused its every account. */
+export const isAgentOff = (agentId: string) =>
+  Effect.gen(function* () {
+    return (yield* isAgentSwitchedOff(agentId)) || (yield* isAgentPaused(agentId))
   })
 
 /** Turns an agent off as a whole, or on again. */
