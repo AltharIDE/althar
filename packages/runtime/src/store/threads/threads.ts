@@ -120,6 +120,14 @@ const webKept = (
   return empty && had?.action === 'search' && typeof had.query === 'string' && had.query !== '' ? {} : { web: event.web }
 }
 
+/** Tokens in a line: 412k, 1.2M. */
+export const tokensWord = (tokens: number) =>
+  tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`
+
+/** How far a compaction took the context, from how full to how full, where the agent said both and it went down. */
+export const compactedSpan = (before: { readonly used: number } | null, after: { readonly used: number } | null) =>
+  before !== null && after !== null && after.used < before.used ? `${tokensWord(before.used)} → ${tokensWord(after.used)} tokens` : null
+
 /** What the thread says of a compaction, as it stands: its line draws its own words, and a transcript reads these. */
 const COMPACTION_TITLES = {
   in_progress: 'Compacting the context.',
@@ -552,7 +560,12 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   /** Commands that ended, whose output is kept. */
   const finished = new Set<string>()
   /** Each compaction the agent reported, by its id: its line, and what it says so far. */
-  const compactions = new Map<string, { id: string | undefined; content: ItemContent<'notice'>; summary: string }>()
+  const compactions = new Map<
+    string,
+    { id: string | undefined; content: ItemContent<'notice'>; summary: string; from?: number | undefined; said?: true }
+  >()
+  /** How full the context was as the agent last said, in tokens: where a compaction it starts began from. */
+  let usedSoFar: number | undefined
   /** The compaction reported last, by its id. */
   let lastCompaction: string | undefined
   /** Each tool call as last written, by its id, while it runs. */
@@ -922,6 +935,18 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       case 'Compaction':
       case 'CompactionSummary':
         return compacted(event)
+      // The first word of the context after a compaction completed says how far it took it, whoever asked for it.
+      case 'ContextUsage':
+        return Effect.suspend(() => {
+          const used = event.used
+          usedSoFar = used
+          const done = lastCompaction === undefined ? undefined : compactions.get(lastCompaction)
+          if (done === undefined || done.said === true || done.from === undefined || done.content.compaction?.status !== 'completed')
+            return Effect.void
+          done.said = true
+          const span = compactedSpan({ used: done.from }, { used })
+          return span === null ? Effect.void : describeCompaction(span)
+        })
       // What it left running is read from its call next: written now, as far as it has come.
       case 'BackgroundStarted': {
         const toolCallId = event.toolCallId
@@ -999,7 +1024,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   const compacted = (event: Extract<SessionEvent, { _tag: 'Compaction' | 'CompactionSummary' }>) =>
     Effect.gen(function* () {
       yield* flush
-      const known = compactions.get(event.compactionId) ?? { id: undefined, content: {}, summary: '' }
+      const known = compactions.get(event.compactionId) ?? { id: undefined, content: {}, summary: '', from: usedSoFar }
       compactions.set(event.compactionId, known)
       lastCompaction = event.compactionId
       if (event._tag === 'CompactionSummary') {

@@ -309,6 +309,30 @@ describe('what an agent does beyond the repository, in the thread', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('says how far an agent’s own compaction took the context, from what it said before and after, and never a wrong figure', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const record = recorder(where)
+      const compacted = () => Effect.map(notices(where.threadId), (said) => said.filter((one) => one['role'] === 'compacted'))
+      // Its own, mid-turn: no compaction Althar asked for.
+      yield* record.record({ _tag: 'ContextUsage', used: 412_000, size: 1_000_000 })
+      yield* record.record({ _tag: 'Compaction', compactionId: 'a1', status: 'in_progress' })
+      yield* record.record({ _tag: 'Compaction', compactionId: 'a1', status: 'completed' })
+      assert.notExists(read('notice', (yield* compacted())[0])?.['description'])
+      yield* record.record({ _tag: 'ContextUsage', used: 38_000, size: 1_000_000 })
+      assert.strictEqual(read('notice', (yield* compacted())[0])?.['description'], '412k → 38k tokens')
+      // Where the context after isn't lower, the line says nothing rather than a wrong number.
+      yield* record.record({ _tag: 'Compaction', compactionId: 'a2', status: 'completed' })
+      yield* record.record({ _tag: 'ContextUsage', used: 40_000, size: 1_000_000 })
+      assert.notExists(read('notice', (yield* compacted())[1])?.['description'])
+      // Nor where it never said how full the context was before.
+      const fresh = recorder(where)
+      yield* fresh.record({ _tag: 'Compaction', compactionId: 'b1', status: 'completed' })
+      yield* fresh.record({ _tag: 'ContextUsage', used: 5_000, size: 1_000_000 })
+      assert.notExists(read('notice', (yield* compacted())[2])?.['description'])
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it('reads a kept compaction with a status it doesn’t know as none, and a page that isn’t on the web as no page', () => {
     assert.isUndefined(
       read('notice', { source: 'runtime', title: 'x', role: 'compacted', compaction: { status: 'paused' } })?.['compaction'],

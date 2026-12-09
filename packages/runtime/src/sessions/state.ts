@@ -7,6 +7,7 @@ import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope
 import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient, SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
+import { compactedSpan } from '../store/threads/threads'
 import type { Artifacts } from '../store/artifacts/artifacts'
 import { canCompact, COMPACT, contextFull } from './briefs/compact'
 import type { AgentEntry, Agents, RuntimeConfig } from '../store/instance/config'
@@ -717,14 +718,6 @@ export const asTold = (definition: AgentDefinition, prompt: string): string =>
   definition.commands === 'althar' && prompt !== COMPACT && prompt.trimStart().startsWith('/')
     ? `The person wrote this, which Althar passes on as words, not as one of your commands:\n\n${prompt}`
     : prompt
-
-/** Tokens in a line: 412k, 1.2M. */
-export const tokensWord = (tokens: number) =>
-  tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`
-
-/** How far a compaction took the context, from how full to how full, where the agent said both and it went down. */
-export const compactedSpan = (before: { readonly used: number } | null, after: { readonly used: number } | null) =>
-  before !== null && after !== null && after.used < before.used ? `${tokensWord(before.used)} → ${tokensWord(after.used)} tokens` : null
 
 /** What the thread says once the person stopped an agent's turn. */
 export const INTERRUPTED = 'Interrupted by you.'

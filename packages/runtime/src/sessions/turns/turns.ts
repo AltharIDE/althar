@@ -36,7 +36,6 @@ import {
   type ThreadContext,
   type Why,
   asTold,
-  compactedSpan,
   compactedWords,
   errorClassOf,
   foldersOf,
@@ -47,7 +46,7 @@ import {
   sentWithWords,
 } from '../state'
 import type { Setups } from '../../workspace/launches/setups'
-import { addItem, recorder } from '../../store/threads/threads'
+import { addItem, compactedSpan, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
 import type { BackgroundService } from '../../kit/background/background'
