@@ -631,7 +631,8 @@ it.live('stops what runs in a folder as its task moves off, and keeps it there w
     service.unbar!({ workerId, worktree })
     assert.isTrue(service.holds!({ workerId, projectId, worktree }))
     // Asked to close from its last push while it is connected, as one back since the move judged it away: its work there is
-    // the task's own, so it stays there with it.
+    // the task's own, so the move asks for it once more, and then it stays there with it.
+    assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }), { stopped: 0, again: true })
     assert.include(
       (yield* Effect.flip(service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }))).message,
       'its folder stays there',
