@@ -97,7 +97,7 @@ function Bar() {
             }
           : toDirection !== undefined
             ? () => lab.pick(shown.id, toDirection.id)
-            : key === 'F'
+            : key === 'Z'
               ? () => lab.set({ full: !now.full })
               : key === 'N'
                 ? () => lab.set({ narrow: !now.narrow })
@@ -145,7 +145,7 @@ function Bar() {
       )}
       <span className={s.rule} />
       <button type="button" aria-pressed={full} onClick={() => lab.set({ full: !full })}>
-        <kbd>F</kbd> Full screen
+        <kbd>Z</kbd> Full screen
       </button>
       <button type="button" aria-pressed={narrow} onClick={() => lab.set({ narrow: !narrow })}>
         <kbd>N</kbd> Narrow

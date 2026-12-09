@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { Icon } from '@althar/ui/foundations'
+import { Icon, type IconName } from '@althar/ui/foundations'
 import { Button, Kbd, Menu, MenuCheckboxItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, Segmented } from '@althar/ui/primitives'
 import type { ArtifactRow, ArtifactsFilter, ArtifactsLayout, ArtifactsText } from '@althar/ui/screens'
 
@@ -16,6 +16,12 @@ import s from './artifacts.module.css'
  * A · One row: the field, the kinds beside it, then Filter, the order and the layout at the end.
  * B · Search first: the field is the header's widest thing, the kinds inside its end, a count under it as you type.
  * C · Shelves: the kinds as tabs with how many each has, on the header's hairline; the field at the title's end.
+ * D · Spotlight: one row, the title and a field at its end; typing drops the best matches under it to pick with the
+ *     keys (↑ ↓ and Return opens), the cards behind narrowing too. The kinds are one menu beside it.
+ * E · Rail: what narrows them is a column at the left, read down: the field, the kinds with their counts, what to
+ *     show, who made them. The cards take the rest. Nothing above them but the title.
+ * F · Sentence: under the title, the page says what it shows, and each part of it is what changes it: “Showing all
+ *     12 artifacts, newest first.” Typing makes it “3 of 12 that match ‘lpop’, best first.”
  */
 
 /* ---------- Finding fuzzily ---------- */
@@ -168,6 +174,10 @@ export interface LabHeadProps {
   readonly lay: (layout: ArtifactsLayout) => void
   readonly canvases: ReadonlyArray<ArtifactRow>
   readonly shown: number
+  /** Opens one: D's list. */
+  readonly onOpen?: (row: ArtifactRow) => void
+  /** Its rows as the cards show them. */
+  readonly rows?: ReadonlyArray<ArtifactRow>
 }
 
 /** Plural words for a kind's tab, with its count beside it. */
@@ -395,6 +405,10 @@ export function LabArtifactsHead(p: LabHeadProps) {
       </div>
     )
 
+  if (p.pick === 'd') return <Spotlight p={p} kinds={kinds} />
+  if (p.pick === 'e') return <Rail p={p} kinds={kinds} />
+  if (p.pick === 'f') return <SentenceHead p={p} kinds={kinds} />
+
   // C · Shelves
   return (
     <div className={s.c}>
@@ -435,3 +449,303 @@ export const labHides = (pick: string) => (pick === 'today' ? undefined : { disp
 
 /** Read by the seam outside React's render, for the memo's key. */
 export const labArtifactsPick = () => lab.get().picks.artifacts
+
+const GLYPH: Readonly<Record<string, IconName>> = {
+  markdown: 'file',
+  mermaid: 'canvas',
+  svg: 'canvas',
+  picture: 'image',
+  html: 'globe',
+  boards: 'boards',
+}
+const kindWord = (p: LabHeadProps, one: Kind) => (one === 'all' ? p.t.all : (PLURAL[one] ?? p.t.kinds[one]))
+
+/* ---------- D · Spotlight ---------- */
+
+function KindMenu({ p, kinds }: { p: LabHeadProps; kinds: ReadonlyArray<Kind> }) {
+  return (
+    <Menu
+      label={p.t.kind}
+      align="end"
+      width={200}
+      trigger={
+        <Button variant="quiet" size="small" trailingIcon="chevronD">
+          {p.chosen === 'all' ? 'All kinds' : kindWord(p, p.chosen)}
+        </Button>
+      }
+    >
+      <MenuRadioGroup label={p.t.kind} value={p.chosen} onChange={(one) => p.setKind(one as never)}>
+        {kinds.map((one) => (
+          <MenuRadioItem key={one} value={one}>
+            {one === 'all' ? 'All kinds' : kindWord(p, one)} <span className={s.menuCount}>{countOf(p, one)}</span>
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+    </Menu>
+  )
+}
+
+function Spotlight({ p, kinds }: { p: LabHeadProps; kinds: ReadonlyArray<Kind> }) {
+  const [focused, setFocused] = useState(false)
+  const [at, setAt] = useState(0)
+  const typing = p.words.trim() !== ''
+  const found = (p.rows ?? []).slice(0, 6)
+  const open = typing && (focused || new URLSearchParams(window.location.search).has('q'))
+  useEffect(() => setAt(0), [p.words])
+  return (
+    <div className={s.d}>
+      <header className={s.headRow}>
+        <h1 className={s.title}>
+          {p.t.title}
+          <span className={s.count}>{p.canvases.length}</span>
+        </h1>
+        <span className={s.end}>
+          <span
+            className={s.spot}
+            onFocus={() => setFocused(true)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
+            }}
+            onKeyDown={(event) => {
+              if (!open) return
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                setAt((n) => Math.min(n + 1, found.length - 1))
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault()
+                setAt((n) => Math.max(n - 1, 0))
+              } else if (event.key === 'Enter' && found[at] !== undefined) {
+                event.preventDefault()
+                p.onOpen?.(found[at])
+              }
+            }}
+          >
+            <Field p={p} />
+            {open && (
+              <span className={s.spotList} role="listbox" aria-label="Best matches">
+                {found.length === 0 ? (
+                  <span className={s.spotNone}>Nothing matches “{p.words.trim()}”</span>
+                ) : (
+                  found.map((row, i) => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      role="option"
+                      aria-selected={i === at}
+                      className={s.spotRow}
+                      onMouseEnter={() => setAt(i)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => p.onOpen?.(row)}
+                    >
+                      <span className={s.spotGlyph}>
+                        <Icon name={GLYPH[row.kind] ?? 'file'} size={13} />
+                      </span>
+                      <span className={s.spotTitle}>
+                        <LabMarked text={row.title} />
+                      </span>
+                      <span className={s.spotMeta}>
+                        {row.by === '' ? '' : `${row.by.replace(/^Lead of /, '')} · `}
+                        {row.when}
+                      </span>
+                      {i === at && <Kbd>↵</Kbd>}
+                    </button>
+                  ))
+                )}
+                {found.length > 0 && (
+                  <span className={s.spotFoot}>
+                    <span>
+                      <Kbd>↑</Kbd>
+                      <Kbd>↓</Kbd> to move, <Kbd>↵</Kbd> to open
+                    </span>
+                    <span>
+                      {p.shown} of {p.canvases.length}
+                    </span>
+                  </span>
+                )}
+              </span>
+            )}
+          </span>
+          {p.present.length > 1 && <KindMenu p={p} kinds={kinds} />}
+          <ViewMenu p={p} />
+          <Layout p={p} />
+        </span>
+      </header>
+    </div>
+  )
+}
+
+/* ---------- E · Rail ---------- */
+
+function Rail({ p, kinds }: { p: LabHeadProps; kinds: ReadonlyArray<Kind> }) {
+  const makers = new Map<string, number>()
+  for (const one of p.canvases) {
+    const who = one.by === '' ? 'Coordinator' : one.by.replace(/^Lead of /, '')
+    makers.set(who, (makers.get(who) ?? 0) + 1)
+  }
+  const top = [...makers].sort((a, b) => b[1] - a[1]).slice(0, 5)
+  return (
+    <div className={s.e} data-lab-rail="">
+      <header className={s.eHead}>
+        <h1 className={s.title}>{p.t.title}</h1>
+        <span className={s.end}>
+          <SortMenu p={p} />
+          <Layout p={p} />
+        </span>
+      </header>
+      <nav className={s.rail} aria-label="Narrow">
+        <Field p={p} />
+        {p.words.trim() !== '' && (
+          <p className={s.railTally}>{p.shown === 0 ? 'Nothing matches' : `${p.shown} of ${p.canvases.length}, best first`}</p>
+        )}
+        <span className={s.railGroup} role="radiogroup" aria-label={p.t.kind}>
+          <span className={s.railHead}>Kind</span>
+          {kinds.map((one) => (
+            <button
+              key={one}
+              type="button"
+              role="radio"
+              aria-checked={p.chosen === one}
+              className={s.railItem}
+              onClick={() => p.setKind(one as never)}
+            >
+              {one === 'all' ? <Icon name="list" size={13} /> : <Icon name={GLYPH[one] ?? 'file'} size={13} />}
+              <span>{one === 'all' ? 'Everything' : kindWord(p, one)}</span>
+              <span className={s.railCount}>{countOf(p, one)}</span>
+            </button>
+          ))}
+        </span>
+        <span className={s.railGroup}>
+          <span className={s.railHead}>Show</span>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={p.filter.saved}
+            className={s.railItem}
+            onClick={() => p.narrow({ ...p.filter, saved: !p.filter.saved })}
+          >
+            <Icon name="check" size={13} />
+            <span>{p.t.saved}</span>
+          </button>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={p.filter.commented}
+            className={s.railItem}
+            onClick={() => p.narrow({ ...p.filter, commented: !p.filter.commented })}
+          >
+            <Icon name="comment" size={13} />
+            <span>{p.t.commented}</span>
+          </button>
+        </span>
+        <span className={s.railGroup}>
+          <span className={s.railHead}>Made by</span>
+          {top.map(([who, count]) => (
+            <button
+              key={who}
+              type="button"
+              className={s.railItem}
+              onClick={() => p.setWords(who.split(/[\s:]+/)[who.startsWith('Prototype') ? 1 : 0] ?? who)}
+            >
+              <span className={s.railDot} aria-hidden="true">
+                {who[0]}
+              </span>
+              <span className={s.railWho}>{who}</span>
+              <span className={s.railCount}>{count}</span>
+            </button>
+          ))}
+        </span>
+      </nav>
+    </div>
+  )
+}
+
+/* ---------- F · Sentence ---------- */
+
+function SentenceHead({ p, kinds }: { p: LabHeadProps; kinds: ReadonlyArray<Kind> }) {
+  const typing = p.words.trim() !== ''
+  const order = p.sort.key === 'title' || p.sort.key === 'comments' ? p.sort.key : 'updated'
+  const ORDER: Record<string, string> = { updated: 'newest first', title: 'by name', comments: 'most talked about first' }
+  const noun = p.chosen === 'all' ? 'artifacts' : kindWord(p, p.chosen).toLowerCase()
+  const counted = typing
+    ? `${p.shown} of ${p.chosen === 'all' ? p.canvases.length : countOf(p, p.chosen)}`
+    : `all ${p.chosen === 'all' ? p.canvases.length : countOf(p, p.chosen)}`
+  const extra = [p.filter.saved && 'saved in git', p.filter.commented && 'with open comments'].filter(Boolean) as string[]
+  return (
+    <div className={s.f}>
+      <header className={s.headRow}>
+        <h1 className={s.title}>{p.t.title}</h1>
+        <span className={s.end}>
+          <Field p={p} />
+          <Layout p={p} />
+        </span>
+      </header>
+      <p className={s.sentence} aria-live="polite">
+        Showing {counted}{' '}
+        <Menu
+          label={p.t.kind}
+          width={200}
+          trigger={
+            <button type="button" className={s.word}>
+              {noun}
+            </button>
+          }
+        >
+          <MenuRadioGroup label={p.t.kind} value={p.chosen} onChange={(one) => p.setKind(one as never)}>
+            {kinds.map((one) => (
+              <MenuRadioItem key={one} value={one}>
+                {one === 'all' ? 'Every kind' : kindWord(p, one)} <span className={s.menuCount}>{countOf(p, one)}</span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </Menu>
+        {extra.length > 0 && <> {extra.join(' and ')}</>}
+        {typing && (
+          <>
+            {' '}
+            that match <b className={s.matched}>“{p.words.trim()}”</b>
+          </>
+        )}
+        ,{' '}
+        {typing ? (
+          <span className={s.fixed}>best first</span>
+        ) : (
+          <Menu
+            label={p.t.sort}
+            width={220}
+            trigger={
+              <button type="button" className={s.word}>
+                {ORDER[order]}
+              </button>
+            }
+          >
+            <MenuRadioGroup label={p.t.sort} value={order} onChange={(key) => p.setSort({ key, descending: key !== 'title' } as never)}>
+              {(['updated', 'title', 'comments'] as const).map((key) => (
+                <MenuRadioItem key={key} value={key}>
+                  {ORDER[key]}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </Menu>
+        )}
+        .{' '}
+        <Menu
+          label={p.t.filter}
+          width={220}
+          trigger={
+            <button type="button" className={s.narrowMore}>
+              <Icon name="plus" size={11} />
+              {extra.length > 0 ? 'Change' : 'Narrow'}
+            </button>
+          }
+        >
+          <MenuCheckboxItem checked={p.filter.saved} onCheckedChange={(saved) => p.narrow({ ...p.filter, saved })} keepOpen>
+            Only those saved in git
+          </MenuCheckboxItem>
+          <MenuCheckboxItem checked={p.filter.commented} onCheckedChange={(commented) => p.narrow({ ...p.filter, commented })} keepOpen>
+            Only those with open comments
+          </MenuCheckboxItem>
+        </Menu>
+      </p>
+    </div>
+  )
+}

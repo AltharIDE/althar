@@ -120,7 +120,7 @@ const SEAMS: ReadonlyArray<{
       ['[canvases, chosen, words, sort, t.kinds, filter],', '[canvases, chosen, words, sort, t.kinds, filter, labPick],'],
       [
         '        <header className={s.head}>',
-        "        {labPick !== 'today' && !none && (\n          <LabArtifactsHead pick={labPick} t={t} present={present} chosen={chosen} setKind={setKind as never} words={words} setWords={setWords} filter={filter} narrow={narrow} sort={sort} setSort={setSort as never} layout={layout} lay={lay} canvases={canvases} shown={rows.length} />\n        )}\n        <header className={s.head} style={none ? undefined : labHides(labPick)}>",
+        "        {labPick !== 'today' && !none && (\n          <LabArtifactsHead pick={labPick} t={t} present={present} chosen={chosen} setKind={setKind as never} words={words} setWords={setWords} filter={filter} narrow={narrow} sort={sort} setSort={setSort as never} layout={layout} lay={lay} canvases={canvases} shown={rows.length} onOpen={openRow} rows={rows} />\n        )}\n        <header className={s.head} style={none ? undefined : labHides(labPick)}>",
       ],
       ['            <div className={s.tools}>', '            <div className={s.tools} style={labHides(labPick)}>'],
       ['<span className={s.cardTitle}>{row.title}</span>', '<span className={s.cardTitle}><LabMarked text={row.title} /></span>'],

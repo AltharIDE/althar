@@ -15,7 +15,7 @@ import m from './merge.module.css'
  *
  * A · One control: one control the size of Ship: where it is, and Don't merge in the chevron's place (the one change of
  *     route left at its last stop).
- * B · Checks line: Ship as it is; under it, a quiet line instead of the pill: the checks as ticks, how many to go,
+ * B · Checks line: Ship sunk into the card while it waits (no lift, no paper, quiet words, only its chevron live); under it, a quiet line instead of the pill: the checks as ticks, how many to go,
  *     Don't merge as a link.
  * C · Route lit: no button where nothing can be pressed: its route as the task's own step bars, Merge lit, its
  *     words and Don't merge over them.
@@ -57,7 +57,8 @@ export function LabMerge({
       {pick === 'a' && <OneControl leave={leave} left={left} />}
       {pick === 'b' && (
         <>
-          {ship}
+          {/* Ship sunk into the card while it waits: nothing to press but its chevron */}
+          <div className={m.waiting}>{ship}</div>
           <ChecksLine leave={leave} change={change} left={left} />
         </>
       )}
