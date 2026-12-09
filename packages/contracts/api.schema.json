@@ -16074,6 +16074,9 @@
         "ssh": {
           "type": "string"
         },
+        "takesNamedRelease": {
+          "type": "boolean"
+        },
         "task": {
           "anyOf": [
             {

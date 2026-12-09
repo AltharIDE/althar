@@ -131,6 +131,7 @@ export const homeWorkers = (
         ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
         ...(worker.release === undefined ? {} : { release: worker.release }),
         ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+        ...(worker.takesNamedRelease === true ? { takesNamedRelease: true } : {}),
         ...(worker.behind === undefined ? {} : { behind: worker.behind }),
         ...(update === undefined ? {} : { update }),
         ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),

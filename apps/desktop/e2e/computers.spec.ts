@@ -151,6 +151,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       sideBySide: false,
       detachedRuns: [],
       moreDetached: false,
+      takesNamedRelease: false,
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],

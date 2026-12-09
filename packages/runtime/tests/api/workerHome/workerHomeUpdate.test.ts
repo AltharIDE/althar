@@ -33,6 +33,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true, sideB
   sideBySide,
   detachedRuns: [],
   moreDetached: false,
+  takesNamedRelease: updatesOnRequest,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],

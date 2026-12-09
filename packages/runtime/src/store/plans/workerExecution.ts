@@ -196,6 +196,8 @@ export interface EnrolledWorkerState {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** Its updater takes its home's release, and moves anyway where asked; one of 0.3.4 or before doesn't. */
+  readonly takesNamedRelease?: boolean
   /**
    * Of it and its home, the one to update for the protocol they speak: connected, the worker, a version behind its home,
    * which serves it all the same; not, the one whose version kept it from connecting.

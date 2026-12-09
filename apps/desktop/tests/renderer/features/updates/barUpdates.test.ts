@@ -22,6 +22,7 @@ const worker = (more: Partial<HomeWorker> = {}): HomeWorker => ({
   task: null,
   release: '0.2.2',
   updatesOnRequest: true,
+  takesNamedRelease: true,
   ...more,
 })
 const task = { taskId: 'task_1', threadId: 'thr_1', title: 'Repair token refresh', project: 'Kestrel' }
@@ -51,6 +52,12 @@ describe('a worker’s update', () => {
       waitsFor: [{ title: 'Worker row load', why: 'commands' }],
     })
     expect(workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4' })
+    // One of 0.3.4 or before: its updater waits for its runs whatever it's told, so Update anyway can't move it.
+    expect(workerUpdateOf(worker({ update: { state: 'waiting' }, takesNamedRelease: undefined }), '0.3.4')).toEqual({
+      state: 'afterTask',
+      to: '0.3.4',
+      anyway: false,
+    })
     expect(workerUpdateOf(worker({ connected: false, update: { state: 'waiting' } }), '0.3.4')).toEqual({
       state: 'whenOnline',
       to: '0.3.4',

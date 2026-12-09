@@ -1472,6 +1472,7 @@ export const workerExecution = (
           ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
           ...(worker.release === undefined ? {} : { release: worker.release }),
           ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+          ...(worker.takesNamedRelease === true ? { takesNamedRelease: true } : {}),
           ...(worker.behind === true ? { behind: 'worker' as const } : {}),
           ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
           ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),

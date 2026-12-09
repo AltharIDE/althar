@@ -421,6 +421,8 @@ export interface AvailableAgentWorker {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** Its updater takes the release its home names, and moves anyway where asked; one of 0.3.4 or before doesn't. */
+  readonly takesNamedRelease?: boolean
   /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
   readonly behind?: boolean
   /** What its own check found, where it has checked. */
@@ -471,7 +473,10 @@ interface Slot {
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
   readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
   /** What it said of itself; who is signed in, again with its heartbeats. */
-  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
+  said: Pick<
+    AvailableAgentWorker,
+    'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'takesNamedRelease' | 'behind'
+  >
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
@@ -809,10 +814,12 @@ export const makeAgentWorkerPool = (
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
     if (state !== 'asked' && state !== 'waiting') return
-    // Anyway: on any stream of it, an idle one first, whatever runs there.
+    // Anyway: on the stream of it that waits for work, whatever runs on its others. A run's stream serves only its run:
+    // where none waits, the next that does is told (a worker side by side keeps one waiting).
     if (anyway.has(workerId)) {
-      const streams = streamsOf(workerId)
-      void (streams.find((one) => one.idle()) ?? streams[0])?.update(true)
+      void streamsOf(workerId)
+        .find((one) => one.idle())
+        ?.update(true)
       return
     }
     if (!holdingAny(workerId))
@@ -1538,6 +1545,7 @@ export const makeAgentWorkerPool = (
               ...(hello.anyProject ? { anyProject: true } : {}),
               ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
               ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+              ...(hello.takesNamedRelease ? { takesNamedRelease: true } : {}),
               ...(speaks < protocol ? { behind: true } : {}),
             },
             capabilities,
@@ -1586,9 +1594,11 @@ export const makeAgentWorkerPool = (
               resume(owed, wanted)
             },
             reattach,
-            update: (now = false) => {
+            update: (asked = false) => {
               if (closed || slot === undefined || updating.has(slot.workerId) || slot.said.updatesOnRequest !== true) return false
-              // Between runs, unless the person said to update anyway: then whatever runs there stops.
+              // Between runs, unless the person said to update anyway, to a worker whose updater can: then whatever runs
+              // there stops. An older one's waits for its runs all the same.
+              const now = asked && slot.said.takesNamedRelease === true
               if (
                 !now &&
                 (run !== undefined ||
@@ -1649,12 +1659,14 @@ export const makeAgentWorkerPool = (
               else dispatch(workerId)
             }
           }
-          // Its home's own release, named as it connects on another, or comes back from an update on another (an older
-          // worker's updater took the newest): it updates to it before its next task. Each new connection names it again.
+          // Its home's own release, named as it connects on another, or comes back from an update on another: it updates
+          // to it before its next task. Each new connection names it again. A worker whose updater takes none of its
+          // home's (0.3.4 and before) is left to its own, which takes the newest release, and one that takes it then.
           const was = updates.get(workerId)?.update.state
           if (
             options.release !== undefined &&
             hello.updatesOnRequest &&
+            hello.takesNamedRelease &&
             hello.release !== '' &&
             hello.release !== options.release &&
             (connected || was === 'done') &&

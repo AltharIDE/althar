@@ -1471,6 +1471,8 @@ async fn watch_slot(
             release: config.release.clone(),
             readiness: config.readiness(),
             updates_on_request: update::available(),
+            // Its updater takes the release its home names, and moves anyway where asked (update.rs).
+            takes_named_release: update::available(),
             // It keeps each project's history, so the home sends only what that copy lacks.
             keeps_history: true,
             histories: Vec::new(),

@@ -15,7 +15,13 @@ export type WorkerUpdateView =
    * Asked while something runs there: it updates once that ends, before its next task. What it waits for, where its home
    * says: a task's work, a command the person runs in a task's folder, or a task's last work there, not yet back.
    */
-  | { readonly state: 'afterTask'; readonly to: string; readonly waitsFor?: readonly WorkerUpdateWait[] | undefined }
+  | {
+      readonly state: 'afterTask'
+      readonly to: string
+      readonly waitsFor?: readonly WorkerUpdateWait[] | undefined
+      /** False where Update anyway can't move it sooner: its updater waits for its runs whatever it's told. */
+      readonly anyway?: boolean | undefined
+    }
   /** Asked while it's offline: it updates once it connects. */
   | { readonly state: 'whenOnline'; readonly to: string }
   /**
@@ -258,7 +264,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
                 : t.afterTask.line(titles(single)),
           ids: [],
           cancel: single.id,
-          anyway: [single.id],
+          ...(update.anyway === false ? {} : { anyway: [single.id] }),
           byHand: false,
         }
       }
@@ -354,6 +360,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
       byHand: true,
     }
   const waiting = [...afterTask, ...whenOnline]
+  const movable = afterTask.filter((one) => one.update?.state !== 'afterTask' || one.update.anyway !== false)
   if (waiting.length > 0)
     return {
       state: 'waiting',
@@ -369,7 +376,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
       line: done.length > 0 ? t.rest.on(done.length, to(done[0])) : t.afterTask.line([]),
       ids: [],
       ...(waiting.length === 1 && waiting[0] !== undefined ? { cancel: waiting[0].id } : {}),
-      ...(afterTask.length > 0 ? { anyway: ids(afterTask) } : {}),
+      ...(movable.length > 0 ? { anyway: ids(movable) } : {}),
       byHand: false,
     }
   return { state: 'done', one: null, title: t.done.many(to(done[0])), line: t.done.line, ids: [], byHand: false }

@@ -20,6 +20,7 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
   sideBySide: false,
   detachedRuns: [],
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],

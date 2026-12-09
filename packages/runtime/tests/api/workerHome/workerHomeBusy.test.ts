@@ -214,6 +214,7 @@ const agentHello = (workerId: string): AgentWorkerHello => ({
   sideBySide: true,
   detachedRuns: [],
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],

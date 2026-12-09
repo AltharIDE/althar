@@ -177,18 +177,19 @@ describe('an update', () => {
 })
 
 describe('the home’s own release', () => {
+  const naming = { ...updatable, takesNamedRelease: true }
   const updates = (call: ReturnType<typeof connect>) => kinds(call).filter((kind) => kind === 'update').length
 
   it('is named to a worker that connects on another, which comes back on it; one on it already, or that can’t be asked, hears none', () => {
     const { pool } = home({}, { release: '1.1.0' })
     expect(pool.release).toBe('1.1.0')
-    const call = connect(pool, updatable)
+    const call = connect(pool, naming)
     expect(kinds(call)).toEqual(['hello', 'update'])
     expect(last(call, 'update').value).toMatchObject({ release: '1.1.0', anyway: false })
     expect(pool.updateOf(workerId)).toEqual({ state: 'started' })
     said(call, AgentWorkerUpdateOutcome.STARTED)
     call.emit('close')
-    const back = connect(pool, { ...updatable, release: '1.1.0' })
+    const back = connect(pool, { ...naming, release: '1.1.0' })
     expect(pool.updateOf(workerId)).toEqual({ state: 'done', version: '1.1.0' })
     expect(updates(back)).toBe(0)
     // Asked again by the person, on its release already: its updater says so.
@@ -199,14 +200,14 @@ describe('the home’s own release', () => {
     expect(other.updateOf(workerId)).toBeUndefined()
     // A home that names none, as before this, names nothing as a worker connects.
     const { pool: older } = home()
-    expect(updates(connect(older, updatable))).toBe(0)
+    expect(updates(connect(older, naming))).toBe(0)
   })
 
   it('waits while the home readies a task there, taking no new task meanwhile, and goes anyway where the person says', () => {
     const { pool } = home({}, { release: '1.1.0' })
     let holding = true
     pool.holdUpdatesWhile(() => holding)
-    const call = connect(pool, updatable)
+    const call = connect(pool, naming)
     expect(kinds(call)).toEqual(['hello'])
     expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
     expect(pool.list(projectId)[0]).toMatchObject({ busy: true })
@@ -216,21 +217,40 @@ describe('the home’s own release', () => {
     holding = false
   })
 
-  it('goes anyway beside a run the worker is at, on that run’s stream', async () => {
+  it('goes anyway beside a run, on the stream that waits for work, never on the run’s own', async () => {
     const { pool } = home()
-    const call = connect(pool, updatable)
+    const running = connect(pool, { ...naming, sideBySide: true })
     void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
-    await heard(call, 'start')
+    await heard(running, 'start')
     pool.update(workerId)
-    expect(updates(call)).toBe(0)
+    expect(updates(running)).toBe(0)
     expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
-    pool.update(workerId, undefined, undefined, true)
-    expect(last(call, 'update').value.anyway).toBe(true)
+    // No stream of it waits for work yet: the run's stream serves its run only, and isn't told.
+    expect(pool.update(workerId, undefined, undefined, true)).toBe(true)
+    expect(updates(running)).toBe(0)
+    // The stream it opens beside the run is told at once.
+    const waiting = connect(pool, { ...naming, sideBySide: true })
+    expect(last(waiting, 'update').value).toMatchObject({ anyway: true })
+    expect(updates(running)).toBe(0)
     expect(pool.updateOf(workerId)).toEqual({ state: 'started' })
     // Told: it can't be taken back, and anyway again is no second telling.
     expect(pool.cancelUpdate(workerId)).toBe(false)
     pool.update(workerId, undefined, undefined, true)
-    expect(updates(call)).toBe(1)
+    expect(updates(waiting)).toBe(1)
+  })
+
+  it('is left to a worker of 0.3.4 or before its own updater, which takes none of its home’s and waits for its runs', async () => {
+    const { pool } = home({}, { release: '1.1.0' })
+    const call = connect(pool, updatable)
+    // Not named as it connects: its updater would take the newest instead, and say it's current on it.
+    expect(updates(call)).toBe(0)
+    expect(pool.updateOf(workerId)).toBeUndefined()
+    void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
+    await heard(call, 'start')
+    // Anyway, asked by the person all the same: it waits for its run, as such a worker's updater would.
+    pool.update(workerId, undefined, undefined, true)
+    expect(updates(call)).toBe(0)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
   })
 
   it('is named again as a worker connects anew, not on each stream it opens within its lease', () => {
@@ -238,17 +258,17 @@ describe('the home’s own release', () => {
     const restore = withWorkerLeavingGrace(1_000)
     try {
       const { pool } = home({}, { release: '1.1.0' })
-      const call = connect(pool, updatable)
+      const call = connect(pool, naming)
       said(call, AgentWorkerUpdateOutcome.FAILED, { message: 'Release 1.1.0 isn’t published for this worker.' })
       call.emit('close')
       // Back within its lease, on the release it ran: the failure stands, and nothing is asked again.
-      const again = connect(pool, updatable)
+      const again = connect(pool, naming)
       expect(updates(again)).toBe(0)
       expect(pool.updateOf(workerId)).toMatchObject({ state: 'failed' })
       again.emit('close')
       vi.advanceTimersByTime(1_001)
       // Gone, and connected anew: named again.
-      expect(updates(connect(pool, updatable))).toBe(1)
+      expect(updates(connect(pool, naming))).toBe(1)
     } finally {
       restore()
     }
@@ -256,10 +276,10 @@ describe('the home’s own release', () => {
 
   it('is named again to one that came back from its update on another release, as an older updater took the newest', () => {
     const { pool } = home({}, { release: '1.2.0' })
-    const call = connect(pool, updatable)
+    const call = connect(pool, naming)
     said(call, AgentWorkerUpdateOutcome.STARTED)
     call.emit('close')
-    const back = connect(pool, { ...updatable, release: '1.3.0' })
+    const back = connect(pool, { ...naming, release: '1.3.0' })
     expect(last(back, 'update').value.release).toBe('1.2.0')
     expect(pool.updateOf(workerId)).toEqual({ state: 'started' })
   })

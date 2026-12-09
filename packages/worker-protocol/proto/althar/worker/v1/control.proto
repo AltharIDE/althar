@@ -120,8 +120,7 @@ message AgentWorkerHello {
   // What its own check found it can do, where it has checked.
   AgentWorkerReadiness readiness = 11;
   // It updates when its home asks (AgentWorkerUpdate): it has its updater's
-  // service. An older worker, or one set up by hand, doesn't. One that takes
-  // the release its home names says the release it runs (release).
+  // service. An older worker, or one set up by hand, doesn't.
   bool updates_on_request = 12;
   // It keeps a copy of each project's Git history and takes a send that
   // carries only what that copy lacks: a bundle whose prerequisites are among
@@ -138,6 +137,10 @@ message AgentWorkerHello {
   repeated string detached_runs = 16;
   // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
   bool more_detached = 17;
+  // Its updater takes the release its home names (AgentWorkerUpdate.release), older ones too, and moves anyway where
+  // asked: the home names its own as the worker connects. One of 0.3.4 or before updates to the newest release it
+  // finds, whatever its home names, and only between runs.
+  bool takes_named_release = 19;
 }
 
 // The newest commits a worker's copy of a project's history holds.

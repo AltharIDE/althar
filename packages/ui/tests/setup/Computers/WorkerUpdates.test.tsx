@@ -245,6 +245,11 @@ describe('the strip', () => {
     ).toMatchObject({ state: 'waiting', anyway: ['wrk_hermes'] })
     rerender(<WorkerUpdateStrip fleet={fleetUpdate([hermes({ state: 'whenOnline', to: '0.3.0' })])!} onAnyway={onAnyway} />)
     expect(screen.queryByRole('button', { name: 'Update anyway' })).toBeNull()
+    // One whose updater waits for its runs whatever it's told: no Update anyway, alone or beside one it moves.
+    const waits = { ...hermes({ state: 'afterTask', to: '0.3.0', anyway: false }, refresh), id: 'wrk_older', name: 'older-box' }
+    rerender(<WorkerUpdateStrip fleet={fleetUpdate([waits])!} onCancel={() => undefined} onAnyway={onAnyway} />)
+    expect(screen.queryByRole('button', { name: 'Update anyway' })).toBeNull()
+    expect(fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0' }, refresh), waits])).toMatchObject({ anyway: ['wrk_hermes'] })
   })
 })
 

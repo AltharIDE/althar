@@ -144,6 +144,8 @@ export const workerUpdateOf = (
   const behind =
     newest !== null && (worker.release === undefined ? worker.connected && worker.behind === 'worker' : newer(newest, worker.release))
   const to = newest ?? worker.release ?? ''
+  // Update anyway moves only a worker whose updater can: an older one's waits for its runs whatever it's told.
+  const anyway = worker.takesNamedRelease === true ? {} : { anyway: false }
   if (refused !== undefined) return { state: 'failed', to, message: refused }
   const update = worker.update
   switch (update?.state) {
@@ -152,15 +154,15 @@ export const workerUpdateOf = (
       return !worker.connected
         ? { state: 'whenOnline', to }
         : tasksOf(worker).length > 0
-          ? { state: 'afterTask', to }
+          ? { state: 'afterTask', to, ...anyway }
           : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
     case 'waiting':
       // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows.
       return !worker.connected
         ? { state: 'whenOnline', to }
         : update.for === undefined || update.for.length === 0
-          ? { state: 'afterTask', to }
-          : { state: 'afterTask', to, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
+          ? { state: 'afterTask', to, ...anyway }
+          : { state: 'afterTask', to, ...anyway, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
       // Its updater restarts it: gone from its home meanwhile.
       return {

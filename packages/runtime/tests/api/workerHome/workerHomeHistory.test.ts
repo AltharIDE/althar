@@ -40,6 +40,7 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
   sideBySide: false,
   detachedRuns: [],
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
