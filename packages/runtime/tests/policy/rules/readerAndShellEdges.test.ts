@@ -130,8 +130,28 @@ describe('a read a reviewer ran, as Codex reviewers ran them in the week of 2 De
       ['rg x {--pre=./run.sh,a}', 'The shell would expand'],
       ['git tag -d v1', '`git tag -d`'],
       ['git worktree add ../x', '`git worktree` can change'],
+      // Its modern mode, and `--write-tree`, write the merge's objects into the repository.
+      ['git merge-tree main feature', '`git merge-tree` writes'],
+      ['git merge-tree --write-tree main feature', '`git merge-tree` writes'],
+      ['git merge-tree --write-tree base main feature', '`git merge-tree` writes'],
+      // A word that looks like a listing flag, as a flag's value or after `--`, still makes a branch or a tag.
+      ['git branch -- --list', '`git branch` with a name makes a branch'],
+      ['git branch --sort --list topic', '`git branch` with a name makes a branch'],
+      ['git branch --format --contains topic', '`git branch` with a name makes a branch'],
+      ['git tag --sort --list v9', '`git tag` with a name makes a tag'],
     ] as const)
       refusedWith(reader(command), said)
+  })
+
+  it('reads a commit after a flag that takes one as its value, never as a branch to make', () => {
+    for (const command of [
+      'git branch --contains HEAD~3',
+      'git branch --merged main',
+      'git tag --no-contains v1.2',
+      'git branch -r --merged',
+    ])
+      assert.strictEqual(reader(command), 'allowed', command)
+    assert.strictEqual(reader('git merge-tree base main feature'), 'allowed')
   })
 })
 

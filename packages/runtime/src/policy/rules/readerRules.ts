@@ -311,11 +311,17 @@ const GIT_LISTINGS = {
 
 /** The flags whose value is the next word, where it isn't joined with `=`. */
 const GIT_LISTING_WITH_VALUE = /^(--sort|--format|--points-at)$/
+/** The flags that take the next word as their commit where one follows, as git reads them (HEAD where none does). */
+const GIT_LISTING_WITH_COMMIT = /^(--contains|--no-contains|--merged|--no-merged)$/
 
-/** Why a `git tag` or `git branch` would make, move or remove one, or verify a tag, or nothing when it only lists. */
+/**
+ * Why a `git tag` or `git branch` would make, move or remove one, or verify a tag, or nothing when it only lists: read
+ * as git reads it, so a flag's value or a word after `--` is never taken for a flag that lists.
+ */
 const gitListingReason = (subcommand: 'tag' | 'branch', args: ReadonlyArray<string>): string | undefined => {
   const listing = GIT_LISTINGS[subcommand]
   let operands = 0
+  let lists = false
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
     if (arg === '--') {
@@ -324,12 +330,25 @@ const gitListingReason = (subcommand: 'tag' | 'branch', args: ReadonlyArray<stri
     }
     if (arg.startsWith('-')) {
       if (!listing.lists.test(arg)) return `${listing.changes.replace('{flag}', arg)}, and this role only reads.`
-      if (GIT_LISTING_WITH_VALUE.test(arg)) index += 1
+      if (listing.implies.test(arg)) lists = true
+      if (GIT_LISTING_WITH_VALUE.test(arg) || (GIT_LISTING_WITH_COMMIT.test(arg) && index < args.length - 1)) index += 1
       continue
     }
     operands += 1
   }
-  return operands === 0 || args.some((arg) => listing.implies.test(arg)) ? undefined : `${listing.named}, as this role only reads.`
+  return operands === 0 || lists ? undefined : `${listing.named}, as this role only reads.`
+}
+
+/**
+ * Why a `git merge-tree` would write, or nothing in its trivial mode, which only prints: given `--write-tree`, or two
+ * commits rather than three, it writes the merge's objects into the repository.
+ */
+const mergeTreeReason = (args: ReadonlyArray<string>): string | undefined => {
+  const commits = args.filter((arg) => !arg.startsWith('-'))
+  const trivial = args.includes('--trivial-merge') || (commits.length === 3 && args.every((arg) => !arg.startsWith('-')))
+  return trivial && commits.length === 3
+    ? undefined
+    : '`git merge-tree` writes the merge it makes into the repository, and this role only reads; `git merge-tree --trivial-merge BASE A B` only prints it.'
 }
 
 /** Why a command's flags go beyond what a reader may use, or nothing when they don't. */
@@ -639,8 +658,6 @@ const GIT_LOOKS = new Set([
   'show-branch',
   'check-ignore',
   'check-attr',
-  // It writes the merge's objects, which no ref names, and no ref: the repository reads as it did.
-  'merge-tree',
 ])
 
 /** Whether `git remote` only lists its remotes: `git remote -v`, `git remote show`, not `git remote add`. */
@@ -690,6 +707,7 @@ const gitReason = (words: ReadonlyArray<string>, trusted: Trust): string | undef
   if (flag !== undefined) return `\`git ${call.subcommand} ${flag}\` writes a file or runs a program, and this role only reads.`
   if (GIT_LOOKS.has(call.subcommand)) return undefined
   if (call.subcommand === 'tag' || call.subcommand === 'branch') return gitListingReason(call.subcommand, call.args)
+  if (call.subcommand === 'merge-tree') return mergeTreeReason(call.args)
   if (call.subcommand === 'remote' && remoteLists(call.args)) return undefined
   // Its list of worktrees, and of submodules, only looks.
   if ((call.subcommand === 'worktree' && call.args[0] === 'list') || (call.subcommand === 'submodule' && call.args[0] === 'status'))
