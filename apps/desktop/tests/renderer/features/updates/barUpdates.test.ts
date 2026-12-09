@@ -191,4 +191,16 @@ describe('the rows', () => {
     ).toMatchObject({ tone: 'running', end: { kind: 'steps', at: 0 }, hides: false })
     expect(workersRow(null, 0, onUpdate, vi.fn())).toBeNull()
   })
+
+  it('offer Update anyway for workers waiting for their tasks, and Cancel for one waiting to connect', () => {
+    const anyway = vi.fn()
+    const cancel = vi.fn()
+    const atWork = { id: 'a', name: 'a', tasks: [{ title: 'Payout export' }], update: { state: 'afterTask', to: '0.3.0' } } as const
+    const row = workersRow(fleetUpdate([atWork]), 1, vi.fn(), cancel, anyway)
+    expect(row).toMatchObject({ tone: 'quiet', end: { kind: 'press', label: 'Update anyway' } })
+    if (row?.end?.kind === 'press') row.end.onPress()
+    expect(anyway).toHaveBeenCalledWith(['a'])
+    const away = workersRow(fleetUpdate([{ id: 'b', name: 'b', update: { state: 'whenOnline', to: '0.3.0' } }]), 1, vi.fn(), cancel, anyway)
+    expect(away).toMatchObject({ end: { kind: 'cancel' } })
+  })
 })

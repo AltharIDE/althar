@@ -134,7 +134,7 @@ export const helloOf = (given: Hello = {}): WorkerPayload => ({
 })
 
 /** A pool on a memory ledger, telling what it says of its workers' connections. */
-export const home = (given: Partial<AgentRunLedger> = {}, options: { readonly takesKeptRuns?: boolean } = {}) => {
+export const home = (given: Partial<AgentRunLedger> = {}, options: Parameters<typeof makeAgentWorkerPool>[2] = {}) => {
   const memory = memoryLedger(given)
   const connections: Array<[AgentWorkerConnection, string]> = []
   const pool: AgentWorkerPool = makeAgentWorkerPool(memory.ledger, (outcome, id) => void connections.push([outcome, id]), options)

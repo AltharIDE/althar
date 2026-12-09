@@ -152,7 +152,14 @@ export const homeWorkers = (
       }
     })
     const addresses = platform?.addresses?.() ?? null
-    return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
+    const release = platform?.release?.()
+    return {
+      enabled: true,
+      workers,
+      ...adds,
+      ...(addresses === null ? {} : { addresses: [...addresses] }),
+      ...(release === undefined ? {} : { release }),
+    } satisfies HomeWorkers
   })
 
 /** A worker the home enrolled as the window names it: as the person added it, else by its system and the end of its id. */

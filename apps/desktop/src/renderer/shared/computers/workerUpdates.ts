@@ -11,10 +11,11 @@ import { useServices } from '../../data/Services'
 import { tasksOf } from './useWorkers'
 
 /*
- * A worker's update, as the window offers and runs it: the newest worker
- * release (main reads it, as Add a worker does), each worker's release
- * against it, and what its home says of an update asked for
- * (`HomeWorker.update`), as the kit says it (`WorkerUpdateView`).
+ * A worker's update, as the window offers and runs it: the release its home
+ * brings its workers to as they connect (`HomeWorkers.release`; from an older
+ * home, which names none, the newest published, which main reads as Add a
+ * worker does), each worker's release against it, and what its home says of
+ * its update (`HomeWorker.update`), as the kit says it (`WorkerUpdateView`).
  *
  * What the person pressed shows at once and holds, by worker, until a read
  * the home answered after taking it says so: a read that left before it
@@ -25,13 +26,25 @@ import { tasksOf } from './useWorkers'
  */
 
 export const updateText = {
-  noneNewer: 'It found no newer release it trusts. It checks again within the hour.',
+  noneNewer: 'It found no newer release it trusts.',
   refused: 'Couldn’t ask it to update.',
   cancelRefused: 'It had started already, so it goes on.',
 }
 
+/**
+ * The release a home's workers are brought to: the home's own, as it says it; from an older home, which names none, the
+ * newest published, where main can find it. Null where neither is known.
+ */
+export const useWorkerRelease = (workers: HomeWorkers | null | undefined): string | null => {
+  const named = workers?.release
+  const newest = useNewestWorkerRelease(
+    named === undefined && (workers?.workers ?? []).some((one) => one.release !== undefined || one.connected),
+  )
+  return named ?? newest
+}
+
 /** The newest worker release published, where main can find it: null where none is, or it can't be found out. */
-export const useNewestWorkerRelease = (enabled = true): string | null => {
+const useNewestWorkerRelease = (enabled = true): string | null => {
   const { host } = useServices()
   const release = host.workers?.release
   return (
@@ -51,8 +64,8 @@ export const useNewestWorkerRelease = (enabled = true): string | null => {
 
 /* ---- what was pressed, and what the home refused, by worker ----------------------------------- */
 
-/** An update asked, or taken back, by worker: held until a read the home answered after taking it. */
-export type Intent = 'update' | 'cancel'
+/** An update asked, asked anyway, or taken back, by worker: held until a read the home answered after taking it. */
+export type Intent = 'update' | 'anyway' | 'cancel'
 
 interface Pressed {
   /** Pressed, and not yet confirmed by a fresh read. */
@@ -106,6 +119,8 @@ export const withIntents = (workers: HomeWorkers | null, intents: ReadonlyMap<st
           const state = one.update?.state
           const going = state === 'asked' || state === 'started' || state === 'waiting'
           if (intent === 'update' && !going) return { ...one, update: { state: 'asked' } }
+          // Anyway: told now, whatever runs there.
+          if (intent === 'anyway' && state !== 'started') return { ...one, update: { state: 'started' } }
           if (intent === 'cancel' && (state === 'asked' || state === 'waiting')) {
             const { update: _, ...rest } = one
             return rest
@@ -184,8 +199,11 @@ export const updating = (workers: HomeWorkers | null | undefined) =>
   )
 
 export interface WorkerUpdatesModel {
-  /** Asks these workers to update: each shows asked at once; one the home refuses says why. */
-  readonly update: (workerIds: readonly string[]) => void
+  /**
+   * Asks these workers to update: each shows asked at once; `anyway`, under way at once, what runs there stopping. One the
+   * home refuses says why.
+   */
+  readonly update: (workerIds: readonly string[], anyway?: boolean) => void
   /** Takes back an update asked of a worker that hasn't started: at once, back with why where the home refuses. */
   readonly cancel: (workerId: string) => void
 }
@@ -217,7 +235,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
   const { client, cache } = useServices()
   const settle = useCallback((workerId: string, pressed: number) => confirm(cache, client, workerId, pressed), [cache, client])
   const update = useCallback(
-    (workerIds: readonly string[]) => {
+    (workerIds: readonly string[], anyway = false) => {
       if (workerIds.length === 0) return
       void cache.cancelQueries({ queryKey: keys.workers })
       change((was) => {
@@ -225,7 +243,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
         const refused = new Map(was.refused)
         const cancelRefused = new Map(was.cancelRefused)
         for (const id of workerIds) {
-          intents.set(id, 'update')
+          intents.set(id, anyway ? 'anyway' : 'update')
           refused.delete(id)
           cancelRefused.delete(id)
         }
@@ -233,7 +251,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       })
       for (const workerId of workerIds) {
         const pressed = press(workerId)
-        client.updateWorker({ workerId }).then(
+        client.updateWorker({ workerId, ...(anyway ? { anyway: true } : {}) }).then(
           () => settle(workerId, pressed),
           (error: unknown) => {
             change((was) => ({ refused: new Map(was.refused).set(workerId, error instanceof Error ? error.message : updateText.refused) }))

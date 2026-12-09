@@ -182,6 +182,8 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   updateOf: () => undefined,
   refusedFor: () => undefined,
   retryUpdate: () => undefined,
+  holdUpdatesWhile: () => undefined,
+  release: undefined,
   stopRun: () => false,
   keepRuns: () => undefined,
   list: () => [
