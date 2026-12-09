@@ -346,8 +346,11 @@ export interface StartingNow {
 
 /** The start going on in a session as the window reads it, with whose it is; null where none is, or its home doesn't say. */
 export const startingOf = (
-  session: { readonly agentName: string; readonly starting?: Omit<StartingNow, 'agentName'> | undefined } | null | undefined,
-): StartingNow | null => (session?.starting === undefined ? null : { ...session.starting, agentName: session.agentName })
+  session:
+    | { readonly agentName: string; readonly starting?: (Omit<StartingNow, 'agentName'> & { readonly agentName?: string }) | undefined }
+    | null
+    | undefined,
+): StartingNow | null => (session?.starting === undefined ? null : { agentName: session.agentName, ...session.starting })
 
 /**
  * What the line over a turn that waits says while the agent's start is slow: the step it is on, once the start has gone on

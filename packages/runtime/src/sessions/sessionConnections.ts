@@ -435,9 +435,6 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // change reads it, and a start that fails says which step it was on. Said only where the start goes on; never a reason
       // for it to fail, so a write that fails is left out.
       let reached: { readonly step: StartStepName; readonly servers?: StartServers } | undefined
-      // The person's servers the agent hasn't said are up yet, where it says (`strategy.serverProgress`).
-      const pendingServers = new Set<string>()
-      let heardServers: Promise<unknown> = Promise.resolve()
       const reach = (step: StartStepName, servers?: StartServers) => {
         reached = servers === undefined ? { step } : { step, servers }
         const said = reached
@@ -874,20 +871,6 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ),
             permissions: definition.permissions,
             ...(definition.failsInText === undefined ? {} : { failsInText: definition.failsInText }),
-            // Where its agent says each of the person's servers' progress as its session opens, the start names the last one.
-            ...(definition.strategy.serverProgress !== true
-              ? {}
-              : {
-                  onServerStatus: ({ server, status }: { readonly server: string; readonly status: string }) => {
-                    if (status === 'pending' || !pendingServers.delete(server) || reached?.step !== 'servers') return
-                    // The last one up, it opens the session; until then those still to come are named. Written in the order heard.
-                    const next =
-                      pendingServers.size === 0
-                        ? reach('session')
-                        : reach('servers', { total: reached.servers?.total ?? 0, waiting: [...pendingServers] })
-                    heardServers = heardServers.then(() => Effect.runPromise(run(next)))
-                  },
-                }),
             // The lead and the coordinator may ask the person; a reviewer is given no way to, and decides for itself.
             ...(thread.role === 'reviewer'
               ? {}
@@ -909,11 +892,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ).pipe(Effect.provideService(RuntimeConfig, runtimeConfig), Effect.provideService(SqlClient.SqlClient, sessionsSql))
           const unavailableMcp: string[] = []
           if (configured.length > 0) {
-            for (const server of configured) pendingServers.add(server.name)
-            yield* reach('servers', {
-              total: configured.length,
-              ...(definition.strategy.serverProgress === true ? { waiting: [...pendingServers] } : {}),
-            })
+            yield* reach('servers', { total: configured.length })
           }
           const persons =
             activeWorker === undefined

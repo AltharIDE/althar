@@ -2678,6 +2678,8 @@ export const SessionSummary = Schema.Struct({
     Schema.Struct({
       step: OpenLiterals(START_STEPS, 'unknown'),
       began: Schema.String,
+      /** Whose start it is, where it isn't this session's: the replacement a switch or a handover is still starting. */
+      agentName: Schema.optional(Schema.String),
       /** On `servers`: how many of the person's servers it loads, and, where its agent says each one's progress, those still to come up. */
       servers: Schema.optional(Schema.Struct({ total: Schema.Number, waiting: Schema.optional(Schema.Array(Schema.String)) })),
     }),

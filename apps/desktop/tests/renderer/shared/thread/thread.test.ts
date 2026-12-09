@@ -6,6 +6,7 @@ import {
   type Block,
   blocksOf,
   type StartingNow,
+  startingOf,
   type ThreadSource,
   planStateOf,
   type Streamed,
@@ -312,6 +313,13 @@ describe('the wait for a reply', () => {
     expect(line(starting('session'), 10)).toMatchObject({ starting: 'Opening the session' })
     // A step a newer home names, which this client doesn't know, says only that the agent starts.
     expect(line(starting('unknown'), 10)).toMatchObject({ starting: 'Starting Codex' })
+  })
+
+  it('names a start as its own agent’s, a replacement’s where a switch is still starting it', () => {
+    const own = { step: 'agent' as const, began: NOW }
+    expect(startingOf({ agentName: 'Codex', starting: own })).toMatchObject({ agentName: 'Codex' })
+    expect(startingOf({ agentName: 'Codex', starting: { ...own, agentName: 'Claude Code' } })).toMatchObject({ agentName: 'Claude Code' })
+    expect(startingOf({ agentName: 'Codex' })).toBeNull()
   })
 
   it('gives its place to the first words, a thought or a call, whichever comes first', () => {

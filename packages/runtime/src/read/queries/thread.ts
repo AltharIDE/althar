@@ -147,13 +147,20 @@ export const threadReads = (
       const values = field(modelOption, 'values')
       // Handed the thread by a usage limit, it stands in for the lead the task was given, which takes over again at its reset.
       const standsIn = Option.getOrUndefined(yield* standInOf(session.id, (yield* Limits).sameModel))
-      // Its start going on: the step it is on, as the start recorded it (`provider_session.start_step`).
+      // Its start going on: the step it is on, as the start recorded it (`provider_session.start_step`). In a switch or a
+      // handover the one starting is the replacement, not the session that holds the thread until it has connected: its own
+      // row is read, and whose it is said where it isn't the summary's.
+      const starter = session.state === 'starting' ? session : rows.find((row) => row.state === 'starting')
+      const starterName =
+        starter === undefined || starter.id === session.id
+          ? undefined
+          : (Option.getOrUndefined(yield* Effect.option(agents.get(starter.agentId)))?.definition.name ?? starter.agentId)
       const [stepped] =
-        session.state === 'starting'
-          ? yield* sql<{ payload: string }>`
-              SELECT payload FROM record_events WHERE aggregate_type = 'provider_session' AND aggregate_id = ${session.id}
+        starter === undefined
+          ? []
+          : yield* sql<{ payload: string }>`
+              SELECT payload FROM record_events WHERE aggregate_type = 'provider_session' AND aggregate_id = ${starter.id}
                 AND type = 'provider_session.start_step' ORDER BY sequence DESC LIMIT 1`
-          : []
       const step = stepped === undefined ? undefined : parse(stepped.payload)
       const stepName = field(step, 'step')
       const stepServers = field(step, 'servers')
@@ -162,7 +169,8 @@ export const threadReads = (
         typeof stepName === 'string' && START_STEPS.some((known) => known === stepName)
           ? {
               step: stepName as StartStepName,
-              began: session.startedAt,
+              began: (starter ?? session).startedAt,
+              ...(starterName === undefined ? {} : { agentName: starterName }),
               ...(typeof field(stepServers, 'total') === 'number'
                 ? {
                     servers: {

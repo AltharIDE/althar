@@ -22819,6 +22819,16 @@
             {
               "additionalProperties": true,
               "properties": {
+                "agentName": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "began": {
                   "type": "string"
                 },

@@ -75,11 +75,12 @@ describe('a slow start', () => {
       const failure = exit.cause.reasons.find(Cause.isFailReason)
       assert.isTrue(failure?.error instanceof SessionFailed)
       const failed = failure?.error as SessionFailed
-      // Where it stopped is said ahead of the cause, which stays as it was classified.
-      assert.strictEqual(failed.stoppedOn, 'It failed while loading 2 MCP servers.')
+      // Where it stopped is said ahead of the cause, which stays as it was classified. Its agent says no server's progress, so
+      // a refusal as the session opens is never put on a server.
+      assert.strictEqual(failed.stoppedOn, 'It failed while opening the session.')
       assert.isFalse(failed.summary.startsWith('It failed'), failed.summary)
       const [notice] = (yield* items(created.threadId)).filter((item) => item.kind === 'notice')
-      assert.isTrue(String(notice?.content.description).startsWith('It failed while loading 2 MCP servers. '))
+      assert.isTrue(String(notice?.content.description).startsWith('It failed while opening the session. '))
       const sql = yield* SqlClient.SqlClient
       const [fact] = yield* sql<{ payload: string }>`SELECT payload FROM record_events WHERE type = 'provider_session.failed'`
       assert.strictEqual(JSON.parse(fact?.payload ?? '{}').step, 'servers')
@@ -118,7 +119,7 @@ describe('the thread of a start going on', () => {
       yield* Effect.promise(() => reached)
       const during = yield* until(queries.thread(created.threadId), (snapshot) => snapshot.session?.starting?.step === 'servers')
       assert.strictEqual(during.session?.state, 'starting')
-      assert.deepStrictEqual(during.session?.starting?.servers, { total: 2, waiting: ['linear', 'local'] })
+      assert.deepStrictEqual(during.session?.starting?.servers, { total: 2 })
       held()
       yield* Fiber.join(started)
       assert.isUndefined((yield* queries.thread(created.threadId)).session?.starting)
@@ -148,36 +149,27 @@ describe('the thread of a start going on', () => {
   })
 })
 
-type Starting = NonNullable<NonNullable<ThreadSnapshot['session']>['starting']>
-
-describe('the servers a start waits for', () => {
-  it.live('narrows to the last one as its agent says each is up, then opens the session', () => {
-    const gates: Array<() => void> = []
-    const gate = () => new Promise<void>((resolve) => gates.push(resolve))
-    let said!: () => void
-    const heard = new Promise<void>((resolve) => (said = resolve))
-    let first!: () => void
-    const firstSaid = new Promise<void>((resolve) => (first = resolve))
+describe('a switch whose replacement starts slowly', () => {
+  it.live('reads the replacement’s step and whose it is, while the agent going out still holds the thread', () => {
+    let held!: () => void
+    const opening = new Promise<void>((resolve) => (held = resolve))
+    let entered!: () => void
+    const reached = new Promise<void>((resolve) => (entered = resolve))
     return Effect.gen(function* () {
       const sessions = yield* Sessions
       const queries = yield* Queries
       const { task: created } = yield* task()
-      const started = yield* Effect.forkChild(sessions.start({ threadId: created.threadId, agentId: 'claude-code' }))
-      const step = (done: (starting: Starting) => boolean) =>
-        until(queries.thread(created.threadId), (snapshot) => {
-          const starting = snapshot.session?.starting
-          return starting !== undefined && done(starting)
-        }).pipe(Effect.map((snapshot) => snapshot.session?.starting))
-      yield* Effect.promise(() => firstSaid)
-      // One of the two is up: the line names the one still to come.
-      const last = yield* step((starting) => starting.servers?.waiting?.length === 1)
-      assert.deepStrictEqual([last?.step, last?.servers?.waiting], ['servers', ['local']])
-      gates[0]?.()
-      yield* Effect.promise(() => heard)
-      // Both are up: the session opens.
-      assert.strictEqual((yield* step((starting) => starting.step === 'session'))?.step, 'session')
-      gates[1]?.()
-      yield* Fiber.join(started)
+      yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
+      const switching = yield* Effect.forkChild(sessions.switchAgent({ threadId: created.threadId, agentId: 'claude-code' }))
+      yield* Effect.promise(() => reached)
+      const during = yield* until(queries.thread(created.threadId), (snapshot) => snapshot.session?.starting?.step === 'servers')
+      // The session holding the thread is still the one going out; the step is the replacement's, with its own name.
+      assert.strictEqual(during.session?.agentId, 'codex')
+      assert.strictEqual(during.session?.starting?.agentName, 'Fake claude-code')
+      assert.deepStrictEqual(during.session?.starting?.servers, { total: 2 })
+      held()
+      yield* Fiber.join(switching)
+      assert.isUndefined((yield* queries.thread(created.threadId)).session?.starting)
     }).pipe(
       Effect.provide(
         Queries.layer.pipe(
@@ -189,13 +181,9 @@ describe('the servers a start waits for', () => {
                 ...configs(),
                 each: {
                   'claude-code': {
-                    duringNewSession: async (say: (server: string, status: string) => Promise<void>) => {
-                      await say('linear', 'connected')
-                      first()
-                      await gate()
-                      await say('local', 'connected')
-                      said()
-                      await gate()
+                    beforeNewSession: async () => {
+                      entered()
+                      await opening
                     },
                   },
                 },
@@ -206,8 +194,10 @@ describe('the servers a start waits for', () => {
       ),
     )
   })
+})
 
-  it.live('says a failure past servers that its agent doesn’t report was while opening the session', () =>
+describe('a start that fails as the session opens', () => {
+  it.live('names the session opening where no servers of the person’s are loaded either', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions
       const { task: created } = yield* task()
