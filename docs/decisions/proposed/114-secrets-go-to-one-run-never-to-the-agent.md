@@ -156,13 +156,20 @@ Masking (below) is for what the tool prints. It is not this boundary.
 - **Only while nothing else could read it.** A secret, or a narrowed
   credential above, is handed over only while every agent session running
   on this computer, in any project, is held by a sandbox that denies
-  reads of Althar's runs folder and has a process namespace of its own:
-  Claude Code's, where it starts. While a Codex, OpenCode or unsandboxed
-  session runs (one that could read a same-user `0600` file, or another
-  process's descriptors), `ops_run` doesn't hand a secret over, and says
-  which session stands in the way; the person can stop it or wait. A
-  session of that kind doesn't start while a run holding a secret goes
-  on: it waits for the run, with a line saying so.
+  reads of Althar's runs folder and isolates its processes. Check the
+  platform first. On Windows or in the Flatpak, where the required sandbox
+  cannot start, show “Secrets unavailable on this computer” immediately.
+  No request joins a queue.
+- **A busy computer.** On a supported computer, an active session without
+  read isolation blocks secret delivery across all projects. A run holding
+  a credential likewise blocks the start of such a session. In either
+  direction, show the waiting task, the blocking run or session and its
+  project immediately. The person can cancel the waiting request at once.
+  After 60 seconds, take the request out of the automatic queue and show
+  the person two choices: stop the blocker and retry, or cancel the request.
+  Stopping a blocker uses its normal stop action. Retry checks all blockers
+  again after the process has exited and any run secrets have been cleaned
+  up. A timeout alone never stops a process or grants access.
 - **A file secret** goes by an inherited descriptor where the tool takes
   one (`--vault-password-file /dev/fd/3`, a pipe Althar writes and
   closes), so it is never on disk. Where a tool needs a path, it is
@@ -278,3 +285,9 @@ Masking is best effort, and says so: a secret transformed by a template
   neither refusal echoes the argument in an event, card, error or log.
   A configured public integer field accepts `--set replicas=3`. An unknown
   field with a short ordinary-looking string still requires a reference.
+- With a session in project A blocking a secret run in project B, and with
+  a secret run in B blocking a new session in A, advance the clock to 60
+  seconds. In each case assert the named blocker and both choices. Cancel
+  leaves the blocker running. Stop and retry admits the request only after
+  exit, cleanup and a fresh check. On Windows and in the Flatpak assert an
+  immediate unavailable result and an empty queue.

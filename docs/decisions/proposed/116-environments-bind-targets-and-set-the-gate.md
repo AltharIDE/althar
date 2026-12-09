@@ -143,8 +143,8 @@ even in dev. The no-plan path below applies.
 
 ### Plan, then apply
 
-A change against staging or prod runs in steps, so the person sees what
-will happen before it does, and what runs is what they saw:
+For a change against staging or prod, Althar first establishes whether it
+can produce a plan safely.
 
 1. **Check the preview before executing it.** Apply ADR-115 to the actual
    inputs on every branch. If a merged playbook contains a task with
@@ -176,8 +176,8 @@ will happen before it does, and what runs is what they saw:
    binding's digests of the code and inputs are the check, and a change
    in any of them lapses the decision. Terraform's saved plan
    checks itself. **Anything material changed** (another commit, another
-   host, a different plan) and the decision lapses: the new plan goes to
-   the gate again, with what changed shown first. An approval waiting
+   host, a different plan) and the decision lapses: the request returns to
+   step 1, with what changed shown first. An approval waiting
    behind another task's lock is checked this way when the lock comes.
 
 Before refreshing a plan older than fifteen minutes, repeat step 1,
@@ -211,7 +211,10 @@ One card, in the task's thread and in Needs you, in prod's colour:
   person's reason, if they wrote one.
 
 When a preview could have side effects, the plan section shows the reason
-and source location instead. The button names the exact execution requested.
+and source location. It says “You’re approving one execution of this code
+and command against the target shown. It reads live state when it runs,
+so its effects can differ even if the code and inputs stay the same.”
+The button names the exact execution requested.
 
 From a paired device, the same card, with the plan folded (the plan's
 open question 8).

@@ -254,8 +254,11 @@ A3: the gate decides `ops_run`s.
   from caches no lead writes (ADR-114). If the sandbox cannot start, only
   in-process data checks remain available. A preview that may have side
   effects, including one from a merged playbook, requires the person's
-  approval for each execution. Post-lock validation checks its inputs
-  without repeating that preview (ADR-115, ADR-116).
+  approval for each execution. After the lock, Althar checks the code, target and
+  inputs for that execution. It never repeats a potentially changing preview
+  automatically. For verified read-only Ansible, kubectl and Helm previews,
+  it repeats the preview and compares the plans. Terraform applies the
+  saved plan (ADR-115, ADR-116).
 - **Check mode isn't a promise.** A module without check support skips in
   `--check`, and a diff can be partial. The prod card says "Ansible's dry
   run", not "what will happen". Terraform's saved plan is exact, and the
