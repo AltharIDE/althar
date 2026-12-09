@@ -210,6 +210,7 @@ it.live('answers a project run’s frames once the ledger is free, as the ledger
 
 const agentHello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  bringsHome: false,
   // Side by side: a second stream of it beside the first.
   sideBySide: true,
   detachedRuns: [],

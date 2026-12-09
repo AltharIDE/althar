@@ -37,6 +37,7 @@ const known = 'c'.repeat(40)
 
 const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' | 'histories'>): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  bringsHome: false,
   sideBySide: false,
   detachedRuns: [],
   moreDetached: false,

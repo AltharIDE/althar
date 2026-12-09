@@ -1459,6 +1459,8 @@ async fn watch_slot(
             side_by_side: true,
             detached_runs: slots.detached_runs(),
             more_detached: slots.more_detached(),
+            // What a reconcile asks of a run's folder comes home before the folder goes (send_home).
+            brings_home: true,
         };
         // What it holds, as much as its hello has room for once framed.
         agent_history::tell(
@@ -1613,7 +1615,9 @@ async fn watch_slot(
                 let stopped = stopped_by_journal(journal, &run.run_id).await?;
                 // Stopped, what its lead did there since the home's last checkpoint goes home before its folder goes, as
                 // after this worker restarted without it.
-                if stopped && !run.checkouts.is_empty() {
+                // Its canvases alone too, as where its checkouts already came home on an earlier try: the home has said
+                // nothing of them yet, and a bare answer would leave it nothing to take.
+                if stopped && (!run.checkouts.is_empty() || run.canvases.is_some()) {
                     send_home(&mut slot, config, &run).await?;
                     brought = true;
                 }

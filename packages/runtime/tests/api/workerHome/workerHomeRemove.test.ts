@@ -28,6 +28,7 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  bringsHome: false,
   sideBySide: false,
   detachedRuns: [],
   moreDetached: false,

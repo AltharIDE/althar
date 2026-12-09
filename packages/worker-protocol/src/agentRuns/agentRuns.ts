@@ -827,6 +827,8 @@ export const makeAgentWorkerPool = (
     // Asked to update on this stream, and not yet said how it went: no run starts on its worker meanwhile.
     let updatingHere = false
     let sideBySide = false
+    /** It sends what a reconcile asks of its run's folder: one that doesn't is asked for nothing. */
+    let bringsHome = false
     let closed = false
     let sequence = 0
     let timer: NodeJS.Timeout
@@ -1455,6 +1457,7 @@ export const makeAgentWorkerPool = (
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent capabilities.')
           sideBySide = payload.value.sideBySide
+          bringsHome = payload.value.bringsHome
           const others = streamsOf(workerId)
           // An older release has one stream; one that runs tasks side by side opens one beside each at work.
           if (others.length > 0 && !(sideBySide && others.every((one) => one.sideBySide)))
@@ -1526,10 +1529,16 @@ export const makeAgentWorkerPool = (
                   void given?.take({ kind: 'short', why: 'The worker’s connection ended before the task’s last changes there came home.' })
                   return
                 }
+                const nothing = given === undefined || (given.asked.length === 0 && given.canvases !== true)
+                // A worker of a release that sends none, or one whose project no longer grants it the run: asked for nothing,
+                // its end recorded as it says it, and the home's copy is from its last checkpoint.
+                const withheld = !nothing && slot !== undefined && !ledger.permitsRun(slot.workerId, owed.runId)
+                if (!nothing && (!bringsHome || withheld))
+                  void given.take({ kind: withheld ? 'withdrawn' : 'older' }).catch(() => undefined)
                 bringing =
-                  given === undefined || (given.asked.length === 0 && given.canvases !== true)
+                  nothing || !bringsHome || withheld
                     ? undefined
-                    : receiveBrought(owed.runId, given)
+                    : receiveBrought(owed.runId, given, () => slot !== undefined && ledger.permitsRun(slot.workerId, owed.runId))
                 reconciling = true
                 sendControl({
                   case: 'reconcile',
@@ -1697,7 +1706,10 @@ export const makeAgentWorkerPool = (
               payload.case === 'fileResult' ||
               payload.case === 'fileChunk')
           ) {
-            const taken = bringing.frame(payload)
+            // Its project no longer grants it the run: nothing more of it lands, though its stop is still taken.
+            const taken = frames.before(() => ledger.permitsRun(workerId, recovering?.runId ?? ''))
+              ? bringing.frame(payload)
+              : bringing.withdraw()
             if (taken === 'invalid') return fail(status.INVALID_ARGUMENT, 'The worker sent changes of its run the home didn’t ask for.')
             if (taken !== undefined) {
               // Its disk is slower than the worker: the worker waits for it.
@@ -1724,7 +1736,9 @@ export const makeAgentWorkerPool = (
             lost()
             call.end()
           }
-          if (bringing === undefined) {
+          // Nothing asked of it, or its project no longer grants the worker the run: its stop is recorded, nothing landing.
+          if (bringing === undefined || !frames.before(() => ledger.permitsRun(workerId, exit.runId))) {
+            bringing?.withdraw()
             if (!frames.before(() => ledger.finish(workerId, exit)))
               return fail(status.FAILED_PRECONDITION, 'The previous agent run is no longer current.')
             return recorded()

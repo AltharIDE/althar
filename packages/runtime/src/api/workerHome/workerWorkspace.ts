@@ -397,7 +397,9 @@ export const verifyWorkerIndex = (worktree: string, base: string, index: { reado
 /**
  * Land the worker's changes on the exact tree and commit the home last sent or received, all of them or none: what the
  * home ignores and the worker sent (a task's canvases, the person's own ignores) is taken as the worker has it, and
- * left out of the home's own tree. The home's tree after, to check it against next time.
+ * left out of the home's own tree. The home's tree after, to check it against next time. `landing` hears once every
+ * check has passed, just before the first write: one refused never wrote anything (`changesIn` tells, after a restart,
+ * how far one that began got).
  */
 export const acceptWorkerPatch = (
   worktree: string,
@@ -407,6 +409,7 @@ export const acceptWorkerPatch = (
     readonly commits: WorkerBytes
   },
   ownsRun?: () => boolean,
+  landing?: () => void,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -485,6 +488,7 @@ export const acceptWorkerPatch = (
         .filter((path) => path !== '')
       const ignored = yield* ignoredAmong(worktree, changed)
       if (ownsRun?.() === false) return yield* refuse(lost)
+      landing?.()
       if (ignored.length > 0) {
         const known = (yield* gitWithInput(worktree, ignored.map((path) => `${base.tree}:${path}\n`).join(''), 'cat-file', '--batch-check'))
           .split('\n')
@@ -540,6 +544,21 @@ export const acceptWorkerPatch = (
       return landed
     }),
   )
+
+/**
+ * Whether a worker's changes from tree `from` to tree `to` are in a checkout here, whose tree is `now`: each path they
+ * change, but what the home ignores, as `to` has it. How far a landing a restart cut short got, told from the checkout
+ * itself: an edit here since, or a landing that never began, isn't taken for it.
+ */
+export const changesIn = (worktree: string, from: string, to: string, now: string) =>
+  Effect.gen(function* () {
+    const paths = (listed: string) => listed.split('\0').filter((path) => path !== '')
+    const changed = paths(yield* gitExactly(worktree, 'diff-tree', '-r', '--no-renames', '--name-only', '-z', from, to))
+    if (changed.length === 0) return true
+    const differ = new Set(paths(yield* gitExactly(worktree, 'diff-tree', '-r', '--no-renames', '--name-only', '-z', now, to)))
+    const ignored = new Set(yield* ignoredAmong(worktree, changed))
+    return changed.every((path) => ignored.has(path) || !differ.has(path))
+  })
 
 /**
  * Keeps a worker's changes beside a task's checkout, in its repository, where they can't land in it because it moved on

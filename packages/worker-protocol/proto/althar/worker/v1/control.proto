@@ -136,6 +136,9 @@ message AgentWorkerHello {
   repeated string detached_runs = 16;
   // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
   bool more_detached = 17;
+  // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
+  // the folder goes. A worker that doesn't say so is asked for none, as before.
+  bool brings_home = 18;
 }
 
 // The newest commits a worker's copy of a project's history holds.

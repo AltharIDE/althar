@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
@@ -21,7 +22,7 @@ import {
   type WorkerBrought,
   type WorkerCheckoutAsked,
 } from '../../src/agentRuns/agentBrought.ts'
-import { readBytes } from '../../src/agentRuns/agentReceived.ts'
+import { readBytes, type WorkerBytes } from '../../src/agentRuns/agentReceived.ts'
 
 type Frame = Parameters<ReceivingBrought['frame']>[0]
 
@@ -57,6 +58,16 @@ const home = (checkouts: ReadonlyArray<WorkerCheckoutAsked>, options: { canvases
   }
   return { took, patches, receiving: receiveBrought(RUN, bringing) }
 }
+
+/** A home whose `take` is given, as is whether the worker's project still grants it the run. */
+const receiveBroughtWith = (
+  checkouts: ReadonlyArray<WorkerCheckoutAsked>,
+  take: BringingHome['take'],
+  permitted: () => boolean,
+  canvases = false,
+) => ({
+  receiving: receiveBrought(RUN, { asked: checkouts, take, ...(canvases ? { canvases } : {}) }, permitted),
+})
 
 const snapshot = (fields: Partial<Omit<AgentSnapshotResult, '$typeName'>> = {}): Frame => ({
   case: 'snapshot',
@@ -176,7 +187,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
     expect(await canvases.receiving.end(true)).toBe(true)
     const [whole] = canvases.took
     expect(whole?.kind === 'whole' ? [...(whole.canvases ?? new Map()).keys()] : []).toEqual(['flow/index.html', 'flow/empty.txt'])
-    expect(whole?.kind === 'whole' ? Buffer.from(whole.canvases?.get('flow/index.html') ?? []).toString() : '').toBe('<svg/>')
+    expect(whole?.kind === 'whole' ? readBytes(whole.canvases?.get('flow/index.html') ?? new Uint8Array()).toString() : '').toBe('<svg/>')
 
     const none = home([asked('ws_a')], { canvases: true })
     await feed(none.receiving, [
@@ -227,6 +238,34 @@ describe('what a worker brings home of a run the home reconciles', () => {
     expect(whyOf(unsent.took)).toBe('The worker couldn’t send the canvas a.svg. The canvas b.svg arrived damaged.')
   })
 
+  it('receives each canvas into a file of its own, waiting on the home’s disk, and lets it go once taken', async () => {
+    const big = randomBytes(4 * 1024 * 1024)
+    let kept: WorkerBytes | undefined
+    const { receiving } = receiveBroughtWith(
+      [],
+      async (brought) => {
+        if (brought.kind !== 'whole') return false
+        kept = brought.canvases?.get('flow/big.png')
+        // In a file, not in memory, until it is let go.
+        expect(kept instanceof Uint8Array).toBe(false)
+        expect(readBytes(kept ?? new Uint8Array()).equals(big)).toBe(true)
+        brought.release?.()
+        return true
+      },
+      () => true,
+      true,
+    )
+    const ref = receiving.canvases
+    await feed(receiving, [listing(ref, { files: [{ path: 'flow/big.png', size: big.byteLength }] })])
+    expect(receiving.frame(result(ref, { size: big.byteLength, sha256: digest(big) }))).toBeUndefined()
+    // More than the disk takes at once: the worker waits for it.
+    const waits = receiving.frame(chunk(ref, big))
+    expect(waits).toBeInstanceOf(Promise)
+    await waits
+    expect(await receiving.end(true)).toBe(true)
+    expect(kept !== undefined && !(kept instanceof Uint8Array) && existsSync(kept.file)).toBe(false)
+  })
+
   it('keeps the run where changes arrived damaged, the home had no room, or some never came', async () => {
     const damaged = home([asked()])
     const patch = Buffer.from('change')
@@ -264,15 +303,41 @@ describe('what a worker brings home of a run the home reconciles', () => {
     expect(whyOf(unlisted.took)).toBe('The worker didn’t send all of the task’s last changes there.')
   })
 
-  it('takes nothing as an older worker’s answer, and a stream that ended first as short', async () => {
-    const older = home([asked()], { canvases: true })
-    expect(await older.receiving.end(true)).toBe(true)
-    expect(older.took).toEqual([{ kind: 'older' }])
+  it('takes nothing sent at all as short, as its worker said it sends what it is asked, and a stream that ended first too', async () => {
+    const silent = home([asked()], { canvases: true })
+    expect(await silent.receiving.end(true)).toBe(false)
+    expect(whyOf(silent.took)).toBe('The worker didn’t send all of the task’s last changes there.')
 
     const dropped = home([asked()])
     await feed(dropped.receiving, checkout(Buffer.from('change')))
     expect(await dropped.receiving.end(false)).toBe(false)
     expect(whyOf(dropped.took)).toBe('The worker’s connection ended before the task’s last changes there came home.')
+  })
+
+  it('lands nothing once its project no longer grants the worker the run, and asks before each write where it still does', async () => {
+    const withdrawn = home([asked()], { canvases: true })
+    await feed(withdrawn.receiving, checkout(Buffer.from('change')))
+    expect(withdrawn.receiving.withdraw()).toBeUndefined()
+    // What comes after is dropped, not refused (the pool withdraws each): the worker can still say how its run ended.
+    expect(withdrawn.receiving.withdraw()).toBeUndefined()
+    expect(await withdrawn.receiving.end(true)).toBe(false)
+    expect(withdrawn.took).toEqual([{ kind: 'withdrawn' }])
+
+    let granted = true
+    const asking: Array<boolean> = []
+    const { receiving } = receiveBroughtWith(
+      [asked()],
+      (_brought, permitted) => {
+        asking.push(permitted?.() ?? true)
+        granted = false
+        asking.push(permitted?.() ?? true)
+        return Promise.resolve(false)
+      },
+      () => granted,
+    )
+    await feed(receiving, checkout(Buffer.from('change')))
+    await receiving.end(true)
+    expect(asking).toEqual([true, false])
   })
 
   it('says nothing landed where the home couldn’t take it', async () => {

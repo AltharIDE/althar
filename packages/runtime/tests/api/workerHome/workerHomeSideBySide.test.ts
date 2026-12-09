@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
@@ -13,6 +13,7 @@ import type {
   WorkerTerminalRequest,
 } from '@althar/worker-protocol/agent-runs'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 
 import { assert, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Fiber, Scope } from 'effect'
@@ -514,6 +515,185 @@ it.live('asks from where a sync the home was taking in as it went got to', () =>
     const change = changeOf(worktree, '# Meridian\nSynced, then more.\n', synced.tree)
     assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nSynced, then more.\n')
+  }),
+)
+
+it.live('doesn’t take a sync refused before it wrote, or an edit here since, for one that landed', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + '8'.repeat(32)
+    const base = headOf(worktree)
+    // A sync kept as pending, then refused or cut short before it wrote, and the person's edit here instead.
+    const synced = changeOf(worktree, '# Meridian\nSynced.\n')
+    writeFileSync(join(worktree, 'README.md'), '# Meridian\nEdited on the home.\n')
+    folders.set(runId, recordOf([{ worktree, directory: '', base, pending: { head: base.head, tree: synced.tree } }]))
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    // Asked from what the home last took: the worker's changes since then all come.
+    assert.deepStrictEqual(bringing?.asked, [{ workspaceId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    const change = changeOf(worktree, '# Meridian\nSynced, then more.\n')
+    assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
+    // Not over the person's edit: beside it, whole.
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the home.\n')
+    assert.strictEqual(
+      execFileSync('git', ['show', `refs/althar/kept/${runId}:README.md`], { cwd: worktree }).toString(),
+      '# Meridian\nSynced, then more.\n',
+    )
+  }),
+)
+
+it.live('keeps a task’s last changes on its worker, not beside its checkout, where they couldn’t land though it hadn’t moved', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + '9'.repeat(32)
+    const base = headOf(worktree)
+    folders.set(runId, recordOf([{ worktree, directory: '', base }]))
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    // Its patch won't land on the checkout here, which still stands where it started (as git failing would).
+    const change = changeOf(worktree, '# Meridian\nEdited on the worker.\n')
+    assert.isFalse(
+      yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [{ ...broughtOf(change), tree: 'f'.repeat(40) }] })),
+    )
+    assert.include(service.behind!(worktree), 'couldn’t take them in')
+    assert.notInclude(service.behind!(worktree), 'changed meanwhile')
+    assert.throws(() => execFileSync('git', ['rev-parse', '--verify', `refs/althar/kept/${runId}`], { cwd: worktree, stdio: 'pipe' }))
+    // Not settled: asked for again, from where it was.
+    const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    assert.deepStrictEqual(again?.asked, [{ workspaceId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the worker.\n')
+  }),
+)
+
+it.live('asks a worker back on another stream only once the last try’s changes have landed, from where it left them', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + 'a'.repeat(32)
+    folders.set(runId, recordOf([{ worktree, directory: '', base: headOf(worktree) }]))
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const first = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    const change = changeOf(worktree, '# Meridian\nLanded on the first try.\n')
+    // Still landing as the worker's stream drops and it comes back on another.
+    const landing = first!.take({ kind: 'whole', checkouts: [broughtOf(change)] })
+    const second = service.kept!.bringHome!(workerId, runId)
+    assert.instanceOf(second, Promise)
+    const again = yield* Effect.promise(() => Promise.resolve(second))
+    // Asked once the first try was over, from where it left the folder's record: all of it home, nothing left to ask.
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nLanded on the first try.\n')
+    assert.isUndefined(again)
+    assert.isTrue(yield* Effect.promise(() => landing))
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nLanded on the first try.\n')
+  }),
+)
+
+it.live('lands nothing of a run whose project no longer grants its worker the run, and says the home’s copy is its last checkpoint', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders, lost } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + 'b'.repeat(32)
+    folders.set(runId, recordOf([{ worktree, directory: '', base: headOf(worktree) }]))
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    const change = changeOf(worktree, '# Meridian\nEdited on the worker.\n')
+    // Withdrawn as they came: nothing lands, and its end isn't recorded on this try.
+    assert.isFalse(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] }, () => false)))
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\n')
+    // Asked again, the pool knows it at once: its stop is recorded, nothing of it landing.
+    const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    service.kept!.lost(workerId, runId)
+    assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'withdrawn' })))
+    assert.isTrue(lost.has(runId))
+    assert.include(service.behind!(worktree), 'stopped keeping the task’s folder')
+  }),
+)
+
+it.live('brings home a repository set’s canvases kept through a while away without undoing what the home did meanwhile', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const root = mkdtempSync(join(tmpdir(), 'althar-set-'))
+    const api = join(root, 'api')
+    const web = join(root, 'web')
+    cpSync(repository(), api, { recursive: true })
+    cpSync(repository(), web, { recursive: true })
+    const [apiId, webId] = ['ws_' + '1'.repeat(32), 'ws_' + '2'.repeat(32)]
+    const runId = 'war_' + 'c'.repeat(32)
+    const canvas = (path: string, text?: string) => {
+      const file = join(root, '.althar/canvases', path)
+      if (text === undefined) return readFileSync(file, 'utf8')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, text)
+      return text
+    }
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+    // Where the home and the worker last agreed.
+    const agreed = { login: 'Login', notes: 'Notes', flow: 'Flow' }
+    for (const [name, text] of Object.entries(agreed)) canvas(`${name}/index.html`, text)
+    folders.set(
+      runId,
+      JSON.stringify({
+        projectId,
+        workspaceId: 'ws_' + 'a'.repeat(32),
+        entries: [
+          { worktree: api, directory: 'api', workspaceId: apiId, base: headOf(api) },
+          { worktree: web, directory: 'web', workspaceId: webId, base: headOf(web) },
+        ],
+        canvases: Object.fromEntries(Object.entries(agreed).map(([name, text]) => [`.althar/canvases/${name}/index.html`, digest(text)])),
+      }),
+    )
+    // Meanwhile, here: the lead went on elsewhere, changing two and drawing a new one.
+    canvas('login/index.html', 'Login, changed here')
+    canvas('flow/index.html', 'Flow, changed here')
+    canvas('fresh/index.html', 'Drawn here')
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringHome!(workerId, runId)))
+    assert.isTrue(bringing?.canvases)
+    // The worker's copy: login changed there too, notes changed only there, flow as they agreed, and no fresh one.
+    assert.isTrue(
+      yield* Effect.promise(() =>
+        bringing!.take({
+          kind: 'whole',
+          checkouts: [],
+          canvases: new Map([
+            ['login/index.html', Buffer.from('Login, changed on the worker')],
+            ['notes/index.html', Buffer.from('Notes, changed on the worker')],
+            ['flow/index.html', Buffer.from('Flow')],
+          ]),
+        }),
+      ),
+    )
+    // Changed on both: the home's stays, the worker's beside it.
+    assert.strictEqual(canvas('login/index.html'), 'Login, changed here')
+    assert.strictEqual(canvas('login/index.worker.html'), 'Login, changed on the worker')
+    // Changed only there: taken.
+    assert.strictEqual(canvas('notes/index.html'), 'Notes, changed on the worker')
+    // Changed only here: stays.
+    assert.strictEqual(canvas('flow/index.html'), 'Flow, changed here')
+    // Not on the worker: not removed.
+    assert.strictEqual(canvas('fresh/index.html'), 'Drawn here')
   }),
 )
 

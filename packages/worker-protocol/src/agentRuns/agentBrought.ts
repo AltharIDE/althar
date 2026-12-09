@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { create } from '@bufbuild/protobuf'
 
 import {
@@ -35,16 +35,20 @@ export interface WorkerCheckoutBrought {
 
 /**
  * What came of a run the home reconciles, as its worker said how the run ended: all it asked for, whole, its canvases
- * by their paths beneath `.althar/canvases` where it asked for them; nothing, from a worker of a release that sends none;
- * or less than that, and why: something unavailable, damaged or missing, or the stream ended first.
+ * by their paths beneath `.althar/canvases` where it asked for them, each in a file of its own until `release`; nothing,
+ * from a worker of a release that sends none (`older`) or one whose project no longer grants it the run (`withdrawn`); or
+ * less than that, and why: something unavailable, damaged or missing, or the stream ended first.
  */
 export type WorkerBrought =
   | {
       readonly kind: 'whole'
       readonly checkouts: ReadonlyArray<WorkerCheckoutBrought>
-      readonly canvases?: ReadonlyMap<string, Uint8Array>
+      readonly canvases?: ReadonlyMap<string, WorkerBytes>
+      /** Lets the files its canvases were received into go, once taken in or not. */
+      readonly release?: () => void
     }
   | { readonly kind: 'older' }
+  | { readonly kind: 'withdrawn' }
   | { readonly kind: 'short'; readonly why: string }
 
 /**
@@ -60,9 +64,10 @@ export interface BringingHome {
   /**
    * Lands what came, before the run's end is recorded, as the worker removes its folder only then: true where all of it
    * is home, and the end is recorded; false where not, the end isn't, the folder stays on the worker, and it is asked for
-   * again as the worker comes back. Called once, whatever happens; what it is given it releases.
+   * again as the worker comes back. Called once, whatever happens; what it is given it releases. `permitted` says whether
+   * the worker's project still grants it the run, asked before each write: where it no longer does, nothing more lands.
    */
-  readonly take: (brought: WorkerBrought) => Promise<boolean>
+  readonly take: (brought: WorkerBrought, permitted?: () => boolean) => Promise<boolean>
 }
 
 type BringFrame = Extract<
@@ -82,6 +87,18 @@ interface Receiving {
 
 type Finished = WorkerCheckoutBrought | { readonly failed: string }
 
+/** A canvas received whole, by its path, in the file it was received into. */
+interface CanvasCame {
+  readonly path: string
+  readonly bytes: WorkerBytes
+  readonly release: () => void
+}
+
+/** Lets go the files of each that came, once taken in or not. */
+const releaseAll = (came: ReadonlyArray<object>) => {
+  for (const one of came) if ('release' in one && typeof one.release === 'function') one.release()
+}
+
 /** A worker's own words, as the home shows them: a line, no longer than a few sentences. */
 // eslint-disable-next-line no-control-regex -- Refuse control characters in what a peer says.
 const SHOWN = /^[^\x00-\x1f\x7f]{1,600}$/u
@@ -92,7 +109,7 @@ const SHOWN = /^[^\x00-\x1f\x7f]{1,600}$/u
  * Returns, for each frame, 'invalid' where the worker sent what it wasn't asked, or a promise to wait on before reading
  * more, where the home's disk is slower than the worker.
  */
-export const receiveBrought = (runId: string, bringing: BringingHome) => {
+export const receiveBrought = (runId: string, bringing: BringingHome, permitted?: () => boolean) => {
   const canvases: AgentFileRef | undefined =
     bringing.canvases === true ? create(AgentFileRefSchema, { runId, fileId: 'wfl_' + randomBytes(16).toString('hex') }) : undefined
   let next = 0
@@ -105,10 +122,10 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
   let listed: ReadonlyArray<{ readonly path: string; readonly size: number }> | undefined
   /** No canvases' folder there: the home's stay as they are, as a checkpoint leaves them. */
   let absent = false
-  const files = new Map<string, Uint8Array>()
-  let file:
-    | { readonly path: string; readonly size: number; readonly sha256: Uint8Array; readonly chunks: Array<Uint8Array>; got: number }
-    | undefined
+  /** Each canvas received whole, by its path, into a file of its own: never held in memory, however many there are. */
+  const canvasFiles: Array<Promise<CanvasCame | { readonly failed: string }>> = []
+  /** The canvas coming now: its bytes into a file as they arrive, or let go where the home had no room for them. */
+  let file: { readonly path: string; readonly size: number; readonly parts: ReceivingParts | undefined; got: number } | undefined
   /** Canvases answered so far, whether they came or not. */
   let answered = 0
   const finish = (receiving: Receiving): void => {
@@ -136,7 +153,9 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
     receiving.parts === undefined ? receiving.skipping[0] === 0 && receiving.skipping[1] === 0 : receiving.parts.complete()
   const sameRef = (ref: AgentFileRef | undefined) =>
     canvases !== undefined && ref?.runId === canvases.runId && ref.fileId === canvases.fileId
-  const fileFrame = (payload: Extract<BringFrame, { case: 'fileListing' | 'fileResult' | 'fileChunk' }>): 'invalid' | undefined => {
+  const fileFrame = (
+    payload: Extract<BringFrame, { case: 'fileListing' | 'fileResult' | 'fileChunk' }>,
+  ): 'invalid' | Promise<void> | undefined => {
     if (!sameRef(payload.value.file) || next < bringing.asked.length || current !== undefined) return 'invalid'
     if (payload.case === 'fileListing') {
       if (listed !== undefined) return 'invalid'
@@ -168,20 +187,38 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
         return undefined
       }
       if (size > MAX_WORKER_FILE_BYTES || sha256.byteLength !== 32) return 'invalid'
-      file = { path: asked.path, size, sha256, chunks: [], got: 0 }
-    } else {
-      if (file === undefined || file.got + payload.value.data.byteLength > file.size) return 'invalid'
-      file.chunks.push(payload.value.data)
-      file.got += payload.value.data.byteLength
+      let parts: ReceivingParts | undefined
+      try {
+        parts = receiveParts([{ size, sha256 }])
+      } catch {
+        short.push('The home had no room for the canvases the worker sent.')
+      }
+      file = { path: asked.path, size, parts, got: 0 }
+    }
+    let waits: Promise<void> | undefined
+    if (payload.case === 'fileChunk') {
+      const { data } = payload.value
+      if (file === undefined || data.byteLength === 0 || file.got + data.byteLength > file.size) return 'invalid'
+      file.got += data.byteLength
+      // Never more than its size, as checked: written, or let go where the home had no room for it.
+      if (file.parts?.write(0, data) === 'wait') waits = file.parts.drained(0)
     }
     if (file !== undefined && file.got === file.size) {
-      const bytes = Buffer.concat(file.chunks)
-      if (createHash('sha256').update(bytes).digest().equals(file.sha256)) files.set(file.path, bytes)
-      else short.push(`The canvas ${file.path} arrived damaged.`)
+      const { path, parts } = file
       file = undefined
       answered += 1
+      if (parts !== undefined)
+        canvasFiles.push(
+          parts.finish().then(
+            ([bytes = new Uint8Array()]) => ({ path, bytes, release: parts.discard }),
+            () => {
+              parts.discard()
+              return { failed: `The canvas ${path} arrived damaged.` }
+            },
+          ),
+        )
     }
-    return undefined
+    return waits
   }
   const frame = (payload: BringFrame): 'invalid' | Promise<void> | undefined => {
     if (taken) return 'invalid'
@@ -242,16 +279,38 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
    * Hands what came to `take`, once: as the worker says how the run ended (`said`), or with nothing as its stream ends
    * first. True where it all came and landed, so the end may be recorded.
    */
-  const end = async (said: boolean): Promise<boolean> => {
-    if (taken) return false
+  /** Lets go of what was mid-way as it ends: the checkout or canvas coming then. */
+  const stop = () => {
     taken = true
     current?.parts?.discard()
-    const unfinished = current !== undefined
+    file?.parts?.discard()
+    const unfinished = current !== undefined || file !== undefined
     current = undefined
+    file = undefined
+    return unfinished
+  }
+  /**
+   * Its project no longer grants the worker the run: nothing it sent lands, and what came is let go. The frames after are
+   * taken and dropped, so the worker can still say how the run ended.
+   */
+  const withdraw = (): undefined => {
+    if (taken) return undefined
+    stop()
+    void Promise.all([...finishing, ...canvasFiles]).then(releaseAll)
+    void bringing.take({ kind: 'withdrawn' }).catch(() => undefined)
+    return undefined
+  }
+  /**
+   * Hands what came to `take`, once: as the worker says how the run ended (`said`), or with nothing as its stream ends
+   * first. True where it all came and landed, so the end may be recorded. The worker said it sends what it is asked, so
+   * one that sends nothing at all hasn't sent it: it keeps its folder, and is asked again.
+   */
+  const end = async (said: boolean): Promise<boolean> => {
+    if (taken) return false
+    const unfinished = stop()
     const came = await Promise.all(finishing)
-    const release = () => {
-      for (const one of came) if ('release' in one) one.release()
-    }
+    const drawn = await Promise.all(canvasFiles)
+    const release = () => releaseAll([...came, ...drawn])
     const shortOf = (why: string) => {
       release()
       return bringing.take({ kind: 'short', why }).then(
@@ -260,20 +319,27 @@ export const receiveBrought = (runId: string, bringing: BringingHome) => {
       )
     }
     if (!said) return shortOf('The worker’s connection ended before the task’s last changes there came home.')
-    // A worker of a release that sends none answered nothing at all: its end is recorded as it says it, as before.
-    if (next === 0 && listed === undefined) return bringing.take({ kind: 'older' }).catch(() => false)
-    const failed = came.flatMap((one) => ('failed' in one ? [one.failed] : []))
+    const failed = [...came, ...drawn].flatMap((one) => ('failed' in one ? [one.failed] : []))
     const missing =
-      next < bringing.asked.length ||
-      unfinished ||
-      (canvases !== undefined && (listed === undefined || answered < listed.length || file !== undefined))
+      next < bringing.asked.length || unfinished || (canvases !== undefined && (listed === undefined || answered < listed.length))
     const why = [...short, ...failed, ...(missing ? ['The worker didn’t send all of the task’s last changes there.'] : [])]
     if (why.length > 0) return shortOf(why.join(' '))
-    const checkouts = came.flatMap((one) => ('failed' in one ? [] : [one]))
-    return bringing.take({ kind: 'whole', checkouts, ...(canvases === undefined || absent ? {} : { canvases: files }) }).catch(() => false)
+    // None failed, as said above.
+    const checkouts = came as ReadonlyArray<WorkerCheckoutBrought>
+    const canvasesCame = drawn as ReadonlyArray<CanvasCame>
+    const brought: WorkerBrought =
+      canvases === undefined || absent
+        ? { kind: 'whole', checkouts }
+        : {
+            kind: 'whole',
+            checkouts,
+            canvases: new Map(canvasesCame.map((one) => [one.path, one.bytes])),
+            release: () => releaseAll(canvasesCame),
+          }
+    return bringing.take(brought, permitted).catch(() => false)
   }
   const checkouts: Array<AgentReconcileCheckout> = bringing.asked.map((one) => create(AgentReconcileCheckoutSchema, one))
-  return { checkouts, canvases, frame, end }
+  return { checkouts, canvases, frame, end, withdraw }
 }
 
 export type ReceivingBrought = ReturnType<typeof receiveBrought>
