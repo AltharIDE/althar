@@ -43,12 +43,14 @@ const workerOf = (workerId: string): ProjectWorker => ({
 
 /**
  * The home's two workers, as a move reaches them: what each move asked of them, in order, by the worker's name; which are
- * connected now; and what the next push of the task's branch from there does, going unless a test says.
+ * connected now; what the next push of the task's branch from there does, going unless a test says; and what the next
+ * close of its folder there says, nothing stopped unless a test says.
  */
 const fleet = () => {
   const asked: Array<string> = []
   const connected = new Set([RUNNER_1, RUNNER_2])
   const pushes: Array<Effect.Effect<'here', WorkerPushFailed>> = []
+  const closes: Array<{ readonly stopped: number; readonly again?: boolean }> = []
   const named = (workerId: string | null) => (workerId === null ? 'home' : (NAMES[workerId] ?? workerId))
   const workers: WorkerExecutionPlatform = {
     open: () => Effect.die('No lead opens on a worker in these tests.'),
@@ -61,7 +63,7 @@ const fleet = () => {
     closeFolder: (input) =>
       Effect.sync(() => {
         asked.push(`close ${named(input.workerId)}${input.fromLastCheckpoint === true ? ' from its last push' : ''}`)
-        return { stopped: 0 }
+        return closes.shift() ?? { stopped: 0 }
       }),
     bar: (input) => void asked.push(`bar ${named(input.workerId)}`),
     unbar: (input) => void asked.push(`unbar ${named(input.workerId)}`),
@@ -76,7 +78,9 @@ const fleet = () => {
   })
   /** The next push fails, as the worker says why. */
   const failPush = (why: WorkerPushFailed['why'], said: string) => pushes.push(Effect.fail(new WorkerPushFailed({ why, said })))
-  return { workers, asked, connected, holdPush, failPush }
+  /** The next push goes, as any does unless a test says: for one after it to fail. */
+  const passPush = () => pushes.push(Effect.succeed('here' as const))
+  return { workers, asked, connected, holdPush, failPush, passPush, closes }
 }
 
 /** A task its lead (Codex) is at work on, as `description` says, on the home; its first turn begun. */
@@ -212,6 +216,44 @@ describe('a task moving between the home and its workers', () => {
       assert.include(asked, 'push runner-1')
       assert.include(asked, 'close runner-1')
       assert.notInclude(asked, 'close runner-1 from its last push')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('moves a task off a worker where something ran in its folder the first time: what ran stops, and its work goes up again', () => {
+    const { workers, asked, closes, failPush, passPush } = fleet()
+    return Effect.gen(function* () {
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      yield* placedOn(task.taskId, RUNNER_1)
+      // A command ran in its folder as its work went up: the close stops it, and asks for its work once more.
+      closes.push({ stopped: 1, again: true })
+      assert.strictEqual((yield* move(task.taskId, 'home')).kind, 'placed')
+      assert.deepStrictEqual(asked, [
+        'bar runner-1',
+        'push runner-1',
+        'close runner-1',
+        'push runner-1',
+        'close runner-1',
+        'placed home',
+        'unbar runner-1',
+      ])
+      assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.isTrue(
+        (yield* notices(task.threadId)).some(
+          (notice) =>
+            notice['title'] ===
+            'Moved to this home: its lead carries on there. What it ran on runner-1 stopped with the move: run it again where it is now.',
+        ),
+      )
+      // Where that second push can't go, the task stays there with its work, its folder not closed.
+      yield* placedOn(task.taskId, RUNNER_1)
+      asked.length = 0
+      closes.push({ stopped: 1, again: true })
+      passPush()
+      failPush('refused', '! [rejected] HEAD -> althar/wander (fetch first)')
+      assert.include(yield* refusal(task.taskId, 'home'), 'runner-1 has work that hasn’t come home yet, so the task stays there with it')
+      assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1', 'close runner-1', 'push runner-1', 'unbar runner-1'])
+      assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 

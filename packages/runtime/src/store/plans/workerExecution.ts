@@ -298,7 +298,17 @@ export interface WorkerExecutionPlatform {
       /** The person said to move from what its last checkpoint brought home: it closes even where its last work can't come. */
       readonly fromLastCheckpoint?: boolean
     },
-  ) => Effect.Effect<{ readonly stopped: number }, AgentRequestFailed>
+  ) => Effect.Effect<
+    {
+      readonly stopped: number
+      /**
+       * What it stopped ran there after its work was last pushed: the folder stays open, nothing running in it, for its work
+       * to be pushed once more, and closes as it is asked again.
+       */
+      readonly again?: boolean
+    },
+    AgentRequestFailed
+  >
   /** A task settled: its folders there taken up after a restart, held for a lead to join, are let go now. */
   readonly settleFolders?: (worktrees: ReadonlyArray<string>) => void
   /** A task's folder on a worker opens there no more from now, as its task moves off it, until `unbar`. */

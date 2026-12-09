@@ -382,14 +382,27 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           // Where anything there isn't pushed, the task stays there with it, unless the person said to move from its last push
           // off a worker that isn't connected.
           for (const folder of placeFolders) {
-            const closed = yield* Effect.exit(
+            const close = Effect.exit(
               config.workers?.closeFolder?.({
                 workerId: from,
                 worktree: folder.path,
                 // Only off a worker that isn't connected: one that is closes with all of its work home, or not at all.
                 ...(input.fromLastTurn === true && !connected ? { fromLastCheckpoint: true } : {}),
-              }) ?? Effect.succeed({ stopped: 0 }),
+              }) ?? Effect.succeed<{ readonly stopped: number; readonly again?: boolean }>({ stopped: 0 }),
             )
+            let closed = yield* close
+            // What it stopped there ran after the push above: its work goes up again, nothing running there now, and then the
+            // folder closes.
+            if (closed._tag === 'Success' && closed.value.again === true) {
+              stoppedThere += closed.value.stopped
+              const again = yield* fromWorker(input.taskId)
+              if (again !== null) {
+                behind = true
+                if (connected) return yield* refuse({ why: 'kept_there', name: nameOf(from), problem: refusalWords(again) })
+                if (input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
+              }
+              closed = yield* close
+            }
             if (closed._tag === 'Failure') {
               const why = Cause.findErrorOption(closed.cause)
               const said = Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t push its work.`

@@ -266,6 +266,11 @@ export const workerExecution = (
      * pushed once each of its repositories is, not its first. Anything starting there empties it.
      */
     pushedClean: Set<string>
+    /**
+     * What ran in it was stopped by a move, each confirmed stopped by its worker, and nothing has started since: a push now
+     * takes all of its work, whatever still counts as using it.
+     */
+    stilled?: boolean
     /** Pushes under way from it: it stays open for them. */
     pushing: number
     /** Its task settled, or moved off: it closes once nothing uses it, pushed or not. */
@@ -576,6 +581,7 @@ export const workerExecution = (
       Effect.sync(() => {
         hold[kind] += 1
         // What runs there may change its work: the worker's copy of it is the task's only one until it is pushed.
+        hold.stilled = false
         hold.pushedClean.clear()
         if (!hold.unpushed) {
           hold.unpushed = true
@@ -1546,13 +1552,20 @@ export const workerExecution = (
               failure: 'transient',
               message: `${nameOf(input.workerId, true)} couldn’t confirm that what ran in the task’s folder stopped, so the folder stays there with it.`,
             })
-          // Its work there not all pushed: the folder stays there, with the work, unless the person said to move from its last push.
-          if (hold.unpushed && input.fromLastCheckpoint !== true)
+          if (hold.unpushed && input.fromLastCheckpoint !== true) {
+            // Its work there pushed while something ran there, which may have changed it since: nothing runs there now, so a
+            // push takes all of it. The folder stays open for it, and closes as the move asks again.
+            if (hold.stilled !== true) {
+              hold.stilled = true
+              return { stopped, again: true }
+            }
+            // Its work there not all pushed: the folder stays there, with the work, unless the person said to move from its last push.
             return yield* new AgentRequestFailed({
               method: 'workspace/checkpoint',
               failure: 'transient',
               message: `${nameOf(input.workerId, true)} hasn’t pushed everything done in the task’s folder there, so its folder stays there with it. Push it from there first, or move from its last push.`,
             })
+          }
           // Moved from its last checkpoint while its worker is away: its run there is stopped once it's back, never taken up.
           oweStop(hold)
           hold.closed = true
@@ -1744,8 +1757,9 @@ export const workerExecution = (
         if (found.hold.agent.away?.() === true) return yield* away()
         const pushed = yield* pushIn(found, input.known)
         // All of it there is on its host now: the folder may close once nothing uses it. Held only by its taking up after a
-        // restart (`lingering`), nothing writes there: what went up is all of it.
-        const using = found.hold.agents - (found.hold.lingering === true ? 1 : 0) + found.hold.commands
+        // restart (`lingering`), or all that ran there stopped by a move (`stilled`), nothing writes there: what went up is
+        // all of it.
+        const using = found.hold.stilled === true ? 0 : found.hold.agents - (found.hold.lingering === true ? 1 : 0) + found.hold.commands
         if (!pushed.dirty && using === 0) found.hold.pushedClean.add(input.worktree)
         else found.hold.pushedClean.delete(input.worktree)
         // Each of its repositories pushed, not only this one: the folder holds them all, and closing it removes them all.
