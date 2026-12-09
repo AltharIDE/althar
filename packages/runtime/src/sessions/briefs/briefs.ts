@@ -7,6 +7,7 @@ import { type ModelNamer, modelNamer } from './coordinatorNews'
 import { thisDevice } from '../../store/words/device'
 import { errandLines } from '../../connections/errands/errands'
 import { evidenceForReview } from '../../store/artifacts/evidence'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
@@ -205,7 +206,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const shown =
         taskThread === undefined || first === undefined
           ? ''
-          : yield* evidenceForReview(taskThread.id, evidenceFolderOf(first.worktree)).pipe(Effect.orElseSucceed(() => ''))
+          : yield* evidenceForReview(
+              taskThread.id,
+              evidenceFolderOf(first.worktree),
+              // A task's reviewer runs on its worker where it can, and reads nothing written here.
+              thread.merged === undefined && (yield* taskWorker(thread.taskId)) !== null,
+            ).pipe(Effect.orElseSucceed(() => ''))
       // A review after a merge reads what merged, for the person, who decides what becomes of it.
       if (thread.merged !== undefined) {
         const [copy] = thread.repositories

@@ -195,6 +195,11 @@ export interface ReviewThread {
   /** The copy of each repository's worktree it reads, and where it starts, as for the lead. */
   readonly repositories: ReadonlyArray<TaskRepository>
   readonly cwd: string
+  /**
+   * The lead's own worktrees the copies are of, for a review of a task's step: where a task on a worker has its folder
+   * there, beside which its reviewer runs (`openReviewer`). None for a review after a merge, which reads on the home.
+   */
+  readonly leads?: ReadonlyArray<TaskRepository>
 }
 
 export type ThreadContext = TaskThread | CoordinatorThread | ReviewThread

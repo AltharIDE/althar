@@ -1019,6 +1019,7 @@ export class Sessions extends Context.Service<
               ...task,
               repositories: copies,
               cwd: startIn(copies),
+              leads: repositories,
             } satisfies ThreadContext as ThreadContext
           }
           return {

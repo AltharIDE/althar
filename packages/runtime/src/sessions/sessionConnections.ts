@@ -437,10 +437,27 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // Trusted fully, by the person's word or as the team's, it runs as the team's code does: no longer untrusted or offline.
       const untrusted = thread.role === 'task' && thread.review !== null && thread.trust !== 'full'
       const offline = thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'
-      const selectedWorker = thread.role !== 'task' ? null : yield* taskWorker(thread.taskId)
+      const taskOn = thread.role === 'coordinator' ? null : yield* taskWorker(thread.taskId)
       // The worker as it is now, with what its own check found: whether its agents' sandbox starts there, and its tools.
-      const placedOn =
-        selectedWorker === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === selectedWorker)
+      const placedOn = taskOn === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === taskOn)
+      // A task's reviewer reads its work where the work is, on its worker; where it can't there, on the home, saying why.
+      const reviewsHome =
+        thread.role !== 'reviewer' || taskOn === null || thread.merged !== undefined
+          ? undefined
+          : runtimeConfig.workers?.openReviewer === undefined
+            ? 'This home can’t start a reviewer on a worker.'
+            : thread.leads?.length !== 1
+              ? 'A task of several repositories is reviewed on the home.'
+              : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
+      const selectedWorker =
+        thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsHome === undefined) ? taskOn : null
+      if (taskOn !== null && reviewsHome !== undefined)
+        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: `Reviewing on the home, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
+          description: reviewsHome,
+        })
       const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : Duration.minutes(15)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)
@@ -457,7 +474,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Effect.provideService(SqlClient.SqlClient, sessionsSql),
       )
       const heldSkills = turnedOff.agent.length === 0 ? {} : { heldSkills: turnedOff.agent }
-      const workerCanLoadSkills = thread.role === 'task' && definition.skills?.via.kind !== 'env'
+      const workerCanLoadSkills = thread.role !== 'coordinator' && definition.skills?.via.kind !== 'env'
       const setUp: { readonly skills: RunSkills | undefined; readonly failed?: string } =
         !offline && skillsConfig !== undefined && definition.skills !== null
           ? yield* runSkills(skillsConfig, definition, sessionId, foldersOf(thread), turnedOff.names).pipe(
@@ -697,7 +714,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           sessionId,
           taskId: thread.role === 'coordinator' ? null : thread.taskId,
         },
-        selectedWorker === null
+        // A reviewer's copy is its own: nothing of the task's work comes home before its tools.
+        selectedWorker === null || thread.role === 'reviewer'
           ? undefined
           : Effect.suspend(() =>
               remote === undefined
@@ -764,12 +782,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             const platform = runtimeConfig.workers
             if (
               platform === undefined ||
-              thread.role !== 'task' ||
-              thread.review !== null ||
+              thread.role === 'coordinator' ||
+              (thread.role === 'task' && thread.review !== null) ||
               (transport._tag === 'InProcess' && definition.source !== 'bundled')
             )
               return yield* refuse('This agent or task can’t run on a worker.')
-            if (thread.repositories.length === 0 || thread.repositories.some((repository) => repository.local === 1))
+            const leads = thread.role === 'reviewer' ? (thread.leads ?? []) : thread.repositories
+            if (leads.length === 0 || leads.some((repository) => repository.local === 1))
               return yield* refuse('A worker needs the task in a worktree of its own, not Local.')
             // It takes work only where its own check found its agents' sandbox starts, and this agent started there once;
             // a worker that hasn't said, or found otherwise, takes none, and says why, before anything opens there.
@@ -784,7 +803,38 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                     try: () => workerSkillFiles(skills.folder),
                     catch: () => refuse('Althar couldn’t read the skills chosen for it.'),
                   })
-            if (thread.helper !== undefined) {
+            const [lead] = leads
+            const [copy] = thread.repositories
+            if (thread.role === 'reviewer') {
+              if (platform.openReviewer === undefined || lead === undefined || copy === undefined)
+                return yield* refuse('This home can’t start a reviewer on a worker.')
+              // Beside the task's folder there, opened as its lead's start opens it, in a copy of what this round reads.
+              const opening = yield* workerOpeningOf({
+                setups,
+                taskId: thread.taskId,
+                worktree: lead.worktree,
+                repositories: leads,
+                readiness: placedOn?.readiness,
+                worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(refuse))
+              const directory = relative(copy.worktree, agentCwd).split(sep).join('/')
+              remote = yield* platform.openReviewer({
+                workerId: selectedWorker,
+                projectId: thread.projectId,
+                workspaceId: opening.workspaceId,
+                providerId: definition.id,
+                worktree: lead.worktree,
+                toolPort: toolServer.port,
+                copy: copy.worktree,
+                directory,
+                ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
+                ...(assets.length === 0 ? {} : { skills: assets }),
+              })
+              if (remote.joined !== true) yield* opening.record(remote)
+              homeWorktree = copy.worktree
+              agentCwd = posix.join(remote.path, directory)
+            } else if (thread.helper !== undefined) {
               if (platform.openHelper === undefined) return yield* refuse('This home can’t start helpers on a worker.')
               const directory = relative(thread.worktree, agentCwd).split(sep).join('/')
               remote = yield* platform.openHelper({

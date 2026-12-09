@@ -388,6 +388,15 @@ export interface WorkerExecutionPlatform {
   ) => Effect.Effect<{ readonly commit: string; readonly dirty: boolean; readonly bundle: string | null } | 'here', WorkerPushFailed>
   readonly openHelper?: (input: AssignedHelper) => Effect.Effect<WorkerExecution, AgentStartFailed, Scope.Scope>
   /**
+   * A task's reviewer on its worker, where the task's work is: the task's folder there opened as its lead's start opens it, or
+   * joined where it is open, and the reviewer started beside it in a copy of its own, made there of the home's review copy
+   * (`copy`) from the code host and what the host lacks, as a helper's copy is. It reads the work where it runs, and nothing
+   * it does reaches the task's folder.
+   */
+  readonly openReviewer?: (
+    input: Parameters<WorkerExecutionPlatform['open']>[0] & { readonly copy: string; readonly directory: string },
+  ) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>
+  /**
    * Holds a free worker for a task's workspace while its lead starts there, so no other start takes it in between: let go
    * by what it gives back. None where another run holds it or is being readied there.
    */

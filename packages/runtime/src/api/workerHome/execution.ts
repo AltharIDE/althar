@@ -1841,6 +1841,29 @@ export const workerExecution = (
           ...(input.skills === undefined ? {} : { skills: input.skills }),
         })
       }),
+    openReviewer: (input) =>
+      Effect.gen(function* () {
+        const { skills, copy, directory, ...rest } = input
+        const failed = (reason: string) => new AgentStartFailed({ command: input.providerId, reason })
+        // Beside a run's own agent, as a helper starts: a worker that can't takes its reviews on the home.
+        if (
+          !opensFolders(input.workerId, input.projectId) &&
+          !shares(input.workerId, input.projectId, input.providerId, skills !== undefined)
+        )
+          return yield* failed(`${nameOf(input.workerId, true)} can’t start a reviewer beside the task’s folder.`)
+        const { hold, joined } = yield* sharedHold({ ...rest, kind: 'agents' })
+        const primary = workspaces.get(hold.entries[0]?.worktree ?? input.worktree)
+        if (primary === undefined || primary.hold !== hold)
+          return yield* failed('The task’s folder on the worker closed as its review started.')
+        const reviewer = yield* helperIn(primary, {
+          providerId: input.providerId,
+          directory,
+          copy,
+          ...(skills === undefined ? {} : { skills }),
+        })
+        // What opening the task's folder found, as a lead's start says it: one joined ran no setup.
+        return { ...reviewer, ...(joined ? { joined: true } : hold.opened) } satisfies WorkerExecution
+      }),
     open: (input) =>
       Effect.gen(function* () {
         const { skills, ...rest } = input
