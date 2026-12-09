@@ -1050,11 +1050,13 @@ it.live('stops what runs in a folder as its task moves off, and keeps it there w
     )
     const scope = yield* Scope.make()
     yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '1'.repeat(32))).pipe(Scope.provide(scope))
-    // What ran there since its last push isn't pushed: the move is refused, what ran is stopped, and the folder stays there
-    // with the work.
+    // What ran there since its last push isn't pushed: what ran is stopped, and the move asks for its work once more.
+    assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+    assert.strictEqual(worker.asked.commandsStopped, 1)
+    assert.deepStrictEqual(worker.asked.stopped, [])
+    // Asked again with that work still not pushed, the move is refused, and the folder stays there with the work.
     const refused = yield* Effect.flip(service.closeFolder!({ workerId, worktree }))
     assert.include(refused.message, 'so its folder stays there with it')
-    assert.strictEqual(worker.asked.commandsStopped, 1)
     assert.deepStrictEqual(worker.asked.stopped, [])
     // While it moves, nothing more starts there.
     assert.include(

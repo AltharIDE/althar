@@ -1,7 +1,7 @@
 import { create, fromBinary } from '@bufbuild/protobuf'
 import { HomeFrameSchema, WorkerFrameSchema, type HomeFrame } from '../gen/althar/worker/v1/control_pb.ts'
 
-export const WORKER_PROTOCOL_VERSION = 1
+export const WORKER_PROTOCOL_VERSION = 2
 export const MAX_HELLO_BYTES = 4096
 /**
  * The longest a worker waits between its rounds of trying to reach its home again, once it lost it or as it starts

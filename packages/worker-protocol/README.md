@@ -35,9 +35,48 @@ A home serves a worker one protocol version behind its own, in that worker's ver
 
 A diagnostic runs `/usr/bin/uname -s`. For a project run, the home sends a project ID and command name. The worker reads the checkout path, executable and arguments from its private local configuration. [Run a diagnostic](../../apps/host/README.md#native-worker-diagnostic) · [Run a project command](../../apps/host/README.md#run-a-project-command-on-a-linux-worker)
 
+## An agent run belongs to its worker
+
+A task's folder on a worker is the worker's, not a stream's. Its leads, helpers, commands and terminals run beside it. A run of a single agent is refused from version 2.
+
+Each stream of the worker says in its hello which **connection** it is on (`connection_id`, `wcn_…`). All its streams name the same one until it dials again. One heartbeat keeps the connection: the worker sends it every second on the stream that waits for work, and the home answers it. No run has a lease, and nothing renews one.
+
+- A stream that ends, or a connection that goes quiet, ends no run. The worker keeps each one, with its commands, helpers and terminals, however long its home is away. Nothing on the worker ends a run for that: its home stops it, or settles it once back. What they print, and what they're typed, waits on both sides.
+- After 15 seconds without an answer, the worker gives the connection up and dials again. After 15 seconds without a heartbeat, the home ends the connection's streams and holds their runs as away. A hello on a newer connection ends an older connection's streams at once.
+- On the next connection, the home asks for each run it holds as away (`resume`). The hello's `detached_runs` is only a hint: a run whose stream ended just after the hello was said isn't in it. The worker's answer is the last word. It takes the run up where it was, or says how it ended, as after it restarted, and that is the run's end. A run a stream of the older connection still serves is taken up once that stream lets go of it, within ten seconds.
+- Taking a run up, the home says how much of each command's output it has, the worker says how much of its input it has, and each sends the rest in order. The home names 64 commands to a frame, and the worker answers for 32 to a frame, so a folder with more takes more frames. The worker's last frame has the rest of what it says of the run, its MCP servers among them, and no commands, so it is no larger than the run's first `ready` was.
+- The home sends a stream's frames in order, at most 16 at a time that the worker hasn't read yet. The rest wait their turn, so a burst of its own, as a folder taken up with all its commands and terminals, never ends the stream. A worker that leaves 1,024 more unread isn't reading them, and its stream ends.
+- A command's end, and what it printed before it, stay with the worker until the home says it has them (`managed_ended`). Where the connection drops in between, the worker sends them again on the next one.
+
+```mermaid
+sequenceDiagram
+    participant W as Rust worker
+    participant H as Node home
+    W->>H: Hello on each stream, naming connection wcn_1
+    loop Every second, on the stream that waits
+        W->>H: Heartbeat
+        H-->>W: Heartbeat
+    end
+    Note over W,H: The connection drops, or goes quiet for 15 s
+    Note over W: Runs, commands and terminals carry on
+    Note over H: Holds their runs as away
+    W->>H: Hello naming connection wcn_2
+    H-->>W: Resume each run held as away, with how much output it has
+    alt The worker kept it
+        W->>H: Resumed, with how much input it has
+        W-->>H: The rest of each, in order
+    else It no longer has it
+        W->>H: How it ended
+    end
+    W->>H: A command's end
+    H-->>W: Ended: the worker lets its output go
+```
+
+A worker of version 1 is served as before. Each of its streams is a connection of its own, kept for eight seconds by that stream's heartbeat. When one ends, the worker stops what ran on it and keeps only the task's folder, for the home to take up again.
+
 ## Execution leases
 
-A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.
+Diagnostics and project commands still run on leases. A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.
 
 A renewable grant lasts up to two seconds at a time. The diagnostic has a three-second budget, and a project run has one minute. The worker stops when it loses the connection or the grant expires. For a project run, systemd also stops the command's detached children. The worker confirms they're stopped before reporting `cancelled`. On reconnect, the worker can report a saved result or `unknown`. Each attempt has one start. Older version 1 peers can still use the single diagnostic grant.
 
@@ -45,7 +84,7 @@ A renewable grant lasts up to two seconds at a time. The diagnostic has a three-
 
 The home's ledger is one SQLite file. An operator's command, such as `worker-cancel`, `worker-result` or `althar workers enroll`, opens it from its own process, and the ledger is busy while that command reads or writes. The home never waits for it on its event loop. A frame that finds the ledger busy waits, and the frames behind it wait too. The home stops reading the stream meanwhile and tries the frame again every 25 ms. A frame that finds the ledger busy for two seconds ends its stream as `UNAVAILABLE`, saying the home's worker ledger was busy, never that the worker sent something invalid.
 
-The worker doesn't read the status a stream ends with. It reconnects after a pause, from one second up to 30. A project run or diagnostic loses its grant and settles `unknown` on reconnect. An agent run stops on the worker once its eight-second lease runs out, and the home reconciles it when the worker reconnects. Only a kept run of a folder opened with no agent of its own is taken up again. One the worker comes back without, as after it restarted, sends home what the home asks of its folder as it is reconciled: each checkout's changes since the home last took it (`AgentRunReconcile.checkouts`), and a repository set's canvases (`canvases`). They land at home before the run's end is recorded, and so before the worker removes the folder; where any of it doesn't come whole or land, the end isn't recorded, the folder stays, and it is asked for again. Changes whose checkout at home moved on meanwhile are kept beside it, at `refs/althar/kept/<run>`. A lead's start waits for a worker that isn't connected for ten of those 30-second rounds (`WORKER_RECONNECT_ROUND_MS`), long enough for a slow reboot.
+The worker doesn't read the status a stream ends with. It reconnects after a pause, from one second up to 30. A project run or diagnostic loses its grant and settles `unknown` on reconnect. A task's folder carries on, and the home takes it up again when the worker reconnects ([An agent run belongs to its worker](#an-agent-run-belongs-to-its-worker)). A run the worker comes back without, as after it restarted, sends home what the home asks of its folder as it is reconciled: each checkout's changes since the home last took it (`AgentRunReconcile.checkouts`), and a repository set's canvases (`canvases`), from a worker that says it does (`AgentWorkerHello.brings_home`). They land at home before the run's end is recorded, and so before the worker removes the folder; where any of it doesn't come whole or land, the end isn't recorded, the folder stays, and it is asked for again. Changes whose checkout at home moved on meanwhile are kept beside it, at `refs/althar/kept/<run>`. A lead's start waits for a worker that isn't connected for ten of those 30-second rounds (`WORKER_RECONNECT_ROUND_MS`), long enough for a slow reboot.
 
 ## Live diagnostic output
 

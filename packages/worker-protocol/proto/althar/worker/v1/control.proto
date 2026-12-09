@@ -11,8 +11,9 @@ service WorkerControlService {
   rpc AgentPreview(stream AgentPreviewRequest) returns (stream AgentPreviewResponse);
 }
 
-// Separate from the diagnostic exchange. One stream advertises one agent
-// execution slot. A started slot is never reattached or reassigned.
+// Separate from the diagnostic exchange. A worker's streams share one connection to its home (AgentWorkerHello
+// connection_id): one waits for work and carries the connection's one heartbeat, each other serves a run. A run is the
+// worker's: a stream that ends doesn't end it, and the worker's next hello names it for the home to take up again.
 message AgentWorkerFrame {
   oneof payload {
     AgentWorkerHello hello = 1;
@@ -98,6 +99,10 @@ message AgentHomeFrame {
     // at a time, and sent only to a worker whose capability says ref_puts.
     AgentRefsPut refs_put = 28;
     AgentFileChunk refs_chunk = 29;
+    // To a worker of version 2: the home has a command's, helper's or terminal's end (managed_exit), and all it said
+    // before it. The worker keeps both until then, to say again on the stream that takes the run up where this one drops
+    // first.
+    AgentManagedRef managed_ended = 30;
   }
 }
 
@@ -136,9 +141,14 @@ message AgentWorkerHello {
   repeated string detached_runs = 16;
   // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
   bool more_detached = 17;
+  // Version 2: the connection this stream is on, as the worker names it (`wcn_` and 32 hexadecimal digits), the same on
+  // each of its streams there. The connection's one heartbeat goes on the stream that waits for work: the home ends all
+  // of its streams once it goes quiet, and those of a worker's older connection once a newer one says hello. None from
+  // a worker of version 1, whose each stream is a connection of its own, with its own heartbeat and lease.
+  string connection_id = 18;
   // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
   // the folder goes. A worker that doesn't say so is asked for none, as before.
-  bool brings_home = 18;
+  bool brings_home = 19;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -223,13 +233,15 @@ message AgentWorkerCapability {
   // repositories, by an empty workspace_id.
   bool folder_files = 16;
   // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
-  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
+  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep). A worker of version 2 runs
+  // only these, and keeps each.
   bool folder_runs = 17;
   // It takes refs the home brings into a run's checkout (refs_put): a branch, a tag or a pull request fetched for the task.
   bool ref_puts = 18;
   // It keeps a kept run's helper agents (its lead among them) going through a connection that drops, holding what they
   // say for the home, where the home's hello says it takes them up again (keeps_helpers): taken up with their run
-  // (AgentRunResume.helpers), each carries on from what the home last had of it.
+  // (AgentRunResume.helpers), each carries on from what the home last had of it. A worker of version 2 keeps its
+  // commands and terminals so too.
   bool kept_helpers = 19;
 }
 
@@ -237,6 +249,8 @@ message AgentHomeHello {
   string home_id = 1;
   string worker_id = 2;
   uint32 version = 3;
+  // To a worker of version 1 only: how long each of its streams lasts without a heartbeat answered, its runs with it.
+  // None to one of version 2, whose runs have no lease and outlast their streams.
   uint32 lease_ms = 4;
   bool reserve_before_transfer = 5;
   // It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
@@ -265,17 +279,22 @@ message AgentRunStart {
   // repository's ID is workspace_id. A single source and a set are exclusive.
   repeated AgentWorkspaceRepository repositories = 8;
   AgentWorkspaceSetupSource skills = 9;
-  // Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
-  // (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say they keep them
-  // (kept_helpers, keeps_helpers). Only for a run with no agent of its own.
+  // To a worker of version 1: kept going, with its folder, for a while after its home's last stream for it ends, for the
+  // home to take up again (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say
+  // they keep them (kept_helpers, keeps_helpers). Only for a run with no agent of its own. A worker of version 2 keeps
+  // every run so, its commands and terminals too, and has none with an agent of its own.
   bool keep = 10;
 }
 
 message AgentRunResume {
   string run_id = 1;
   // The helpers of the run the home takes up with it, each with how much of what it said the home has: the worker says
-  // again what comes after that, and stops any other it kept.
+  // again what comes after that, and stops any other it kept. To a worker of version 2, its commands and terminals too:
+  // at most 64 a frame.
   repeated AgentHelperResume helpers = 2;
+  // To a worker of version 2: more of its helpers follow, in another AgentRunResume of the same run, as a frame holds at
+  // most 64. The worker takes the run up once one says no more follow.
+  bool more = 3;
 }
 
 message AgentHelperResume {
@@ -346,7 +365,7 @@ message AgentRunAccepted {
 
 message AgentRunReady {
   string run_id = 1;
-  // The canonical absolute path of the leased workspace on the worker.
+  // The canonical absolute path of the run's workspace on the worker.
   string workspace_path = 2;
   uint32 tools_port = 3;
   AgentWorkspaceSetupResult setup = 4;
@@ -354,6 +373,10 @@ message AgentRunReady {
   repeated AgentWorkerMcpCommand mcp_commands = 6;
   // In a resume's answer: each helper it named that the worker took up again. One it named and left out is gone.
   repeated AgentHelperResumed helpers = 7;
+  // In a resume's answer from a worker of version 2: more of the helpers it took up follow, in another of these for the
+  // same run, as a frame holds only so many. This one carries only them; the last, which says no more follow, says the
+  // rest, and the run is taken up with it.
+  bool more_helpers = 8;
 }
 
 // A tool registered by name on the execution worker for this project.
@@ -379,7 +402,7 @@ message AgentRepositorySetupResult {
 }
 
 // Managed commands share the assigned task checkout. They have their own
-// process group and output stream and end when its workspace lease ends.
+// process group and output stream, and end with its run.
 message AgentManagedRef {
   string run_id = 1;
   string command_id = 2;
@@ -516,6 +539,8 @@ enum AgentRunOutcome {
   AGENT_RUN_OUTCOME_UNCONFIRMED = 4;
 }
 
+// A connection's heartbeat, each second, on the stream that waits for work, and its home's answer; from a worker of
+// version 1, on each of its streams.
 message AgentWorkerHeartbeat {
   uint32 sequence = 1;
   AgentWorkerCapacity capacity = 2;

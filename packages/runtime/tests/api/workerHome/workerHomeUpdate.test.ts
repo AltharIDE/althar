@@ -3,7 +3,13 @@ import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
 import { until } from '@althar/testing/effect'
-import { AgentRunOutcome, AgentWorkerUpdateOutcome, WORKER_VERSION_REFUSED, type AgentWorkerHello } from '@althar/worker-protocol'
+import {
+  AgentRunOutcome,
+  AgentWorkerUpdateOutcome,
+  WORKER_PROTOCOL_VERSION,
+  WORKER_VERSION_REFUSED,
+  type AgentWorkerHello,
+} from '@althar/worker-protocol'
 import { isWorkerBusy, WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
@@ -33,6 +39,8 @@ const hello = (workerId: string, release: string, updatesOnRequest = true, sideB
   bringsHome: false,
   sideBySide,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
   anyProject: false,
   reportsSignIn: false,
@@ -374,16 +382,22 @@ it.live('says which of a worker and its home to update where the protocol it spe
       // Updated past its home: refused in words that say the home is the one to update, and said in its list.
       const ahead = yield* connect()
       const refused = yield* Effect.promise(() =>
-        ahead.hello({ ...hello(workerId, '0.4.0'), version: 2 }).then(
+        ahead.hello({ ...hello(workerId, '0.4.0'), version: WORKER_PROTOCOL_VERSION + 1 }).then(
           () => undefined,
           (error: unknown) => error,
         ),
       )
       assert.include(refused, { details: WORKER_VERSION_REFUSED.home })
       assert.deepInclude(standing(), { connected: false, behind: 'home' })
-      // Back on its home's version, it connects, and nothing is said of it.
+      // A version behind its home, it connects all the same, and is said to be the one to update.
+      const older = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => older.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true, behind: 'worker' })
+      older.close()
+      // On its home's own version, on a connection of its own, nothing is said of it.
       const back = yield* connect()
-      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      const current = { ...hello(workerId, '0.3.0'), version: WORKER_PROTOCOL_VERSION, connectionId: 'wcn_' + 'a'.repeat(32) }
+      assert.strictEqual((yield* Effect.promise(() => back.hello(current)))?.case, 'hello')
       assert.deepInclude(standing(), { connected: true })
       assert.notProperty(standing(), 'behind')
     }),
