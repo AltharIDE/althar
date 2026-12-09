@@ -521,11 +521,14 @@ it.live('makes the home’s canvases the worker’s, and never through a link', 
 it.live('stops what runs in a folder before a move brings its work home, and keeps it there where that fails', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
+    // Connected, or away from the home.
+    let gone = false
+    const pool: AgentWorkerPool = { ...worker.pool, connected: () => (gone ? [] : worker.pool.connected()) }
     const { ledger } = ledgerOf()
     const worktree = repository()
     const workspaceId = 'ws_' + '1'.repeat(32)
     const service = workerExecution(
-      () => worker.pool,
+      () => pool,
       () => ledger,
       undefined,
       Duration.hours(1),
@@ -545,7 +548,16 @@ it.live('stops what runs in a folder before a move brings its work home, and kee
     )
     service.unbar!({ workerId, worktree })
     assert.isTrue(service.holds!({ workerId, projectId, worktree }))
-    // The person said to move from the last checkpoint: it closes all the same.
+    // Asked to close from its last checkpoint while it is connected, as one back since the move judged it away: its last work
+    // there is the newest, so it stays there with it.
+    assert.include(
+      (yield* Effect.flip(service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }))).message,
+      'its folder stays there',
+    )
+    assert.isTrue(service.holds!({ workerId, projectId, worktree }))
+    service.unbar!({ workerId, worktree })
+    // Away, and the person said to move from the last checkpoint: it closes all the same.
+    gone = true
     assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }), { stopped: 0 })
     assert.isFalse(service.holds!({ workerId, projectId, worktree }))
     yield* waitFor(() => worker.asked.stopped.length === 1)

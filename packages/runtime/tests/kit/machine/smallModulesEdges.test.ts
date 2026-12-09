@@ -1209,7 +1209,7 @@ describe('moving a task whose worker cannot checkpoint, or whose plan stays home
       const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }))
       assert.strictEqual(
         (stays as { message: string }).message,
-        'runner-1 couldn’t bring its work home, so it stays there: This home can’t bring work back from its workers. Try the move again, or move it from what its last turn brought home.',
+        'runner-1 couldn’t bring its work home, so it stays there: This home can’t bring work back from its workers. Move it from what its last turn brought home.',
       )
       const moved = yield* places.place({
         taskId: made.taskId,

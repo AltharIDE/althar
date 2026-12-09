@@ -153,6 +153,14 @@ describe('the words for what went wrong, for the refusals the API’s tests don�
     )
     const unknown = { _tag: 'ApiError', reason: 'CommandOutcomeUnknown', message: 'Althar stopped before it could confirm this action.' }
     assert.strictEqual(toolRefusalWords(unknown, 'wander'), 'Althar stopped before it could confirm this action.')
+    // A move off a worker refused once what ran there may have stopped: as it is, never that nothing changed.
+    const closed = {
+      _tag: 'ApiError',
+      reason: 'Invalid',
+      message: 'runner-2 couldn’t bring the task’s last work home, so its folder stays there with it. Try the move again.',
+      code: { _tag: 'PlacementRefused', why: 'close_failed', name: 'runner-2' },
+    }
+    assert.strictEqual(toolRefusalWords(closed, 'wander'), closed.message)
     const unrecorded = { _tag: 'ApiError', reason: 'CommandUnavailable', message: 'Althar could not record this action.' }
     assert.strictEqual(toolRefusalWords(unrecorded, 'wander'), 'Althar could not record this action.')
     // A refusal the person can put right changed nothing too; a failure of Althar’s own goes on as it came.

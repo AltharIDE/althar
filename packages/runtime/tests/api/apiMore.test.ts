@@ -1977,6 +1977,10 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
         let checkedAt: string | undefined
         // Whether it drops as it is asked, as a worker whose connection fails under the checkpoint does.
         let drops = false
+        // How its folder there closes as the task moves off it: as asked, failing with what it says, and dropping as it does.
+        const closes: Array<{ readonly fromLastCheckpoint: boolean }> = []
+        let closing: string | undefined
+        let closeDrops = false
         // What the runtime logs, with its cause and what each line was annotated with.
         const lines: Array<{
           readonly message: unknown
@@ -2017,6 +2021,14 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                   ? Effect.void
                   : Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: failing }))
               }),
+            closeFolder: (input) =>
+              Effect.suspend(() => {
+                closes.push({ fromLastCheckpoint: input.fromLastCheckpoint === true })
+                if (closeDrops) online = false
+                return closing === undefined
+                  ? Effect.succeed({ stopped: 0 })
+                  : Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: closing }))
+              }),
             open: () => Effect.die('Its lead doesn’t start in this test.'),
           },
         })
@@ -2033,7 +2045,8 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           thread.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
         )
         yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
-        const move = (to: string) => client.MoveTaskTo({ commandId: commandId(), taskId: task.id, to })
+        const move = (to: string, more: { readonly fromLastTurn?: boolean } = {}) =>
+          client.MoveTaskTo({ commandId: commandId(), taskId: task.id, to, ...more })
         const workerOf = Effect.map(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.task.workerId ?? null)
         const coordinator: ToolAccess = { role: 'coordinator', projectId: project.id, threadId: 'none', sessionId: 'none', taskId: null }
         const runsOn = (where: string) =>
@@ -2067,7 +2080,28 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           (yield* Effect.flip(move('home'))).message,
           'runner-2 couldn’t bring its work home, so it stays there: The worker went away. Reconnect it and move it again, or move it from what its last turn brought home.',
         )
+        // Dropped while it was asked, and moved from what its last turn brought home as the person said: it goes, its folder
+        // there closed from its last checkpoint, as off a worker that isn't connected.
+        closes.length = 0
+        assert.strictEqual((yield* move('home', { fromLastTurn: true })).kind, 'placed')
+        assert.deepStrictEqual(closes, [{ fromLastCheckpoint: true }])
+        assert.strictEqual(yield* workerOf, null)
         drops = false
+        online = true
+        failing = undefined
+        assert.strictEqual((yield* move(runner2)).kind, 'placed')
+        // Its work came home, but it dropped as its folder there closed: told to reconnect it, not to try again. The
+        // coordinator's tool hears the refusal as it is, never that nothing changed, as what ran there may have stopped.
+        closeDrops = true
+        closing = 'runner-2 couldn’t bring the task’s last work home, so its folder stays there with it.'
+        const closeRefused = `${closing} Reconnect it and move it again, or move it from what its last turn brought home.`
+        assert.strictEqual((yield* Effect.flip(move('home'))).message, closeRefused)
+        online = true
+        assert.strictEqual(yield* runsOn('home'), closeRefused)
+        assert.strictEqual(yield* workerOf, runner2)
+        closeDrops = false
+        closing = undefined
+        online = true
         // Not connected: what it keeps there is why, and reconnecting it puts it right.
         online = false
         failing =

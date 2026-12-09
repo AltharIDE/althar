@@ -420,7 +420,12 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             // In the home's words, with why: those of `not_brought_home` have no room for it.
             return yield* refuse(
               { why: 'close_failed', name: nameOf(from) },
-              `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} ${connected ? 'Try the move again' : 'Reconnect it and move it again'}, or move it from what its last turn brought home.`,
+              // Trying again only helps where the home can ask for the work: one that can't only moves from the last turn.
+              `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} ${
+                checkpoint === undefined
+                  ? 'Move it from what its last turn brought home.'
+                  : `${connected ? 'Try the move again' : 'Reconnect it and move it again'}, or move it from what its last turn brought home.`
+              }`,
             )
           // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone;
           // then its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the
@@ -435,6 +440,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               }) ?? Effect.succeed({ stopped: 0 }),
             )
             if (closed._tag === 'Failure') {
+              // Connected as it failed, judged again: one that dropped while it closed is told to reconnect, not to try again.
+              connected = connectedNow(config, task.projectId, from)
               const why = Cause.findErrorOption(closed.cause)
               const said = Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`
               return yield* refuse(
