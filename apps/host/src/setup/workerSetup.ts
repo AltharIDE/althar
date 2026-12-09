@@ -1001,10 +1001,9 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   }
   // One that doesn't stay up, or that couldn't be started on at all (its units, systemd), goes back to the release
   // before, at once, rather than starting again and again, and isn't tried again.
-  const up = await moveTo(target, `${asked.release}\n`).then(
-    () => system.stays(),
-    () => false,
-  )
+  const up = await moveTo(target, `${asked.release}\n`)
+    .then(() => system.stays())
+    .catch(() => false)
   if (!up) {
     const back = await moveTo(current, was).then(
       () => true,

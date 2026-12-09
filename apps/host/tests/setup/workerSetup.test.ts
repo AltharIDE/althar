@@ -1089,6 +1089,23 @@ describe('updating itself to a newer release', () => {
     })
     expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
     expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+    // Started, but its state can't be read after: back all the same.
+    rmSync(join(data, 'althar-worker', 'update-did-not-start'))
+    ask(version)
+    const unread = withWorkerSystem({
+      stays: async () => {
+        throw new Error('Failed to get properties: Connection timed out')
+      },
+    })
+    await update(out, fetcher)
+    unread()
+    expect(said.at(-1)).toMatchObject({
+      code: 'DidNotStart',
+      message: `Release ${version} didn’t stay up on this worker, so it went back to ${HOST_VERSION}.`,
+    })
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe(`${HOST_VERSION}\n`)
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
   })
 
   it('takes anyway once: where it can’t move then, a later run waits for its tasks again', async () => {
