@@ -277,6 +277,30 @@ describe('the ways on each card offers', () => {
     ])
   })
 
+  // 9 Dec: a review whose turn nobody stopped said "You interrupted it", with no way to review again on its reviewer.
+  it('says who stopped a review’s turn, and reviews again on the same reviewer first', async () => {
+    const onAnswer = show(
+      stuck({
+        step: 'review',
+        why: 'session_ended',
+        detail: 'Its turn was stopped with stop_task, by the coordinator or a lead.',
+        agentId: 'codex',
+      }),
+      () => {},
+    )
+    expect(
+      await screen.findByText('Its turn was stopped with stop_task, by the coordinator or a lead. It waits for you to start it again.'),
+    ).toBeTruthy()
+    expect((await screen.findAllByRole('button')).map((button) => button.textContent)).toEqual([
+      'Review again',
+      'Review with another model',
+      'Skip the review',
+      'Report this',
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'Review again' }))
+    expect(onAnswer).toHaveBeenCalledWith('st1', { kind: 'retry', agentId: 'codex' })
+  })
+
   it('offers an agent out of usage, with no one named to take over, to another first, never to be told', async () => {
     expect(await buttonsOf(stuck({ why: 'usage_limit' }))).toEqual([
       'Continue with another model',

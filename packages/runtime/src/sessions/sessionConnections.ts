@@ -1447,7 +1447,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         stopping: false,
         context: null,
         recording: undefined,
-        stoppedByPerson: false,
+        stoppedBy: undefined,
         settleBetween: Effect.void,
         listeningBefore: yield* Deferred.make<ReadonlySet<number>>().pipe(
           Effect.tap((before) => Deferred.succeed(before, new Set<number>())),

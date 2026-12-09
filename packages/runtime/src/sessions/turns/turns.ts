@@ -721,7 +721,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
       running.turnRunning = true
-      running.stoppedByPerson = false
+      running.stoppedBy = undefined
       running.turnStartedAt = yield* Clock.currentTimeMillis
       const ready = running.turnStartedAt - readying
       // The agent's first word, thought or call: how long the model took before it said anything.
@@ -1087,17 +1087,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         ...(errorClass === undefined ? {} : { errorClass }),
         ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
         ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
-        // Who stopped it: the person's own stop, the agent ending its turn itself (on a refusal, say), else Althar's.
+        // Who stopped it, as they named themselves stopping it, or the agent ending its turn itself (on a refusal, say);
+        // nobody where nothing said.
         ...(state !== 'interrupted'
           ? {}
-          : running.stoppedByPerson
-            ? { stoppedBy: 'person' as const }
+          : running.stoppedBy !== undefined
+            ? { stoppedBy: running.stoppedBy }
             : !prevented && ended?.stoppedItself !== undefined
               ? {
                   stoppedBy: 'agent' as const,
                   ...(ended.stoppedItself.refused === undefined ? {} : { refused: ended.stoppedItself.refused }),
                 }
-              : { stoppedBy: 'althar' as const }),
+              : {}),
       }
       // What the turn did to its agent's context is in its thread before the turn reads as over, so one that reads the
       // thread once it is over reads that too: its compaction's line, settled and saying how far it took the context, or one
@@ -1239,13 +1240,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         Option.isSome(failure) && failure.value._tag === 'AgentRequestFailed' ? failure.value.resetsAt : ended?.failure?.resetsAt
       if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt)
       // The person stopped it: the thread says so where it stopped.
-      if (state === 'interrupted' && running.stoppedByPerson)
+      if (state === 'interrupted' && running.stoppedBy === 'person')
         yield* addItem(
           { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
           'notice',
           { source: 'runtime', severity: 'info', role: 'interrupted', title: INTERRUPTED },
         )
-      running.stoppedByPerson = false
+      running.stoppedBy = undefined
       if (
         compacted !== undefined &&
         running.compacted === compacted &&

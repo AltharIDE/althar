@@ -432,7 +432,7 @@ interface Turn {
   /** A stopping rejection or coordinator denial to explain at the next turn boundary. */
   resumeWith: string | undefined
   refusedBecause: string | undefined
-  /** The last refusal, as the person reads it: why the turn ended, where the agent ended it on one. */
+  /** The last refusal with nothing done since, as the person reads it: why the turn ended, where the agent ended it then. */
   refusal: string | undefined
   /** A rejection that stopped the turn was among those explained. */
   stoppedByRefusal: boolean
@@ -1074,8 +1074,12 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           Effect.flatMap(Ref.get(state.current), (turn) => {
             if (!Option.isSome(turn)) return Effect.asVoid(PubSub.publish(state.between, event))
             if (event._tag === 'AgentMessage') turn.value.spoke = true
-            // A tool call done since it was carried on past a refusal: at work, as an action allowed says (below).
-            if (event._tag === 'ToolCallUpdate' && event.status === 'completed') turn.value.resumes = 0
+            // A tool call done since it was carried on past a refusal: at work, as an action allowed says (below). A stop after
+            // it is no longer the refusal's.
+            if (event._tag === 'ToolCallUpdate' && event.status === 'completed') {
+              turn.value.resumes = 0
+              turn.value.refusal = undefined
+            }
             return Effect.asVoid(Queue.offer(turn.value.queue, event))
           })
 
@@ -1195,8 +1199,11 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                   if (turn !== undefined && inbound.refusal !== undefined) turn.refusal = inbound.refusal
                   // Allowed something since it was last carried on past a refusal, it is at work: what it is carried on past
                   // counts afresh, so only a run of refusals with nothing done between leaves its turn stopped.
-                  if (turn !== undefined && inbound.event._tag === 'PermissionAnswered' && inbound.event.decision === 'allow')
+                  // A stop after it is no longer the refusal's either.
+                  if (turn !== undefined && inbound.event._tag === 'PermissionAnswered' && inbound.event.decision === 'allow') {
                     turn.resumes = 0
+                    turn.refusal = undefined
+                  }
                   if (turn !== undefined && inbound.event._tag === 'PermissionAnswered' && inbound.event.decision === 'reject')
                     turn.refused = true
                   if (turn !== undefined && inbound.resumeWith !== undefined) {

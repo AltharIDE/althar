@@ -56,7 +56,7 @@ import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/lim
 import { isAgentOff } from '../agents/models/preferences'
 import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
-import { Live } from '../store/instance/live'
+import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
 import { Permissions } from '../policy/permissions/permissions'
@@ -330,8 +330,8 @@ export class Sessions extends Context.Service<
       /** The person switched, not Althar: the new agent's first turn is theirs, and goes on at once (ADR-037). */
       readonly byPerson?: boolean
     }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
-    /** Stops the turn running, if there is one; the session waits for what comes next. */
-    interrupt(threadId: string, by?: 'person', background?: boolean): Effect.Effect<void, NoSession>
+    /** Stops the turn running, if there is one, saying who stops it; the session waits for what comes next. */
+    interrupt(threadId: string, by?: TurnStopper, background?: boolean): Effect.Effect<void, NoSession>
     /** Stops the thread's session, after ending its turn. */
     stop(threadId: string): Effect.Effect<void, NoSession>
     /** Stops a command the thread's session left running; it goes from the list. Nothing, where the session or the command is gone already. */
@@ -3814,8 +3814,8 @@ export class Sessions extends Context.Service<
           Effect.suspend(() => {
             const running = threads.get(threadId)
             if (running === undefined) return Effect.fail(new NoSession({ threadId }))
-            // The person's stop, of a turn running: its end says so in the thread.
-            if (by === 'person' && running.turnRunning) running.stoppedByPerson = true
+            // Who stops a turn running: its end says so, and the person's stop in the thread.
+            if (by !== undefined && running.turnRunning) running.stoppedBy = by
             // Asked to stop before the prompt has reached the agent, there is nothing to cancel yet: the agent would take
             // the stop for the turn before this one, or lose it, while its prompt goes on. Wait until it has the prompt.
             const sent = running.promptSent

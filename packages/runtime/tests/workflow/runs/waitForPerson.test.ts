@@ -12,7 +12,7 @@ import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { script } from '@althar/provider-adapters/testing'
+import { played, script } from '@althar/provider-adapters/testing'
 
 import { callTool, notices, repository, runtime, toolDescriptions, turns, until, withWork } from '../../support/support'
 
@@ -213,21 +213,83 @@ describe('a lead waiting on the person', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
-  it.live('says the reviewer ended its own turn, never that the person interrupted it, and offers to review again', () => {
-    // As Codex ends its turn on its `cancel`: nobody stopped it (9 Dec, "ive not interrupted shit").
-    const reviewer = script({ reviewer: [[{ uses: 'Read packages/runtime/src/workflow/runs/runs.ts' }, { end: 'cancelled' }]] })
+  // As Copilot CLI, Grok and Qwen Code end their turn on every refusal, and Codex did on its `cancel` (9 Dec, "ive not
+  // interrupted shit"): nobody stopped it. Its turn is carried on with why it was refused, and it reports.
+  it.live('carries a review on when its reviewer ends its own turn on a refusal: told why, it reports, and nothing waits', () => {
+    const reviewer = script({
+      reviewer: [
+        [{ say: 'Reading the change.' }, { run: 'touch notes.md', refused: true }, { end: 'cancelled' }],
+        [{ call: 'report_review', input: { verdict: 'pass', summary: 'The ADRs hold.' } }],
+      ],
+    })
     return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
       const task = yield* planned('Build it. [lead:finish] [lead:edit]')
-      const call = yield* stuckCall(task.taskId)
-      assert.deepStrictEqual(
-        [call.step, call.why, call.detail, call.agentId],
-        ['review', 'session_ended', 'The reviewer ended its turn itself, before it reported.', 'codex'],
-      )
+      yield* until(phaseOf(task.projectId, task.taskId), (phase) => phase === 'ready')
+      played(reviewer)
+      assert.include(reviewer.given[1]?.prompt, "Althar's rules refused this (touch notes.md)")
+      assert.lengthOf(yield* sql`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck'`, 0)
       const said = (yield* notices(task.threadId)).map((notice) => notice.title ?? '')
-      assert.include(said, 'The review stopped: the reviewer ended its turn itself. It waits for you to start it again.')
-      assert.isFalse(said.some((title) => title.includes('interrupted')))
+      assert.isFalse(said.some((title) => title.includes('interrupted') || title.includes('The review stopped')))
     }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { script: reviewer } } })))
   })
+
+  it.live('carries a review on when its reviewer ends its own turn for no reason it gave: reminded, it reports', () => {
+    const reviewer = script({
+      reviewer: [
+        [{ uses: 'Read packages/runtime/src/workflow/runs/runs.ts' }, { end: 'cancelled' }],
+        [{ call: 'report_review', input: { verdict: 'pass', summary: 'The ADRs hold.' } }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* planned('Build it. [lead:finish] [lead:edit]')
+      yield* until(phaseOf(task.projectId, task.taskId), (phase) => phase === 'ready')
+      played(reviewer)
+      assert.include(reviewer.given[1]?.prompt, 'report_review')
+      assert.lengthOf(yield* sql`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck'`, 0)
+      const said = (yield* notices(task.threadId)).map((notice) => notice.title ?? '')
+      assert.isFalse(said.some((title) => title.includes('interrupted') || title.includes('The review stopped')))
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { script: reviewer } } })))
+  })
+
+  for (const [by, detail] of [
+    ['loop', 'It kept repeating a command, so Althar stopped its turn.'],
+    ['task_stop', 'Its turn was stopped with stop_task, by the coordinator or a lead.'],
+    [undefined, 'Its turn was stopped before it reported.'],
+  ] as const)
+    it.live(`says who stopped a review's turn as they named it, never the person but where they did: ${by ?? 'nobody said'}`, () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* planned('Build it. [lead:finish] [lead:edit] [review:wait]')
+        const [thread] = yield* until(
+          sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${task.taskId} AND kind = 'step' AND node_key = 'review'`,
+          (rows) => rows.length === 1,
+        )
+        const sessions = yield* Sessions
+        yield* until(
+          Effect.map(sessions.running(thread?.id ?? ''), (running) => Option.exists(running, (one) => one.turnRunning)),
+          (running) => running,
+        )
+        yield* sessions.interrupt(thread?.id ?? '', by)
+        const call = yield* stuckCall(task.taskId)
+        assert.deepStrictEqual([call.step, call.why, call.detail, call.agentId], ['review', 'session_ended', detail, 'codex'])
+        const said = (yield* notices(task.threadId)).map((notice) => notice.title ?? '')
+        assert.isFalse(said.some((title) => title.includes('interrupted')))
+        // Its card's Review again reviews on the same reviewer: a turn of Codex's starts in the review's thread.
+        const turnsOf = sql<{ agentId: string }>`
+          SELECT s.agent_id FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id
+          WHERE d.thread_id = ${thread?.id ?? ''} ORDER BY d.requested_at, d.rowid`
+        const before = (yield* turnsOf).length
+        yield* (yield* Runs).answerStuck({
+          envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+          attentionId: call.id,
+          answer: { kind: 'retry', agentId: 'codex' },
+        })
+        const after = yield* until(turnsOf, (rows) => rows.length > before)
+        assert.strictEqual(after.at(-1)?.agentId, 'codex')
+      }).pipe(Effect.provide(withQueries())),
+    )
 
   it.live('says the review stopped when another agent takes it over, rather than vanishing', () =>
     Effect.gen(function* () {
