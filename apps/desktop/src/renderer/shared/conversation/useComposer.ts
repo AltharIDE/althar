@@ -1,5 +1,5 @@
-import type { LineComment } from '@althar/contracts'
-import { quoteInto } from '@althar/ui/composer'
+import type { LineComment, SessionSummary } from '@althar/contracts'
+import { type PickSource, quoteInto } from '@althar/ui/composer'
 
 import {
   canvasCommentsOf,
@@ -16,6 +16,7 @@ import { withQueued } from '../items/items'
 import type { Choice } from '../models/models'
 import { type Attachments, type Outgoing, outgoingOf, type Receiver, type Said } from '../composer/useAttachments'
 import type { Lead } from './useLead'
+import { usePicks } from './usePicks'
 
 /*
  * What the person says in a conversation's composer, the same in every one:
@@ -118,9 +119,17 @@ export interface Composer {
    * caret under them: a step Undo takes back whole. Nothing is sent.
    */
   readonly quote: (words: string) => void
+  /**
+   * What a `/` at the start of a word picks, for the composer (`picks`): the skills and commands of the agent it sends to.
+   * Each pick sent goes as that agent names it (`/name`, Codex's `$name`); given back, it is as it was written.
+   */
+  readonly picks: ReadonlyArray<PickSource>
 }
 
-/** The composer of a conversation: its draft's key (drafts.ts), its images and files, who leads it, and its conversation. */
+/**
+ * The composer of a conversation: its draft's key (drafts.ts), its images and files, who leads it, and its conversation,
+ * with its thread and the session holding it, once there are.
+ */
 export const useComposer = (
   draft: string,
   images: Attachments,
@@ -130,11 +139,16 @@ export const useComposer = (
     readonly sendQueuedNow: (itemId: string, body: string, images?: Outgoing, unsent?: () => void) => void
     readonly handOver: (choice: Choice, body: string, images?: Outgoing) => Promise<boolean>
   },
+  about: { readonly threadId: string | null; readonly session: SessionSummary | null },
 ): Composer => {
   const setDraft = useSetDraft(draft)
+  // The agent what is said next goes to: one picked to take over, else the lead, else the one it starts.
+  const to = lead.waiting ?? lead.leading ?? lead.picked
+  const picks = usePicks(about.threadId, to?.agentId ?? about.session?.agentId ?? null, about.session)
 
   const submit = (body: string, now: boolean, { receiver, deliver, taken, linesKept }: Sending) => {
-    const message = takeMessage(draft, images, receiver, body)
+    // Its picks as the agent names them; what goes back to the composer is as the person wrote it.
+    const message = takeMessage(draft, images, receiver, picks.said(body))
     if (message === null) return
     setDraft('')
     taken?.()
@@ -202,5 +216,5 @@ export const useComposer = (
     focusDraft(draft, put.start)
   }
 
-  return { submit, edit, sendQueuedNow, quote }
+  return { submit, edit, sendQueuedNow, quote, picks: picks.sources }
 }

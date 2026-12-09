@@ -1,4 +1,5 @@
 import type {
+  AgentCommands,
   BoardSnapshot,
   CodeFound,
   CodePlace,
@@ -78,6 +79,8 @@ export class Queries extends Context.Service<
       page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
     ): Effect.Effect<ThreadSnapshot, SqlError.SqlError | NotFound>
     item(threadId: string, itemId: string): Effect.Effect<ThreadItem, SqlError.SqlError | NotFound>
+    /** The skills and commands an agent has in a thread, for its composer's `/`: as its session said, else as found in its folders. */
+    agentCommands(threadId: string, agentId: string): Effect.Effect<AgentCommands, SqlError.SqlError>
     /** One item as a window reads it, by id: null for one the thread keeps for Althar and never shows. */
     shown(threadId: string, itemId: string): Effect.Effect<ThreadItem | null, SqlError.SqlError | NotFound>
     /** What a command in a thread printed, as kept when it ended. */

@@ -644,7 +644,7 @@ export function TaskView({
   const setsGoals = goalsSet(client)
   // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(model.snapshot?.session ?? null, model.choose)
-  const composing = useComposer(kept, images, who, model)
+  const composing = useComposer(kept, images, who, model, { threadId, session: model.snapshot?.session ?? null })
   // Its thread, where words its lead said, selected, can be quoted into the composer.
   const said = useRef<HTMLElement>(null)
   // Where its code host is connected, opened beside its outputs once its branch is pushed.
@@ -1504,6 +1504,7 @@ export function TaskView({
       <DraftComposer
         draft={kept}
         commands={commands}
+        picks={composing.picks}
         onCommand={setCommanding}
         // What a task that finished and isn't a change is likely told next, for Tab to take; its lead marks it done (settle_task). A
         // review's draft is posted by the person, on it, so nothing is suggested there.

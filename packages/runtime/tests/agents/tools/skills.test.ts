@@ -17,6 +17,8 @@ import { onlyReads } from '../../../src/sessions/state'
 import { listSkills, runSkills } from '../../../src/agents/tools/skills'
 import { ownSkills } from '../../../src/read/host/hostReads'
 import { recorder, transcript } from '../../../src/store/threads/threads'
+import { Queries } from '../../../src/read/queries/queries'
+import { watchedOf } from '../../../src/store/instance/live'
 import {
   definition,
   fakeAgents,
@@ -422,6 +424,67 @@ const lines = (threadId: string) =>
 
 const toolContent = (threadId: string, toolCallId: string) =>
   Effect.map(items(threadId), (rows) => rows.find((row) => row.toolCallId === toolCallId)?.content)
+
+describe('what the composer’s `/` lists (DEV-276)', () => {
+  it.live('keeps the skills among the commands an agent says as it kept them said alone, and nothing where it says none are', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const record = recorder(where)
+      yield* record.record({ _tag: 'CommandsSeen', commands: [{ name: 'init', said: '/init', skill: false }] })
+      assert.isEmpty(yield* lines(where.threadId))
+      yield* record.record({
+        _tag: 'CommandsSeen',
+        commands: [{ name: 'mine', said: '$mine', skill: true }],
+        skills: [{ name: 'mine', path: '/h/.agents/skills/mine/SKILL.md' }],
+      })
+      assert.strictEqual((yield* lines(where.threadId))[0]?.title, 'Codex could see a skill')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it('tells a window watching that an agent said its commands again, and nothing of what they are', () => {
+    assert.deepStrictEqual(
+      watchedOf({
+        _tag: 'Agent',
+        threadId: 'th',
+        event: { _tag: 'CommandsSeen', commands: [{ name: 'init', said: '/init', skill: false }] },
+      }),
+      { _tag: 'Commands', threadId: 'th' },
+    )
+  })
+
+  it.live('lists the skills in the folders an agent reads before it has said what it has, named as it names them', () =>
+    Effect.gen(function* () {
+      const home = mkdtempSync(join(tmpdir(), 'althar-picks-'))
+      mkdirSync(join(home, 'mine'), { recursive: true })
+      writeFileSync(join(home, 'mine', 'SKILL.md'), '---\nname: mine\ndescription: Mine, in a line.\n---\n')
+      // Where each keeps the person's, as its entry in the registry says: here, one folder of them.
+      const keeping = (entry: AgentEntry): AgentEntry => ({ ...entry, definition: { ...entry.definition, skillsKeptIn: () => [home] } })
+      const agents = Layer.effect(
+        Agents,
+        Effect.gen(function* () {
+          const all = yield* Agents
+          return Agents.of({ list: all.list.map(keeping), get: (id) => Effect.map(all.get(id), keeping) })
+        }),
+      ).pipe(Layer.provide(fakeAgents()))
+      return yield* Effect.gen(function* () {
+        const where = yield* place
+        const queries = yield* Queries
+        const codex = yield* queries.agentCommands(where.threadId, 'codex')
+        assert.deepStrictEqual(codex, {
+          started: true,
+          said: false,
+          commands: [{ name: 'mine', said: '$mine', description: 'Mine, in a line.', skill: true }],
+        })
+        // Another agent than the one holding the thread hasn't started there.
+        assert.deepStrictEqual(yield* queries.agentCommands(where.threadId, 'claude-code'), {
+          started: false,
+          said: false,
+          commands: [{ name: 'mine', said: '/mine', description: 'Mine, in a line.', skill: true }],
+        })
+      }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { agents })))))
+    }),
+  )
+})
 
 describe('what a lead could see', () => {
   it.live('says it once, whose each skill is, and changes it as the agent says more', () =>

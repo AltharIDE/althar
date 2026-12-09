@@ -531,11 +531,17 @@ export function ProjectView({
   const coordinator = model.coordinator
   // Who the coordinator runs on, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(coordinator?.session ?? null, model.choose)
-  const composing = useComposer(draftOf, images, who, {
-    takeBack: model.takeBack,
-    sendQueuedNow: model.sayQueuedNow,
-    handOver: model.handOver,
-  })
+  const composing = useComposer(
+    draftOf,
+    images,
+    who,
+    {
+      takeBack: model.takeBack,
+      sendQueuedNow: model.sayQueuedNow,
+      handOver: model.handOver,
+    },
+    { threadId: coordinator?.threadId ?? null, session: coordinator?.session ?? null },
+  )
   // The tasks the coordinator is drafting, each as its card fills in, in its card's place in the thread once it is a task.
   const drafting = useDraftingCards(coordinator?.threadId ?? null, model.drafts, coordinator?.items ?? NO_DRAFTED_ITEMS, model.holdDraft)
   // Every run in the project, the tasks' too: Run's list and its switcher say them.
@@ -806,6 +812,7 @@ export function ProjectView({
       <DraftComposer
         draft={draftOf}
         commands={commands}
+        picks={composing.picks}
         {...(helpMe.suggestion === undefined ? {} : { suggestion: helpMe.suggestion })}
         inputRef={voice.inputRef}
         dictation={voice.dictation}

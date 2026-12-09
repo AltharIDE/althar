@@ -1,0 +1,12 @@
+.words {
+  pointer-events: none;
+  color: var(--t-1);
+}
+
+/* A pick: in cobalt on its own wash, as a command picked reads, its padding a ring that moves no letter. */
+.chip {
+  border-radius: 4px;
+  background: var(--live-dim);
+  box-shadow: 0 0 0 2px var(--live-dim);
+  color: var(--live);
+}

@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { CANVASES_FOLDER, isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import type { AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
+import type { AgentCommand, AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
 import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient, SqlError } from 'effect/sql'
@@ -391,6 +391,8 @@ export interface Running {
   readonly stopRecorded: Deferred.Deferred<void>
   /** How full the agent's context is, in tokens, as it last said; null until it says (ACP's usage updates). */
   context: { readonly used: number; readonly size: number } | null
+  /** The commands its agent last said it has, its skills among them, for the composer's `/`; undefined until it says (DEV-276). */
+  commands?: ReadonlyArray<AgentCommand> | undefined
   /** Closes the message being said between turns. */
   settleBetween: Effect.Effect<void, never, Store>
   /** What records its events now: its turn's, or the one between turns. */
@@ -539,8 +541,9 @@ export const markCompacted = (running: Running) => {
   running.instructionsTold = undefined
 }
 
-/** Keeps what the agent last said of its context, including compaction it initiated itself. */
+/** Keeps what the agent last said of its context, including compaction it initiated itself, and of the commands it has. */
 export const heardContext = (running: Running, event: SessionEvent) => {
+  if (event._tag === 'CommandsSeen') running.commands = event.commands
   if (event._tag === 'ContextUsage') {
     running.context = { used: event.used, size: event.size }
     if (!contextFull(running.context, running.thread.role === 'task')) running.compactAttempted = false

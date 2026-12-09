@@ -26,6 +26,11 @@ export const keys = {
   board: (projectId: string) => ['board', projectId] as const,
   coordinator: (projectId: string) => ['coordinator', projectId] as const,
   thread: (threadId: string) => ['thread', threadId] as const,
+  /**
+   * The skills and commands an agent has in a thread, for its composer's `/`, as its session `sessionId` (null: none yet)
+   * said them or the runtime found them: read again as a session starts, and as its agent says them again (`usePicks`).
+   */
+  agentCommands: (threadId: string, agentId: string, sessionId: string | null) => ['agentCommands', threadId, agentId, sessionId] as const,
   /** A task's head alone, as the board stood at `version` (`headVersion`): what the dock shows of a ready task. */
   head: (threadId: string, version: string) => ['head', threadId, version] as const,
   rules: (projectId: string) => ['rules', projectId] as const,
@@ -228,6 +233,11 @@ export const reads = (client: Client) => ({
   automation: (automationId: string) =>
     queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
+  agentCommands: (threadId: string, agentId: string, sessionId: string | null) =>
+    queryOptions({
+      queryKey: keys.agentCommands(threadId, agentId, sessionId),
+      queryFn: () => client.listAgentCommands({ threadId, agentId }),
+    }),
   agentTools: (projectId: string | null) =>
     queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools({ projectId }) }),
   serverDetail: (name: string, repository: string | null) =>

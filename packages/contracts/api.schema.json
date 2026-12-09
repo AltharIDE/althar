@@ -1185,6 +1185,51 @@
       "enum": ["major", "all", "none"],
       "type": "string"
     },
+    "AgentCommand": {
+      "additionalProperties": true,
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "said": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "boolean"
+        }
+      },
+      "required": ["name", "said", "skill"],
+      "type": "object"
+    },
+    "AgentCommands": {
+      "additionalProperties": true,
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/AgentCommand"
+          },
+          "type": "array"
+        },
+        "said": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": ["started", "said", "commands"],
+      "type": "object"
+    },
     "AgentModels": {
       "additionalProperties": true,
       "properties": {
@@ -13603,6 +13648,20 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["Commands"],
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "threadId"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["Background"],
               "type": "string"
             },
@@ -13746,6 +13805,7 @@
                       "Changed",
                       "Streaming",
                       "Context",
+                      "Commands",
                       "Background",
                       "Launches",
                       "Terminals",
@@ -34906,6 +34966,31 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "ListAgentCommands": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "agentId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/AgentCommands"
       }
     },
     "ListArtifactsDrawing": {

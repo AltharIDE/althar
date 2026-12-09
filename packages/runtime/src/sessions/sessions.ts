@@ -2,7 +2,14 @@ import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, runnableGoal 
 import { type MessageSender, type SentCanvasComment, type UndoTurnResult, workerName, workerNameOf } from '@althar/contracts'
 import { type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { Commands, bumpRevision } from '@althar/persistence-sqlite'
-import type { AgentExited, AgentRequestFailed, PermissionDecision, PermissionRequest, SessionEvent } from '@althar/provider-adapters'
+import type {
+  AgentCommand,
+  AgentExited,
+  AgentRequestFailed,
+  PermissionDecision,
+  PermissionRequest,
+  SessionEvent,
+} from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { type Account, Accounts } from '../agents/accounts/accounts'
@@ -82,6 +89,7 @@ import {
   IDLE_EVERY,
   PORTS_EVERY,
   type Running,
+  cwdOf,
   SERVING_EVERY,
   SERVING_TRIES,
   type Store,
@@ -365,6 +373,10 @@ export class Sessions extends Context.Service<
         readonly stopping: boolean
         /** What it left running in the background. */
         readonly background: ReadonlyArray<ShownLeftRunning>
+        /** The commands its agent last said it has, its skills among them; absent until it says. */
+        readonly commands?: ReadonlyArray<AgentCommand>
+        /** Where its agent works. */
+        readonly cwd: string
         /** Who leads from its next turn, where `changeLead` changed that. */
         readonly nextLead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
         /** Its queued turn waits for its account's usage limit to reset: which agent and account, and until when. */
@@ -3888,6 +3900,8 @@ export class Sessions extends Context.Service<
                   context: running.context,
                   stopping: running.stopping,
                   background: [...running.background.values()].map(shownOf),
+                  ...(running.commands === undefined ? {} : { commands: running.commands }),
+                  cwd: cwdOf(running.thread),
                   ...(running.nextLead === undefined ? {} : { nextLead: running.nextLead }),
                   ...(running.deliveryHeld === 'usage_limit' && running.usageOut !== undefined ? { usageOut: running.usageOut } : {}),
                 })

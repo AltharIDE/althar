@@ -389,6 +389,7 @@ export const callAccess = {
   SetEffort: thread('tasks.steer'),
   SetAgent: thread('tasks.steer'),
   SetThreadGoal: thread('tasks.steer'),
+  ListAgentCommands: thread('project.view'),
   Interrupt: thread('tasks.steer'),
   TryAgain: thread('tasks.steer'),
   CompactContext: thread('tasks.steer'),

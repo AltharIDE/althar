@@ -1,5 +1,8 @@
+import { homedir } from 'node:os'
+
 import {
   type AfterMergeRule,
+  type AgentCommands,
   type ChangeSummary,
   checkFailuresOf,
   type CoordinatorSnapshot,
@@ -10,6 +13,7 @@ import {
   type TurnTime,
   shipsToOpen,
 } from '@althar/contracts'
+import { skillsFoundIn } from '@althar/provider-adapters'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -1122,7 +1126,40 @@ export const threadReads = (
       } satisfies CoordinatorSnapshot
     })
 
+  /**
+   * What the agent named has in a thread for its composer's `/` (DEV-276), from what Althar holds, never asking the agent:
+   * what the thread's session of it last said, else the skills in the folders it reads, where it works or, before it has
+   * started, the person's own and the task's worktree's.
+   */
+  const agentCommands = (threadId: string, agentId: string) =>
+    Effect.gen(function* () {
+      const held = Option.getOrUndefined(yield* (yield* Sessions).running(threadId))
+      const running = held?.agentId === agentId ? held : undefined
+      if (running?.commands !== undefined) return { started: true, said: true, commands: running.commands } satisfies AgentCommands
+      const entry = Option.getOrUndefined(yield* Effect.option((yield* Agents).get(agentId)))
+      const definition = entry?.definition
+      const folders = definition?.skillFolders ?? definition?.skillsKeptIn
+      if (folders === undefined) return { started: running !== undefined, said: false, commands: [] } satisfies AgentCommands
+      const sql = yield* SqlClient.SqlClient
+      const [worktree] =
+        running === undefined
+          ? yield* sql<{ path: string }>`
+              SELECT w.path FROM threads t JOIN workspaces w ON w.task_id = t.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+              WHERE t.id = ${threadId} ORDER BY w.rowid LIMIT 1`
+          : []
+      const homeDir = homedir()
+      return {
+        started: running !== undefined,
+        said: false,
+        commands: skillsFoundIn(
+          folders({ env: process.env, homeDir, cwd: running?.cwd ?? worktree?.path ?? homeDir }),
+          definition?.strategy.skillsSaidBy,
+        ),
+      } satisfies AgentCommands
+    })
+
   return {
+    agentCommands: (threadId, agentId) => run(onReaders(agentCommands(threadId, agentId))),
     thread: (threadId, page) => run(onReaders(thread(threadId, page))),
     coordinator: (projectId, page) => run(onReaders(coordinator(projectId, page))),
   } satisfies Partial<Queries['Service']>
