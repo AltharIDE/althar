@@ -726,6 +726,16 @@ describe('an aside’s first words', () => {
     expect(client.markTaskDone).not.toHaveBeenCalled()
     expect(result.current.pills).toEqual([])
     expect(result.current.moves.failed).toBeNull()
+    // The board's own read hides it, no move of the window's: it is on no lane of work, only Scratch, which shows it unsaid.
+    await waitFor(() => expect(result.current.moves.moving.size).toBe(0))
+    const lanes = lanesOf(result.current.moves.over as BoardSnapshot)
+    expect(lanes.scratch.map((task) => task.taskId)).toEqual([id])
+    expect([...lanes.next, ...lanes.running, ...lanes.waiting.map((one) => one.task)].map((task) => task.taskId)).not.toContain(id)
+    expect(result.current.pills).toEqual([])
+    // And the next + opens it again, rather than starting another.
+    act(() => result.current.asides.begin(null))
+    expect(result.current.asides.open).toMatchObject({ kind: 'new', taskId: id })
+    expect(client.startTask).toHaveBeenCalledTimes(1)
   })
 
   it('returns failed first words to the composer, removes their optimistic copy, and can send again', async () => {

@@ -142,8 +142,8 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
   /**
    * `after`, by id, is what a move waits on before the runtime is told: an aside's first words, still on their way from here,
    * and the aside they went to once the runtime has them. Told first, it would settle the aside before them, and take them for
-   * new work after (#941). Words that went with another start, as one that couldn't start at + is started again with them,
-   * take the move with them; words that didn't go leave it unsaid: nothing to clear, so its move just goes. Either way the move
+   * new work after (#941). Words that went with another start, as an aside that couldn't start when + was pressed is started
+   * again with them, take the move with them; words that didn't go leave it unsaid: nothing to clear, so its move just goes. Either way the move
    * shows from the press. `refused`, where the runtime doesn't take it, takes back what else the press showed.
    */
   const act = (
@@ -477,6 +477,7 @@ export function useAsides({
       landed(null)
       landing.current.delete(taskId)
       saying.current.delete(taskId)
+      gone.current.delete(taskId)
     }
   }
 
@@ -495,7 +496,8 @@ export function useAsides({
       const title = one !== undefined && one.title !== '' ? one.title : said?.taskId === taskId ? said.title : ''
       return [{ taskId, title }]
     })
-    for (const one of cleared) gone.current.add(one.taskId)
+    // Read only while its first words are on their way (`say`), which forgets it once they land.
+    for (const one of cleared) if (landing.current.has(one.taskId)) gone.current.add(one.taskId)
     moves.clear(cleared, landing.current)
   }
 
