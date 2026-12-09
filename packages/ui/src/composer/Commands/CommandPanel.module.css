@@ -65,6 +65,13 @@
   color: var(--t-1);
   white-space: nowrap;
 }
+/* a pick's name, cut where it is long, so what it does still shows beside it */
+.pickName {
+  max-width: 32ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .label {
   font-size: 12.5px;
   font-weight: 500;

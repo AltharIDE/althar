@@ -899,6 +899,11 @@ export function Composer({
               const field = e.currentTarget
               setCaretAt(field.selectionStart === field.selectionEnd ? field.selectionStart : null)
             }}
+            onFocus={(e) => {
+              // Back in the field, as a draft kept from before is: the word at its caret may be a pick being typed.
+              const field = e.currentTarget
+              setCaretAt(field.selectionStart === field.selectionEnd ? field.selectionStart : null)
+            }}
             onChange={(e) => {
               setDismissed(null)
               setCaretAt(e.target.selectionStart === e.target.selectionEnd ? e.target.selectionStart : null)

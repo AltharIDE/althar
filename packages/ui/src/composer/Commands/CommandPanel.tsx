@@ -126,11 +126,14 @@ function Row({ row }: { row: CommandRow }) {
         <span className={s.tile}>
           <Icon name={pick.icon ?? 'tool'} size={13} />
         </span>
-        <span className={s.name}>
+        {/* a long name is cut, as a long line is: whole on hover */}
+        <span className={cx(s.name, s.pickName)} title={`${row.sign}${pick.name}`}>
           {row.sign}
           {pick.name}
         </span>
-        <span className={s.does}>{pick.does}</span>
+        <span className={s.does} title={pick.does}>
+          {pick.does}
+        </span>
       </>
     )
   }
