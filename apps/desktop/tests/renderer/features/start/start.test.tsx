@@ -3,7 +3,15 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { type AccountSignInState, type AgentStatus, ApiError, type ProjectSummary, SOCKET_CALLS, type Status } from '@althar/contracts'
+import {
+  API_VERSION,
+  type AccountSignInState,
+  type AgentStatus,
+  ApiError,
+  type ProjectSummary,
+  SOCKET_CALLS,
+  type Status,
+} from '@althar/contracts'
 import { RuntimeState } from '@althar/ui/foundations'
 
 import { type Host, useServices } from '../../../../src/renderer/data/Services'
@@ -62,7 +70,7 @@ function Settings() {
 const codexWith = (...accounts: AgentStatus['accounts']) => withWays([], ...accounts)
 
 const withWays = (ways: AgentStatus['ways'], ...accounts: AgentStatus['accounts']) => {
-  let now: Status = { apiVersion: 1, appVersion: '0.0.0', agents: [{ ...agents[1]!, ways, accounts }] }
+  let now: Status = { apiVersion: API_VERSION, appVersion: '0.0.0', agents: [{ ...agents[1]!, ways, accounts }] }
   return {
     status: vi.fn(async () => now),
     /** What the next read says. */
@@ -132,7 +140,7 @@ describe('accounts in settings', () => {
 
   it('offers no second account for an agent whose sign-in every folder shares', async () => {
     const one: Status = {
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: [{ ...agents[1]!, accounts: [usual('acc_usual', 'signed_in')], addsAccounts: false }],
     }
@@ -587,7 +595,7 @@ describe('the start', () => {
     const { client } = fakeClient({
       listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
       status: vi.fn(async () => ({
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: '0.0.0',
         agents: withoutOpenCode.map((agent) =>
           agent.id === 'opencode' ? { ...agent, download: { size: '45 MB', installing, pinned: null } } : agent,
@@ -1023,7 +1031,7 @@ it('signs an agent in on an empty remote home and connects a code host there, ea
   const { client } = fakeClient({
     connection: linux.connection,
     listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
-    status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.2.1', agents: signedOut })),
+    status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.2.1', agents: signedOut })),
     listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })),
   })
   const host = { ...fakeHost(), homes } as unknown as Host

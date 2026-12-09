@@ -2,6 +2,7 @@ import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { API_VERSION } from '@althar/contracts'
 import type { ThreadItem } from '@althar/contracts'
 import { logLines } from '@althar/ui/thread'
 import { turnsById } from '../../../../src/renderer/shared/thread/turnTime'
@@ -217,7 +218,7 @@ describe('an answer given elsewhere than this window', () => {
       connection: {
         identity,
         hostDeviceId: 'dev_mac',
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: 'test',
         positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
       },

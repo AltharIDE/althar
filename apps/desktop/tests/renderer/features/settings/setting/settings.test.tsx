@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { type AgentStatus, ApiError, type HomeWorker, type HomeWorkers } from '@althar/contracts'
+import { API_VERSION, type AgentStatus, ApiError, type HomeWorker, type HomeWorkers } from '@althar/contracts'
 import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../../../../../src/main/preferences/appPreferences'
@@ -572,7 +572,7 @@ describe('the Settings tab', () => {
 
   it('signs an agent that keeps one account in again once that account was removed, rather than leave no way back', async () => {
     const one = agents.map((agent) => (agent.id === 'codex' ? { ...agent, addsAccounts: false, accounts: [] } : agent))
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: one })) })
+    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: one })) })
     withServices(<Settings />, client)
     await userEvent.click(await screen.findByRole('tab', { name: /^Codex/ }))
     expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy()
@@ -581,7 +581,9 @@ describe('the Settings tab', () => {
   })
 
   it('offers to download an agent that isn’t on this Mac, in its tab', async () => {
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
+    const { client } = fakeClient({
+      status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: withoutOpenCode })),
+    })
     withServices(<Settings />, client, fakeHost())
     await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
     const install = screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })
@@ -603,7 +605,7 @@ describe('the Settings tab', () => {
       download: { size: '125 MB', installing: false, pinned: '1.3.0' },
     }
     let here = antigravity
-    const status = vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: [...agents, here] }))
+    const status = vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: [...agents, here] }))
     const { client } = fakeClient({ status })
     withServices(<Settings />, client, fakeHost())
     await userEvent.click(await screen.findByRole('tab', { name: /Google Antigravity/ }))
@@ -623,7 +625,7 @@ describe('the Settings tab', () => {
   it('looks again at once for an agent the person installed themselves', async () => {
     let installed = false
     const status = vi.fn(async () => ({
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: installed ? agents : withoutOpenCode,
     }))
@@ -654,7 +656,7 @@ describe('the Settings tab', () => {
     }
     const { client } = fakeClient({
       status: vi.fn(async () => ({
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: '0.0.0',
         agents: [
           ...withoutOpenCode.map((agent) =>
@@ -693,7 +695,7 @@ describe('the Settings tab', () => {
       agent.id === 'opencode' ? { ...agent, signIn: 'unknown' as const, accounts: [], version: null, download: null, problem } : agent,
     )
     const statusOf = vi.fn(async ({ recheck }: { recheck?: boolean } = {}) => ({
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: recheck === true ? agents : unchecked,
     }))

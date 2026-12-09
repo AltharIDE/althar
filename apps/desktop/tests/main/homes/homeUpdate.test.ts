@@ -29,6 +29,8 @@ const infoOf = (release: Pick<HostRelease, 'version' | 'apiVersion' | 'storage'>
     arch: 'x64',
   })
 const sameData = { ...published('0.1.0'), version: '0.1.1' }
+/** An app that speaks the published releases' API, wherever this app's own has moved on since. */
+const theirs = { apiVersion: sameData.apiVersion }
 /** A home on 0.1.0: asked what it runs, it says; asked to update, `update` answers. */
 const homeOn = (update: () => Promise<ReturnType<typeof ran>>, info = infoOf(published('0.1.0'))) =>
   vi.fn(async (_program: string, args: ReadonlyArray<string>) =>
@@ -66,7 +68,7 @@ describe('a home updated from its window', () => {
     let finish: (value: ReturnType<typeof ran>) => void = () => {}
     const run = homeOn(() => new Promise<ReturnType<typeof ran>>((resolve) => (finish = resolve)))
     const latest = vi.fn(async () => sameData)
-    const updates = homeUpdates({ run, program: '/app/bin/althar-host-ssh', latest, signal: new AbortController().signal })
+    const updates = homeUpdates({ run, program: '/app/bin/althar-host-ssh', latest, signal: new AbortController().signal, ...theirs })
     const first = updates.update(runner)
     const second = updates.update(runner)
     await vi.waitFor(() => expect(updateCalls(run)).toBe(1))
@@ -193,7 +195,7 @@ describe('a home updated from its window', () => {
     const run = homeOn(answers)
     const latest = async () => sameData
     const log = vi.fn()
-    const updates = homeUpdates({ run, program: '/usr/bin/ssh', latest, signal: new AbortController().signal, log })
+    const updates = homeUpdates({ run, program: '/usr/bin/ssh', latest, signal: new AbortController().signal, log, ...theirs })
     // Through, it says what the home found: nothing newer.
     await expect(updates.update(runner)).rejects.toThrow('There’s no newer Althar for runner-1 yet.')
     expect(answers).toHaveBeenCalledTimes(3)
@@ -203,14 +205,14 @@ describe('a home updated from its window', () => {
 
     // Three times at most, then its line.
     const always = vi.fn(async () => failed)
-    const again = homeUpdates({ run: homeOn(always), program: '/usr/bin/ssh', latest, signal: new AbortController().signal })
+    const again = homeUpdates({ run: homeOn(always), program: '/usr/bin/ssh', latest, signal: new AbortController().signal, ...theirs })
     await expect(again.update(runner)).rejects.toThrow('runner-1 couldn’t download the update.')
     expect(always).toHaveBeenCalledTimes(3)
 
     // What trying again won't change is said at once.
     const other = vi.fn(async () => ran(1, '', 'An update or recovery transaction owns this installation.'))
     await expect(
-      homeUpdates({ run: homeOn(other), program: '/usr/bin/ssh', latest, signal: new AbortController().signal }).update(runner),
+      homeUpdates({ run: homeOn(other), program: '/usr/bin/ssh', latest, signal: new AbortController().signal, ...theirs }).update(runner),
     ).rejects.toThrow('An update or recovery transaction owns this installation.')
     expect(other).toHaveBeenCalledOnce()
   })

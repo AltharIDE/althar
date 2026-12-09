@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { type AccountSignInState, type AgentStatus, ApiError, type Status } from '@althar/contracts'
+import { API_VERSION, type AccountSignInState, type AgentStatus, ApiError, type Status } from '@althar/contracts'
 import { SignInWay } from '@althar/ui/foundations'
 
 import type { Client } from '../../../../src/renderer/data/client'
@@ -25,7 +25,7 @@ import { servicesFor, withServices } from '../../../render'
 
 /** Codex as the runtime reads it, with the ways Althar can run its login and the accounts given. */
 const codexWith = (ways: AgentStatus['ways'], ...accounts: AgentStatus['accounts']): Status => ({
-  apiVersion: 1,
+  apiVersion: API_VERSION,
   appVersion: '0.0.0',
   agents: [{ ...agents[1]!, ways, accounts }],
 })
@@ -506,7 +506,7 @@ describe('an agent whose maker warns about signing in from another app', () => {
       ways: [],
       accounts: [usual('acc_ag', 'signed_in')],
     }
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: [antigravity] })) })
+    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: [antigravity] })) })
     withServices(<Settings />, client)
     const accounts = await screen.findByRole('list', { name: 'Antigravity accounts' })
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
@@ -553,7 +553,9 @@ describe('Settings opened to sign an agent in again, from its error', () => {
 
 describe('Settings opened on an agent that isn’t installed, from a step that couldn’t start', () => {
   it('opens that agent’s tab, nothing started', async () => {
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
+    const { client } = fakeClient({
+      status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: withoutOpenCode })),
+    })
     function Asked() {
       return <SettingsPage start={useStart()} section="agents" onSection={() => {}} agent="opencode" />
     }
@@ -591,7 +593,7 @@ describe('Settings opened to sign in again an account whose sign-in ends soon', 
 describe('a new OpenCode account, signed in', () => {
   it('says the providers it signed in to, as Settings does, not the account’s one word', async () => {
     const opencode = (...accounts: AgentStatus['accounts']): Status => ({
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: [{ ...agents[1]!, id: 'opencode', name: 'OpenCode', ways: [], accounts }],
     })

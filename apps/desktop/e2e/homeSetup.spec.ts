@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { API_VERSION } from '@althar/contracts'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 
 import { repository } from '../tests/repository'
@@ -59,7 +60,7 @@ case "$last" in
     if [ -f "$state/hold-start" ]; then
       printf '{"protocol":1,"state":"running","events":[%s],"rawOutput":""}\\n' "$early"
     else
-      printf '{"protocol":1,"state":"done","events":[%s,{"protocol":1,"step":"start","state":"done"},{"protocol":1,"step":"identity","state":"done","homeId":"%s","hostDeviceId":"%s","version":"0.14.2","apiVersion":1}],"rawOutput":""}\\n' "$early" "$home" "$device"
+      printf '{"protocol":1,"state":"done","events":[%s,{"protocol":1,"step":"start","state":"done"},{"protocol":1,"step":"identity","state":"done","homeId":"%s","hostDeviceId":"%s","version":"0.14.2","apiVersion":${API_VERSION}}],"rawOutput":""}\\n' "$early" "$home" "$device"
     fi ;;
   *"'install'"*)
     looked
@@ -93,7 +94,7 @@ const release = () => {
       platform: 'linux',
       arch: 'x64',
       updaterProtocol: 1,
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       storage: 'c'.repeat(64),
       archive: { url: 'https://example.test/althar-host-0.14.2-linux-x64.tar.gz', sha256: 'a'.repeat(64), bytes: 40 * MB },
       unpackedBytes: 120 * MB,

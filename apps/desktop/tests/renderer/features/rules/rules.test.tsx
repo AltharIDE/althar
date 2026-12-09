@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type ProjectRulesView } from '@althar/contracts'
+import { API_VERSION, ApiError, type ProjectRulesView } from '@althar/contracts'
 
 import { RulesSection, TaskRules } from '../../../../src/renderer/features/rules/RulesSection'
 import { useRules, withChange } from '../../../../src/renderer/features/rules/useRules'
@@ -506,7 +506,7 @@ describe('a project’s rules', () => {
     const codex = agents[1] ?? agents[0]!
     const { client } = fakeClient({
       status: vi.fn(async () => ({
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: '0.0.0',
         agents: [{ ...codex, accounts: [usual('acc_main', 'signed_in'), { ...usual('acc_work', 'signed_in'), name: 'work', home: '/w' }] }],
       })),

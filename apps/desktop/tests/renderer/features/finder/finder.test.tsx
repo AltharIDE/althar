@@ -10,6 +10,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_VERSION } from '@althar/contracts'
 import type { SearchDocument } from '@althar/contracts'
 import type { Client } from '../../../../src/renderer/data/client'
 import { TabsFrame } from '../../../../src/renderer/features/tabs/TabsFrame'
@@ -259,7 +260,7 @@ describe('Finder actions in a home window', () => {
         connection: {
           identity,
           hostDeviceId: 'device_host',
-          apiVersion: 1,
+          apiVersion: API_VERSION,
           appVersion: 'test',
           positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
         },

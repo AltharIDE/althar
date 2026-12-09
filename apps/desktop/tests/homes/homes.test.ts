@@ -2,6 +2,7 @@ import { chmodSync, linkSync, mkdtempSync, promises, readFileSync, rmSync, symli
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { API_VERSION } from '@althar/contracts'
 import { removeTreeSync } from '@althar/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +13,7 @@ import { homePartition, homeWindowAllows, remoteExternalUrl } from '../../src/ma
 import type { RemoteHome, WindowHome } from '../../src/homes/homes'
 
 const homeId = `home_${'1'.repeat(32)}`
-const status = { homeId, hostDeviceId: `dev_${'2'.repeat(32)}`, apiVersion: 1, version: 'fixture' }
+const status = { homeId, hostDeviceId: `dev_${'2'.repeat(32)}`, apiVersion: API_VERSION, version: 'fixture' }
 const identity = { homeId, actorId: `act_${'3'.repeat(32)}`, deviceId: status.hostDeviceId, role: 'socket' as const }
 const remote = (digit = '4'): Extract<RemoteHome, { ssh: unknown }> => ({
   id: `remote_${digit.repeat(32)}`,
@@ -455,7 +456,7 @@ describe('home confirmations', () => {
     expect(controller.state(1).current.kind).toBe('ssh')
   })
   it('refuses incompatible hosts before saving and discards late checks after their window closes', async () => {
-    const incompatible = fixture(async () => ({ ...status, apiVersion: 2 }))
+    const incompatible = fixture(async () => ({ ...status, apiVersion: API_VERSION + 1 }))
     await expect(incompatible.controller.inspect(1, { target: 'fixture' })).rejects.toThrow(
       'This home runs a newer Althar than this one. Update this one, then connect again.',
     )

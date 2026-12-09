@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { ApiError } from '@althar/contracts'
+import { API_VERSION, ApiError } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import type { LocalApiEndpoint } from '@althar/transport-node'
 import { Deferred, Effect, Fiber } from 'effect'
@@ -43,7 +43,7 @@ const fakeHost = () => {
         const endpoint: LocalApiEndpoint = {
           protocol: 1,
           homeId: HOME,
-          apiVersion: 1,
+          apiVersion: API_VERSION,
           address: join(given, 'api.sock'),
           secret: 'a'.repeat(64),
         }

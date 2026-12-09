@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { SOCKET_CALLS, socketCallsOf } from '@althar/contracts'
+import { API_VERSION, SOCKET_CALLS, socketCallsOf } from '@althar/contracts'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -38,7 +38,7 @@ const checked: CheckedHome = {
   homeId: home.homeId,
   hostDeviceId: `dev_${'3'.repeat(32)}`,
   version: 'fixture',
-  apiVersion: 1,
+  apiVersion: API_VERSION,
   target: 'fixture',
 }
 const local: HomeState = { current: { kind: 'local' }, connection: 'local' }
@@ -1139,7 +1139,7 @@ it.each([remote, { current: { kind: 'https' as const, home: paired }, connection
       connection: {
         identity: remote.identity!,
         hostDeviceId: checked.hostDeviceId,
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: 'test',
         positions: [{ homeId: home.homeId, log: home.homeId, sequence: 0, checkpoint: null }],
         calls: SOCKET_CALLS,

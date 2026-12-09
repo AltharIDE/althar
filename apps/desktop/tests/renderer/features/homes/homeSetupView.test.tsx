@@ -1,3 +1,4 @@
+import { API_VERSION } from '@althar/contracts'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
@@ -16,7 +17,7 @@ const checked: CheckedHome = {
   homeId,
   hostDeviceId: `dev_${'3'.repeat(32)}`,
   version: '0.14.2',
-  apiVersion: 1,
+  apiVersion: API_VERSION,
   target: 'deploy@vps.test',
 }
 const local: HomeState = { current: { kind: 'local' }, connection: 'local' }

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events'
+import { API_VERSION } from '@althar/contracts'
 import { Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 import { it as effectIt } from '@effect/vitest'
@@ -8,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { connectHomeProcess, dialed, inspectHomeProcess, relayedDials, type HomeProcess } from '../../../src/main/homes/process'
 
 const home = { id: `remote_${'1'.repeat(32)}`, name: 'Fixture', homeId: `home_${'2'.repeat(32)}`, ssh: { target: 'fixture' } }
-const status = { homeId: home.homeId, hostDeviceId: `dev_${'3'.repeat(32)}`, version: 'fixture', apiVersion: 1 }
+const status = { homeId: home.homeId, hostDeviceId: `dev_${'3'.repeat(32)}`, version: 'fixture', apiVersion: API_VERSION }
 const fixture = () => {
   const events = new EventEmitter()
   const child = {

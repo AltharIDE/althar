@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { API_VERSION } from '@althar/contracts'
 import type { AgentStatus, Machine, Status } from '@althar/contracts'
 
 import { sshArguments } from '@althar/transport-node'
@@ -11,7 +12,7 @@ import { agents, connectionList, githubConnection } from '../../../fixtures'
 
 /* What an empty home's welcome reads from the home: what work there needs, and a repository's address pasted. */
 
-const status = (list: ReadonlyArray<AgentStatus>): Status => ({ apiVersion: 1, appVersion: 'fixture', agents: list })
+const status = (list: ReadonlyArray<AgentStatus>): Status => ({ apiVersion: API_VERSION, appVersion: 'fixture', agents: list })
 const MACHINE: Machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
 const [claude, codex] = agents as [AgentStatus, AgentStatus]
 

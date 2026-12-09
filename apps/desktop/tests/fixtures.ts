@@ -46,7 +46,7 @@ import type {
   ConnectionInfo,
   HomeFolders,
 } from '@althar/contracts'
-import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
+import { API_VERSION, Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
 import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/preferences/appPreferences'
@@ -163,7 +163,7 @@ export const withoutOpenCode: ReadonlyArray<AgentStatus> = agents.map((agent) =>
   agent.id === 'opencode' ? { ...agent, installed: false, signIn: 'unknown', accounts: [usual('acc_opencode', 'unknown')] } : agent,
 )
 
-export const status: Status = { apiVersion: 1, appVersion: '0.0.0', agents }
+export const status: Status = { apiVersion: API_VERSION, appVersion: '0.0.0', agents }
 
 export const efforts = (...names: ReadonlyArray<string>) => names.map((name) => ({ id: name.toLowerCase().replace(' ', '-'), name }))
 
@@ -1649,7 +1649,7 @@ export const onLinuxHome = (name = 'studio') => {
     connection: {
       identity,
       hostDeviceId: identity.deviceId,
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: 'test',
       positions: [{ homeId: home.homeId, log: home.homeId, sequence: 0, checkpoint: null }],
       calls: SOCKET_CALLS,
@@ -1668,7 +1668,7 @@ export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CA
   return {
     identity: { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' },
     hostDeviceId: `dev_${'3'.repeat(32)}`,
-    apiVersion: 1,
+    apiVersion: API_VERSION,
     appVersion: 'fixture',
     positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
     ...(calls === null ? {} : { calls }),

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { type ReactNode, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { API_VERSION } from '@althar/contracts'
 import type { HomeCall } from '@althar/contracts'
 
 import type { Client } from '../../../../../src/renderer/data/client'
@@ -170,7 +171,7 @@ describe('the Settings tab', () => {
     const pinned = withoutOpenCode.map((agent) =>
       agent.id === 'opencode' ? { ...agent, download: { size: '45 MB', installing: false, pinned: '1.3.0' } } : agent,
     )
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: pinned })) })
+    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: pinned })) })
     withServices(<Settings />, client)
     await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
     expect(within(screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })).getByText(/1\.3\.0/)).toBeTruthy()

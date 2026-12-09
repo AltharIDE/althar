@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { join } from 'node:path'
+import { API_VERSION } from '@althar/contracts'
 import { expect, it, vi } from 'vitest'
 
 import type { HomeSetup } from '../../../src/homes/homes'
@@ -28,7 +29,7 @@ const release: HostRelease = {
   sha256: 'a'.repeat(64),
   bytes: 40_000_000,
   unpackedBytes: 120_000_000,
-  apiVersion: 1,
+  apiVersion: API_VERSION,
   storage: 'c'.repeat(64),
 }
 const event = (step: string, state: string, more: Record<string, unknown> = {}) => JSON.stringify({ protocol: 1, step, state, ...more })
@@ -56,7 +57,7 @@ const finished = [
   event('start', 'started'),
   event('start', 'done'),
   event('identity', 'started'),
-  event('identity', 'done', { homeId: HOME, hostDeviceId: DEVICE, version: '0.14.2', apiVersion: 1 }),
+  event('identity', 'done', { homeId: HOME, hostDeviceId: DEVICE, version: '0.14.2', apiVersion: API_VERSION }),
 ]
 
 type Answer = Partial<Ran> | ((args: ReadonlyArray<string>, options: RunOptions) => Partial<Ran> | Promise<Partial<Ran>>)
@@ -548,7 +549,7 @@ const manifest = {
   publishedAt: '2025-11-01T00:00:00.000Z',
   expiresAt: '2026-05-01T00:00:00.000Z',
   platform: 'linux',
-  apiVersion: 1,
+  apiVersion: API_VERSION,
   storage: 'c'.repeat(64),
   arch: 'x64',
   archive: { url: 'https://example.test/a.tar.gz', sha256: 'b'.repeat(64), bytes: 40_000_000 },
