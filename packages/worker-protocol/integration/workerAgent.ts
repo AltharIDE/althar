@@ -2224,6 +2224,7 @@ void test(
     ok(second.kept !== true)
     equal(second.setup?.exitCode, 0)
     equal(second.setAside?.length, 1, stderr)
+    equal(second.setAside?.[0]?.runId, second.runId)
     const aside = second.setAside?.[0]?.commit ?? ''
     equal(
       await run(
@@ -2232,6 +2233,8 @@ void test(
       ),
       ['From the code host', 'gone', 'only there', 'changed there', aside, '2'].join('\n'),
     )
+    // The home, once it has it, deletes it there: until then each start says it again.
+    await run(second, `git update-ref -d refs/althar/set-aside/${second.runId} ${aside}`)
     // Its reviewer starts in a copy of its own beside it, of what the round reads: not the folder, which has what its
     // setup made.
     ok(second.startHelper !== undefined)
@@ -2257,7 +2260,7 @@ void test(
     equal((await second.stop()).outcome, AgentRunOutcome.STOPPED)
 
     // Opened a third time, at its commit as the home has it now: set up already, so its setup doesn't run, and nothing is
-    // set aside.
+    // set aside, nor still to take.
     const third = await pool.start(workerId, folderOnly, {
       checkout: { ...fromHost, head: made, remote: { url, have: [made] }, known: [made] },
       keep: true,
