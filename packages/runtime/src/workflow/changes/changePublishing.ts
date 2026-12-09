@@ -70,7 +70,6 @@ import {
   namedRemotes,
   onHead,
   patchIdsOf,
-  pushTo,
   remoteTip,
   uncommittedFiles,
 } from '../../kit/git/git'
@@ -93,6 +92,7 @@ import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { removeWorktree } from '../../workspace/worktrees/removal'
+import { pushTaskTo } from '../../workspace/workers/workerPush'
 
 export interface ChangePublishingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -815,7 +815,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         ref: task.baseRef ?? own.defaultBranch,
         head,
       })
-      yield* pushTo(task.path, pushTarget, task.branch, head).pipe(
+      yield* pushTaskTo(input.taskId, task.path, pushTarget, task.branch, head).pipe(
         Effect.catchTag('GitFailed', (failed) => refusedWith(input.taskId, failed, found.connectionId, own, task.branch)),
       )
       yield* settle
@@ -1114,7 +1114,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       // Already there, nothing goes up; else only as a fast-forward, in a sentence where it isn't one.
       if (tip !== head) {
         yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
-          pushTo(task.path, target, task.branch, head, undefined, onto),
+          pushTaskTo(input.taskId, task.path, target, task.branch, head, undefined, onto),
         ).pipe(Effect.catchTag('GitFailed', (failed) => dependencies.refusal(input.taskId, nameOf(snapshot), failed)))
         yield* sessions.hostMoved(input.projectId)
       }

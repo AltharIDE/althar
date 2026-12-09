@@ -93,6 +93,37 @@ sequenceDiagram
     W->>W: Take the bundle, make the worktree with origin
 ```
 
+## A worker keeps each task's folder
+
+A task placed on a worker is that worker's until it moves. A worker that says so in its hello (`keeps_task_folders`) keeps one folder for each task that runs there, `<project>/<workspace>.task`. It opens that folder for every run of the task that the home starts with `task_folder`, rather than a folder of the run's own. The folder is the task's own copy of its work: it outlasts its runs and the restarts of both ends. When a run opens it again, the worker brings it to what the home sends, in place, rather than making it anew:
+
+1. It fetches into the folder and checks the commit the task builds on.
+2. It sets the checkout to the home's commit (`reset --hard`, then `clean -d` without `-x`), so ignored files and builds stay.
+3. It stages what the home staged, and sets `origin` and its branches again.
+
+The worker says so in `ready.kept`, and runs no setup. A run holds its folder by a lock on it (`flock`) while it lasts.
+
+The home says which folders to keep with `folders_keep` (`wfk_…`). It names the projects it speaks for, and each folder of them to keep, by project and workspace: those of its tasks placed on that worker that are still at work, and any open there now. It says so when a task's folder opens there, when a task settles, and when a task moves. The worker removes each other task folder of those projects that no run holds. It answers with `folders_kept`, naming those it removed. A worker that wasn't connected hears it the next time a folder opens there.
+
+The task's branch goes up to its code host from that folder, with `branch_push` (`wbp_…`). It names the run, the repository of a set, the address, a lent sign-in, the commit, the branch, and a lease where the push replaces what is there. The commit is in the folder already. Where it isn't, the home brings it there first (`refs/althar/pushing/<branch>`), as when crediting rewrote it. The worker pushes from a scratch bare repository whose objects are the folder's (`objects/info/alternates`), so none of the folder's git settings or hooks run. It signs in as for a fetch. It never forces a push unless the home gives a lease (`--force-with-lease=refs/heads/<branch>:<lease>`); an empty lease means the branch must not exist there yet. The worker gives a push ten minutes, and answers with `branch_pushed`: whether the branch went and, where it didn't, git's words. A run that isn't its task's folder refuses the push. The home waits a minute longer than the worker gives it.
+
+The home's copy takes all of the task's work before the push, as [an agent run](#an-agent-run-belongs-to-its-worker) keeps it. So where the worker can't be reached, or can't reach the host, the home pushes the same commits itself.
+
+```mermaid
+sequenceDiagram
+    participant W as Rust worker
+    participant H as Node home
+    participant G as Code host
+    H-->>W: Start, task_folder
+    W->>W: Open <workspace>.task, brought to the home's send
+    W->>H: ready (kept)
+    H-->>W: folders_keep (the folders of its tasks there)
+    W->>H: folders_kept (those it removed)
+    H-->>W: branch_push (commit, branch, lent sign-in, lease)
+    W->>G: git push from a scratch repository on the folder's objects
+    W->>H: branch_pushed (pushed, or git's words)
+```
+
 ## Execution leases
 
 Diagnostics and project commands still run on leases. A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.

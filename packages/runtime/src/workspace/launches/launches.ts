@@ -354,6 +354,32 @@ export class Launches extends Context.Service<
       const config = yield* RuntimeConfig
       const toolServer = yield* ToolServer
       const fetches = yield* Fetches
+      // How a task's folder opens on its worker for its branch to go up from there (ADR-103), as a command's would.
+      config.workers?.openingOn?.((worktree) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [task] = yield* sql<{ taskId: string; projectId: string }>`
+              SELECT w.task_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              WHERE w.path = ${worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (task === undefined) return null
+            const workerId = yield* taskWorker(task.taskId)
+            if (workerId === null) return null
+            return yield* workerRunOpening({
+              setups,
+              platform: config.workers,
+              projectId: task.projectId,
+              taskId: task.taskId,
+              workerId,
+              toolPort: toolServer.port,
+              deviceId: instance.deviceId,
+            })
+          }).pipe(
+            Effect.orElseSucceed(() => null),
+            provide,
+          ),
+        ),
+      )
       // Every run lives in this scope: closed, as Althar stops, each run's process group is stopped.
       const launchesScope = yield* Scope.fork(yield* Effect.scope, 'parallel')
       const launches = new Map<string, Launch>()

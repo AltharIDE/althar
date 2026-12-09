@@ -118,6 +118,93 @@ const ship = (taskId: string) =>
     return yield* runs.ship({ envelope: yield* Runtime.envelope('task.ship', { taskId, route }), taskId, route })
   })
 
+/**
+ * A worker that keeps the task's own folder, made from the home's copy as a start sends it (`checkoutOf`), where the lead's
+ * work since is: it sends that home before the home ships, and pushes the task's branch to its code host from there
+ * (`pushBranch`). Each push asked of it is kept; `refuse` has the next ones refused there, in git's words.
+ */
+const owning = () => {
+  let checkout: string | undefined
+  const pushes: Array<Parameters<NonNullable<WorkerExecutionPlatform['pushBranch']>>[0]> = []
+  let refusing: string | undefined
+  const platform: WorkerExecutionPlatform = {
+    list: () => [hermes],
+    open: () => Effect.die('Nothing opens on the worker here.'),
+    pushFrom: (input) => (checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)),
+    pushBranch: (input) =>
+      Effect.suspend(() => {
+        pushes.push(input)
+        if (refusing !== undefined) return Effect.fail(new WorkerPushFailed({ why: 'refused', said: refusing }))
+        git(checkout ?? '', 'push', '-q', input.url, `${input.commit}:refs/heads/${input.branch}`)
+        return Effect.succeed('pushed' as const)
+      }),
+  }
+  return {
+    platform,
+    pushes,
+    refuse: (said: string) => void (refusing = said),
+    checkoutOf: (worktree: string) => (checkout ??= checkoutThere(worktree)),
+  }
+}
+
+describe('a task on a worker that keeps its folder', () => {
+  it.live('ships its branch from its folder there, with the sign-in the home has to lend, none where it has none', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(
+      bare,
+      () => PASSED,
+      () => {},
+      { pushUrl: `file://${bare}` },
+    )
+    const worker = owning()
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '')
+      yield* placed(taskId, threadId)
+      const { path } = yield* worktreeOf(taskId)
+      const branch = taskBranch(bare) ?? ''
+      // What the lead committed there since its pull request opened: it comes home, then goes up from there.
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      yield* ship(taskId)
+      // Asked of the worker the task is on, from its folder there: the address as it is, and no sign-in, as a file has none.
+      assert.deepStrictEqual(worker.pushes, [{ workerId, projectId, worktree: path, url: `file://${bare}`, commit: retry, branch }])
+      assert.strictEqual(git(bare, 'rev-parse', branch), retry)
+      // Althar keeps what it pushed, as for a push from here.
+      assert.strictEqual(git(path, 'rev-parse', `refs/althar/pushed/${branch}`), retry)
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live('pushes from the home where its worker can’t sign in to the host, and not where the host refuses what it pushed', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(
+      bare,
+      () => PASSED,
+      () => {},
+      { pushUrl: `file://${bare}` },
+    )
+    const worker = owning()
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '')
+      yield* placed(taskId, threadId)
+      const { path } = yield* worktreeOf(taskId)
+      const branch = taskBranch(bare) ?? ''
+      const before = git(bare, 'rev-parse', branch)
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      const changes = yield* Changes
+      const url = (yield* cards(projectId))[0]?.change?.url ?? ''
+      // The host refuses what went up there: so it would from here, and nothing goes from the home behind it.
+      worker.refuse(' ! [remote rejected] HEAD -> branch (pre-receive hook declined)')
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(changes.push(taskId, retry, url))), ['PushRefused', 'refused', 'PushRefused'])
+      assert.strictEqual(git(bare, 'rev-parse', branch), before)
+      // Nothing lent, the worker's own git can't sign in there: the home's, as the person's own, pushes the same commit.
+      worker.refuse('git@github.com: Permission denied (publickey).')
+      yield* changes.push(taskId, retry, url)
+      // Each asked of the worker first, Althar's own push of what the lead committed among them.
+      assert.isTrue(worker.pushes.every((one) => one.workerId === workerId && one.commit === retry))
+      assert.strictEqual(git(bare, 'rev-parse', branch), retry)
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+})
+
 describe('a task whose last work is still on its worker', () => {
   it.live('holds Ship while its worker can’t push, its card saying why, and ships what the worker pushes once it can', () => {
     const { working, bare } = hosted()

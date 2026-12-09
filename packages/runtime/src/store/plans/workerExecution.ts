@@ -318,6 +318,29 @@ export interface WorkerExecutionPlatform {
    */
   readonly ownedOn?: (find: (workerId: string) => Promise<WorkerOwned>) => void
   /**
+   * How a task's folder opens on its worker, by the home's worktree of it, as a command's would: given once by the runtime,
+   * which knows the task's repositories and setup. None where the worktree is no task's on a worker.
+   */
+  readonly openingOn?: (find: (worktree: string) => Promise<WorkerOpening | null>) => void
+  /**
+   * Pushes a commit of a task's repository to its code host as its branch, from the task's folder on the worker that owns
+   * it (ADR-103), with the sign-in the home lends: its folder there opened for it where nothing of the task has it open, and
+   * the commit brought there first where the home made it (its commits credited). `here` where that worker can't push from
+   * a folder of the task's own (an older release): the home pushes its own copy. Fails with git's words there (`refused`),
+   * or as the worker isn't connected (`away`).
+   */
+  readonly pushBranch?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly url: string
+      readonly header?: string
+      readonly commit: string
+      /** The branch there. */
+      readonly branch: string
+      /** The commit the branch must still be on there for this to replace it (empty: it mustn't be there yet); none, never forced. */
+      readonly lease?: string
+    },
+  ) => Effect.Effect<'pushed' | 'here', WorkerPushFailed>
+  /**
    * Whether a connected worker can fetch a repository from its code host, with the sign-in the home lends it (`header`) or
    * else its own, as it finds now: its check of a project. Fails with words where it can't be asked (not connected, or a
    * release that takes its code from its home).
