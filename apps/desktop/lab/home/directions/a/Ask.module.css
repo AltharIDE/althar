@@ -1,0 +1,50 @@
+/* The composer opens the middle, as the page's one thing to do. */
+.ask {
+  padding-top: 18px;
+}
+.composer {
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+}
+
+/* An open chat fills the middle, edge to edge, under the bar. */
+.open {
+  position: absolute;
+  inset: 0;
+}
+
+/* The chats, under the projects */
+.chats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.chatsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  padding: 0 6px 6px 12px;
+}
+.chatsTitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.moved {
+  margin: 4px 12px 0;
+  font-size: 12px;
+  color: var(--t-2);
+}
+.foot {
+  margin: 6px 12px 0;
+  font-size: 11.5px;
+  color: var(--t-3);
+}

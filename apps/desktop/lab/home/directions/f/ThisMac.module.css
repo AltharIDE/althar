@@ -1,0 +1,193 @@
+/* The computer, as the page's title */
+.title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 4px;
+}
+.glyph {
+  flex: none;
+  color: var(--t-2);
+}
+.titleWords {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.name {
+  margin: 0;
+  font: 640 30px/1.15 var(--font-display);
+  letter-spacing: -0.028em;
+  color: var(--t-1);
+}
+.facts {
+  font-size: 13.5px;
+  color: var(--t-2);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 5px 10px;
+  border-radius: 10px;
+}
+.row:hover {
+  background: var(--line);
+}
+.lead {
+  flex: none;
+  color: var(--t-3);
+}
+.words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--t-1);
+}
+.sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.address {
+  margin-left: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t-2);
+}
+
+/* How much of this Mac a task takes, in figures that keep their width */
+.load {
+  flex: none;
+  display: grid;
+  grid-template-columns: 34px auto 62px;
+  align-items: baseline;
+  column-gap: 4px;
+  text-align: right;
+}
+.figure {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t-2);
+  font-variant-numeric: tabular-nums;
+}
+.unit {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--t-4);
+}
+.apart {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+
+/* How long it has run; on hover, Open and Stop in its place */
+.since {
+  flex: none;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.acts {
+  flex: none;
+  display: none;
+  gap: 2px;
+}
+.row:hover .acts,
+.row:focus-within .acts {
+  display: inline-flex;
+}
+.row:hover .since,
+.row:focus-within .since {
+  display: none;
+}
+.said {
+  margin: 4px 10px 0;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+
+/* The room left: one bar, what's used, what Althar can give back, what's free */
+.free {
+  font-size: 12.5px;
+  color: var(--t-2);
+  font-variant-numeric: tabular-nums;
+}
+.disk {
+  display: flex;
+  height: 8px;
+  margin: 2px 4px 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--track);
+}
+.used {
+  background: var(--n-5);
+  transition: width var(--move) var(--ease-move);
+}
+.back {
+  background: var(--t-3);
+  transition: width var(--move) var(--ease-move);
+}
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 3px;
+  background: var(--t-3);
+}
+.swatch[data-cleared] {
+  background: var(--track);
+}
+.size {
+  flex: none;
+  min-width: 52px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t-2);
+  font-variant-numeric: tabular-nums;
+}
+.clear {
+  flex: none;
+}
+.done {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 64px;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
