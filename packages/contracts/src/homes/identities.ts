@@ -134,5 +134,11 @@ export const ConnectionInfo = Schema.Struct({
    * network. Absent from homes without one; older clients ignore it.
    */
   relays: Schema.optional(RelayNames),
+  /**
+   * How the home works out each kind of object it sends on the feed (sync, Phase 1), by kind, as a number it raises where
+   * it changes what an object says rather than its shape: a client drops what it kept of a kind whose number moved, and
+   * reads it again. Absent from homes before objects; older clients ignore it.
+   */
+  projections: Schema.optional(Schema.Record(Schema.String, Schema.Int)),
 })
 export type ConnectionInfo = typeof ConnectionInfo.Type

@@ -64,3 +64,6 @@ export * from './workers/workerPreview'
 export * from './workers/workerSnapshot'
 
 export * from './messages/goals'
+
+export * from './sync/objects'
+export * from './sync/touches'

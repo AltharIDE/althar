@@ -5270,6 +5270,113 @@
       "required": ["product", "key", "title", "url"],
       "type": "object"
     },
+    "CardObject": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Cursor"
+        },
+        "calls": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BoardCall"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "allOf": [
+                      {
+                        "not": {
+                          "enum": ["permission", "stuck", "question", "checkout"]
+                        }
+                      }
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind"],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "here": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "deviceId": {
+                  "type": "string"
+                },
+                "localTaken": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["taskId"],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["deviceId", "localTaken"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["card"],
+          "type": "string"
+        },
+        "onHome": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardTask"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turnsAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "id", "projectId", "at", "task", "calls", "onHome", "settled", "turnsAt"],
+      "type": "object"
+    },
     "ChangeSummary": {
       "additionalProperties": true,
       "properties": {
@@ -7121,6 +7228,21 @@
         },
         "positions": {
           "$ref": "#/$defs/FeedPositions"
+        },
+        "projections": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "relays": {
           "anyOf": [
@@ -12751,6 +12873,41 @@
         }
       ]
     },
+    "GoneObject": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Cursor"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["gone"],
+          "type": "string"
+        },
+        "of": {
+          "anyOf": [
+            {
+              "enum": ["card", "item", "project"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["card", "item", "project"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "of", "id", "at"],
+      "type": "object"
+    },
     "GraphRound": {
       "additionalProperties": true,
       "properties": {
@@ -13423,11 +13580,64 @@
             "checkpoint": {
               "$ref": "#/$defs/FeedCheckpoint"
             },
+            "command": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommandId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "cursor": {
               "$ref": "#/$defs/Cursor"
             },
             "log": {
               "$ref": "#/$defs/FeedLog"
+            },
+            "objects": {
+              "anyOf": [
+                {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/CardObject"
+                      },
+                      {
+                        "$ref": "#/$defs/ItemObject"
+                      },
+                      {
+                        "$ref": "#/$defs/ProjectObject"
+                      },
+                      {
+                        "$ref": "#/$defs/GoneObject"
+                      },
+                      {
+                        "additionalProperties": true,
+                        "properties": {
+                          "kind": {
+                            "allOf": [
+                              {
+                                "not": {
+                                  "enum": ["card", "item", "project", "gone"]
+                                }
+                              }
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": ["kind"],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "projectId": {
               "anyOf": [
@@ -17027,6 +17237,148 @@
       "required": ["product", "ref", "key", "title", "url", "status", "priority", "container"],
       "type": "object"
     },
+    "ItemObject": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Cursor"
+        },
+        "id": {
+          "type": "string"
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingItem"
+            },
+            {
+              "$ref": "#/$defs/SmallChangeItem"
+            },
+            {
+              "$ref": "#/$defs/ModelMoveItem"
+            },
+            {
+              "$ref": "#/$defs/MergeLineItem"
+            },
+            {
+              "$ref": "#/$defs/UserMessageItem"
+            },
+            {
+              "$ref": "#/$defs/AgentTextItem"
+            },
+            {
+              "$ref": "#/$defs/ToolCallItem"
+            },
+            {
+              "$ref": "#/$defs/PlanItem"
+            },
+            {
+              "$ref": "#/$defs/NoticeItem"
+            },
+            {
+              "$ref": "#/$defs/StepResultItem"
+            },
+            {
+              "$ref": "#/$defs/TaskItem"
+            },
+            {
+              "$ref": "#/$defs/ArrivalItem"
+            },
+            {
+              "$ref": "#/$defs/QuestionItem"
+            },
+            {
+              "$ref": "#/$defs/RunItem"
+            },
+            {
+              "$ref": "#/$defs/IssueDraftItem"
+            },
+            {
+              "$ref": "#/$defs/SetupItem"
+            },
+            {
+              "$ref": "#/$defs/PushRequestItem"
+            },
+            {
+              "$ref": "#/$defs/ReviewDraftItem"
+            },
+            {
+              "$ref": "#/$defs/IssueChangesItem"
+            },
+            {
+              "$ref": "#/$defs/AutomationItem"
+            },
+            {
+              "$ref": "#/$defs/PicturesItem"
+            },
+            {
+              "$ref": "#/$defs/TaskAskItem"
+            },
+            {
+              "$ref": "#/$defs/CanvasItem"
+            },
+            {
+              "$ref": "#/$defs/ArtifactItem"
+            },
+            {
+              "additionalProperties": true,
+              "properties": {
+                "kind": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "setting",
+                          "small_change",
+                          "model_move",
+                          "merge_line",
+                          "user_message",
+                          "agent_message",
+                          "agent_thought",
+                          "tool_call",
+                          "plan",
+                          "notice",
+                          "step_result",
+                          "task",
+                          "arrival",
+                          "question",
+                          "run",
+                          "issue_draft",
+                          "setup",
+                          "push_request",
+                          "review_draft",
+                          "issue_changes",
+                          "automation",
+                          "pictures",
+                          "task_ask",
+                          "canvas",
+                          "artifact"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": ["kind"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": ["item"],
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": ["kind", "id", "threadId", "at", "item"],
+      "type": "object"
+    },
     "KeptSetup": {
       "additionalProperties": true,
       "properties": {
@@ -18974,6 +19326,34 @@
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
     },
+    "ObjectsWanted": {
+      "additionalProperties": true,
+      "properties": {
+        "kinds": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "threads": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 200,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["kinds"],
+      "type": "object"
+    },
     "OfferedPullRequest": {
       "additionalProperties": true,
       "properties": {
@@ -20086,6 +20466,31 @@
         }
       },
       "required": ["id", "body", "createdAt", "keptBy"],
+      "type": "object"
+    },
+    "ProjectObject": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Cursor"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["project"],
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectSummary"
+        },
+        "settledTotal": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": ["kind", "id", "at", "project", "settledTotal"],
       "type": "object"
     },
     "ProjectRepository": {
@@ -41957,6 +42362,16 @@
                 "type": "null"
               }
             ]
+          },
+          "objects": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ObjectsWanted"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -41997,6 +42412,16 @@
             "anyOf": [
               {
                 "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "objects": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ObjectsWanted"
               },
               {
                 "type": "null"

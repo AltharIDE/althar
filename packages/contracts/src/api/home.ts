@@ -2,12 +2,14 @@ import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
 import { FeedCheckpoint, FeedLog, FeedPosition, FeedPositions } from '../homes/identities'
 import { KnownArray, OpenLiterals, OpenUnion } from '../versions/open'
+import { FeedObjects, ObjectsWanted } from '../sync/objects'
 import { call, ClientAuthority, command, stream } from './rpc'
 import {
   AccountStatus,
   BackgroundCommand,
   BoardCall,
   BoardTask,
+  CommandId,
   ContextUse,
   Cursor,
   Launch,
@@ -244,6 +246,18 @@ export const WatchEvent = Schema.Union([
     /** On a task's change that was a rename: the title it was given, and whether an agent (a lead or the coordinator) gave it, not the person. */
     renamedTo: Schema.optional(Schema.String),
     renamedByAgent: Schema.optional(Schema.Boolean),
+    /**
+     * To a watch that asked for objects (`objects`): what the change moved of the kinds it asked for, as the home made
+     * them, at or after it (sync, Phase 1). Each goes once a batch, with the last of its changes that moved it, so one
+     * that moved again later in the batch comes with the later change. Absent where it moved none the watch asked for: a
+     * client reads again what it touched, as before.
+     */
+    objects: Schema.optional(FeedObjects),
+    /**
+     * To a watch of whoever made it: the command that caused it, which a press the client still holds lets go on (sync
+     * 1.5). Absent where none did, as Althar's own work, and to everyone else's watches.
+     */
+    command: Schema.optional(CommandId),
   }),
   Schema.Struct({
     _tag: Schema.Literal('Streaming'),
@@ -393,9 +407,15 @@ export const HomeApi = RpcGroup.make(
    * A log that begins while it watches, a project made meanwhile, comes from its start: the client learns of it there.
    * One it holds no place in that has changes already is read again from where it stands (`SnapshotRequired`,
    * `unheld`), whenever it began; so is a log its place can't go on from, and the others go on as they were. Refused
-   * whole, as `SnapshotRequired` (`elsewhere`), for places of another home. With `deltas`, as `Watch`.
+   * whole, as `SnapshotRequired` (`elsewhere`), for places of another home. With `deltas`, as `Watch`. With `objects`,
+   * each change comes with what it moved of the kinds asked for (`Changed`'s `objects`), as `Watch`.
    */
-  stream('WatchFrom', { positions: FeedPositions, deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
+  stream(
+    'WatchFrom',
+    { positions: FeedPositions, deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted) },
+    HeardEvent,
+    { socket: true },
+  ),
   /** The runtime's version and the agents on this machine. Sign-in is checked at most once a minute, unless `recheck`. */
   call('Status', { recheck: Schema.optional(Schema.Boolean) }, Status, { socket: true }),
   /** What the home's computer is: its system, cores, memory, room and git. */
@@ -416,7 +436,14 @@ export const HomeApi = RpcGroup.make(
   /**
    * What changes from now, on every log, for a client that holds no places: one that resumes watches from them
    * (`WatchFrom`). With `deltas`, an agent's message as it streams comes as what was added since this watch last sent
-   * it (`Streaming`'s `offset`), not whole each time.
+   * it (`Streaming`'s `offset`), not whole each time. With `objects`, each change comes with what it moved of the kinds
+   * asked for, and of a thread's items those of the threads named, which a client puts in what it holds rather than read
+   * again; a kind it doesn't know is passed over. A client that asks for none is sent none.
    */
-  stream('Watch', { deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
+  stream(
+    'Watch',
+    { deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted) },
+    HeardEvent,
+    { socket: true },
+  ),
 ).middleware(ClientAuthority)
