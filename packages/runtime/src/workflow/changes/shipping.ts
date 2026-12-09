@@ -784,6 +784,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (seen.state !== 'open') return
       const workspace = yield* worktreeOf(taskId, seen.url)
       if (workspace === undefined || !existsSync(workspace.path)) return
+      // On a worker, what its lead did is read from there first, into the home's copy, publishing nothing: what goes up is
+      // decided below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
+      if ((yield* fromWorker(taskId)) !== null) return
       const sent = yield* sentTo(link.projectId, seen.url)
       const here = yield* aheadOf(workspace.path, null, [sent, seen.headSha])
       // Held for Ship, what the person's turns committed goes up with Ship alone, after its review: its card offers Ship. Held
@@ -820,9 +823,6 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   /** What `pushLeftOn` does once it knows there is something to push: asks the host, then pushes or holds. */
   const pushLeftTo = (taskId: string, link: LinkRow, workspace: { readonly path: string; readonly branch: string }, sent: string | null) =>
     Effect.gen(function* () {
-      // On a worker, what its lead did goes up from there itself: where it can't, nothing goes up as its turn ends, and its card
-      // says why, with Try again; it goes up with its next turn's end, once it can.
-      if ((yield* fromWorker(taskId)) !== null) return
       const seen = yield* decodeSnapshot(link.snapshot)
       const { snapshot, host, repository } = yield* current(taskId, seen.url)
       // As its host has it now: one merged since Althar last asked takes nothing more (ADR-034).

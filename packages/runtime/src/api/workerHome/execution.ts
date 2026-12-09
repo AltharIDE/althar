@@ -13,7 +13,7 @@ import type {
   WorkerOpening,
   WorkerSetupOutcome,
 } from '../../store/plans/workerExecution'
-import { WorkerPushFailed } from '../../store/plans/workerExecution'
+import { WORK_REF, WorkerPushFailed } from '../../store/plans/workerExecution'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import {
   HELPER_GONE,
@@ -67,8 +67,9 @@ const PUSH_SAID_MOST = 16_384
 /** A word for a shell, as it is. */
 const shellWord = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
 /**
- * The script a worker pushes a task's branch with, in the task's folder there (`pushIn`): what it pushed last, with `dirty`
- * where something there isn't committed. Never asks for a password: one it hasn't is said as git says it.
+ * The script a worker pushes a task's branch with, in the task's folder there (`pushIn`), to its own ref on the host
+ * (`WORK_REF`), forced, as nobody else writes there: what it pushed last, with `dirty` where something there isn't
+ * committed. Never asks for a password: one it hasn't is said as git says it.
  */
 export const pushScript = (url: string, branch: string) =>
   [
@@ -83,7 +84,7 @@ export const pushScript = (url: string, branch: string) =>
     `trap 'rm -rf "$t"' EXIT`,
     'git init -q --bare --object-format="$f" "$t"',
     `printf '%s\\n' "$o" > "$t/objects/info/alternates"`,
-    `git -C "$t" push --porcelain --no-verify ${shellWord(url)} "$h":${shellWord(`refs/heads/${branch}`)}`,
+    `git -C "$t" push --porcelain --no-verify ${shellWord(url)} "+$h":${shellWord(`${WORK_REF}${branch}`)}`,
     'echo "althar-pushed $h${d:+ dirty}"',
   ].join('\n')
 /** What git said of a push that didn't go, as the host said it where it did: its own lines, not its progress. */
@@ -252,6 +253,11 @@ export const workerExecution = (
      * of what it did, so the folder stays open there, its work with it, until a push takes it all or its task settles.
      */
     unpushed: boolean
+    /**
+     * The repositories of it, by their worktree here, whose last push took all of their work, nothing running there: it is
+     * pushed once each of its repositories is, not its first. Anything starting there empties it.
+     */
+    pushedClean: Set<string>
     /** Pushes under way from it: it stays open for them. */
     pushing: number
     /** Its task settled, or moved off: it closes once nothing uses it, pushed or not. */
@@ -562,6 +568,7 @@ export const workerExecution = (
       Effect.sync(() => {
         hold[kind] += 1
         // What runs there may change its work: the worker's copy of it is the task's only one until it is pushed.
+        hold.pushedClean.clear()
         if (!hold.unpushed) {
           hold.unpushed = true
           save(hold)
@@ -630,6 +637,7 @@ export const workerExecution = (
         closed: false,
         // Opened from the home's copy, it has nothing more yet; taken up again, it has what was done there unless pushed since.
         unpushed: input.unpushed ?? false,
+        pushedClean: new Set(),
         pushing: 0,
       }
       hold = made
@@ -1708,7 +1716,11 @@ export const workerExecution = (
         // All of it there is on its host now: the folder may close once nothing uses it. Held only by its taking up after a
         // restart (`lingering`), nothing writes there: what went up is all of it.
         const using = found.hold.agents - (found.hold.lingering === true ? 1 : 0) + found.hold.commands
-        if (!pushed.dirty && using === 0 && found.hold.unpushed) {
+        if (!pushed.dirty && using === 0) found.hold.pushedClean.add(input.worktree)
+        else found.hold.pushedClean.delete(input.worktree)
+        // Each of its repositories pushed, not only this one: the folder holds them all, and closing it removes them all.
+        const all = found.hold.entries.every((entry) => found.hold.pushedClean.has(entry.worktree))
+        if (all && found.hold.unpushed) {
           found.hold.unpushed = false
           save(found.hold)
           letGo(found.hold)

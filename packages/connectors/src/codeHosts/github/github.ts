@@ -701,7 +701,8 @@ export const GITHUB_HOSTING: Hosting = {
   ownVerdicts: false,
   themedPictures: true,
   mergesAtHead: true,
-  autoMergesAtHead: true,
+  // Its auto-merge checks the head only as it is turned on: a later push by a writer leaves it on, so it merges that head.
+  autoMergesAtHead: false,
   rerunsWhole: false,
   // An app is mentioned by its name, its login without `[bot]`: `@claude` asks `claude[bot]`.
   mentions: (body, login) => mentioned(body, login.replace(/\[bot\]$/i, '')),

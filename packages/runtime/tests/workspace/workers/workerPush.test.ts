@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { type ProjectWorker, readyText, readyWordOf } from '@althar/contracts'
@@ -43,7 +42,8 @@ const hermes: ProjectWorker = {
  */
 const pushing = () => {
   let checkout: string | undefined
-  const failing: Array<WorkerPushFailed> = []
+  // Until it is cleared, as a worker signed out or away stays so: a push the task's turn ending asks meanwhile fails too.
+  let failing: WorkerPushFailed | undefined
   const asked: Array<{ readonly projectId: string; readonly worktree: string; readonly url: string; readonly branch: string }> = []
   const platform: WorkerExecutionPlatform = {
     list: () => [hermes],
@@ -51,15 +51,15 @@ const pushing = () => {
     pushFrom: (input) =>
       Effect.suspend((): WorkerPush => {
         asked.push({ projectId: input.projectId, worktree: input.worktree, url: input.url, branch: input.branch })
-        const failure = failing.shift()
-        if (failure !== undefined) return Effect.fail(failure)
+        if (failing !== undefined) return Effect.fail(failing)
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
   }
   return {
     platform,
     asked,
-    fails: (why: WorkerPushFailed['why'], said: string) => void failing.push(new WorkerPushFailed({ why, said })),
+    fails: (why: WorkerPushFailed['why'], said: string) => void (failing = new WorkerPushFailed({ why, said })),
+    clears: () => void (failing = undefined),
     checkoutOf: (worktree: string) => (checkout ??= checkoutThere(worktree)),
   }
 }
@@ -124,25 +124,32 @@ describe('a task’s work pushed from its worker', () => {
         // The lead's work on the worker since: a commit there only.
         const there = worker.checkoutOf(path)
         const retry = commitThere(there, 'retry.txt', 'twice\n', 'Retry twice')
-        // And the home's copy, changed since on its own: a commit only here, and an edit not committed.
+        // And the home's copy, changed since on its own: a commit only here, an edit not committed, and a file git doesn't
+        // track yet where the worker's commit puts one.
         writeFileSync(join(path, 'here.txt'), 'here only\n')
         git(path, 'add', 'here.txt')
         git(path, 'commit', '-q', '-m', 'Here only')
         const here = git(path, 'rev-parse', 'HEAD')
         writeFileSync(join(path, 'README.md'), '# Meridian, edited here\n')
+        writeFileSync(join(path, 'retry.txt'), 'the home’s own, untracked\n')
+        const published = git(bare, 'rev-parse', `refs/heads/${branch}`)
         assert.isNull(yield* fromWorker(taskId))
-        // The worker pushed its branch to the host the task's pull request is on, from the task's folder there.
+        // The worker pushed to the host the task's pull request is on, from the task's folder there, to Althar's own ref: the
+        // branch the pull request follows hasn't moved, as nothing is published by reading the worker's work.
         assert.deepStrictEqual(worker.asked, [{ projectId, worktree: path, url: bare, branch }])
-        assert.strictEqual(git(bare, 'rev-parse', `refs/heads/${branch}`), retry)
-        // The home's copy is at what it pushed, its files too, and knows it is on the host.
+        assert.strictEqual(git(bare, 'rev-parse', `refs/althar/work/${branch}`), retry)
+        assert.strictEqual(git(bare, 'rev-parse', `refs/heads/${branch}`), published)
+        // The home's copy is at what it pushed, its files too, and isn't taken to be published.
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
         assert.strictEqual(readFileSync(join(path, 'README.md'), 'utf8'), '# Meridian\n')
+        assert.strictEqual(readFileSync(join(path, 'retry.txt'), 'utf8'), 'twice\n')
         assert.strictEqual(git(path, 'status', '--porcelain'), '')
-        assert.strictEqual(has(path, `refs/althar/pushed/${branch}`), retry)
+        assert.notStrictEqual(has(path, `refs/althar/pushed/${branch}`), retry)
         assert.strictEqual(has(path, `refs/remotes/althar-worker/${branch}`), retry)
-        // What it had of its own is kept, never lost: its commit, and its edit.
+        // What it had of its own is kept, never lost: its commit, its edit, and the untracked file the move wrote over.
         assert.strictEqual(has(path, `refs/althar/left/${branch}/commits`), here)
         assert.strictEqual(git(path, 'show', `refs/althar/left/${branch}/files:README.md`), '# Meridian, edited here')
+        assert.strictEqual(git(path, 'show', `refs/althar/left/${branch}/files:retry.txt`), 'the home’s own, untracked')
         // Pushed again with nothing new, nothing more is kept, and nothing moves.
         assert.isNull(yield* fromWorker(taskId))
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
@@ -151,6 +158,55 @@ describe('a task’s work pushed from its worker', () => {
       }).pipe(Effect.provide(onRuntime(worker.platform, github)))
     },
   )
+
+  it.live('moves nothing of the home’s copy where what it has that isn’t committed can’t be kept, and says so', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const worker = pushing()
+    return Effect.gen(function* () {
+      const { projectId, taskId, path } = yield* onWorker(working)
+      commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      const before = git(path, 'rev-parse', 'HEAD')
+      // A file of the home's copy git can't read, so it can't be kept: the copy isn't moved over it.
+      const locked = join(path, 'locked.txt')
+      writeFileSync(locked, 'the home’s own\n')
+      chmodSync(locked, 0o000)
+      try {
+        const refused = (yield* fromWorker(taskId)) as { readonly _tag?: string; readonly why?: string; readonly said?: string } | null
+        assert.deepStrictEqual([refused?._tag, refused?.why], ['NotHome', 'push'])
+        assert.include(refused?.said, 'couldn’t be kept, so it wasn’t moved')
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), before)
+        assert.include((yield* cards(projectId))[0]?.notHome, 'couldn’t be kept')
+      } finally {
+        chmodSync(locked, 0o644)
+      }
+      // Readable again: it is kept, and the copy moves.
+      assert.isNull(yield* fromWorker(taskId))
+      assert.notStrictEqual(git(path, 'rev-parse', 'HEAD'), before)
+      assert.strictEqual(readFileSync(locked, 'utf8'), 'the home’s own\n')
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live('pushes by itself, where the project does, a commit only on the worker, though this Mac is at what went up last', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const worker = pushing()
+    return Effect.gen(function* () {
+      const { projectId, taskId, path } = yield* onWorker(working)
+      const branch = taskBranch(bare) ?? ''
+      // This Mac's copy is at the pull request's head; the lead's new commit is on the worker only.
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), git(bare, 'rev-parse', `refs/heads/${branch}`))
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      // What the lead left goes up as the project's rules push it, read from the worker first: the pull request has it.
+      yield* (yield* Changes).pushNow({ projectId })
+      yield* until(
+        Effect.sync(() => git(bare, 'rev-parse', `refs/heads/${branch}`)),
+        (head) => head === retry,
+      )
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
+      assert.isNull(yield* fromWorker(taskId))
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
 
   it.live('says why its push failed, in the host’s words, on the task’s card until one goes', () => {
     const { working, bare } = hosted()
@@ -183,26 +239,27 @@ describe('a task’s work pushed from its worker', () => {
         (yield* card).notHome,
         'hermes-box isn’t connected, so it can’t push the task’s branch now. Try again once it’s back.',
       )
-      // Refused by the host, as where someone else pushed the branch meanwhile: in git's own words there.
-      const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
-      git(elsewhere, 'clone', '-q', '-b', branch, bare, '.')
-      commitThere(elsewhere, 'other.txt', 'someone else\n', 'Someone else')
-      git(elsewhere, 'push', '-q', 'origin', branch)
+      // Back, and signed in: refused by the host, as a rule of its own there refuses it, in git's own words there.
+      worker.clears()
+      const hook = join(bare, 'hooks', 'pre-receive')
+      writeFileSync(hook, '#!/bin/sh\necho "a rule here refuses it" >&2\nexit 1\n', { mode: 0o755 })
       const refused = yield* fromWorker(taskId)
       assert.deepStrictEqual(said(refused).slice(0, 3), ['NotHome', 'push', 'hermes-box'])
-      assert.include(said(refused)[3], '[rejected]')
+      assert.include(said(refused)[3], 'a rule here refuses it')
       assert.include((yield* card).notHome, 'hermes-box couldn’t push the task’s branch.')
-      assert.include((yield* card).notHome, '[rejected]')
+      assert.include((yield* card).notHome, 'a rule here refuses it')
       // Nothing of the home's copy moved behind it.
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), pushed)
       // Try again, as the card's press asks it: refused with why while the host still refuses.
       const changes = yield* Changes
       assert.deepStrictEqual(said(yield* Effect.flip(changes.pushFromWorker(taskId))).slice(0, 3), ['NotHome', 'push', 'hermes-box'])
-      // The lead takes what was pushed meanwhile into its work there: tried again, it goes, and the card says nothing more of it.
-      git(there, 'pull', '-q', '--no-rebase', '--no-edit', bare, branch)
+      // The rule lifted: tried again, it goes, and the card says nothing more of it. The pull request's branch is the home's to
+      // publish, after what holds it.
+      rmSync(hook)
       yield* changes.pushFromWorker(taskId)
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), git(there, 'rev-parse', 'HEAD'))
-      assert.strictEqual(git(bare, 'rev-parse', `refs/heads/${branch}`), git(there, 'rev-parse', 'HEAD'))
+      assert.strictEqual(git(bare, 'rev-parse', `refs/althar/work/${branch}`), git(there, 'rev-parse', 'HEAD'))
+      assert.strictEqual(git(bare, 'rev-parse', `refs/heads/${branch}`), pushed)
       assert.isUndefined((yield* card).notHome)
       assert.notStrictEqual(readyWordOf(yield* card), readyText.blocked)
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))

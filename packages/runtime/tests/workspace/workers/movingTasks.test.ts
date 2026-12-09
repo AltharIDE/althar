@@ -254,8 +254,6 @@ describe('a task moving between the home and its workers', () => {
   it.live('moves a task one move at a time: one asked meanwhile goes once the first is over, from where it left it', () => {
     const { workers, asked, holdPush } = fleet()
     return Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const instance = yield* Instance
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)

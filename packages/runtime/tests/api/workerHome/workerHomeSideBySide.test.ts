@@ -50,8 +50,8 @@ const newerWorker = () => {
   }
   let kept: AgentKeptRuns | undefined
   let counter = 0
-  /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped. */
-  const failing = { reads: new Set<string>(), stops: false }
+  /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped; repositories with work not committed. */
+  const failing = { reads: new Set<string>(), stops: false, dirtyIn: new Set<string>() }
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   /** How each run ends without its home asking, as when the worker drops out. */
@@ -107,11 +107,11 @@ const newerWorker = () => {
         [...rootFiles.entries()]
           .filter(([at]) => at.startsWith(`${path}/`))
           .map(([at, text]) => ({ path: at.slice(path.length + 1), size: text.length })),
-      startCommand: async ({ command, output }) => {
-        // A push of the task's branch from the folder: it goes, all of it committed there.
+      startCommand: async ({ command, output, directory }) => {
+        // A push of the task's branch from the folder: it goes, all of it committed there unless said otherwise.
         if (command.includes('althar-pushed')) {
           asked.pushes.push(runId)
-          output(Buffer.from(`althar-pushed ${'c'.repeat(40)}\n`))
+          output(Buffer.from(`althar-pushed ${'c'.repeat(40)}${failing.dirtyIn.has(directory) ? ' dirty' : ''}\n`))
           return {
             exit: Promise.resolve({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.EXITED, exitCode: 0 }),
             stop: async () => undefined,
@@ -362,6 +362,61 @@ it.live('takes up a folder its worker kept while the home restarted, its work st
     yield* waitFor(() => worker.asked.stopped.includes(runId!))
     assert.isFalse(after.holds!({ workerId, projectId, worktree }))
     yield* Scope.close(scope, Exit.void)
+  }),
+)
+
+it.live('closes a folder of two repositories only once each is pushed, not its first: the second’s work stays there with it', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const api = repository()
+    const web = repository()
+    const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
+    const baseOf = (worktree: string) => ({ head: git(worktree, 'rev-parse', 'HEAD'), tree: git(worktree, 'rev-parse', 'HEAD^{tree}') })
+    const apiId = 'ws_' + '5'.repeat(32)
+    const webId = 'ws_' + '6'.repeat(32)
+    // A folder of both, kept by its worker through a restart of the home, what ran there not pushed.
+    const runId = 'war_' + '9'.repeat(32)
+    folders.set(
+      runId,
+      JSON.stringify({
+        projectId,
+        workspaceId: apiId,
+        entries: [
+          { worktree: api, directory: 'api', workspaceId: apiId, base: baseOf(api) },
+          { worktree: web, directory: 'web', workspaceId: webId, base: baseOf(web) },
+        ],
+      }),
+    )
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.zero,
+    )
+    service.homeTools!(3200)
+    const assignment: AgentRunAssignment = { runId, projectId, workspaceId: apiId, providerId: '' }
+    assert.deepStrictEqual(service.kept!.wants(workerId, assignment), { toolPort: 3200, repositories: [apiId, webId] })
+    service.kept!.taken(workerId, assignment, worker.agentOf(runId, '/worker/kept'))
+    yield* waitFor(() => service.holds!({ workerId, projectId, worktree: web }))
+    // As the home keeps it, through another restart: whether all of its work there is pushed, which lets it close.
+    const pushed = () => (JSON.parse(folders.get(runId) ?? '{}') as { readonly pushed?: true }).pushed === true
+    // The first pushed clean, nothing running: not pushed yet, as the second's work there isn't, so the folder stays.
+    worker.failing.dirtyIn.add('web')
+    yield* service.pushFrom!(push(api))
+    assert.isFalse(pushed())
+    assert.notInclude(worker.asked.stopped, runId)
+    assert.isTrue(service.holds!({ workerId, projectId, worktree: web }))
+    // The second with work not committed there: still not, and a push from it is the worker's, not "here".
+    assert.deepInclude(yield* service.pushFrom!(push(web)), { dirty: true })
+    assert.isFalse(pushed())
+    assert.notInclude(worker.asked.stopped, runId)
+    // All of the second committed and pushed too: now it is, and it closes.
+    worker.failing.dirtyIn.delete('web')
+    yield* service.pushFrom!(push(web))
+    assert.isTrue(pushed())
+    yield* waitFor(() => worker.asked.stopped.includes(runId))
+    assert.isFalse(service.holds!({ workerId, projectId, worktree: web }))
   }),
 )
 

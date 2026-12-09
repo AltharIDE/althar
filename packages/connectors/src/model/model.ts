@@ -656,7 +656,11 @@ export interface Hosting {
   readonly themedPictures: boolean
   /** A merge can be held to the head the person saw: not Bitbucket Cloud's, whose API merges what the branch holds. */
   readonly mergesAtHead: boolean
-  /** Its auto-merge, where `mergeWays` says it has one, is held to the head it was turned on at: not Data Center's, which takes no version. */
+  /**
+   * Its auto-merge, where `mergeWays` says it has one, is held to the head it was turned on at, to its landing: not Data
+   * Center's, which takes no version, nor GitHub's, which checks the head only as it is turned on, and stays on through a
+   * later push by anyone who may write. A press of the person's, which approves one head, merges plainly there.
+   */
   readonly autoMergesAtHead: boolean
   /** A check run again runs its whole pipeline again, on the same commit: Bitbucket Cloud's. */
   readonly rerunsWhole: boolean

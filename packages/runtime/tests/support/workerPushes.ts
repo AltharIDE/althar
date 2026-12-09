@@ -6,13 +6,14 @@ import { join } from 'node:path'
 import { realPath } from '@althar/testing'
 import { Effect } from 'effect'
 
-import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../src/store/plans/workerExecution'
+import { WORK_REF, type WorkerExecutionPlatform, WorkerPushFailed } from '../../src/store/plans/workerExecution'
 import { repository } from './support'
 
 /*
  * A task's checkout on its worker, as the worker has it, and its push from there (workspace/workers/workerPush.ts): the
- * worker's checkout is the task's own copy of its work, and the worker pushes its branch to the code host itself, never
- * forced, as the script it runs in the task's folder there does (`pushScript`, which api/workerHome's tests run itself).
+ * worker's checkout is the task's own copy of its work, and the worker pushes its branch to the code host itself, to a ref of
+ * Althar's own there that no pull request follows (`WORK_REF`), as the script it runs in the task's folder there does
+ * (`pushScript`, which api/workerHome's tests run itself). The branch itself goes up from the home's copy.
  */
 
 /** What a push from a task's folder on its worker gives the home, as the worker platform says it (`pushFrom`). */
@@ -57,13 +58,14 @@ export const commitThere = (checkout: string, file: string, text: string, messag
 }
 
 /**
- * The worker's push from its checkout, as its script there does it: its HEAD to `branch` at `url`, never forced, and never
- * asking for a password. What it pushed, and whether anything there isn't committed; else why not, in what git said there.
+ * The worker's push from its checkout, as its script there does it: its HEAD to Althar's own ref for `branch` at `url`
+ * (`WORK_REF`), forced, as nobody else writes there, and never asking for a password. What it pushed, and whether anything
+ * there isn't committed; else why not, in what git said there.
  */
 export const pushedFrom = (checkout: string, input: { readonly url: string; readonly branch: string }): WorkerPush =>
   Effect.suspend(() => {
     try {
-      execFileSync('git', ['push', '--porcelain', '--no-verify', input.url, `HEAD:refs/heads/${input.branch}`], {
+      execFileSync('git', ['push', '--porcelain', '--no-verify', input.url, `+HEAD:${WORK_REF}${input.branch}`], {
         cwd: checkout,
         stdio: 'pipe',
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },

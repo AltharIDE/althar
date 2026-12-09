@@ -680,7 +680,11 @@ named pull request, never every repository in a stack.
   yet included, and merges while this Mac sleeps. On GitHub that is
   `gh pr merge --auto`'s rule, as T3 Code and Orca use it: a pull request
   GitHub would merge now merges at once, any other gets auto-merge at the
-  head read. It holds the slot until a read shows the merge landed, and
+  head read. GitHub checks that head only as auto-merge is turned on, and a
+  later push by anyone who may write leaves it on, so the person's press,
+  which approves one head, merges plainly at it once green there; the line
+  takes auto-merge back off a head that moved as soon as it reads one. It
+  holds the slot until a read shows the merge landed, and
   the next starts again from the new head. An accepted merge keeps its slot
   even when its row moves or its errand is paused. A pause starts nothing
   more, but the accepted operation is read until it ends. If its result is

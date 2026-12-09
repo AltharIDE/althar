@@ -134,6 +134,8 @@ export interface FakeServiceOptions {
    * auto-merge turns on for it. Where nothing waits, GitHub merges it at once, as `gh pr merge --auto` does: unless said.
    */
   readonly rulesWait?: (number: number) => boolean
+  /** Its hosting facts over its product's, as a host whose auto-merge holds the head it was turned on at (GitLab's). */
+  readonly hosting?: Partial<Hosting>
 }
 
 /** What each product's adapter changes of an issue, as the fake takes them. */
@@ -732,7 +734,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       ...capabilitiesHere,
     },
     // What its product does its own way, as its adapter says; a tracker's alone has none, so a test of one never acts as a host.
-    hosting: products[product].hosting ?? noHosting(product),
+    // A tracker's reads fail on any fact, so its facts are spread only where a test gives some of its own.
+    hosting:
+      options.hosting === undefined
+        ? (products[product].hosting ?? noHosting(product))
+        : { ...(products[product].hosting ?? noHosting(product)), ...options.hosting },
     account: Effect.andThen(called('account'), Effect.succeed(account)),
     repository: (path) =>
       Effect.andThen(called('repository'), () => {

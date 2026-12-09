@@ -143,9 +143,14 @@ describe('a task whose last work is still on its worker', () => {
       assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), pushed)
       worker.back()
       yield* ship(taskId)
-      // The worker pushed its work, the home's copy is at it, and what went is all of it.
-      assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), retry)
+      // The worker pushed its work to Althar's own ref, and the home's copy is at it; Ship publishes the branch from there, as
+      // for a task here, and what went is all of it.
+      assert.strictEqual(git(bare, 'rev-parse', `refs/althar/work/${taskBranch(bare) ?? ''}`), retry)
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
+      yield* until(
+        Effect.sync(() => git(bare, 'rev-parse', taskBranch(bare) ?? '')),
+        (head) => head === retry,
+      )
       const [home] = yield* cards(projectId)
       assert.isUndefined(home?.notHome)
       assert.notStrictEqual(readyWordOf(home!), readyText.blocked)
@@ -194,9 +199,9 @@ describe('a task whose last work is still on its worker', () => {
       assert.strictEqual(git(working, 'rev-parse', 'main'), main)
       worker.back()
       yield* mergeHere(taskId)
-      // The worker pushed its branch first, to the project's own remote as the person's git reaches it, and the home took
-      // it: nothing of the lead's work there is left behind. What the person saw merged.
-      assert.strictEqual(git(origin, 'rev-parse', `refs/heads/${git(path, 'branch', '--show-current')}`), retry)
+      // The worker pushed its branch first, to Althar's own ref on the project's remote as the person's git reaches it, and the
+      // home took it: nothing of the lead's work there is left behind. What the person saw merged.
+      assert.strictEqual(git(origin, 'rev-parse', `refs/althar/work/${git(path, 'branch', '--show-current')}`), retry)
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
       assert.notStrictEqual(git(working, 'rev-parse', 'main'), main)
       assert.strictEqual(git(working, 'merge-base', '--is-ancestor', seen, 'main'), '')

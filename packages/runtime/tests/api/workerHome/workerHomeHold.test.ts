@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -283,7 +283,7 @@ it.live('runs a task’s command on its worker with no lead there, and its lead 
     assert.strictEqual(worker.asked.pushes.length, 1)
     assert.strictEqual(worker.asked.pushes[0]?.directory, '')
     assert.include(worker.asked.pushes[0]?.command, "'https://github.test/meridian/api.git'")
-    assert.include(worker.asked.pushes[0]?.command, "'refs/heads/althar/retry'")
+    assert.include(worker.asked.pushes[0]?.command, "'refs/althar/work/althar/retry'")
     yield* until(
       Effect.sync(() => worker.asked.stopped),
       (stopped) => stopped === 1,
@@ -530,62 +530,80 @@ const checkoutWorker = () => {
   return { pool, stoppedRuns: () => stopped, folder: () => folder ?? '', sh }
 }
 
-it.live('pushes the task’s branch from its folder with the worker’s own git, never forced, and says what git said where it can’t', () =>
-  Effect.gen(function* () {
-    const worktree = repository()
-    const git = (cwd: string, ...args: Array<string>) =>
-      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd })
-        .toString()
-        .trim()
-    // The task's code host: a bare repository the worker's git reaches by its address.
-    const host = mkdtempSync(join(tmpdir(), 'althar-host-'))
-    git(host, 'clone', '-q', '--bare', worktree, '.')
-    const worker = checkoutWorker()
-    const service = workerExecution(() => worker.pool)
-    const run = (line: string) => Effect.scoped(service.startCommand!({ ...command(worktree, opening(worktree)), command: line }))
-    // Run opens its folder: its command commits there, and leaves a file it built that isn't.
-    yield* run('printf committed > notes.md && git add notes.md && git commit -qm "On the worker" && printf built > out.txt')
-    const there = git(worker.folder(), 'rev-parse', 'HEAD')
-    // Its run over, the folder stays: the worker's checkout is the task's only copy of what it did.
-    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
-    // Pushed from there with the worker's own git: the commit, and the file it didn't commit said to be there still.
-    assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree, host)), { commit: there, dirty: true })
-    assert.strictEqual(git(host, 'rev-parse', 'refs/heads/althar/retry'), there)
-    assert.strictEqual(git(host, 'log', '-1', '--format=%s', 'refs/heads/althar/retry'), 'On the worker')
-    // Nothing of the checkout's own config or refs went: only the branch.
-    assert.deepStrictEqual(
-      git(host, 'for-each-ref', '--format=%(refname)')
-        .split('\n')
-        .toSorted((a, b) => a.localeCompare(b)),
-      ['refs/heads/althar/retry', 'refs/heads/main'],
-    )
-    // Not all of it committed there: the folder stays, with the file.
-    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
-    assert.strictEqual(worker.stoppedRuns(), 0)
-    // Someone else pushes the branch meanwhile: the worker's push, never forced, is refused, in git's own words.
-    const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
-    git(elsewhere, 'clone', '-q', '-b', 'althar/retry', host, '.')
-    git(elsewhere, 'commit', '-q', '--allow-empty', '-m', 'Someone else')
-    git(elsewhere, 'push', '-q', 'origin', 'althar/retry')
-    const someoneElse = git(elsewhere, 'rev-parse', 'HEAD')
-    yield* run('rm out.txt && printf more > more.md && git add more.md && git commit -qm "More on the worker"')
-    const refused = yield* Effect.flip(service.pushFrom!(pushing(worktree, host)))
-    assert.strictEqual(refused.why, 'refused')
-    assert.include(refused.said, '[rejected]')
-    assert.notInclude(refused.said, 'althar-pushed')
-    assert.strictEqual(git(host, 'rev-parse', 'refs/heads/althar/retry'), someoneElse)
-    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
-    // Its lead takes in what was pushed meanwhile: it goes, all of it committed, and the folder closes.
-    yield* run(`git fetch -q ${host} althar/retry && git merge -q --no-edit FETCH_HEAD`)
-    const merged = git(worker.folder(), 'rev-parse', 'HEAD')
-    assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree, host)), { commit: merged, dirty: false })
-    assert.strictEqual(git(host, 'rev-parse', 'refs/heads/althar/retry'), merged)
-    yield* until(
-      Effect.sync(() => worker.stoppedRuns()),
-      (stopped) => stopped === 1,
-    )
-    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
-  }),
+it.live(
+  'pushes the task’s branch from its folder with the worker’s own git, to Althar’s own ref only, and says what git said where it can’t',
+  () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const git = (cwd: string, ...args: Array<string>) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd })
+          .toString()
+          .trim()
+      // The task's code host: a bare repository the worker's git reaches by its address.
+      const host = mkdtempSync(join(tmpdir(), 'althar-host-'))
+      git(host, 'clone', '-q', '--bare', worktree, '.')
+      const worker = checkoutWorker()
+      const service = workerExecution(() => worker.pool)
+      const run = (line: string) => Effect.scoped(service.startCommand!({ ...command(worktree, opening(worktree)), command: line }))
+      // Run opens its folder: its command commits there, and leaves a file it built that isn't.
+      yield* run('printf committed > notes.md && git add notes.md && git commit -qm "On the worker" && printf built > out.txt')
+      const there = git(worker.folder(), 'rev-parse', 'HEAD')
+      // Its run over, the folder stays: the worker's checkout is the task's only copy of what it did.
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      // Pushed from there with the worker's own git: the commit, and the file it didn't commit said to be there still.
+      assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree, host)), { commit: there, dirty: true })
+      assert.strictEqual(git(host, 'rev-parse', 'refs/althar/work/althar/retry'), there)
+      assert.strictEqual(git(host, 'log', '-1', '--format=%s', 'refs/althar/work/althar/retry'), 'On the worker')
+      // Nothing of the checkout's own config or refs went, nor any branch: only Althar's own ref for it, which no pull request
+      // follows. The branch goes up from the home's copy, after what holds it.
+      assert.deepStrictEqual(
+        git(host, 'for-each-ref', '--format=%(refname)')
+          .split('\n')
+          .toSorted((a, b) => a.localeCompare(b)),
+        ['refs/althar/work/althar/retry', 'refs/heads/main'],
+      )
+      // Not all of it committed there: the folder stays, with the file.
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      assert.strictEqual(worker.stoppedRuns(), 0)
+      // Someone else pushes the branch meanwhile: the worker's push doesn't touch it, its own ref only.
+      const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
+      git(elsewhere, 'clone', '-q', host, '.')
+      git(elsewhere, 'checkout', '-q', '-b', 'althar/retry')
+      git(elsewhere, 'commit', '-q', '--allow-empty', '-m', 'Someone else')
+      git(elsewhere, 'push', '-q', 'origin', 'althar/retry')
+      const someoneElse = git(elsewhere, 'rev-parse', 'HEAD')
+      yield* run('rm out.txt && printf more > more.md && git add more.md && git commit -qm "More on the worker"')
+      const more = git(worker.folder(), 'rev-parse', 'HEAD')
+      assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree, host)), { commit: more, dirty: false })
+      assert.strictEqual(git(host, 'rev-parse', 'refs/althar/work/althar/retry'), more)
+      assert.strictEqual(git(host, 'rev-parse', 'refs/heads/althar/retry'), someoneElse)
+      // All of it pushed, nothing running there: the folder closes.
+      yield* until(
+        Effect.sync(() => worker.stoppedRuns()),
+        (stopped) => stopped === 1,
+      )
+      assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+      // A rule of the host's that refuses it: said in git's own words, and the folder stays.
+      yield* run('printf again > again.md && git add again.md && git commit -qm "Again on the worker"')
+      const hook = join(host, 'hooks', 'pre-receive')
+      writeFileSync(hook, '#!/bin/sh\necho "a rule here refuses it" >&2\nexit 1\n', { mode: 0o755 })
+      const refused = yield* Effect.flip(service.pushFrom!(pushing(worktree, host)))
+      assert.strictEqual(refused.why, 'refused')
+      assert.include(refused.said, 'a rule here refuses it')
+      assert.notInclude(refused.said, 'althar-pushed')
+      assert.strictEqual(git(host, 'rev-parse', 'refs/althar/work/althar/retry'), more)
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      rmSync(hook)
+      // The rule lifted: it goes, all of it committed, and the folder closes.
+      const merged = git(worker.folder(), 'rev-parse', 'HEAD')
+      assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree, host)), { commit: merged, dirty: false })
+      assert.strictEqual(git(host, 'rev-parse', 'refs/althar/work/althar/retry'), merged)
+      yield* until(
+        Effect.sync(() => worker.stoppedRuns()),
+        (stopped) => stopped === 2,
+      )
+      assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+    }),
 )
 
 it.live('keeps a folder open, the worker’s copy with it, until a push takes all of its work, and says why one didn’t', () =>

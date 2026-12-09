@@ -31,6 +31,7 @@ const host = (
   options: {
     readonly autoMerge?: boolean
     readonly rulesWait?: (number: number) => boolean
+    readonly hosting?: { readonly autoMergesAtHead: boolean }
     readonly product?: 'github' | 'bitbucket_dc'
     readonly waitsFor?: (method: string) => Effect.Effect<void>
     readonly conflictsOf?: (number: number) => boolean
@@ -243,8 +244,24 @@ describe('Merge when checks pass', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
-  it.live('turns the host’s auto-merge on where it has one held to a head, as GitHub’s while its rules wait', () => {
+  it.live('merges a press plainly at its head on GitHub, whose auto-merge stays on through a later push', () => {
     const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true })
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      assert.deepStrictEqual(
+        service.merged.map((one) => [one.number, one.how, one.head]),
+        [[number, 'merge', `head-${number}`]],
+      )
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('turns the host’s auto-merge on for a press where it is held to the head, as GitLab’s', () => {
+    const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true, hosting: { autoMergesAtHead: true } })
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
       const task = yield* taskOf(working, number)
@@ -278,7 +295,7 @@ describe('Merge when checks pass', () => {
   })
 
   it.live('pushed to or red once the host has it set to merge, it is taken out there first, then sent back', () => {
-    const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true })
+    const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true, hosting: { autoMergesAtHead: true } })
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
       const task = yield* taskOf(working, number)

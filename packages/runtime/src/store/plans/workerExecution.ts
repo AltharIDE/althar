@@ -16,6 +16,13 @@ import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../instance/config'
 
 /** A task’s accepted plan is the authority for where its processes run. */
+/**
+ * Where a worker's push of a task's branch goes on its code host: a ref of Althar's own beside the branch, which no pull
+ * request follows, so nothing is published by it. The home fetches it, and publishes the branch itself after what holds it
+ * (Held for Ship, the person's word, the pull request's own source), as it does a task that works here.
+ */
+export const WORK_REF = 'refs/althar/work/'
+
 export const taskWorker = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient

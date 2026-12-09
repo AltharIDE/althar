@@ -176,11 +176,11 @@ describe('a task on a worker bringing its branch up to date', () => {
       // Brought as the lead's folder there opened, before it was asked: main, at the commit the home has it at.
       assert.deepStrictEqual(took, [`refs/heads/main ${main}`])
       assert.strictEqual(git(checkout() ?? '', 'rev-parse', 'main'), main)
-      // Its merge went up from there and came into the home's copy, and is what Althar looked at: one round, resolved the
-      // first time.
+      // Its merge went up from there to Althar's own ref and came into the home's copy, and is what Althar looked at: one round,
+      // resolved the first time. The branch itself goes up from the home's copy, as a task's here does.
       const { path } = yield* worktreeOf(taskId)
       const merged = git(checkout() ?? '', 'rev-parse', 'HEAD')
-      assert.strictEqual(git(origin, 'rev-parse', `refs/heads/${git(path, 'branch', '--show-current')}`), merged)
+      assert.strictEqual(git(origin, 'rev-parse', `refs/althar/work/${git(path, 'branch', '--show-current')}`), merged)
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), merged)
       assert.strictEqual(git(path, 'merge-base', '--is-ancestor', main, 'HEAD'), '')
       assert.deepStrictEqual(

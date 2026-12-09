@@ -1,21 +1,25 @@
 import type { ChangeTarget } from '@althar/domain'
+import { cleanUp } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../connections/connections'
-import { NotHome } from '../../kit/errors/errors'
-import { branchRemoteIn, commitsOf, fetchedInto, git, gitOutcome, namedRemotes, PUSHED } from '../../kit/git/git'
+import { GitFailed, NotHome } from '../../kit/errors/errors'
+import { committerIdentity } from '../../kit/git/commitIdentity'
+import { branchRemoteIn, commitOf, commitsOf, fetchedRefs, git, gitOutcome, gitWith, namedRemotes } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
 import { touchCard } from '../../store/threads/cards'
 import { Instance } from '../../store/instance/instance'
-import { taskWorker } from '../../store/plans/workerExecution'
+import { taskWorker, WORK_REF } from '../../store/plans/workerExecution'
 import { workerCalled } from './workerRun'
 
 /*
- * A task whose lead works on a worker has its work there: the worker's checkout is the task's own copy of it, and the home's
- * worktree follows its branch on the code host. Before the home ships, merges or pushes the task, or settles a conflict
- * round on it, the worker pushes its branch there itself, with its own git sign-in, and the home fetches what it pushed:
- * nothing of the work is copied home any other way (ADR-103, 8 Dec 2026).
+ * A task whose lead works on a worker has its work there: the worker's checkout is the task's own copy of it. Before the home
+ * ships, merges or pushes the task, settles a conflict round on it, or moves it, the worker pushes its branch to the code
+ * host itself, with its own git sign-in, to a ref of Althar's own there (`WORK_REF`), and the home fetches that into its
+ * worktree: nothing of the work is copied home any other way (ADR-103, 8 Dec 2026). Reading the worker's work is apart from
+ * publishing it: the branch the pull request follows goes up from the home's copy, after what holds it, as a task's that
+ * works here does.
  */
 
 /**
@@ -66,24 +70,50 @@ const destinationOf = (folder: TaskFolder) =>
   })
 
 /**
- * The home's worktree moved to what its worker pushed: fetched from the host, then its branch and files set there. What the
- * home's copy had of its own that the push didn't (files changed here since, commits only here) is kept under
- * `refs/althar/left/`, never lost, and the home's copy follows the worker's.
+ * What the home's copy has that isn't committed, tracked or not (what git ignores aside), as a commit on its head, made in
+ * an index of its own so its real one stays as it was: null where there is nothing. Fails where git can't make it, so the
+ * copy isn't moved over what couldn't be kept.
  */
-const takenIn = (folder: TaskFolder, target: { readonly url: string; readonly header: string | null }, commit: string) =>
+const keptFiles = (worktree: string) =>
+  Effect.gen(function* () {
+    if ((yield* git(worktree, 'status', '--porcelain', '--untracked-files=all')).trim() === '') return null
+    const index = yield* git(worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'althar-left-index')
+    const env = { GIT_INDEX_FILE: index }
+    return yield* Effect.gen(function* () {
+      yield* gitWith(env, worktree, 'read-tree', 'HEAD')
+      yield* gitWith(env, worktree, 'add', '-A', '--', '.')
+      const tree = yield* gitWith(env, worktree, 'write-tree')
+      const { as } = yield* committerIdentity(worktree)
+      return yield* gitWith(as, worktree, 'commit-tree', tree, '-p', 'HEAD', '-m', 'What this copy had that its worker didn’t')
+    }).pipe(Effect.ensuring(cleanUp(index, 'the index a worker task’s copy was kept with')))
+  })
+
+/**
+ * The home's worktree moved to what its worker pushed: fetched from the host's ref of Althar's own (`WORK_REF`), then its
+ * branch and files set there. What the home's copy had of its own that the worker's didn't (files changed or added here
+ * since, commits only here) is kept under `refs/althar/left/` first, never lost; where it can't be kept, nothing moves.
+ * Nothing is published by it: the branch goes up from the home's copy, as a task's that works here does.
+ */
+const takenIn = (folder: TaskFolder, target: { readonly url: string; readonly header: string | null }) =>
   Effect.gen(function* () {
     const into = `${FROM_WORKER}${folder.branch}`
-    const fetched = yield* fetchedInto(folder.worktree, target, folder.branch, into)
-    // Pushed again since, by the worker or anyone: what the host has now, which holds what this push sent.
-    const at = fetched === commit ? commit : fetched
+    yield* fetchedRefs(folder.worktree, target, [{ from: `${WORK_REF}${folder.branch}`, into }])
+    const at = yield* commitOf(folder.worktree, into)
     const [here = null] = yield* commitsOf(folder.worktree, ['HEAD'])
     if (here === at) return
     const behind = here === null ? true : (yield* gitOutcome(folder.worktree, 'merge-base', '--is-ancestor', here, at)).code === 0
-    const edits = (yield* git(folder.worktree, 'stash', 'create').pipe(Effect.orElseSucceed(() => ''))).trim()
-    if (edits !== '') yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/files`, edits)
+    const files = yield* keptFiles(folder.worktree).pipe(
+      Effect.mapError(
+        (failed) =>
+          new GitFailed({
+            ...failed,
+            reason: `what this computer’s copy has that isn’t committed couldn’t be kept, so it wasn’t moved (${failed.stderr.trim() || 'git failed'}).`,
+          }),
+      ),
+    )
+    if (files !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/files`, files)
     if (!behind && here !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/commits`, here)
     yield* git(folder.worktree, 'reset', '--hard', '--quiet', at)
-    yield* git(folder.worktree, 'update-ref', `${PUSHED}${folder.branch}`, at)
   })
 
 /**
@@ -138,12 +168,12 @@ export const fromWorker = (taskId: string) =>
           pushed.failure.said,
         )
       if (pushed.success === 'here') continue
-      const taken = yield* Effect.result(takenIn(folder, target, pushed.success.commit))
+      const taken = yield* Effect.result(takenIn(folder, target))
       if (taken._tag === 'Failure')
         return yield* said(
           folder.projectId,
           'push',
-          `It went up, but this computer couldn’t fetch it back: ${taken.failure.reason ?? 'git failed.'}`,
+          `It went up from there, but this computer couldn’t take it in: ${taken.failure.reason ?? 'git failed.'}`,
         )
     }
     // Gone up: what its card said of the last push that didn't is past.
