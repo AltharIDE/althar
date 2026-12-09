@@ -76,12 +76,6 @@ export const runsOnText = {
         return `Can’t fetch ${unfit.repository}`
     }
   },
-  /** What a ready worker leaves to the lead to set up for this project's files; what it installs itself goes unsaid. */
-  needs: (worker: ProjectWorker) => {
-    const named = (name: string) => ({ bun: 'Bun', node: 'Node', python3: 'Python', go: 'Go' })[name] ?? name
-    const lead = (worker.needs ?? []).filter((need) => !need.installs).map((need) => named(need.name))
-    return lead.length > 0 ? `Needs ${lead.join(', ')}` : undefined
-  },
   note: (home: string) => `The setup and lead run on the worker, the review on ${home}.`,
   /** The home, until the window has read which it is: a remote window mustn't say This Mac meanwhile. */
   home: 'This home',
@@ -183,11 +177,8 @@ export const placementOf = ({
     ...workers.map((worker): LaunchPlace => {
       // Picked by name, one with no room now takes it too, which waits for it.
       const unfit = plan === undefined ? workerUnfit(worker, steps, repositories, true) : undefined
-      const needs = runsOnText.needs(worker)
       const hint =
-        unfit === undefined
-          ? [worker.busy ? runsOnText.queues(worker) : runsOnText.free(worker), ...(needs === undefined ? [] : [needs])].join(' · ')
-          : runsOnText.unfit(unfit, agentName)
+        unfit === undefined ? (worker.busy ? runsOnText.queues(worker) : runsOnText.free(worker)) : runsOnText.unfit(unfit, agentName)
       return {
         value: worker.workerId,
         label: workerName(worker),
