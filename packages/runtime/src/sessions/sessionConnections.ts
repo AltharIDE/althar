@@ -1428,6 +1428,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         projectId: thread.projectId,
         threadId: thread.threadId,
         sessionId,
+        trail: (running.contextTrail ??= {}),
         folders: foldersOf(thread),
         sandboxed: requestContext.sandbox !== undefined,
         ...(thread.role === 'task' ? { lead: definition.name, leadId: definition.id } : {}),
