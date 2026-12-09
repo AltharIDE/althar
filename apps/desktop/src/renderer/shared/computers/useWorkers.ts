@@ -33,6 +33,9 @@ export const text = {
   /** Why it takes no task yet: its sandbox, or each agent signed in there, none of which could start. */
   sandboxStops: 'Its agents’ sandbox can’t start',
   couldNotStart: (names: ReadonlyArray<string>) => `${new Intl.ListFormat(undefined).format(names)} couldn’t start`,
+  /** Why it takes no task of a project yet: its git can't fetch the project's repository from its code host. */
+  cantFetch: (repositories: ReadonlyArray<string>) =>
+    repositories.length === 1 ? `Can’t fetch ${repositories[0]}` : `Can’t fetch ${repositories.length} repositories`,
   free: (memory: string) => `${memory} memory free`,
   /** How busy it is against its number: 2 of 3 at work. */
   atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
@@ -123,9 +126,27 @@ export const workerStateOf = (worker: HomeWorker): WorkerState =>
       ? 'working'
       : worker.capacity?.freeMemoryMib === 0 || worker.capacity?.freeDiskMib === 0
         ? 'full'
-        : unreadyOf(worker) !== undefined || failedStartsOf(worker) !== undefined
+        : unreadyOf(worker) !== undefined || failedStartsOf(worker) !== undefined || cantFetchOf(worker).length > 0
           ? 'unready'
           : 'free'
+
+/**
+ * The repositories of a worker's projects its check found it can't fetch from their code host with its own sign-in: a task
+ * of that project there finds none of its code. None where it fetches each, or hasn't said, as an older worker doesn't.
+ */
+export const cantFetchOf = (worker: Pick<HomeWorker, 'access'>) =>
+  (worker.access ?? []).flatMap((access) =>
+    access.fetches
+      ? []
+      : [
+          {
+            repository: access.repository,
+            problem: access.problem ?? '',
+            ...(access.host === undefined ? {} : { host: access.host }),
+            ...(access.signIn === undefined ? {} : { signIn: access.signIn }),
+          },
+        ],
+  )
 
 /**
  * The agents signed in on a worker, each its check couldn't start, with why where it said: a task placed there finds no
@@ -213,6 +234,7 @@ export const computerWorkerOf = (
     // Offline, yet holding a task's workspace: it went offline during that task, and keeps it until it says it stopped.
     stranded: !worker.connected && worker.busy,
     ...(unreadyOf(worker) === undefined ? {} : { unready: unreadyOf(worker) }),
+    ...(cantFetchOf(worker).length === 0 ? {} : { cantFetch: cantFetchOf(worker) }),
   }
 }
 
@@ -265,7 +287,9 @@ export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => stri
           : state === 'unready'
             ? unreadyOf(worker) !== undefined
               ? text.sandboxStops
-              : text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
+              : failedStartsOf(worker) !== undefined
+                ? text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
+                : text.cantFetch(cantFetchOf(worker).map(({ repository }) => repository))
             : free === undefined
               ? text.readyForATask
               : text.free(free)

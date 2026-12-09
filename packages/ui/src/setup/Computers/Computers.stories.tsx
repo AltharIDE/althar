@@ -745,3 +745,43 @@ export const WorkerUpdateFailed: Story = {
     },
   },
 }
+
+/**
+ * A worker whose git can't fetch a project's repository from its code host: git's own words, then the commands that sign
+ * its git in there, each to copy; it checks again by itself once they've run.
+ */
+export const CantFetch: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          name: 'hermes-box',
+          state: 'unready',
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
+          cantFetch: [
+            {
+              repository: 'meridian/kestrel',
+              host: 'GitHub',
+              problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+              signIn: ['gh auth login', 'gh auth setup-git'],
+            },
+          ],
+        },
+      ],
+    },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Can’t fetch meridian/kestrel')).toBeInTheDocument()
+    await expect(c.getByText('Can’t fetch meridian/kestrel from GitHub')).toBeInTheDocument()
+    await expect(c.getByText('gh auth setup-git')).toBeInTheDocument()
+  },
+}
+
+export const CantFetchDark: Story = { ...CantFetch, globals: { theme: 'dark' } }

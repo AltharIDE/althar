@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
 
 import { makeFakeService } from '@althar/connectors/testing'
+import { cantFetchWords } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { cantFetchWords } from '../../../src/store/plans/workerExecution'
 import { accessOf, ACCESS_STANDS, fetchSourceOf, keptAccess, REFUSAL_STANDS } from '../../../src/workspace/workers/workerFetch'
 import { connect, runtimeWith } from '../../support/changesSupport'
 import { repository } from '../../support/support'
@@ -54,11 +54,14 @@ describe('a worker that can’t fetch', () => {
   it('says so with git’s words and the commands that sign it in, in order', () => {
     const github = { repository: 'meridian/api', host: 'GitHub', signIn: ['gh auth login', 'gh auth setup-git'] }
     assert.strictEqual(
-      cantFetchWords('hermes-box', github, 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled.\n'),
+      cantFetchWords('hermes-box', {
+        ...github,
+        problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled.\n',
+      }),
       'hermes-box can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
     )
     assert.strictEqual(
-      cantFetchWords('hermes-box', { repository: 'https://git.example.com/a.git' }, ''),
+      cantFetchWords('hermes-box', { repository: 'https://git.example.com/a.git', problem: '' }),
       'hermes-box can’t fetch https://git.example.com/a.git. Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
     )
   })

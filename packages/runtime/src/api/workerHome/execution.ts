@@ -6,7 +6,6 @@ import { dirname, isAbsolute, join, posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { acceptWorkerPatch, prepareWorkerRefs, prepareWorkerWorkspace, type WorkerGitState, type WorkerSendLimits } from './workerWorkspace'
-import { cantFetchWords } from '../../store/plans/workerExecution'
 import type {
   AssignedRepository,
   WorkerAdmin,
@@ -36,7 +35,7 @@ import {
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
-import { CANVASES_FOLDER, relayWorkerNamesOf } from '@althar/contracts'
+import { CANVASES_FOLDER, cantFetchWords, relayWorkerNamesOf } from '@althar/contracts'
 import { Duration, Effect, Exit, Option, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../../kit/errors/errors'
@@ -1346,7 +1345,8 @@ export const workerExecution = (
         pool === undefined
           ? undefined
           : yield* Effect.tryPromise(() => pool.checkRepository(workerId, source.url)).pipe(Effect.orElseSucceed(() => undefined))
-      if (access?.fetches === false) return yield* Effect.fail(new Error(cantFetchWords(nameOf(workerId, true), source, access.problem)))
+      if (access?.fetches === false)
+        return yield* Effect.fail(new Error(cantFetchWords(nameOf(workerId, true), { ...source, problem: access.problem })))
       return { ...limits, remote: { url: source.url, name: source.remote } }
     })
   /** The workspaces each worker is being readied for, by worker: an older release is held to that one task meanwhile. */

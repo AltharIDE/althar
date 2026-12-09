@@ -146,17 +146,6 @@ export interface WorkerFetchSource {
   readonly signIn?: ReadonlyArray<string>
 }
 
-/** Why a worker can't start a task it can't fetch: what git said there, and how to sign it in. */
-export const cantFetchWords = (worker: string, source: Omit<WorkerFetchSource, 'url' | 'remote'>, problem: string): string => {
-  const where = source.host === undefined ? source.repository : `${source.repository} from ${source.host}`
-  const said = problem.trim().replace(/[.\s]*$/u, '')
-  const fix =
-    source.signIn === undefined || source.signIn.length === 0
-      ? `Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.`
-      : `Sign its git in there: run ${source.signIn.join(', then ')}.`
-  return `${worker} can’t fetch ${where}${said === '' ? '.' : `: ${said}.`} ${fix}`
-}
-
 export interface AssignedRepository {
   readonly workspaceId: string
   readonly worktree: string

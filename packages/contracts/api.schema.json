@@ -11649,6 +11649,16 @@
                 }
               ]
             },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "model": {
               "anyOf": [
                 {
@@ -11691,6 +11701,29 @@
                 }
               ]
             },
+            "repository": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "why": {
               "anyOf": [
                 {
@@ -11719,7 +11752,8 @@
                     "git",
                     "model",
                     "on_worker",
-                    "kept_there"
+                    "kept_there",
+                    "fetch"
                   ],
                   "type": "string"
                 },
@@ -11752,7 +11786,8 @@
                           "git",
                           "model",
                           "on_worker",
-                          "kept_there"
+                          "kept_there",
+                          "fetch"
                         ]
                       }
                     }

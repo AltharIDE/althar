@@ -394,6 +394,17 @@ export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | und
       return code.freeMib === undefined ? undefined : workerUnfitWords({ kind: 'disk', freeMib: code.freeMib }, name)
     case 'model':
       return workerModelWords(name, code.model ?? '')
+    case 'fetch':
+      return workerUnfitWords(
+        {
+          kind: 'fetch',
+          repository: code.repository ?? 'the project’s repository',
+          problem: code.problem ?? '',
+          ...(code.host === undefined ? {} : { host: code.host }),
+          ...(code.signIn === undefined ? {} : { signIn: code.signIn }),
+        },
+        name,
+      )
     case 'close_failed':
     case 'unknown':
       return undefined
