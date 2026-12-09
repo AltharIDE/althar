@@ -7,8 +7,8 @@
  * truncate", "should preserve optimistic delete when transaction still active during truncate", "should handle multiple
  * consecutive truncate operations", "should handle transaction completing between truncate and commit" and "should
  * handle new mutation on same key after truncate snapshot". Held to this store, a sync transaction is a batch of the feed
- * or a read, a truncate a log the home can't go on with, an optimistic mutation a press, and a transaction settling the
- * home naming the press's command. What each case asks is TanStack DB's; the code that holds the store to it is this
+ * or a read, a truncate a log the workspace can't go on with, an optimistic mutation a press, and a transaction settling the
+ * workspace naming the press's command. What each case asks is TanStack DB's; the code that holds the store to it is this
  * store's.
  *
  * An ordered part (`an ordered part`) is the store's own: TanStack DB's cursor tests have no ties, and these hold this
@@ -101,7 +101,7 @@ describe('a truncate', () => {
     assert.deepStrictEqual(membersOf(store, `items:${THREAD}`), ['item_1'])
   })
 
-  it("shows a press's value over the home's while the press is held", () => {
+  it("shows a press's value over the workspace's while the press is held", () => {
     const store = makeStore()
     store.hold(OPEN.key)
     store.read([OPEN], answer(5, [range([card('task_01', 5, { title: 'server' })])]), 0)

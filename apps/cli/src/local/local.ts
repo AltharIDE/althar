@@ -114,7 +114,7 @@ export const localSession = (
     const tell = yield* inOrder(out, api.GetThread({ threadId, limit: 100 }), write, messageOf)
     // A thread read from its latest says where each log stood; where one doesn't, from where each stands now.
     const from = first.positions ?? (yield* api.GetConnectionInfo({})).positions
-    // Where the home refuses them all, each log's place is read afresh, as where each stands now: asked only then.
+    // Where the workspace refuses them all, each log's place is read afresh, as where each stands now: asked only then.
     const afresh = Effect.suspend(() => Effect.map(api.GetConnectionInfo({}), (info) => info.positions))
     yield* Effect.forkScoped(watching((positions) => api.WatchFrom({ positions, deltas: true }), from, afresh, threadId, tell, messageOf))
     // As the session ends, however it ends, what was said before is written first, as lines piped in end with the last one's

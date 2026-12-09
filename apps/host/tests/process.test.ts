@@ -57,7 +57,7 @@ const launch = (args: string[], env: NodeJS.ProcessEnv) => {
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
     child.once('exit', (code, signal) => resolve({ code, signal })),
   )
-  const ready = new Promise<{ homeId: string; pid: number }>((resolve, reject) => {
+  const ready = new Promise<{ workspaceId: string; pid: number }>((resolve, reject) => {
     let output = ''
     child.once('error', reject)
     child.once('exit', () => reject(new Error(`Host exited before readiness: ${diagnostics}`)))
@@ -80,7 +80,7 @@ const launch = (args: string[], env: NodeJS.ProcessEnv) => {
             'pid' in value &&
             typeof value.pid === 'number'
           )
-            resolve({ homeId: value.homeId, pid: value.pid })
+            resolve({ workspaceId: value.homeId, pid: value.pid })
         } catch {
           reject(new Error(`Invalid readiness output: ${line}`))
         }
@@ -95,10 +95,10 @@ describe.runIf(process.platform === 'linux')('the built Node host', () => {
     const at = fixture()
     const initialized: unknown = JSON.parse((await command(['init', ...at.common], at.env)).stdout)
     if (typeof initialized !== 'object' || initialized === null || !('homeId' in initialized) || typeof initialized.homeId !== 'string')
-      throw new Error('Missing initialized home identity')
+      throw new Error('Missing initialized workspace identity')
     const host = launch(at.common, at.env)
     const first = await host.ready
-    expect(first.homeId).toBe(initialized.homeId)
+    expect(first.workspaceId).toBe(initialized.homeId)
     renameSync(at.keyFile, `${at.keyFile}.offline`)
     const status: unknown = JSON.parse((await command(['status', ...at.common], at.env)).stdout)
     expect(status).toMatchObject({ state: 'ready', homeId: initialized.homeId })
@@ -109,7 +109,7 @@ describe.runIf(process.platform === 'linux')('the built Node host', () => {
     expect(existsSync(join(at.profile, 'api/endpoint.json'))).toBe(false)
     const restarted = launch(at.common, at.env)
     const second = await restarted.ready
-    expect(second.homeId).toBe(first.homeId)
+    expect(second.workspaceId).toBe(first.workspaceId)
     expect(second.pid).not.toBe(first.pid)
     restarted.child.kill('SIGINT')
     expect(await restarted.exited).toEqual({ code: 0, signal: null })

@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { BroughtIn, Elsewhere } from '../elsewhere/elsewhere'
-import { FeedPositions } from '../homes/identities'
+import { FeedPositions } from '../workspaces/identities'
 import { DRAFT_LINK_PROJECT } from '../projects/draftLinks'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import {
@@ -94,7 +94,7 @@ export type RepositoryHost = typeof RepositoryHost.Type
 /**
  * A repository's setup (ADR-080): the ignored files to copy from the person's checkout, from its root, and the commands
  * that get a task's folder ready, in order; and its teardown, the commands that undo what those started outside the
- * folder, run in it just before it goes. Absent from an older home's, which keeps none, and from an older window's,
+ * folder, run in it just before it goes. Absent from an older workspace's, which keeps none, and from an older window's,
  * which leaves the kept one as it is.
  */
 export const RepositorySetup = Schema.Struct({
@@ -259,7 +259,7 @@ export const FolderReading = Schema.Struct({
   project: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /**
    * A project removed from Althar there, and no other's now, which opening
-   * it with `bringBack` brings back as it was. An older home doesn't say.
+   * it with `bringBack` brings back as it was. An older workspace doesn't say.
    */
   removed: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** A folder that isn't a repository: whether it has nothing in it but what is hidden, as .DS_Store is. */
@@ -269,8 +269,8 @@ export const FolderReading = Schema.Struct({
 })
 export type FolderReading = typeof FolderReading.Type
 
-/** A repository found on a home's disk where people keep code, by the grant it opens by and where it is as the person knows it (~/code/site). */
-export const HomeRepository = Schema.Struct({
+/** A repository found on a workspace's disk where people keep code, by the grant it opens by and where it is as the person knows it (~/code/site). */
+export const WorkspaceRepository = Schema.Struct({
   grant: Schema.String,
   name: Schema.String,
   where: Schema.String,
@@ -279,23 +279,23 @@ export const HomeRepository = Schema.Struct({
   /** When it was last worked on, as ms since the epoch. */
   worked: Schema.Number,
 })
-export type HomeRepository = typeof HomeRepository.Type
+export type WorkspaceRepository = typeof WorkspaceRepository.Type
 
 /**
- * Where on a home a new project's code can come from and go, as the home
+ * Where on a workspace a new project's code can come from and go, as the workspace
  * finds it, for a window that can't show its folder picker there: the
  * repositories in the usual places (~/code, ~/projects and the like), newest
  * work first, and the folder a clone or a new repository goes in. Each by a
- * grant the home made, so the window still names no path of its own.
+ * grant the workspace made, so the window still names no path of its own.
  */
-export const HomeFolders = Schema.Struct({
+export const WorkspaceFolders = Schema.Struct({
   /** The places looked in that there are, as the person knows them. */
   lookedIn: Schema.Array(Schema.String),
-  repositories: Schema.Array(HomeRepository),
+  repositories: Schema.Array(WorkspaceRepository),
   /** Where a clone or a new repository goes: the folder most of those found are in, else the usual one, made when first used. */
   place: Schema.Struct({ grant: Schema.String, where: Schema.String }),
 })
-export type HomeFolders = typeof HomeFolders.Type
+export type WorkspaceFolders = typeof WorkspaceFolders.Type
 
 /**
  * A command the person named: asked about, refused, or let through without
@@ -489,7 +489,7 @@ export const ProjectsApi = RpcGroup.make(
   /** Reads a folder the person chose, by its grant, for what opening it would make. */
   call('ReadFolder', { grant: Schema.String }, FolderReading, { socket: true }),
   /** Where on the home a new project's code can come from and go: what it finds where people keep code, and where a new one goes. */
-  call('FindHomeFolders', {}, HomeFolders, { socket: true }),
+  call('FindWorkspaceFolders', {}, WorkspaceFolders, { socket: true }),
   /**
    * Where a new repository named after `name` would go, in the folder the
    * person chose by `grant`, read without making anything: refused where a
@@ -514,7 +514,7 @@ export const ProjectsApi = RpcGroup.make(
   command('PrepareFolder', { grant: Schema.String, path: Schema.optional(Schema.String) }, PreparedFolder, { socket: true }),
   /**
    * What other tools left for a project's repositories on this computer
-   * (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"):
+   * (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"):
    * their worktrees, the setups they keep, and Claude Code's and Codex's
    * conversations there, each with what it became where it was brought in
    * already. Read only: nothing of another tool's changes. Of a project, or

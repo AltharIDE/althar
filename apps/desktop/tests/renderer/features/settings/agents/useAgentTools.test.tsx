@@ -192,7 +192,7 @@ describe('what of the person’s own setup loads', () => {
     await waitFor(() => expect(fresh.client.checkSetup).toHaveBeenCalledTimes(1))
   })
 
-  it('is not read where the runtime reads no agent’s settings, where the section doesn’t show it, nor on a home without it', async () => {
+  it('is not read where the runtime reads no agent’s settings, where the section doesn’t show it, nor on a workspace without it', async () => {
     const off = fakeClient({ getAgentTools: vi.fn(async () => ({ ...agentTools, enabled: false })) })
     const first = hook(off.client, { setup: true })
     await waitFor(() => expect(first.result.current.tools?.enabled).toBe(false))

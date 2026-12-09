@@ -37,8 +37,8 @@ const started = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const { project, task: made } = yield* task('Show a retry')
   const lead: ToolAccess = { role: 'lead', projectId: project.projectId, threadId: made.threadId, sessionId: 'none', taskId: made.taskId }
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${made.taskId}`
-  return { lead, threadId: made.threadId, worktree: workspace?.path ?? '' }
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${made.taskId}`
+  return { lead, threadId: made.threadId, worktree: folder?.path ?? '' }
 })
 
 const kept = (threadId: string) =>

@@ -2,9 +2,9 @@ import {
   API_VERSION,
   Api,
   clientProtocol,
-  homeTooOldFor,
-  homeLacks,
-  homeVersionWords,
+  workspaceTooOldFor,
+  workspaceLacks,
+  workspaceVersionWords,
   refusingCalls,
   type ClientIdentity,
 } from '@althar/contracts'
@@ -32,15 +32,15 @@ export const openLocalConnection = (profile: string, expectedHome?: string) =>
       Effect.mapError((error) => (error.why === 'not_listening' ? notListening('HostUnavailable') : error)),
     )
     port.setFrameLimit(AUTH_FRAME_LIMIT)
-    const identity = yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+    const identity = yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
     port.setFrameLimit(MAX_SOCKET_FRAME)
     return { port, identity, networkFingerprint: endpoint.networkFingerprint }
   })
 
 /**
  * Verify the RPC endpoint too, before handing any commands to its caller. Closing the scope disconnects only this client.
- * A call the home doesn't say it has, one of a newer release this connection could make there, is refused before it
- * goes (`homeLacks`).
+ * A call the workspace doesn't say it has, one of a newer release this connection could make there, is refused before it
+ * goes (`workspaceLacks`).
  */
 export const apiClient = (connection: ApiConnection) =>
   Effect.gen(function* () {
@@ -49,20 +49,20 @@ export const apiClient = (connection: ApiConnection) =>
     const info = yield* made.GetConnectionInfo({})
     const expected = connection.identity
     if (
-      info.identity.homeId !== expected.homeId ||
+      info.identity.workspaceId !== expected.workspaceId ||
       info.identity.actorId !== expected.actorId ||
       info.identity.deviceId !== expected.deviceId ||
       info.identity.role !== expected.role
     )
       return yield* transportError('AuthenticationFailed', 'The API endpoint changed its authenticated identity.')
-    if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(info.apiVersion))
-    if (info.positions.homeId !== expected.homeId)
-      return yield* transportError('HomeMismatch', 'The API endpoint returned history from another home.')
-    const api = refusingCalls(made, (tag) => (homeTooOldFor(info, tag) ? homeLacks(tag) : undefined))
+    if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', workspaceVersionWords(info.apiVersion))
+    if (info.positions.workspaceId !== expected.workspaceId)
+      return yield* transportError('HomeMismatch', 'The API endpoint returned history from another workspace.')
+    const api = refusingCalls(made, (tag) => (workspaceTooOldFor(info, tag) ? workspaceLacks(tag) : undefined))
     return { api, info }
   }).pipe(
     Effect.timeoutOrElse({
       duration: '10 seconds',
-      orElse: () => Effect.fail(transportError('HostUnavailable', 'The authenticated home did not answer its API identity check.')),
+      orElse: () => Effect.fail(transportError('HostUnavailable', 'The authenticated workspace did not answer its API identity check.')),
     }),
   )

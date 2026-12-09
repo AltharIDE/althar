@@ -11,12 +11,12 @@ import s from './AccountDoor.module.css'
 
 /*
  * Why sign in: what an Althar account brings, each drawn as it will work, in the app's own marks: this computer
- * reached from a phone, a home Althar runs, tasks in sandboxes of their own, and a team on one project. The phone and
- * the team are Coming next's own pictures; the home and the sandboxes are drawn here the same way, on its dotted table.
+ * reached from a phone, a workspace Althar runs, tasks in sandboxes of their own, and a team on one project. The phone and
+ * the team are Coming next's own pictures; the workspace and the sandboxes are drawn here the same way, on its dotted table.
  * Decoration to assistive technology: each tile's words say it.
  */
 
-export type CloudBenefitKey = 'anywhere' | 'homes' | 'sandboxes' | 'teams'
+export type CloudBenefitKey = 'anywhere' | 'workspaces' | 'sandboxes' | 'teams'
 
 export interface CloudBenefit {
   readonly key: CloudBenefitKey
@@ -41,7 +41,11 @@ export const CLOUD_BENEFITS: readonly CloudBenefit[] = [
     line: 'Your phone and other computers reach it through Althar’s relay, encrypted end to end. Free.',
     now: 'Now, free',
   },
-  { key: 'homes', title: 'Cloud homes', line: 'Your projects in a home Althar runs for you, always on, with your laptop shut.' },
+  {
+    key: 'workspaces',
+    title: 'Cloud workspaces',
+    line: 'Your projects in a workspace Althar runs for you, always on, with your laptop shut.',
+  },
   { key: 'sandboxes', title: 'Cloud sandboxes', line: 'Tasks run in sandboxes of their own in Althar Cloud, while this computer sleeps.' },
   { key: 'teams', title: 'Teams and multiplayer', line: 'One project for your whole team: one board, everyone’s agents. On team plans.' },
 ]
@@ -84,7 +88,7 @@ function Picture({ of }: { of: CloudBenefitKey }) {
       return <RoadmapPicture picture="phone" className={s.benefitFrame} />
     case 'teams':
       return <RoadmapPicture picture="team" className={s.benefitFrame} />
-    case 'homes':
+    case 'workspaces':
       return <HomeDrawing />
     case 'sandboxes':
       return <SandboxDrawing />
@@ -93,7 +97,7 @@ function Picture({ of }: { of: CloudBenefitKey }) {
 
 const ink = (name: string) => ({ background: `var(--project-${name})` }) as CSSProperties
 
-/** A home Althar runs: online, its projects at work while every laptop is shut. */
+/** A workspace Althar runs: online, its projects at work while every laptop is shut. */
 function HomeDrawing() {
   return (
     <div className={cx(p.frame, s.benefitFrame)} aria-hidden="true">

@@ -21,7 +21,7 @@ import { identify } from '@althar/testing'
 /*
  * What the person waits on stays quick however long Althar has been used
  * (docs/decisions, "The window answers while the computer is busy"): the
- * board, the home and a task's view read the store on every change an agent
+ * board, the workspace and a task's view read the store on every change an agent
  * makes, so none of their statements may go through every row of a table
  * that grows with each turn; one that did (the reply each card reads) took a
  * third of a second a read on the person's store. Nor may the models'
@@ -255,11 +255,11 @@ describe('Ship', () => {
       })
       if (!live) yield* Effect.ignore(sessions.startLast(card.threadId))
       yield* until(
-        sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${card.taskId}`,
+        sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${card.taskId}`,
         (rows) => rows[0]?.heldAt != null,
       )
       yield* until(sessions.busy(card.threadId), (busy) => !busy)
-      const [{ branch } = { branch: '' }] = yield* sql<{ branch: string }>`SELECT branch FROM workspaces WHERE task_id = ${card.taskId}`
+      const [{ branch } = { branch: '' }] = yield* sql<{ branch: string }>`SELECT branch FROM folders WHERE task_id = ${card.taskId}`
       const before = git(bare, 'rev-parse', branch)
 
       // Its reviewer from the plan stopped, the Ship's review starts one afresh; held at its start, it can't be what the press waits on.

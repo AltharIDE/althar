@@ -67,7 +67,7 @@ export type LoadMeterProps = RootProps<
     load: LoadGlance
     /** This computer's agents, as the peek shows them beside CPU and memory. */
     agents?: LoadAgents | null
-    /** The home's workers, as the peek lists them under its readings. */
+    /** The workspace's workers, as the peek lists them under its readings. */
     workers?: readonly LoadWorker[] | null
     /** Opens a worker from its row in the peek, by its id. */
     onWorker?: (id: string) => void

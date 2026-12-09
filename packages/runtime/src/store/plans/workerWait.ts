@@ -11,19 +11,19 @@ import type { WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
  * take the run.
  */
 export type WorkerHold =
-  /** Not connected now; `never` where it has never connected to this home, as one that can't reach it hasn't. */
-  | { readonly kind: 'away'; readonly workspaceId?: string; readonly never?: boolean }
-  | { readonly kind: 'busy'; readonly workspaceId?: string }
+  /** Not connected now; `never` where it has never connected to this workspace, as one that can't reach it hasn't. */
+  | { readonly kind: 'away'; readonly folderId?: string; readonly never?: boolean }
+  | { readonly kind: 'busy'; readonly folderId?: string }
   /** It runs tasks side by side, and updates now. */
-  | { readonly kind: 'updating'; readonly workspaceId?: undefined }
+  | { readonly kind: 'updating'; readonly folderId?: undefined }
   /** It runs tasks side by side, as many at work there as its own number. */
-  | { readonly kind: 'full'; readonly running: number; readonly atOnce: number; readonly workspaceId?: undefined }
+  | { readonly kind: 'full'; readonly running: number; readonly atOnce: number; readonly folderId?: undefined }
 
-/** The worker as the home has it now, by its own list of the workers it enrolled where it has one, else the project's. */
+/** The worker as the workspace has it now, by its own list of the workers it enrolled where it has one, else the project's. */
 export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, workerId: string): WorkerHold | undefined => {
   const enrolled = platform.enrolled?.()?.find((one) => one.workerId === workerId)
   if (enrolled !== undefined) {
-    const holding = enrolled.workspaceId === undefined ? {} : { workspaceId: enrolled.workspaceId }
+    const holding = enrolled.folderId === undefined ? {} : { folderId: enrolled.folderId }
     if (!enrolled.connected) return { kind: 'away', ...holding, ...(enrolled.seen === null ? { never: true } : {}) }
     // At work on other tasks, one that runs them side by side takes this one too, up to its number, which Busy keeps
     // (`gateStarts`); it holds a start here only while it updates.
@@ -49,7 +49,7 @@ export interface WorkerWait {
 
 export const WORKER_WAIT: WorkerWait = { every: Duration.seconds(2), away: Duration.seconds(90), sayAfter: Duration.seconds(3) }
 
-/** The task that holds a worker, by the workspace its run holds: this one's own, or another's by its title. */
+/** The task that holds a worker, by the folder its run holds: this one's own, or another's by its title. */
 export type WorkerHolder = { readonly own: true } | { readonly own: false; readonly title: string }
 
 /** What the thread says while its lead waits for its worker: what holds it, and who. */
@@ -57,13 +57,13 @@ export const holdWords = (
   worker: string,
   hold: WorkerHold,
   holder: WorkerHolder | undefined,
-  /** What of the task holding it runs there now, where the home has its folder open. */
+  /** What of the task holding it runs there now, where the workspace has its folder open. */
   uses?: WorkerHeld,
 ): { readonly title: string; readonly description: string | null } => {
   if (hold.kind === 'away' && hold.never === true)
     return {
-      title: `Waiting for ${worker}: it hasn’t connected to this home yet.`,
-      description: 'Where it can’t reach this home, Settings › Computers says why and what to do.',
+      title: `Waiting for ${worker}: it hasn’t connected to this workspace yet.`,
+      description: 'Where it can’t reach this workspace, Settings › Computers says why and what to do.',
     }
   if (hold.kind === 'away') return { title: `Waiting for ${worker} to connect again.`, description: null }
   if (hold.kind === 'updating') return { title: `Waiting for ${worker} to finish updating.`, description: null }
@@ -92,12 +92,12 @@ export const holdWords = (
 
 /**
  * Why a lead's start gives up on a worker that stayed away longer than a reconnect takes: one that has never connected
- * most often can't reach this home, which Computers says why of; one that has, may be off or have lost its way back.
+ * most often can't reach this workspace, which Computers says why of; one that has, may be off or have lost its way back.
  */
 export const awayWords = (worker: string, hold: Extract<WorkerHold, { kind: 'away' }>): string =>
   hold.never === true
-    ? `${worker} has never connected to this home, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the home.`
-    : `${worker} isn’t connected to this home, so the lead can’t start there. It may be off, or unable to reach this home: Settings › Computers says why.`
+    ? `${worker} has never connected to this workspace, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the workspace.`
+    : `${worker} isn’t connected to this workspace, so the lead can’t start there. It may be off, or unable to reach this workspace: Settings › Computers says why.`
 
 /**
  * A lead's start its worker turned away only because another run took it first, between looking and asking: the start

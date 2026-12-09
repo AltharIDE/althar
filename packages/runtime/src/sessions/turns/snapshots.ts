@@ -9,13 +9,13 @@ import { commitTree, git, gitExactly, treeOf, untouched } from '../../kit/git/gi
 /** Kept under a private ref, independent of the task's branch and staging. */
 export const TurnSnapshot = Schema.Struct({ ref: Schema.String, head: Schema.String, branch: Schema.String })
 export type TurnSnapshot = typeof TurnSnapshot.Type
-export const WorkspaceCheckpoint = Schema.Struct({
+export const FolderCheckpoint = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
   before: TurnSnapshot,
   after: Schema.optional(TurnSnapshot),
 })
-export const TurnCheckpoints = Schema.Array(WorkspaceCheckpoint)
+export const TurnCheckpoints = Schema.Array(FolderCheckpoint)
 
 export interface RestorePlan {
   readonly cwd: string
@@ -111,7 +111,7 @@ const check = (cwd: string, expected: TurnSnapshot, paths: ReadonlyArray<string>
     }
   })
 
-/** Preflight every workspace before applying any plan. Recovery refs survive a failed restore. */
+/** Preflight every folder before applying any plan. Recovery refs survive a failed restore. */
 export const planRestore = (
   cwd: string,
   before: TurnSnapshot,

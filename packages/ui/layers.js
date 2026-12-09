@@ -16,7 +16,7 @@
 const READS =
   "The thread's ways of reading (Markdown, a Diff, a picture full size, a check's result) draw what a task made too: they belong in primitives, where every area can import them."
 const LOAD =
-  "Settings' Computers draws each home's and worker's load as the meter's peek does, with its words (load.ts) and its rows' styles: they belong in primitives, under both."
+  "Settings' Computers draws each workspace's and worker's load as the meter's peek does, with its words (load.ts) and its rows' styles: they belong in primitives, under both."
 
 export const layers = {
   root: 'packages/ui/src',

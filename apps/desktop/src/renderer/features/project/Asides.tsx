@@ -81,8 +81,8 @@ const movedAside = (move: Move, card: CardObject): CardObject | null => {
 }
 
 /**
- * Where a clear goes, as the home says the aside's card: off Scratch, held, or settled; or, where the clear left something of
- * it open, still open. A card the home worked out as the clear settled it, before its lead stopped, says it is at work: not
+ * Where a clear goes, as the workspace says the aside's card: off Scratch, held, or settled; or, where the clear left something of
+ * it open, still open. A card the workspace worked out as the clear settled it, before its lead stopped, says it is at work: not
  * there yet.
  */
 const leftScratch = (card: KeptObject) =>
@@ -92,7 +92,7 @@ const leftScratch = (card: KeptObject) =>
  * The person's moves on asides, shown at once (UI is instant), each a press held over the board in the window's store until what
  * it caused arrives (data/synced.ts): one cleared is gone from the board's tasks, one made a task is on the board as work, and
  * one cleared that waits for its checkout is held on it, Up next, its card gone. One the runtime refused comes back, and `failed`
- * says why; so does one lost on the way that the home never made, and a clear it answered that left something of the aside open.
+ * says why; so does one lost on the way that the workspace never made, and a clear it answered that left something of the aside open.
  */
 export function useAsideMoves(board: BoardSnapshot | null) {
   const { client, synced } = useServices()
@@ -128,11 +128,11 @@ export function useAsideMoves(board: BoardSnapshot | null) {
             : client.shelveTask({ commandId, taskId: task.taskId, shelf: null }),
         )
         .catch((failure: unknown) => {
-          // Refused, the store took it back; lost on the way, it holds it until the home says whether it ran.
+          // Refused, the store took it back; lost on the way, it holds it until the workspace says whether it ran.
           if (!synced.screens.pressesHeld().getSnapshot().has(commandId)) throw failure
           lost = failure
         })
-      // As the home has it once the press is let go, by its task's state: a clear it answered leaves the aside on Scratch where
+      // As the workspace has it once the press is let go, by its task's state: a clear it answered leaves the aside on Scratch where
       // something of it opened meanwhile, and a move lost on the way that it never made leaves it there too.
       const now = (await settledCard(synced, commandId, task.taskId))?.task
       if (now != null && now.scratch === true && (move === 'clear' ? now.state === 'open' : lost !== undefined)) {

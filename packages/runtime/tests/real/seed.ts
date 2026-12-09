@@ -95,8 +95,8 @@ export const ready = (projectId: string, count: number, nothing = false) =>
       const card = all.find(fresh)
       if (card === undefined) return assert.fail('no card')
       yield* idle(card.threadId)
-      const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${card.taskId}`
-      made.push({ taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', branch: workspace?.branch ?? '' })
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${card.taskId}`
+      made.push({ taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', branch: folder?.branch ?? '' })
     }
     return made
   })

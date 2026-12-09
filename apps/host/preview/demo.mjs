@@ -164,9 +164,9 @@ const demo = async () => {
       }
     }
     const { child: serving, ready } = await start()
-    equal(ready.homeId, home.homeId)
+    equal(ready.workspaceId, home.workspaceId)
     ok(ready.workerPort > 0)
-    say(`Home ready ${ready.homeId}`)
+    say(`Home ready ${ready.workspaceId}`)
 
     const command = path('check.sh')
     writeFileSync(
@@ -188,7 +188,7 @@ const demo = async () => {
       join(product, 'althar-worker'),
       [
         `https://localhost:${ready.workerPort}`,
-        ready.homeId,
+        ready.workspaceId,
         workerId,
         tls('ca.pem'),
         tls('worker.pem'),
@@ -218,13 +218,13 @@ const demo = async () => {
     say(`Run ${first} succeeded\n${output.trimEnd()}`)
 
     await stop(serving)
-    await until(() => workerOutput.includes('Worker connection failed:'), 'The worker did not observe the home restart.')
+    await until(() => workerOutput.includes('Worker connection failed:'), 'The worker did not observe the workspace restart.')
     await configure(ready.workerPort)
     const restarted = (await start()).ready
-    equal(restarted.homeId, ready.homeId)
+    equal(restarted.workspaceId, ready.workspaceId)
     equal(restarted.workerPort, ready.workerPort)
     equal((await result(first)).state, 'succeeded')
-    say('The restarted home kept its identity and the completed run.')
+    say('The restarted workspace kept its identity and the completed run.')
 
     writeFileSync(join(checkout, 'hold'), '')
     const second = await queue()
@@ -237,7 +237,7 @@ const demo = async () => {
         return false
       }
     }, 'The second run did not start its detached child.')
-    await until(async () => (await log(second)).includes('Project check completed'), 'The live output did not reach the home.')
+    await until(async () => (await log(second)).includes('Project check completed'), 'The live output did not reach the workspace.')
     await host('worker-cancel', '--attempt-id', second)
     await until(async () => (await result(second)).state === 'cancelled', 'The worker did not confirm cancellation.')
     try {

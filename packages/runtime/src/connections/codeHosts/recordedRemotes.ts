@@ -48,7 +48,7 @@ export const refreshRemotes = (deviceId: string, of: RemotesOf, within?: number)
               JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${deviceId}
               WHERE b.project_id = ${of.projectId} AND b.detached_at IS NULL`
           : yield* sql<{ id: string; path: string; remotes: string }>`
-              SELECT DISTINCT b.id, l.path, b.remote_fingerprints AS remotes FROM workspaces w
+              SELECT DISTINCT b.id, l.path, b.remote_fingerprints AS remotes FROM folders w
               JOIN repository_bindings b ON b.id = w.binding_id
               JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${deviceId}
               WHERE w.task_id = ${of.taskId} AND w.device_id = ${deviceId}`

@@ -1,5 +1,5 @@
 /*
- * The client's store (docs/plans/sync.md, 2.2): what a client keeps of its home, current with it, for every screen and
+ * The client's store (docs/plans/sync.md, 2.2): what a client keeps of its workspace, current with it, for every screen and
  * every client alike. It stands on the contract and Effect alone.
  */
 export * from './kept/inMemory'
@@ -11,5 +11,5 @@ export * from './store/presses'
 export * from './store/snapshot'
 export * from './store/store'
 export * from './sync/driver'
-export * from './sync/home'
+export * from './sync/workspace'
 export * from './sync/loader'

@@ -2,12 +2,12 @@ import { COLLECTIONS_AT_ONCE, type CollectionAsk, type CollectionKey, collection
 import { Cause, Clock, Deferred, Effect, Exit } from 'effect'
 
 import type { Need, Store } from '../store/store'
-import type { Home } from './home'
+import type { Workspace } from './workspace'
 
 /*
  * Collections read as screens need them, gathered: what is asked within a moment of the first goes in one call, as
  * many as a call takes (`COLLECTIONS_AT_ONCE`), so a screen that holds a board, its settled cards and a thread asks the
- * home once. What is asked again while it is read waits for that read, and isn't asked twice. Each answer goes in the
+ * workspace once. What is asked again while it is read waits for that read, and isn't asked twice. Each answer goes in the
  * store whole, then whoever asked is told.
  */
 
@@ -16,11 +16,11 @@ export const GATHER = 20
 
 /**
  * How many members a page of each kind of collection reads, where the client says: as many as its screens draw at once.
- * A kind it doesn't name reads as many as the home reads where none is said (`COLLECTION_PAGE`).
+ * A kind it doesn't name reads as many as the workspace reads where none is said (`COLLECTION_PAGE`).
  */
 export type Pages = { readonly [Of in CollectionKey['of']]?: number }
 
-/** A need as the home is asked it: its newest part and each older page as many as its kind's page holds (`Pages`). */
+/** A need as the workspace is asked it: its newest part and each older page as many as its kind's page holds (`Pages`). */
 export const askOf = (need: Need, pages: Pages = {}): CollectionAsk => {
   if (need.want === 'since') return { key: need.key, since: { cursor: need.cursor, version: need.version } }
   const limit = pages[need.key.of]
@@ -34,7 +34,7 @@ const slotOf = (need: Need) => `${collectionName(need.key)}${need.want === 'olde
 export interface Loader {
   /**
    * Reads what is needed, with whatever else is asked within the moment; done once it is in the store, or failed with
-   * why the home couldn't answer, which the store only marks.
+   * why the workspace couldn't answer, which the store only marks.
    */
   readonly load: (needs: ReadonlyArray<Need>) => Effect.Effect<void, unknown>
   /** Whether it gathers what is asked, waiting out the moment, and whether it reads: what a test waits out. */
@@ -49,7 +49,7 @@ interface Waiting {
 
 /** `after` hears each read once it is in the store: what it asked, when (`Store.mark`), and whether it failed. */
 export const makeLoader = (
-  home: Home,
+  workspace: Workspace,
   store: Store,
   after: (needs: ReadonlyArray<Need>, sent: number, failed: boolean) => Effect.Effect<void>,
   pages: Pages = {},
@@ -82,7 +82,7 @@ export const makeLoader = (
       let taken = false
       return Effect.gen(function* () {
         sent = store.mark()
-        const answer = yield* Effect.exit(home.getCollections(asks))
+        const answer = yield* Effect.exit(workspace.getCollections(asks))
         if (Exit.isSuccess(answer)) store.read(asks, answer.value, yield* Clock.currentTimeMillis, sent)
         else store.failed(asks, sent)
         taken = true

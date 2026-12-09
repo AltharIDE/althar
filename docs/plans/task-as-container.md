@@ -83,7 +83,7 @@ planned here:
   plain. Its plan says it stays here (`PlanParameters.here`) and ends in
   nothing. It starts in a worktree of its own with **no branch**, detached at
   the commit its default branch is at, its branch's name planned as any
-  task's (`workspaces.branch`) and `workspaces.branched_at` null (migration
+  task's (`folders.branch`) and `folders.branched_at` null (migration
   0031). Planned tasks (`propose_plan`) are unchanged: on a branch from the
   start.
 - Its setup (ADR-023) still runs, so the project's tools work in its lead's
@@ -100,7 +100,7 @@ planned here:
   or changes not committed that aren't evidence or scratch gets its branch
   right there (`git switch -c`, carrying both), under the task's lock, so it
   never runs beside publishing it, and nothing is lost on a detached head.
-  Althar records `workspace.branched` (`from: null`), says in the thread
+  Althar records `folder.branched` (`from: null`), says in the thread
   "This task's work is on a branch of its own now, althar/…, which stays on
   this Mac", and reads its card and its search row again. The task stays
   plain: Finished when its lead is done, Done once seen, its branch shown on

@@ -12,7 +12,7 @@ export type PreviewTarget = NonNullable<ReturnType<typeof workerPreviewTarget>>
 
 /**
  * A tunnel to one run on a worker: a loopback origin of its own on this computer, which answers only a request that
- * carries its secret, and passes each on to the run through the home's connection. It goes with the signal.
+ * carries its secret, and passes each on to the run through the workspace's connection. It goes with the signal.
  */
 export const previewTunnel = async (
   connect: (signal: AbortSignal) => Promise<MessagePortMain>,
@@ -41,7 +41,7 @@ export const previewTunnel = async (
 }
 
 /**
- * A preview in a window of its own, for a window on another computer's home, which has no page beside its
+ * A preview in a window of its own, for a window on another computer's workspace, which has no page beside its
  * conversations. A native, private browser surface: its session knows exactly one live run.
  */
 export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSignal) => Promise<Electron.MessagePortMain>) => {

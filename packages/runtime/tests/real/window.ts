@@ -12,12 +12,12 @@ import type { Follows } from './follow'
  * runtime's thread's work.
  */
 
-/** The whole reads a window may show: the projects (its sidebar), the home, its project's board. */
+/** The whole reads a window may show: the projects (its sidebar), the workspace, its project's board. */
 export type Shown = 'projects' | 'home' | 'board'
 
 export interface WindowSetup {
   readonly name: string
-  /** A window of the app, or the edge (the notch, or the menu bar's sheet), which reads only the home. */
+  /** A window of the app, or the edge (the notch, or the menu bar's sheet), which reads only the workspace. */
   readonly kind: 'window' | 'edge'
   readonly projectId: string
   /** The task whose screen is open, by its thread: read item by item as it changes. */
@@ -328,7 +328,7 @@ export const runWindow = (
     latest = Math.max(latest, change.cursor)
     if (still) return
     if (setup.kind === 'edge') {
-      // The edge's own read of the home (useEdge.ts `followEdge`): a burst once, never a permission the rules answered;
+      // The edge's own read of the workspace (useEdge.ts `followEdge`): a burst once, never a permission the rules answered;
       // hidden, only marked, where the app's edge reads only while it is seen.
       if (!follows.home.includes(type) || follows.homeShown.includes(type)) return
       edgeSince ??= change.cursor

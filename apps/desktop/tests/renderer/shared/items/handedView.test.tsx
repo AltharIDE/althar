@@ -418,7 +418,7 @@ describe('what an agent hands back, on a task', () => {
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
     expect(await within(card).findByText('First.')).toBeTruthy()
-    // The home's thread has it, as the store reads it.
+    // The workspace's thread has it, as the store reads it.
     now = { ...thread, items: [...thread.items, script] }
     act(() => emit(changed('thread_item', 'i-script')))
     expect(await within(card).findByText('Rewritten by a script.')).toBeTruthy()

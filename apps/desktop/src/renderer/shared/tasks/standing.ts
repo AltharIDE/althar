@@ -25,7 +25,7 @@ export {
   readyText,
   readyWordOf,
   standingOf,
-  waitsToComeHome,
+  waitsToComeBack,
   type ChangeStanding as Standing,
   type NextThing as Next,
 } from '@althar/contracts'
@@ -44,7 +44,7 @@ export const offersMergeWhenGreen = (
 /*
  * Where a ready change's open pull request stands (`standingOf`, in
  * contracts), in the window's words: the board's card says it as one line
- * with the one next thing at its end; the home's line, as its brief with
+ * with the one next thing at its end; the workspace's line, as its brief with
  * that thing as its button. Both say it in the same words, and both do the
  * person's own (push, merge) right there; the lead's (resolve, fix) the card
  * leaves to its task. Where the project's rules push the lead's commits on

@@ -16,7 +16,7 @@ import {
   WorkerSnapshotId,
   WorkerSnapshotRequest,
 } from '../workers/workerSnapshot'
-import { RelayWorkerName } from '../homes/relayNames'
+import { RelayWorkerName } from '../workspaces/relayNames'
 import { OpenLiterals } from '../versions/open'
 import { call, ClientAuthority, command, stream } from './rpc'
 import { AgentsAtOnce, AtOnceCount } from './settings'
@@ -67,10 +67,10 @@ export const ToolNeed = Schema.Struct({
 })
 export type ToolNeed = typeof ToolNeed.Type
 
-/** A connected worker the home has granted access to this project. */
+/** A connected worker the workspace has granted access to this project. */
 export const ProjectWorker = Schema.Struct({
   workerId: Schema.String,
-  /** As the person added it; none for one enrolled by command, or from an older home. */
+  /** As the person added it; none for one enrolled by command, or from an older workspace. */
   name: Schema.optionalKey(Schema.String),
   providers: Schema.Array(Schema.String),
   /**
@@ -78,7 +78,7 @@ export const ProjectWorker = Schema.Struct({
    * runs one. A task placed on it then waits for it.
    */
   busy: Schema.Boolean,
-  /** Of one that runs tasks side by side, how many of the home's tasks are at work there now, and how many it takes at once. */
+  /** Of one that runs tasks side by side, how many of the workspace's tasks are at work there now, and how many it takes at once. */
   load: Schema.optionalKey(Schema.Struct({ running: Schema.Int, atOnce: Schema.Int })),
   multiRepoProviders: Schema.optional(Schema.Array(Schema.String)),
   capacity: Schema.optionalKey(WorkerCapacity),
@@ -89,22 +89,22 @@ export const ProjectWorker = Schema.Struct({
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
   /**
-   * It runs tasks side by side, as many at once as the home starts there, and keeps a task's folder through the home's
+   * It runs tasks side by side, as many at once as the workspace starts there, and keeps a task's folder through the workspace's
    * absence; `busy` is then only while it updates. An older release runs one task at a time.
    */
   sideBySide: Schema.optionalKey(Schema.Boolean),
   /**
    * Enrolled and allowed on the project, not connected now: listed so the window can say so; nothing is placed on it until
-   * it is back. None from an older home, which lists only those connected.
+   * it is back. None from an older workspace, which lists only those connected.
    */
   offline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 
 /**
- * What of its home's an update asked of a worker waits for: a task whose agent is at work there (`work`), a command the
- * person runs in a task's folder there (`commands`), or a task's last changes there, which haven't come home yet
- * (`unsent`). Open: a newer home may say more, read here as `work`.
+ * What of its workspace's an update asked of a worker waits for: a task whose agent is at work there (`work`), a command the
+ * person runs in a task's folder there (`commands`), or a task's last changes there, which haven't come back yet
+ * (`unsent`). Open: a newer workspace may say more, read here as `work`.
  */
 export const WorkerUpdateWait = Schema.Struct({
   taskId: Schema.String,
@@ -114,8 +114,8 @@ export const WorkerUpdateWait = Schema.Struct({
 export type WorkerUpdateWait = typeof WorkerUpdateWait.Type
 
 /**
- * Where an update the person asked of a worker stands on its home: asked (until it connects; connected, it waits), started
- * (told to the worker, so no longer taken back), waiting (something runs there: the home's work, which it says where it
+ * Where an update the person asked of a worker stands on its workspace: asked (until it connects; connected, it waits), started
+ * (told to the worker, so no longer taken back), waiting (something runs there: the workspace's work, which it says where it
  * knows it, or the worker's own; it's told as soon as that's over, and takes no new task meanwhile), or how it ended: on a
  * new release (`done`), with nothing newer it trusts (`current`), or failed, and why. One that ended is said for a while,
  * then not at all.
@@ -131,31 +131,31 @@ export const WorkerUpdate = Schema.Union([
 export type WorkerUpdate = typeof WorkerUpdate.Type
 
 /**
- * A worker the home enrolled, as Settings › Computers and the load popover
+ * A worker the workspace enrolled, as Settings › Computers and the load popover
  * list it (ADR-103): whether it is connected now, the tasks at work there
  * against how many it takes at once, what it reported last, the agents it can
  * run and the projects it may work on.
  */
-export const HomeWorker = Schema.Struct({
+export const WorkspaceWorker = Schema.Struct({
   workerId: Schema.String,
-  /** As the person added it: the computer's name or its SSH address; none for one enrolled by command, or from an older home. */
+  /** As the person added it: the computer's name or its SSH address; none for one enrolled by command, or from an older workspace. */
   name: Schema.optionalKey(Schema.String),
   /** The SSH address it was set up at, where it was: a window signs its agents in there. */
   ssh: Schema.optionalKey(Schema.String),
   connected: Schema.Boolean,
   /**
    * It takes no more tasks now: as many at work there as its number, or it updates (an older release: one runs there); or,
-   * offline, it still holds the workspace of a task it went offline during, until it says it stopped.
+   * offline, it still holds the folder of a task it went offline during, until it says it stopped.
    */
   busy: Schema.Boolean,
   /**
-   * The home's tasks whose agents are at work there now, however many. None from an older home, which says only `task`.
+   * The workspace's tasks whose agents are at work there now, however many. None from an older workspace, which says only `task`.
    */
   tasks: Schema.optionalKey(
     Schema.Array(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
   ),
   /**
-   * How many of the home's tasks it runs at once, as This Mac's agents at once: its own number where the person set one,
+   * How many of the workspace's tasks it runs at once, as This Mac's agents at once: its own number where the person set one,
    * else its default from its own cores and memory. Only of one that runs tasks side by side: an older release runs one.
    */
   atOnce: Schema.optionalKey(AgentsAtOnce),
@@ -175,26 +175,26 @@ export const HomeWorker = Schema.Struct({
   signedIn: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The Althar release it runs, where it says. */
   release: Schema.optionalKey(Schema.String),
-  /** It updates when its home asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
+  /** It updates when its workspace asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
   updatesOnRequest: Schema.optionalKey(Schema.Boolean),
   /**
-   * Of it and its home, the one to update for the protocol they speak, where one is: connected, the worker, a version
-   * behind its home, which serves it all the same; not, the one whose version keeps it from connecting. None from an
-   * older home; `unknown`, one a newer home names that this client doesn't.
+   * Of it and its workspace, the one to update for the protocol they speak, where one is: connected, the worker, a version
+   * behind its workspace, which serves it all the same; not, the one whose version keeps it from connecting. None from an
+   * older workspace; `unknown`, one a newer workspace names that this client doesn't.
    */
-  behind: Schema.optionalKey(OpenLiterals(['worker', 'home'], 'unknown')),
+  behind: Schema.optionalKey(OpenLiterals(['worker', 'workspace'], 'unknown')),
   /** Where an update the person asked of it stands, where one was. */
   update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */
   readiness: Schema.optionalKey(WorkerReadiness),
-  /** It works on whatever project it is given, as one the home set up does: its projects are picked in the window. */
+  /** It works on whatever project it is given, as one the workspace set up does: its projects are picked in the window. */
   anyProject: Schema.optionalKey(Schema.Boolean),
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
-  /** One of the home's tasks it runs now, or went offline during, where it holds one: `tasks` says them all. */
+  /** One of the workspace's tasks it runs now, or went offline during, where it holds one: `tasks` says them all. */
   task: Schema.NullOr(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
   /**
    * When it was last connected, ISO 8601: since `connectedAt`, until `leftAt` where it has left since. Null for one that
-   * has never connected to this home; none where the home can't say (one enrolled before it kept this, or an older home).
+   * has never connected to this workspace; none where the workspace can't say (one enrolled before it kept this, or an older workspace).
    */
   seen: Schema.optionalKey(Schema.NullOr(Schema.Struct({ connectedAt: Schema.String, leftAt: Schema.optionalKey(Schema.String) }))),
   /**
@@ -203,39 +203,39 @@ export const HomeWorker = Schema.Struct({
    */
   joinedWith: Schema.optionalKey(Schema.Array(Schema.String)),
 })
-export type HomeWorker = typeof HomeWorker.Type
+export type WorkspaceWorker = typeof WorkspaceWorker.Type
 
 /**
- * The home's workers: whether it takes workers at all (it is set up to listen for them), each it enrolled, and whether
- * it adds them itself (`adds`): it is its own authority, and signs a worker's key as the window asks. A home that only
+ * The workspace's workers: whether it takes workers at all (it is set up to listen for them), each it enrolled, and whether
+ * it adds them itself (`adds`): it is its own authority, and signs a worker's key as the window asks. A workspace that only
  * takes workers by its operator's certificates, or an older one, doesn't.
  */
-export const HomeWorkers = Schema.Struct({
+export const WorkspaceWorkers = Schema.Struct({
   enabled: Schema.Boolean,
-  workers: Schema.Array(HomeWorker),
+  workers: Schema.Array(WorkspaceWorker),
   adds: Schema.optionalKey(Schema.Boolean),
-  /** Where a worker may reach the home now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
+  /** Where a worker may reach the workspace now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
   addresses: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 
-export type HomeWorkers = typeof HomeWorkers.Type
+export type WorkspaceWorkers = typeof WorkspaceWorkers.Type
 
-/** A worker the home signed, as the window hands it to the worker it sets up: all it needs to reach the home and prove who it is. */
+/** A worker the workspace signed, as the window hands it to the worker it sets up: all it needs to reach the workspace and prove who it is. */
 export const WorkerGrant = Schema.Struct({
-  homeId: Schema.String,
+  workspaceId: Schema.String,
   workerId: Schema.String,
-  /** The home's own authority's certificate, PEM: all the worker trusts. */
+  /** The workspace's own authority's certificate, PEM: all the worker trusts. */
   authority: Schema.String,
   /** The worker's certificate, PEM, signed for its own key. */
   certificate: Schema.String,
-  /** The name the home's certificate carries, wherever the worker reaches it. */
+  /** The name the workspace's certificate carries, wherever the worker reaches it. */
   serverName: Schema.String,
   port: Schema.Int,
-  /** Where the worker may reach the home, `host:port`, best first. */
+  /** Where the worker may reach the workspace, `host:port`, best first. */
   addresses: Schema.Array(Schema.String),
   /**
-   * Where it reaches the home where none of those answers: the home's names for its workers at Althar's relay, in order,
-   * where its relay is on as it signs the worker. A home without one, or an older home, gives none.
+   * Where it reaches the workspace where none of those answers: the workspace's names for its workers at Althar's relay, in order,
+   * where its relay is on as it signs the worker. A workspace without one, or an older workspace, gives none.
    */
   relays: Schema.optional(Schema.Array(RelayWorkerName).check(Schema.isMaxLength(8))),
 })
@@ -243,26 +243,26 @@ export type WorkerGrant = typeof WorkerGrant.Type
 const WorkerId = Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))
 
 /**
- * The workers a home enrolled: adding, removing, their projects, and those of a project.
+ * The workers a workspace enrolled: adding, removing, their projects, and those of a project.
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
 export const WorkersApi = RpcGroup.make(
   call('ListProjectWorkers', { projectId: Schema.String }, Schema.Array(ProjectWorker), { socket: true }),
-  /** The workers this home enrolled, connected or not, and what each runs and reported. */
-  call('GetWorkers', {}, HomeWorkers, { socket: true }),
-  /** Takes a worker out of this home: its certificate is no longer accepted, and it gets no more work. */
+  /** The workers this workspace enrolled, connected or not, and what each runs and reported. */
+  call('GetWorkers', {}, WorkspaceWorkers, { socket: true }),
+  /** Takes a worker out of this workspace: its certificate is no longer accepted, and it gets no more work. */
   command('RemoveWorker', { workerId: WorkerId }, Schema.Void, { socket: true, admin: true }),
   /**
    * Asks a worker to update now, as its hourly timer would: at once where it is between runs, else once its run ends or
-   * it connects. Its update unfolds on `HomeWorker.update`. Refused for a worker that can't be asked.
+   * it connects. Its update unfolds on `WorkspaceWorker.update`. Refused for a worker that can't be asked.
    */
   command('UpdateWorker', { workerId: WorkerId }, Schema.Void, { socket: true }),
   /** Takes back an update asked of a worker that hasn't started yet. */
   command('CancelWorkerUpdate', { workerId: WorkerId }, Schema.Void, { socket: true }),
   /**
-   * Adds a worker: the home signs the worker's own P-256 public key (SPKI DER, base64url) as its certificate, enrolls it
+   * Adds a worker: the workspace signs the worker's own P-256 public key (SPKI DER, base64url) as its certificate, enrolls it
    * by that key under the name the person knows it by, and opens its worker port where it hasn't yet. Again for the same
-   * key, the same worker. The home's operator or the person's own client only, as pairing a device is.
+   * key, the same worker. The workspace's operator or the person's own client only, as pairing a device is.
    */
   command(
     'AddWorker',
@@ -278,7 +278,7 @@ export const WorkersApi = RpcGroup.make(
   call(
     'CreateWorkerCode',
     { name: Schema.String.check(Schema.isMaxLength(80)) },
-    // Its id: the worker that joins with it says it (`HomeWorker.joinedWith`). None from an older home.
+    // Its id: the worker that joins with it says it (`WorkspaceWorker.joinedWith`). None from an older workspace.
     Schema.Struct({ code: Schema.String, expiresAt: Schema.Number, id: Schema.optionalKey(Schema.String) }),
     { socket: true, admin: true },
   ),
@@ -289,7 +289,7 @@ export const WorkersApi = RpcGroup.make(
     Schema.Void,
     { socket: true, admin: true },
   ),
-  /** How many of the home's tasks a worker runs at once, as the person sets it; null goes back to its default. */
+  /** How many of the workspace's tasks a worker runs at once, as the person sets it; null goes back to its default. */
   command('SetWorkerAgentsAtOnce', { workerId: WorkerId, count: Schema.NullOr(AtOnceCount) }, Schema.Void, { socket: true, admin: true }),
 ).middleware(ClientAuthority)
 

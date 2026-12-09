@@ -37,7 +37,7 @@ describe('SettingsNav', () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith('about')
   })
 
-  it('names a group by its heading where it has one: a home by its name and what it runs, and this computer', () => {
+  it('names a group by its heading where it has one: a workspace by its name and what it runs, and this computer', () => {
     const onChange = vi.fn()
     render(
       <SettingsNav

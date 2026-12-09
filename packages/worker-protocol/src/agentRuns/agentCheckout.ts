@@ -32,7 +32,7 @@ export interface WorkerCheckout {
   readonly head: string
   /** The commit of the files it carries, which the worker keeps in its copy of the history as it takes it in. */
   readonly basis?: string
-  /** The commit, in the bundle, whose tree is what the home has staged: staged on the worker too. */
+  /** The commit, in the bundle, whose tree is what the workspace has staged: staged on the worker too. */
   readonly staged?: string
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }

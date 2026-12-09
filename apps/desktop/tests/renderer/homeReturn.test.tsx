@@ -75,7 +75,7 @@ describe('going back to the home', () => {
     getHome.mockImplementation(() => slow.promise)
     await act(() => services.cache.invalidateQueries({ queryKey: keys.home, refetchType: 'none' }))
     act(() => emit(changed('card', 't3', 'th3', 'p1')))
-    // The window's own reads of it, not the store's fake home's.
+    // The window's own reads of it, not the store's fake workspace's.
     const reads = () => getHome.mock.calls.filter(([request]) => request?.cached === true).length
     const read = reads()
 

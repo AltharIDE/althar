@@ -70,7 +70,7 @@ import { ChecksAsked, inspectChecks } from '../../connections/codeHosts/readChec
  * Reviews of someone else's pull request (docs/architecture/06, "Reviewing
  * someone else's pull request"). A review is a task: the coordinator starts
  * one (`review_pull_request`), and Althar fetches the pull request's head
- * into a read-only copy of its own, recorded as the task's workspace with
+ * into a read-only copy of its own, recorded as the task's folder with
  * access `read`, detached, on no branch: a repository of its own that
  * borrows the person's objects, where git runs with none of the person's
  * config, so no filter or diff driver of theirs runs on its files
@@ -278,7 +278,7 @@ export const reviewBriefOf = (taskId: string) =>
     if (review === null) return null
     // A task with work of its own is that work's: a review it holds beside it is a part of it, not what it is.
     const [own] = yield* sql<{ n: number }>`
-      SELECT count(*) AS n FROM workspaces WHERE task_id = ${taskId} AND access = 'write' AND state <> 'cleaned'`
+      SELECT count(*) AS n FROM folders WHERE task_id = ${taskId} AND access = 'write' AND state <> 'cleaned'`
     if ((own?.n ?? 0) > 0) return null
     const [latest] = yield* sql<{ verdict: ReviewVerdict | null; comments: string }>`
       SELECT verdict, comments FROM review_drafts WHERE task_id = ${taskId} AND state <> 'discarded'
@@ -290,7 +290,7 @@ export const reviewBriefOf = (taskId: string) =>
       SELECT review_url, decided_at FROM review_drafts WHERE task_id = ${taskId} AND state = 'posted'
       ORDER BY decided_at DESC, rowid DESC LIMIT 1`
     const [trusted] = yield* sql<{ trust: 'safe' | 'full' | null }>`
-      SELECT trust FROM workspaces WHERE task_id = ${taskId} AND access = 'read' ORDER BY created_at LIMIT 1`
+      SELECT trust FROM folders WHERE task_id = ${taskId} AND access = 'read' ORDER BY created_at LIMIT 1`
     const kept = Option.match(Schema.decodeUnknownOption(Comments)(latest?.comments ?? '[]'), {
       onNone: () => [],
       onSome: (comments) => comments.filter((comment) => comment.kept),
@@ -515,7 +515,7 @@ export class Reviews extends Context.Service<
      */
     /**
      * Adds a review of a pull request to a task that has work of its own (a task is a conversation plus parts, "Reviewing"):
-     * a read-only copy of its head beside the task's worktree, a workspace of its own, and its lead told where it is, to draft
+     * a read-only copy of its head beside the task's worktree, a folder of its own, and its lead told where it is, to draft
      * the review with draft_review as a review task's lead does. Nothing is posted until the person posts it.
      */
     reviewIn(input: {
@@ -737,7 +737,7 @@ export class Reviews extends Context.Service<
                 taskId: Schema.String,
                 slug: Schema.String,
                 threadId: Schema.String,
-                workspaceId: Schema.String,
+                folderId: Schema.String,
                 path: Schema.String,
               }),
               handle: Effect.gen(function* () {
@@ -776,11 +776,11 @@ export class Reviews extends Context.Service<
                   access: 'read',
                   baseRef: pull.target,
                 })}`
-                // A copy to read, on no branch of its own: the workspace keeps the pull request's branch as its host names it.
-                const workspaceId = yield* newId(Ids.workspace)
+                // A copy to read, on no branch of its own: the folder keeps the pull request's branch as its host names it.
+                const folderId = yield* newId(Ids.folder)
                 const path = join(config.worktreeRoot, place.binding.projectSlug, slug, place.binding.slug)
-                yield* sql`INSERT INTO workspaces ${sql.insert({
-                  id: workspaceId,
+                yield* sql`INSERT INTO folders ${sql.insert({
+                  id: folderId,
                   projectId: input.projectId,
                   taskId,
                   bindingId: place.binding.id,
@@ -822,7 +822,7 @@ export class Reviews extends Context.Service<
                 yield* postCard(input.projectId, taskId)
                 // Found by the pull request it reviews, as by its title.
                 yield* indexTask(taskId)
-                return { taskId, slug, threadId, workspaceId, path }
+                return { taskId, slug, threadId, folderId, path }
               }),
             })
 
@@ -838,16 +838,16 @@ export class Reviews extends Context.Service<
               Effect.gen(function* () {
                 const done = copied._tag === 'Success'
                 const revision = yield* change(
-                  'workspaces',
-                  created.workspaceId,
+                  'folders',
+                  created.folderId,
                   done ? { state: 'ready', path, baseCommit } : { state: 'failed' },
                 )
                 yield* fact({
                   projectId: input.projectId,
-                  aggregateType: 'workspace',
-                  aggregateId: created.workspaceId,
+                  aggregateType: 'folder',
+                  aggregateId: created.folderId,
                   revision,
-                  type: done ? 'workspace.ready' : 'workspace.failed',
+                  type: done ? 'folder.ready' : 'folder.failed',
                   payload: { path, head: head.value, read: true },
                   actorId: instance.systemId,
                 })
@@ -1012,7 +1012,7 @@ export class Reviews extends Context.Service<
           // A task with work of its own settles once that is done, not as a review it holds posts (a task is a conversation plus
           // parts, "Reviewing").
           const [own] = yield* sql<{ n: number }>`
-            SELECT count(*) AS n FROM workspaces WHERE task_id = ${row.taskId} AND access = 'write' AND state <> 'cleaned'`
+            SELECT count(*) AS n FROM folders WHERE task_id = ${row.taskId} AND access = 'write' AND state <> 'cleaned'`
           if ((own?.n ?? 0) > 0) return
           const at = yield* timestamp
           const revision = yield* moveTask(row.taskId, { to: 'done', set: { settledAt: at }, by: 'Reviews.settle' })
@@ -1121,7 +1121,7 @@ export class Reviews extends Context.Service<
           if (given.some((comment) => comment.body === ''))
             return yield* new ToolRefused({ message: 'Every comment needs words: say what is wrong, or drop it.' })
           const copies = yield* sql<{ path: string }>`
-            SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read' AND state = 'ready' LIMIT 1`
+            SELECT path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read' AND state = 'ready' LIMIT 1`
           for (const copy of copies) {
             const wrong = yield* misplaced(copy.path, review.baseCommit, given)
             if (wrong.length > 0)
@@ -1472,8 +1472,8 @@ export class Reviews extends Context.Service<
                 // work of its own reads what it reviews beside that.
                 const sql = yield* SqlClient.SqlClient
                 const [held] = yield* sql<{ own: number; trust: string | null }>`
-                  SELECT (SELECT count(*) FROM workspaces WHERE task_id = ${access.taskId ?? ''} AND access = 'write' AND state = 'ready') AS own,
-                    (SELECT trust FROM workspaces WHERE task_id = ${access.taskId ?? ''} AND access = 'read' ORDER BY created_at LIMIT 1) AS trust`
+                  SELECT (SELECT count(*) FROM folders WHERE task_id = ${access.taskId ?? ''} AND access = 'write' AND state = 'ready') AS own,
+                    (SELECT trust FROM folders WHERE task_id = ${access.taskId ?? ''} AND access = 'read' ORDER BY created_at LIMIT 1) AS trust`
                 return (held?.own ?? 0) > 0 || held?.trust != null ? null : review
               }),
             ).pipe(
@@ -1745,7 +1745,7 @@ export class Reviews extends Context.Service<
             const sql = yield* SqlClient.SqlClient
             const [task] = yield* sql<{ projectId: ProjectId; threadId: string; state: string; folder: string | null }>`
               SELECT k.project_id, t.id AS thread_id, k.state,
-                (SELECT w.path FROM workspaces w WHERE w.task_id = k.id AND w.access = 'write' ORDER BY w.created_at LIMIT 1) AS folder
+                (SELECT w.path FROM folders w WHERE w.task_id = k.id AND w.access = 'write' ORDER BY w.created_at LIMIT 1) AS folder
               FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task' WHERE k.id = ${input.taskId}`
             if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
             if (task.state !== 'open') return yield* refused({ why: 'settled' })
@@ -1757,7 +1757,7 @@ export class Reviews extends Context.Service<
             const name = `${host.words.short} ${host.words.prefix}${pull.number}`
             if (pull.state !== 'open') return yield* refused({ why: 'closed', name, state: pull.state })
             const [already] = yield* sql<{ path: string }>`
-              SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND reviewing = ${pull.url} AND state = 'ready'`
+              SELECT path FROM folders WHERE task_id = ${input.taskId} AND reviewing = ${pull.url} AND state = 'ready'`
             if (already !== undefined) return { path: already.path, name, already: true }
             const ref = `refs/althar/reviews/${place.path.join('/')}/${pull.number}`
             const fetched = yield* fetchedReview(place.binding.repository, host, repository, pull, ref)
@@ -1791,11 +1791,11 @@ export class Reviews extends Context.Service<
             for (let n = 2; existsSync(path); n += 1) path = `${named}-${n}`
             yield* copyReviewed(place.binding.repository, path, reviewed)
             const at = yield* timestamp
-            const workspaceId = yield* newId(Ids.workspace)
+            const folderId = yield* newId(Ids.folder)
             yield* sql.withTransaction(
               Effect.gen(function* () {
-                yield* sql`INSERT INTO workspaces ${sql.insert({
-                  id: workspaceId,
+                yield* sql`INSERT INTO folders ${sql.insert({
+                  id: folderId,
                   projectId: task.projectId,
                   taskId: input.taskId,
                   bindingId: place.binding.id,
@@ -1826,10 +1826,10 @@ export class Reviews extends Context.Service<
                 })}`
                 yield* fact({
                   projectId: task.projectId,
-                  aggregateType: 'workspace',
-                  aggregateId: workspaceId,
+                  aggregateType: 'folder',
+                  aggregateId: folderId,
                   revision: 1,
-                  type: 'workspace.reviewing',
+                  type: 'folder.reviewing',
                   payload: { reviews: pull.url, path, head: head.value },
                   actorId: input.actorId,
                 })
@@ -1866,7 +1866,7 @@ export class Reviews extends Context.Service<
             if (review === null) return yield* refused({ why: 'nothing_to_run' })
             const [copy] = yield* sql<{ id: string; projectId: ProjectId; path: string; trust: 'safe' | 'full' | null; threadId: string }>`
               SELECT w.id, w.project_id, w.path, w.trust, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id
-              FROM workspaces w WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'read'
+              FROM folders w WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'read'
                 AND w.state = 'ready'
               ORDER BY w.created_at LIMIT 1`
             if (copy === undefined) return yield* refused({ why: 'copy_elsewhere' })
@@ -1912,13 +1912,13 @@ export class Reviews extends Context.Service<
                 : `Runs ${name}, the team's own: it is set up and runs as the team's code does.`
             yield* sql.withTransaction(
               Effect.gen(function* () {
-                const revision = yield* change('workspaces', copy.id, { trust: asked })
+                const revision = yield* change('folders', copy.id, { trust: asked })
                 yield* fact({
                   projectId: copy.projectId,
-                  aggregateType: 'workspace',
+                  aggregateType: 'folder',
                   aggregateId: copy.id,
                   revision,
-                  type: 'workspace.trusted',
+                  type: 'folder.trusted',
                   payload: { trust: asked },
                   actorId: instance.systemId,
                 })
@@ -1961,19 +1961,19 @@ export class Reviews extends Context.Service<
             if (review === null) return yield* refused({ why: 'nothing_runs' })
             const [copy] = yield* sql<{ id: string; projectId: ProjectId; trust: 'safe' | 'full' | null; threadId: string }>`
               SELECT w.id, w.project_id, w.trust, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id
-              FROM workspaces w WHERE w.task_id = ${input.taskId} AND w.access = 'read' AND w.state = 'ready'
+              FROM folders w WHERE w.task_id = ${input.taskId} AND w.access = 'read' AND w.state = 'ready'
               ORDER BY w.created_at LIMIT 1`
             const name = `${review.words.short} ${review.words.prefix}${review.number}`
             if (copy === undefined || copy.trust === null) return `${name} doesn’t run: its lead reads it only.`
             yield* sql.withTransaction(
               Effect.gen(function* () {
-                const revision = yield* change('workspaces', copy.id, { trust: null })
+                const revision = yield* change('folders', copy.id, { trust: null })
                 yield* fact({
                   projectId: copy.projectId,
-                  aggregateType: 'workspace',
+                  aggregateType: 'folder',
                   aggregateId: copy.id,
                   revision,
-                  type: 'workspace.untrusted',
+                  type: 'folder.untrusted',
                   payload: { was: copy.trust },
                   actorId: input.actorId,
                 })

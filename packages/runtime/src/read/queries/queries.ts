@@ -11,7 +11,7 @@ import type {
   DocumentText,
   FeedObject,
   HomeSnapshot,
-  HomeWorkers,
+  WorkspaceWorkers,
   LineComment,
   ObjectsWanted,
   OutputText,
@@ -135,7 +135,7 @@ export class Queries extends Context.Service<
     board(projectId: string, cached?: boolean): Effect.Effect<BoardSnapshot, unknown>
     /** The next page of a project's settled tasks, as cards: the ones settled before `before` (`taskId` breaking a tie), most recent first. */
     olderSettled(projectId: string, before: string, taskId: string): Effect.Effect<ReadonlyArray<BoardSnapshot['tasks'][number]>, unknown>
-    /** The home: every project, and across them what waits on the person, what runs, and what the loop did since `since` or they last left it. */
+    /** The workspace: every project, and across them what waits on the person, what runs, and what the loop did since `since` or they last left it. */
     home(since?: string, deviceId?: string, cached?: boolean): Effect.Effect<HomeSnapshot, unknown>
     /**
      * What waits on the person, across every project not archived: each task the home shows, as the card watcher last worked
@@ -151,7 +151,7 @@ export class Queries extends Context.Service<
     ): Effect.Effect<CoordinatorSnapshot, unknown>
     /** The `limit` changes after `cursor`, oldest first, each with its place in its log and its thread. */
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
-    /** Every log of the home's, its own and each project's, as it stands now. */
+    /** Every log of the workspace's, its own and each project's, as it stands now. */
     readonly logs: Effect.Effect<ReadonlyArray<LogHead>, SqlError.SqlError>
     /** The change at a place in a log, if the log has one there. */
     place(
@@ -168,7 +168,7 @@ export class Queries extends Context.Service<
      */
     objectsFor(changes: ReadonlyArray<ThreadChange>, wanted: ObjectsWanted): Effect.Effect<ReadonlyMap<number, ReadonlyArray<FeedObject>>>
     /**
-     * Collections a client asks for, each read as the feed makes its members (collections.ts), at one place in the home's
+     * Collections a client asks for, each read as the feed makes its members (collections.ts), at one place in the workspace's
      * order: in the order asked.
      */
     collections(
@@ -181,8 +181,8 @@ export class Queries extends Context.Service<
     askingObjects(wanted: ObjectsWanted): Effect.Effect<void, never, Scope.Scope>
     /** When the clock alone moves a task's card next, as its card was last worked out: null where nothing it read turns on time. */
     turnsAt(taskId: string): Effect.Effect<number | null>
-    /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
-    readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
+    /** The workspace's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
+    readonly workers: Effect.Effect<WorkspaceWorkers, SqlError.SqlError>
     /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
     projectWorkers(projectId: string): Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
   }

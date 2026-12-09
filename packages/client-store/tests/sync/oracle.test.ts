@@ -4,13 +4,13 @@ import { Effect, Exit, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { GATHER, type Kept, LET_GO, makeSync, type Sync, WAITS } from '../../src'
-import { type FakeHome, makeFakeHome, memoryKept, type Random, seeded } from '../../src/testing'
+import { type FakeWorkspace, makeFakeWorkspace, memoryKept, type Random, seeded } from '../../src/testing'
 import { idle } from '../support/idle'
 import { renaming } from '../support/objects'
 
 /*
- * The store held to a fresh read: a home changed at random, the feed sent now and then, reads landing behind it and
- * out of order, logs restarted, the watch refused or broken, the home upgraded, the client closed and opened again on
+ * The store held to a fresh read: a workspace changed at random, the feed sent now and then, reads landing behind it and
+ * out of order, logs restarted, the watch refused or broken, the workspace upgraded, the client closed and opened again on
  * what it kept, screens holding and letting go of collections, more at once than a call reads, and pressing. After
  * every step, each press held shows, and one let go shows nothing older than what it caused; at the end every collection
  * the store holds current is what a read of it now gives, from where its part begins. Each seed makes the same run
@@ -20,7 +20,7 @@ import { renaming } from '../support/objects'
 const SEEDS = Array.from({ length: 24 }, (_, index) => index + 1)
 const STEPS = 90
 
-const keysOf = (fake: FakeHome): ReadonlyArray<CollectionKey> => [
+const keysOf = (fake: FakeWorkspace): ReadonlyArray<CollectionKey> => [
   { of: 'projects' },
   ...fake.projects().flatMap((projectId): ReadonlyArray<CollectionKey> => [
     { of: 'open', projectId },
@@ -52,8 +52,14 @@ const hold = (run: Run, holding: Map<string, number>, key: CollectionKey) =>
     yield* Effect.forkChild(run.sync.hold(key))
   })
 
-/** One thing the home, the feed, the client or a screen does. */
-const step = (random: Random, fake: FakeHome, run: Run, holding: Map<string, number>, count: { presses: number; projections: number }) =>
+/** One thing the workspace, the feed, the client or a screen does. */
+const step = (
+  random: Random,
+  fake: FakeWorkspace,
+  run: Run,
+  holding: Map<string, number>,
+  count: { presses: number; projections: number },
+) =>
   Effect.gen(function* () {
     const options = random.chance(0.1) ? { unknown: true } : {}
     const projectId = random.pick(fake.projects())
@@ -122,7 +128,7 @@ const step = (random: Random, fake: FakeHome, run: Run, holding: Map<string, num
       // Every collection at once: more than one call reads.
       for (const key of keysOf(fake)) yield* hold(run, holding, key)
     else if (roll < 98) {
-      // The home upgraded, working a kind out anew: the watch breaks, and the next finds it.
+      // The workspace upgraded, working a kind out anew: the watch breaks, and the next finds it.
       count.projections += 1
       fake.setProjections({ card: count.projections, item: 1, project: 1 })
       fake.endWatches()
@@ -136,11 +142,11 @@ const step = (random: Random, fake: FakeHome, run: Run, holding: Map<string, num
   })
 
 /** The client closes, keeping what it holds, and opens again on it; its screens hold what they held. */
-const reopen = (run: Run, fake: FakeHome, holding: Map<string, number>) =>
+const reopen = (run: Run, fake: FakeWorkspace, holding: Map<string, number>) =>
   Effect.gen(function* () {
     yield* Scope.close(run.scope, Exit.void)
     run.scope = yield* Scope.make()
-    run.sync = yield* Scope.provide(makeSync(fake.home, { kept: run.kept }), run.scope)
+    run.sync = yield* Scope.provide(makeSync(fake.workspace, { kept: run.kept }), run.scope)
     run.presses = []
     yield* Effect.forkChild(run.sync.hold({ of: 'projects' }))
     for (const [name, times] of holding) {
@@ -164,7 +170,7 @@ const shownCurrent = (sync: Sync, task: string): CardObject | undefined => {
  * since shows nothing older than it caused, or than the store stood at as it was pressed, where a collection read and
  * current shows its card and no press of the task is held.
  */
-const pressesHold = (fake: FakeHome, run: Run, seed: number, at: number) => {
+const pressesHold = (fake: FakeWorkspace, run: Run, seed: number, at: number) => {
   const held = new Set(run.sync.store.getSnapshot().presses)
   for (const press of run.presses) {
     const shown = run.sync.store.getSnapshot().cards.get(press.task)
@@ -187,7 +193,7 @@ const pressesHold = (fake: FakeHome, run: Run, seed: number, at: number) => {
 const shownAs = ({ at: _at, ...object }: { readonly at: number }) => object
 
 /** Every collection the store holds current shows what a read of it now gives, from where its part begins. */
-const heldToFresh = (fake: FakeHome, sync: Sync, seed: number) => {
+const heldToFresh = (fake: FakeWorkspace, sync: Sync, seed: number) => {
   const snapshot = sync.store.getSnapshot()
   let checked = 0
   for (const view of snapshot.collections.values()) {
@@ -202,12 +208,12 @@ const heldToFresh = (fake: FakeHome, sync: Sync, seed: number) => {
   return checked
 }
 
-describe('the store against a home changed at random', () => {
+describe('the store against a workspace changed at random', () => {
   for (const seed of SEEDS)
     it.effect(`holds every collection to a fresh read (seed ${seed})`, () =>
       Effect.gen(function* () {
         const random = seeded(seed)
-        const fake = makeFakeHome()
+        const fake = makeFakeWorkspace()
         // Enough that every collection at once is more than one call reads.
         for (let project = 0; project < 5; project += 1) {
           const projectId = fake.addProject(`project ${project}`)
@@ -220,12 +226,12 @@ describe('the store against a home changed at random', () => {
         const run: Run = {
           kept,
           scope,
-          sync: yield* Scope.provide(makeSync(fake.home, { kept }), scope),
+          sync: yield* Scope.provide(makeSync(fake.workspace, { kept }), scope),
           presses: [],
         }
         const holding = new Map<string, number>()
         const count = { presses: 0, projections: 0 }
-        // Opened cold, with its first reads under way as the home goes on, landing in an order of their own.
+        // Opened cold, with its first reads under way as the workspace goes on, landing in an order of their own.
         fake.pauseReads()
         yield* Effect.forkChild(run.sync.hold({ of: 'projects' }))
         for (let first = 0; first < 3; first += 1) {

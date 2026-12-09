@@ -757,7 +757,7 @@ describe('a task', () => {
     const base = snapshot()
     const review = items.review({ outside: false, fork: false, verdict: 'comment', revision: 3 })
     const issue = items.draft({ draftId: 'idr_1', title: 'Refunds skip the limiter', revision: 1 })
-    // Each as it is after a socket changed it, which the home says as it does.
+    // Each as it is after a socket changed it, which the workspace says as it does.
     const since = {
       review: {
         ...items.review({ outside: false, fork: false, verdict: 'comment', summary: 'Changed from a socket.', revision: 4 }),
@@ -1639,7 +1639,7 @@ describe('a task', () => {
       expect(screen.getAllByText('Then the changelog.')).toHaveLength(1)
       const move = screen.getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
-      // Queued after all: the home's thread has it, as the store reads it, and its head says the turn runs.
+      // Queued after all: the workspace's thread has it, as the store reads it, and its head says the turn runs.
       head = {
         ...idle,
         items: [...idle.items, stored],
@@ -1680,7 +1680,7 @@ describe('a task', () => {
       expect(within(queue).getByText('Then the changelog.')).toBeTruthy()
       const move = within(queue).getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
-      // Delivered after all: the home's thread has it, as the store reads it, and its head says the turn ended.
+      // Delivered after all: the workspace's thread has it, as the store reads it, and its head says the turn ended.
       head = {
         ...busy,
         items: [...busy.items, stored],
@@ -1814,7 +1814,7 @@ describe('a task', () => {
     const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement
     await userEvent.type(composer, '/goal resume{Enter}')
     await waitFor(() => expect(setThreadGoal).toHaveBeenLastCalledWith(expect.objectContaining({ control: { action: 'resume' } })))
-    expect(screen.queryByText('Set goals from Althar’s window on the home itself.')).toBeNull()
+    expect(screen.queryByText('Set goals from Althar’s window on the workspace itself.')).toBeNull()
     expect(client.send).not.toHaveBeenCalled()
   })
 
@@ -1861,7 +1861,7 @@ describe('a task', () => {
   })
 
   it('offers no goal where its home is too old to take one from this window, shows the one there is, and says where they’re set', async () => {
-    // A window on another computer, over SSH as its operator, on a released home, as v0.11.0: it lists a goal among the
+    // A window on another computer, over SSH as its operator, on a released workspace, as v0.11.0: it lists a goal among the
     // calls a socket may make, as its contract marked it, yet refuses it, and says no `has`.
     const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
     const { client } = fakeClient({
@@ -1881,7 +1881,7 @@ describe('a task', () => {
     await userEvent.type(composer, '/')
     expect(within(screen.getByRole('listbox', { name: 'Commands' })).queryByRole('option', { name: /^goal/ })).toBeNull()
     await userEvent.type(composer, 'goal pause{Enter}')
-    expect(await screen.findByText('Set goals from Althar’s window on the home itself.')).toBeTruthy()
+    expect(await screen.findByText('Set goals from Althar’s window on the workspace itself.')).toBeTruthy()
     expect(composer.value).toBe('/goal pause')
     expect(client.setThreadGoal).not.toHaveBeenCalled()
     expect(client.send).not.toHaveBeenCalled()
@@ -2387,7 +2387,7 @@ describe('a task', () => {
     expect(screen.getAllByText('release/0.8.0')).toHaveLength(1)
   })
 
-  it('moves between this home and its workers from its menu, asking for a model where the lead’s isn’t offered (ADR-103)', async () => {
+  it('moves between this workspace and its workers from its menu, asking for a model where the lead’s isn’t offered (ADR-103)', async () => {
     const ready = {
       sandbox: { starts: true as const },
       tools: [{ name: 'git', version: '2.43.0' }],
@@ -2437,7 +2437,7 @@ describe('a task', () => {
     await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith({ taskId: 't1', to: runner.workerId, lead: { model: 'sonnet' } }))
   })
 
-  it('moves a worker’s task home where this home offers its lead’s model, with no question (ADR-103)', async () => {
+  it('moves a worker’s task workspace where this workspace offers its lead’s model, with no question (ADR-103)', async () => {
     const runner = {
       workerId: `wrk_${'a'.repeat(32)}`,
       name: 'runner-1',
@@ -2463,9 +2463,9 @@ describe('a task', () => {
     const there = within(menu).getByRole('menuitemradio', { name: /runner-1/ })
     expect(there.getAttribute('aria-checked')).toBe('true')
     expect(there.getAttribute('aria-disabled')).not.toBe('true')
-    // This home offers the lead's Claude Opus: it moves with no question.
+    // This workspace offers the lead's Claude Opus: it moves with no question.
     await userEvent.click(within(menu).getByRole('menuitemradio', { name: /This Mac/ }))
-    await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith({ taskId: 't1', to: 'home' }))
+    await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith({ taskId: 't1', to: 'workspace' }))
     expect(screen.queryByRole('dialog', { name: /^Move to/u })).toBeNull()
   })
 
@@ -2478,7 +2478,7 @@ describe('a task', () => {
     withServices(<Task />, client)
     await screen.findByText('Carrying on.')
     await userEvent.click(screen.getByRole('button', { name: /^Lead:/u }))
-    // Nothing of this home's is offered, Codex's model among them: the worker hasn't said what it has.
+    // Nothing of this workspace's is offered, Codex's model among them: the worker hasn't said what it has.
     expect(await screen.findAllByRole('radio')).not.toHaveLength(0)
     expect(screen.queryByRole('radio', { name: /gpt-5\.2-codex/u })).toBeNull()
     expect(screen.queryByRole('radio', { name: /Claude Sonnet/u })).toBeNull()
@@ -2531,8 +2531,8 @@ describe('a task', () => {
   })
 
   it('says over the composer why its Ship and Merge wait, while its lead’s last work is still on its worker', async () => {
-    const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
-    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, notHome: why } })) })
+    const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back. Ship and Merge wait for it.'
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, notInWorkspace: why } })) })
     withServices(<Task />, client)
     expect(await screen.findByText(why)).toBeTruthy()
   })
@@ -3941,7 +3941,7 @@ describe('a task', () => {
       act(() => emit({ _tag: 'Context', threadId: 'th1', used: 50_000, size: 200_000 }))
       expect(await screen.findByRole('button', { name: 'Context 25% used' })).toBeTruthy()
 
-      // Its reply finished and a new line said, then its session stopped: the home's items as the store reads them, and a
+      // Its reply finished and a new line said, then its session stopped: the workspace's items as the store reads them, and a
       // head that holds none.
       const said = [
         ...first.items.map((item) =>

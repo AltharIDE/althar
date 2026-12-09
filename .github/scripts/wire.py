@@ -1,23 +1,23 @@
 """Refuses a change to the wire that a client of another release can't survive, unless API_VERSION goes up.
 
-A home, the desktop and the phone ship apart and connect all the same (docs/decisions/foundations.md, "Clients of
-another version"). API_VERSION is the wire's major version: a client and a home of the same one work together,
+A workspace, the desktop and the phone ship apart and connect all the same (docs/decisions/foundations.md, "Clients of
+another version"). API_VERSION is the wire's major version: a client and a workspace of the same one work together,
 whichever is the newer, and of another they refuse each other at the handshake, saying which to update.
 packages/contracts/api.schema.json is the wire as the contract has it, written by `bun run snapshot` and held to the
 contract by a test. This compares it with main's and judges each change three ways:
 
-- An older client calling a newer home: what it sends must still be taken. A call gone, one a socket can't make any
+- An older client calling a newer workspace: what it sends must still be taken. A call gone, one a socket can't make any
   more (a phone calls through one), a payload's field required that wasn't, or a payload that takes less, breaks it.
-- An older client reading a newer home's answer (its success, each element of a stream, its error): what the home
+- An older client reading a newer workspace's answer (its success, each element of a stream, its error): what the workspace
   sends must still read. A closed union with a new member, a field it reads left out or made null, or a field's type
   changed, breaks it. A field added doesn't: Effect's structs drop keys they don't know on decode. Nor does a member
   added to an open union (packages/contracts/src/versions/open.ts), which an older client reads as its fallback.
-- A newer client reading an older home's answer, for a call both have: what the older home sends must still read. A
-  call the home doesn't have, the client knows from what the home said it has (`GetConnectionInfo`'s `has`), and
-  doesn't make. A field added to an answer as required, or made required, breaks it: the older home leaves it out. So
-  does a member taken from a union that isn't open, or an answer narrowed, which the older home may still send.
+- A newer client reading an older workspace's answer, for a call both have: what the older workspace sends must still read. A
+  call the workspace doesn't have, the client knows from what the workspace said it has (`GetConnectionInfo`'s `has`), and
+  doesn't make. A field added to an answer as required, or made required, breaks it: the older workspace leaves it out. So
+  does a member taken from a union that isn't open, or an answer narrowed, which the older workspace may still send.
 
-What a side sends is narrower than its schema says: a home never sends an open union's fallback, which encoding
+What a side sends is narrower than its schema says: a workspace never sends an open union's fallback, which encoding
 forbids, and a struct sends only its own fields. What a side takes is all its schema says, the fallback included.
 
   python3 .github/scripts/wire.py [--base REV | --before FILE] [--after FILE]
@@ -190,7 +190,7 @@ def unchanged(before, after):
 
 
 class Reading:
-    """An older client reading what a newer home sends: the home's answer is sent, the client's schema takes it."""
+    """An older client reading what a newer workspace sends: the workspace's answer is sent, the client's schema takes it."""
 
     def value(self, value):
         return f'{quoted(value)} is new there, and the union it reads isn\'t open'
@@ -218,59 +218,59 @@ class Reading:
 
 
 class ReadingOlder:
-    """A newer client reading what an older home sends: the older home's answer is sent, the newer client's schema takes it."""
+    """A newer client reading what an older workspace sends: the older workspace's answer is sent, the newer client's schema takes it."""
 
     def value(self, value):
-        return f'{quoted(value)} is gone there, which an older home may send, and the union it reads isn\'t open'
+        return f'{quoted(value)} is gone there, which an older workspace may send, and the union it reads isn\'t open'
 
     def member(self, key, value):
-        return f'a member whose {key} is {quoted(value)} is gone there, which an older home may send, and the union it reads isn\'t open'
+        return f'a member whose {key} is {quoted(value)} is gone there, which an older workspace may send, and the union it reads isn\'t open'
 
     def type(self, sent, taken):
-        return f'it reads only {taken} now, where an older home sends {sent}'
+        return f'it reads only {taken} now, where an older workspace sends {sent}'
 
     def wider(self, values):
-        return f'it reads only {listed(values)} now, where an older home sends any value'
+        return f'it reads only {listed(values)} now, where an older workspace sends any value'
 
     def limit(self, said):
-        return f'it refuses {said} now, which an older home may send'
+        return f'it refuses {said} now, which an older workspace may send'
 
     def optional(self):
-        return 'it is required now, and an older home may leave it out'
+        return 'it is required now, and an older workspace may leave it out'
 
     def gone(self):
-        return 'it is new and required, and an older home doesn\'t send it'
+        return 'it is new and required, and an older workspace doesn\'t send it'
 
     def extra(self):
-        return 'it takes no field it doesn\'t know there now, and an older home sends it'
+        return 'it takes no field it doesn\'t know there now, and an older workspace sends it'
 
 
 class Calling:
-    """A newer home taking what an older client sends: the client's payload is sent, the home's schema takes it."""
+    """A newer workspace taking what an older client sends: the client's payload is sent, the workspace's schema takes it."""
 
     def value(self, value):
-        return f'the home refuses {quoted(value)} now, which an older client may send'
+        return f'the workspace refuses {quoted(value)} now, which an older client may send'
 
     def member(self, key, value):
-        return f'the home refuses a member whose {key} is {quoted(value)} now, which an older client may send'
+        return f'the workspace refuses a member whose {key} is {quoted(value)} now, which an older client may send'
 
     def type(self, sent, taken):
-        return f'the home takes only {taken} now, where an older client sends {sent}'
+        return f'the workspace takes only {taken} now, where an older client sends {sent}'
 
     def wider(self, values):
-        return f'the home takes only {listed(values)} now, where an older client sends any value'
+        return f'the workspace takes only {listed(values)} now, where an older client sends any value'
 
     def limit(self, said):
-        return f'the home refuses {said} now, which an older client may send'
+        return f'the workspace refuses {said} now, which an older client may send'
 
     def optional(self):
-        return 'the home requires it now, and an older client may leave it out'
+        return 'the workspace requires it now, and an older client may leave it out'
 
     def gone(self):
-        return 'the home requires it now, and an older client doesn\'t send it'
+        return 'the workspace requires it now, and an older client doesn\'t send it'
 
     def extra(self):
-        return 'the home refuses it now, and an older client sends it'
+        return 'the workspace refuses it now, and an older client sends it'
 
 
 def never_sent(atom):
@@ -658,7 +658,7 @@ def located(said, inner):
 
 
 def check(before, after, walk_all=False):
-    """What in `after` breaks a client built against `before`, or a client built against `after` on a home of `before`,
+    """What in `after` breaks a client built against `before`, or a client built against `after` on a workspace of `before`,
     by call: each problem names the call, where and why.
 
     `walk_all` judges what is alike in both too, as a test of the walk itself.
@@ -667,7 +667,7 @@ def check(before, after, walk_all=False):
     same = None if walk_all else unchanged(before, after)
     reading = Judge(after, before, Reading(), 'sends', same)
     calling = Judge(before, after, Calling(), 'takes', same)
-    # A newer client on an older home: the home's answer, as it was, read by the client's schema, as it is.
+    # A newer client on an older workspace: the workspace's answer, as it was, read by the client's schema, as it is.
     behind = Judge(before, after, ReadingOlder(), 'takes', same)
     problems = []
     for rpc, was in sorted(before.rpcs.items()):
@@ -698,7 +698,7 @@ def check(before, after, walk_all=False):
                     seen.add(message)
                     problems.append(Problem(rpc, message))
             for path, why in behind.fit(was.get(part, True), now.get(part, True)):
-                message = f'{rpc}: a newer desktop or phone fails to read {said} from an older home{located(*where(path))}: {why}.'
+                message = f'{rpc}: a newer desktop or phone fails to read {said} from an older workspace{located(*where(path))}: {why}.'
                 if message not in seen:
                     seen.add(message)
                     problems.append(Problem(rpc, message))
@@ -746,8 +746,8 @@ def read(path):
 ADVICE = ('A desktop or phone of another release can\'t survive this. Open a union in an answer first, in a release of its '
           'own, so the clients out there read the member when it comes; add a field to a payload, or to an answer, as '
           'optional, and say what a client does without it; keep a call, a socket\'s right to make it, and a member of '
-          'an answer\'s union that isn\'t open, until no client or home needs them. Or, for a change no client of another '
-          'release survives, raise API_VERSION in packages/contracts/src/protocol/api.ts: clients and homes of another one refuse '
+          'an answer\'s union that isn\'t open, until no client or workspace needs them. Or, for a change no client of another '
+          'release survives, raise API_VERSION in packages/contracts/src/protocol/api.ts: clients and workspaces of another one refuse '
           'each other then, saying which to update (docs/decisions/foundations.md, "Clients of another version").')
 
 
@@ -783,7 +783,7 @@ def main():
     for problem in problems:
         print(f'::{level} file={FILE},title={problem.rpc}::{problem.message}')
     if raised and not problems:
-        # A raise cuts every client and home of the old one off; the wire can't see a break in what a call does, so it only warns.
+        # A raise cuts every client and workspace of the old one off; the wire can't see a break in what a call does, so it only warns.
         print(f'::warning file={FILE},title=API_VERSION::{UNNEEDED.format(was=was, now=now)}')
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as handle:
@@ -799,7 +799,7 @@ def main():
 
 
 UNNEEDED = ('API_VERSION goes from {was} to {now} here, though no change to the wire breaks a client of another release: '
-            'every desktop and phone of {was} is refused by a home of {now}, and the other way. Raise it only for a change '
+            'every desktop and phone of {was} is refused by a workspace of {now}, and the other way. Raise it only for a change '
             'no client survives, as one in what a call does.')
 
 

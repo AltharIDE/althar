@@ -18,14 +18,14 @@ import {
   socketCallsOf,
   socketCanCall,
 } from '../../src/protocol/api'
-import { HeardEvent, Load, WatchEvent } from '../../src/api/home'
+import { HeardEvent, Load, WatchEvent } from '../../src/api/workspace'
 import { NewProjectId } from '../../src/api/projects'
 import { AdminOnly, ClientAuthority, IsCommand, Lane, SocketAllowed } from '../../src/api/rpc'
 import { FOUND_MOST } from '../../src/api/search'
 import { AgentsAtOnce, AtOnceCount } from '../../src/api/settings'
 import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../../src/api/shared'
 import { GraphRound } from '../../src/api/threads'
-import { FeedPosition, FeedPositions } from '../../src/homes/identities'
+import { FeedPosition, FeedPositions } from '../../src/workspaces/identities'
 import { MESSAGE_FILES } from '../../src/messages/files'
 import { MESSAGE_IMAGES } from '../../src/pictures/pictures'
 import { clientProtocol, emitterPort, serverProtocol } from '../../src/protocol/transport'
@@ -295,7 +295,7 @@ describe('the API', () => {
       waits: null,
       queued: null,
     }
-    const picture = { digest: 'a'.repeat(64), mediaType: 'image/png', bytes: 10, width: 4, height: 3, name: 'home.png', unkept: null }
+    const picture = { digest: 'a'.repeat(64), mediaType: 'image/png', bytes: 10, width: 4, height: 3, name: 'workspace.png', unkept: null }
     const handed = card({
       ...plain,
       handed: {
@@ -345,23 +345,23 @@ describe('the API', () => {
     assert.throws(() =>
       Schema.decodeUnknownSync(WatchEvent)({ _tag: 'Changed', aggregateType: 'task', aggregateId: 't', projectId: null, threadId: null }),
     )
-    // Nor without its place in its log, as a home before logs sent it.
-    const home = `home_${'2'.repeat(32)}`
+    // Nor without its place in its log, as a workspace before logs sent it.
+    const workspace = `home_${'2'.repeat(32)}`
     const changed = { _tag: 'Changed', cursor: 7, aggregateType: 'connection', aggregateId: 'c', projectId: null, threadId: null } as const
     assert.throws(() => Schema.decodeUnknownSync(WatchEvent)({ ...changed, checkpoint: 'a'.repeat(32) }))
-    const placed = { ...changed, log: home, sequence: 3, checkpoint: 'a'.repeat(32) }
+    const placed = { ...changed, log: workspace, sequence: 3, checkpoint: 'a'.repeat(32) }
     assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)(placed), placed)
     assert.throws(() => Schema.decodeUnknownSync(WatchEvent)({ ...placed, sequence: 0 }))
-    // A log to read again, with where the watch goes on in it, or none where the home has no such log.
+    // A log to read again, with where the watch goes on in it, or none where the workspace has no such log.
     const restart = {
       _tag: 'SnapshotRequired',
-      log: home,
+      log: workspace,
       why: 'mismatch',
-      position: { log: home, sequence: 3, checkpoint: 'a'.repeat(32) },
+      position: { log: workspace, sequence: 3, checkpoint: 'a'.repeat(32) },
     } as const
     assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)(restart), restart)
     assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)({ ...restart, position: null }), { ...restart, position: null })
-    // A why a newer home says, as `unknown`.
+    // A why a newer workspace says, as `unknown`.
     assert.strictEqual((Schema.decodeUnknownSync(HeardEvent)({ ...restart, why: 'split' }) as { readonly why: string }).why, 'unknown')
     assert.strictEqual(PAGE, 100)
   })
@@ -708,22 +708,22 @@ describe('the API', () => {
         assert.deepStrictEqual(
           (yield* Stream.runCollect(
             client.WatchFrom({
-              positions: { homeId: `home_${'2'.repeat(32)}`, logs: [{ log: project, sequence: 41, checkpoint: 'b'.repeat(32) }] },
+              positions: { workspaceId: `home_${'2'.repeat(32)}`, logs: [{ log: project, sequence: 41, checkpoint: 'b'.repeat(32) }] },
             }),
           )).map((event) => event._tag === 'Changed' && [event.log, event.sequence]),
           [[project, 42]],
         )
         // A place is in one log, by whose it is, with the change at it; none before the log's first. The places of a
-        // read are one home's, said once.
+        // read are one workspace's, said once.
         const position = { log: project, sequence: 0, checkpoint: null }
         assert.deepStrictEqual(Schema.decodeUnknownSync(FeedPosition)(position), position)
         assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ ...position, log: 'p1' }))
         assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ ...position, sequence: -1 }))
-        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ homeId: `home_${'2'.repeat(32)}`, cursor: 3, checkpoint: null }))
-        const positions = { homeId: `home_${'2'.repeat(32)}`, logs: [position] }
+        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ workspaceId: `home_${'2'.repeat(32)}`, cursor: 3, checkpoint: null }))
+        const positions = { workspaceId: `home_${'2'.repeat(32)}`, logs: [position] }
         assert.deepStrictEqual(Schema.decodeUnknownSync(FeedPositions)(positions), positions)
-        assert.throws(() => Schema.decodeUnknownSync(FeedPositions)({ ...positions, homeId: 'home' }))
-        assert.throws(() => Schema.decodeUnknownSync(FeedPositions)([{ homeId: positions.homeId, ...position }]))
+        assert.throws(() => Schema.decodeUnknownSync(FeedPositions)({ ...positions, workspaceId: 'workspace' }))
+        assert.throws(() => Schema.decodeUnknownSync(FeedPositions)([{ workspaceId: positions.workspaceId, ...position }]))
         // Images cross the port with what was said, bytes and digests alike.
         const echoed = yield* Effect.flip(
           client.Send({
@@ -787,8 +787,11 @@ describe('the API', () => {
         assert.strictEqual(refused.reason, API_VERSION_MISMATCH)
         assert.strictEqual(refused.clientVersion, API_VERSION + 1)
         assert.strictEqual(refused.runtimeVersion, API_VERSION)
-        // In the words a client says of a home of another version: the client's is the newer.
-        assert.strictEqual(refused.message, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.')
+        // In the words a client says of a workspace of another version: the client's is the newer.
+        assert.strictEqual(
+          refused.message,
+          'This workspace runs an older Althar than this one. Update Althar on the workspace, then connect again.',
+        )
 
         // Not saying is refused too, and the same for every call.
         assert.strictEqual(apiVersionRefusal({})?.reason, API_VERSION_MISMATCH)
@@ -803,13 +806,14 @@ describe('the API', () => {
 })
 
 describe('the calls a socket may make', () => {
-  it('are those marked for it, whichever way they were marked, as a home tells its window', () => {
+  it('are those marked for it, whichever way they were marked, as a workspace tells its window', () => {
     for (const tag of SOCKET_CALLS) assert.isTrue(socketCanCall(tag), tag)
-    for (const tag of ['ListProjects', 'WatchFrom', 'FindHomeFolders', 'CloneRepository', 'OpenProject']) assert.include(SOCKET_CALLS, tag)
-    // A home is set up from its window: its code hosts connected and its agents signed in there.
+    for (const tag of ['ListProjects', 'WatchFrom', 'FindWorkspaceFolders', 'CloneRepository', 'OpenProject'])
+      assert.include(SOCKET_CALLS, tag)
+    // A workspace is set up from its window: its code hosts connected and its agents signed in there.
     for (const tag of ['ConnectToken', 'StartSignIn', 'ConnectCli', 'AddAccount', 'StartAccountSignIn', 'PasteAccountSignInCode'])
       assert.include(SOCKET_CALLS, tag)
-    // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
+    // A workspace's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
     for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
     // The person's word stays with the person's own window: an answer. Putting a repository on a host doesn't, nor does a
@@ -817,9 +821,9 @@ describe('the calls a socket may make', () => {
     assert.notInclude(SOCKET_CALLS, 'Answer')
     for (const tag of ['PublishRepository', 'ListRepositoryOwners']) assert.include(SOCKET_CALLS, tag)
     for (const tag of ['Send', 'SetThreadGoal']) assert.include(SOCKET_CALLS, tag)
-    // Where a plan runs is chosen and started from any window, a remote home's too.
+    // Where a plan runs is chosen and started from any window, a remote workspace's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
-    // The home's own settings and a project's change from its window, every one, as from this computer's own: its rules,
+    // The workspace's own settings and a project's change from its window, every one, as from this computer's own: its rules,
     // repositories and their setup, its tracker and its removal too. Letting reviews post themselves, with no press of the
     // person's, stays theirs.
     for (const tag of ['SetAgentsAtOnce', 'SetPlansAndReviews', 'ListPresets', 'SetFolderWait', 'GetTaskFolders'])
@@ -846,7 +850,7 @@ describe('the calls a socket may make', () => {
     assert.notInclude(SOCKET_CALLS, 'SignInToolServer')
     // Everything else a window does that isn't the person's word works there as in this computer's own: reading a project's
     // rules, notes and automations, what's been seen, naming and settling tasks, stopping what runs, plans and drafts kept
-    // unsent, trying again, models' defaults, and installing an agent the home runs.
+    // unsent, trying again, models' defaults, and installing an agent the workspace runs.
     for (const tag of [
       'GetProjectRules',
       'GetProjectNotes',
@@ -907,11 +911,11 @@ describe('the calls a socket may make', () => {
     const admin = ['IssueDevicePairing', 'CreatePairingCode', 'ListClientDevices', 'AddWorker', 'RemoveWorker', 'SetWorkerProjects']
     for (const tag of admin) assert.include(socketCallsOf(true), tag)
     for (const tag of admin) assert.notInclude(socketCallsOf(false), tag)
-    // Which no home takes from one, of any release: what a window refuses for good, rather than until its home updates.
+    // Which no workspace takes from one, of any release: what a window refuses for good, rather than until its home updates.
     for (const tag of admin) assert.isTrue(ownClientsOnly(tag), tag)
     for (const tag of ['UpdateWorker', 'ListProjects', 'Answer']) assert.isFalse(ownClientsOnly(tag), tag)
     assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
-    // Updating a worker only runs its own updater: any of the home's clients may ask.
+    // Updating a worker only runs its own updater: any of the workspace's clients may ask.
     assert.include(socketCallsOf(false), 'UpdateWorker')
   })
 })

@@ -80,7 +80,7 @@ describe('the store', () => {
     assert.deepStrictEqual(viewOf(store, `open:${PROJECT}`)?.members, [])
   })
 
-  it('holds a card the home worked out before the change that sends it as new as that change', () => {
+  it('holds a card the workspace worked out before the change that sends it as new as that change', () => {
     const store = makeStore()
     store.hold(OPEN.key)
     store.read([OPEN], answer(8, [range([card('task_01', 8, { title: 'read' })])]), 0)
@@ -121,7 +121,7 @@ describe('the store', () => {
     // Sent with a later change of the batch: the first is given none, and the thread stays current.
     store.heard([changed(11, { aggregateType: 'user_input', threadId: THREAD, objects: [] }), said(12, item('item_2', 2, 12))], 0)
     assert.strictEqual(viewOf(store, `items:${THREAD}`)?.stale, false)
-    // A turn's change the home can't tell the items of: it comes with none, and the thread catches up.
+    // A turn's change the workspace can't tell the items of: it comes with none, and the thread catches up.
     store.heard([changed(13, { aggregateType: 'provider_session', threadId: THREAD })], 0)
     assert.strictEqual(viewOf(store, `items:${THREAD}`)?.stale, true)
   })
@@ -132,7 +132,7 @@ describe('the store', () => {
     store.hold(OPEN.key)
     store.read([OPEN], answer(10, [range([])]), 0)
     // The feed reaches 13, a change at 12 touching the thread, unfollowed; the thread's first read was made at 11. Each
-    // is the next of the project's log; the home's order went on elsewhere between.
+    // is the next of the project's log; the workspace's order went on elsewhere between.
     store.heard(
       [
         changed(12, { sequence: 11, aggregateType: 'user_input', threadId: THREAD }),
@@ -301,7 +301,7 @@ describe('the store', () => {
     }
   })
 
-  it('lets go of a kind the home now works out anew', () => {
+  it('lets go of a kind the workspace now works out anew', () => {
     const store = makeStore()
     store.projections({ card: 1, item: 1, project: 1 })
     store.hold(OPEN.key)
@@ -335,12 +335,12 @@ describe('the store', () => {
     assert.strictEqual(store.getSnapshot(), after)
   })
 
-  it('names the home and where each log stood from its first read, and keeps them from the feed on', () => {
+  it('names the workspace and where each log stood from its first read, and keeps them from the feed on', () => {
     const store = makeStore()
     assert.strictEqual(store.positions(), null)
     store.hold(OPEN.key)
     store.read([OPEN], answer(5, [range([])]), 0)
-    assert.deepStrictEqual(store.positions()?.homeId, HOME)
+    assert.deepStrictEqual(store.positions()?.workspaceId, HOME)
     store.heard([changed(6, { objects: [card('task_01', 6)] })], 0)
     store.read([OPEN], answer(4, [range([])]), 0)
     assert.deepStrictEqual(store.positions()?.logs.find((one) => one.log === PROJECT)?.sequence, 6)
@@ -454,7 +454,7 @@ describe('the store', () => {
     assert.deepStrictEqual(store.needs(OPEN.key), { key: OPEN.key, want: 'newest' })
   })
 
-  it("shows a thread or a project the home has none of as missing, not as empty, and asks again once it's held anew", () => {
+  it("shows a thread or a project the workspace has none of as missing, not as empty, and asks again once it's held anew", () => {
     const store = holdingThread(item('item_1', 1, 9))
     store.read([ITEMS], answer(11, [{ _tag: 'NotFound' }]), 0)
     const view = viewOf(store, `items:${THREAD}`)
@@ -520,7 +520,7 @@ describe('the store', () => {
     assert.strictEqual(store.positions(), null)
     assert.strictEqual(viewOf(store, `open:${PROJECT}`)?.stale, true)
     store.read([OPEN], answer(4, [range([card('task_02', 4)])]), 0)
-    assert.deepStrictEqual([store.positions()?.homeId, store.cursor()], [HOME, 4])
+    assert.deepStrictEqual([store.positions()?.workspaceId, store.cursor()], [HOME, 4])
   })
 
   it('forgets a board kept unheld with the cards only it held, and a thread with all its items', () => {
@@ -565,12 +565,12 @@ describe('presses', () => {
     const seen: Array<string | undefined> = []
     store.subscribe(() => seen.push(store.getSnapshot().cards.get('task_01')?.task?.title))
     store.heard([changed(6, { command: commandId, objects: [card('task_01', 6, { title: 'new' })] })], 2)
-    // Let go with what the home said: nothing between shows neither, nor both.
+    // Let go with what the workspace said: nothing between shows neither, nor both.
     assert.deepStrictEqual(seen, ['new'])
     assert.deepStrictEqual(store.getSnapshot().presses, [])
   })
 
-  it('show over what the home says meanwhile, worked out from it', () => {
+  it('show over what the workspace says meanwhile, worked out from it', () => {
     const store = makeStore()
     store.hold(OPEN.key)
     store.read([OPEN], answer(5, [range([card('task_01', 5, { title: 'old' })])]), 0)
@@ -592,7 +592,7 @@ describe('presses', () => {
     assert.deepStrictEqual(store.getSnapshot().presses, [commandOf(1)])
     store.heard([changed(9, { sequence: 8, objects: [card('task_01', 9, { title: 'new' })] })], 3)
     assert.deepStrictEqual(store.getSnapshot().presses, [])
-    // Sent with a change naming it, made before that change, as a card the home worked out then said moved.
+    // Sent with a change naming it, made before that change, as a card the workspace worked out then said moved.
     store.press({ commandId: commandOf(2), edits: [renaming('task_01', 'newer')] }, 4)
     store.heard([changed(11, { sequence: 9, aggregateType: 'task', command: commandOf(2), objects: [] })], 5)
     store.heard([changed(12, { sequence: 10, command: commandOf(2), objects: [card('task_01', 10, { title: 'newer' })] })], 6)
@@ -618,7 +618,7 @@ describe('presses', () => {
     assert.deepStrictEqual(store.getSnapshot().presses, [commandOf(1)])
   })
 
-  it('are taken back at once where the home refuses them', () => {
+  it('are taken back at once where the workspace refuses them', () => {
     const store = makeStore()
     store.hold(OPEN.key)
     store.read([OPEN], answer(5, [range([card('task_01', 5, { title: 'old' })])]), 0)
@@ -664,7 +664,7 @@ describe('presses', () => {
     assert.deepStrictEqual(store.getSnapshot().presses, [])
   })
 
-  it('that wait until the home says their object is where they go, held past what named them, and bounded the same', () => {
+  it('that wait until the workspace says their object is where they go, held past what named them, and bounded the same', () => {
     const store = makeStore()
     store.hold(OPEN.key)
     store.read([OPEN], answer(5, [range([card('task_01', 5, { title: 'old' })])]), 0)
@@ -697,7 +697,7 @@ describe('presses', () => {
     assert.strictEqual(store.nextWait(), 100 + WAITS.sent)
     store.tick(100 + WAITS.sent)
     assert.strictEqual(viewOf(store, `open:${PROJECT}`)?.stale, true)
-    // Read again, and the home never had it: the title from before it shows, in the update that lets it go.
+    // Read again, and the workspace never had it: the title from before it shows, in the update that lets it go.
     store.read([OPEN], answer(7, [range([card('task_01', 6, { title: 'new' })])]), 100 + WAITS.sent + 1)
     assert.deepStrictEqual([store.getSnapshot().presses, store.getSnapshot().cards.get('task_01')?.task?.title], [[], 'new'])
   })
@@ -731,14 +731,14 @@ describe('presses', () => {
     const mine = item('item_mine', 2, 10)
     store.press({ commandId: commandOf(1), edits: [sending(mine)] }, 0)
     assert.deepStrictEqual(titles(viewOf(store, `items:${THREAD}`)?.members ?? []), ['item_1', 'item_mine'])
-    // Not followed: named, but the item the home made isn't here yet, so the message stays on its way.
+    // Not followed: named, but the item the workspace made isn't here yet, so the message stays on its way.
     store.heard([said(11, item('item_2', 2, 11), { command: commandOf(1), sent: false })], 1)
     assert.deepStrictEqual(titles(viewOf(store, `items:${THREAD}`)?.members ?? []), ['item_1', 'item_mine'])
     store.read([since(ITEMS.key, 10, 1)], answer(11, [{ _tag: 'Changes', members: [item('item_2', 2, 11)], version: 1, log: PROJECT }]), 2)
     assert.deepStrictEqual(titles(viewOf(store, `items:${THREAD}`)?.members ?? []), ['item_1', 'item_2'])
   })
 
-  it("that make an object go as the home's own arrives: sent with a change naming them, or said to be it", () => {
+  it("that make an object go as the workspace's own arrives: sent with a change naming them, or said to be it", () => {
     const store = holdingThread(item('item_1', 1, 9))
     const mine = item('item_mine', 2, 10, { text: 'hello' })
     store.press({ commandId: commandOf(1), edits: [sending(mine)] }, 0)

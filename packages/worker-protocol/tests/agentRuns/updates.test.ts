@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '../../src/agentRuns/agentRuns.ts'
 import { AgentRunOutcome, AgentWorkerUpdateOutcome } from '../../src/index.ts'
-import { connect, ended, home, kinds, projectId, said as heard, send, workerId, workspaceId } from './worker.ts'
+import { connect, ended, home, kinds, projectId, said as heard, send, workerId, folderId } from './worker.ts'
 
 /*
  * A worker the person asks to update from its home: told at once where it is connected and between runs, else on its
@@ -76,7 +76,7 @@ describe('an update', () => {
     }
   })
 
-  it('waits for a worker’s run, its next stream, or the home’s hold on it, and is taken back until it is told', async () => {
+  it('waits for a worker’s run, its next stream, or the workspace’s hold on it, and is taken back until it is told', async () => {
     const { pool } = home()
     // Not connected: asked once it is, on what it last ran.
     expect(pool.update(workerId, '0.9.0')).toBe(true)
@@ -93,7 +93,7 @@ describe('an update', () => {
     pool.update(workerId, '0.9.0')
     connect(pool, updatable)
     expect(pool.updateOf(workerId)).toEqual({ state: 'done', version: '1.0.0' })
-    // Held for a task the home readies there: told once the hold is lifted.
+    // Held for a task the workspace readies there: told once the hold is lifted.
     const { pool: holder } = home()
     const call = connect(holder, updatable)
     let holding = true
@@ -139,7 +139,7 @@ describe('an update', () => {
   it('waits for the run a worker is at, and is told on its next stream', async () => {
     const { pool } = home()
     const call = connect(pool, updatable)
-    void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
+    void pool.start(workerId, { projectId, providerId: 'codex', folderId }).catch(() => undefined)
     const { value } = await heard(call, 'start')
     expect(pool.update(workerId)).toBe(true)
     expect(kinds(call)).not.toContain('update')

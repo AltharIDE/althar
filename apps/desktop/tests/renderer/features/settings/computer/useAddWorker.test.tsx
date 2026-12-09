@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { WorkerReleaseState, WorkerSetup, WorkersHost } from '../../../../../src/homes/workers'
+import type { WorkerReleaseState, WorkerSetup, WorkersHost } from '../../../../../src/workspaces/workers'
 import { ServicesProvider } from '../../../../../src/renderer/data/Services'
 import { useAddWorker } from '../../../../../src/renderer/features/settings/computer/useAddWorker'
 import { fakeClient, fakeHost } from '../../../../fixtures'
@@ -10,7 +10,7 @@ import { servicesFor } from '../../../../render'
 
 /*
  * Adding a worker, as its dialog's view model has it: an address it can read before it starts, each answer to a step
- * shown at once and told to main, the home's words where it won't sign the worker's key or make a code, and a setup that
+ * shown at once and told to main, the workspace's words where it won't sign the worker's key or make a code, and a setup that
  * ended put away as the dialog closes.
  */
 
@@ -82,18 +82,18 @@ describe('adding a worker over SSH', () => {
     expect(result.current.addressError).toBe('Another worker is being added.')
   })
 
-  it('fails in the home’s words where it won’t sign the worker’s key, and tells main for its log', async () => {
+  it('fails in the workspace’s words where it won’t sign the worker’s key, and tells main for its log', async () => {
     const main = mainAdding()
     const addWorker = vi.fn(async () => {
-      throw new Error('The home is busy.')
+      throw new Error('The workspace is busy.')
     })
     const { result } = await adding(fakeClient({ addWorker }).client, main.host)
 
     main.tell(at('enroll', { publicKey: 'key_1', target: { target: 'build@box', port: 2222 } }))
     await waitFor(() => expect(result.current.setup?.phase).toBe('failed'))
     expect(addWorker).toHaveBeenCalledWith({ publicKey: 'key_1', name: 'box', ssh: 'build@box:2222' })
-    expect(result.current.setup?.problem?.title).toBe('The home is busy.')
-    expect(main.host.act).toHaveBeenCalledWith({ kind: 'unsigned', said: 'The home is busy.' })
+    expect(result.current.setup?.problem?.title).toBe('The workspace is busy.')
+    expect(main.host.act).toHaveBeenCalledWith({ kind: 'unsigned', said: 'The workspace is busy.' })
   })
 
   it('shows each answer to a step at once, and tells main', async () => {
@@ -161,19 +161,19 @@ describe('adding a worker with a code', () => {
     expect(result.current.checking).toBe(false)
   })
 
-  it('keeps the home’s words while Check again asks it for a code, and says what it says then', async () => {
+  it('keeps the workspace’s words while Check again asks it for a code, and says what it says then', async () => {
     const asked = Promise.withResolvers<{ code: string; expiresAt: number }>()
-    const createWorkerCode = vi.fn().mockRejectedValueOnce(new Error('The home is busy.')).mockReturnValueOnce(asked.promise)
+    const createWorkerCode = vi.fn().mockRejectedValueOnce(new Error('The workspace is busy.')).mockReturnValueOnce(asked.promise)
     const { result } = await adding(fakeClient({ createWorkerCode }).client, mainAdding().host)
 
     act(() => result.current.setWay('code'))
-    await waitFor(() => expect(result.current.code?.failed).toBe('The home is busy.'))
+    await waitFor(() => expect(result.current.code?.failed).toBe('The workspace is busy.'))
     act(() => result.current.check())
     expect(result.current.checking).toBe(true)
-    expect(result.current.code?.failed).toBe('The home is busy.')
+    expect(result.current.code?.failed).toBe('The workspace is busy.')
 
-    await act(async () => asked.reject(new Error('The home is still busy.')))
-    expect(result.current.code?.failed).toBe('The home is still busy.')
+    await act(async () => asked.reject(new Error('The workspace is still busy.')))
+    expect(result.current.code?.failed).toBe('The workspace is still busy.')
     expect(result.current.checking).toBe(false)
   })
 
@@ -181,13 +181,13 @@ describe('adding a worker with a code', () => {
     const asked = Promise.withResolvers<{ code: string; expiresAt: number }>()
     const createWorkerCode = vi
       .fn()
-      .mockRejectedValueOnce(new Error('The home is busy.'))
+      .mockRejectedValueOnce(new Error('The workspace is busy.'))
       .mockReturnValueOnce(asked.promise)
       .mockResolvedValueOnce({ code: 'althar-worker2.e30', expiresAt: Date.now() + 600_000 })
     const { result } = await adding(fakeClient({ createWorkerCode }).client, mainAdding().host)
 
     act(() => result.current.setWay('code'))
-    await waitFor(() => expect(result.current.code?.failed).toBe('The home is busy.'))
+    await waitFor(() => expect(result.current.code?.failed).toBe('The workspace is busy.'))
     act(() => result.current.check())
     // Over SSH and back: the code's way asks afresh.
     act(() => result.current.setWay('ssh'))

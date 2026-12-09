@@ -107,7 +107,7 @@ const opened = (working: string) =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [first] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [first] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     return {
       projectId: project.projectId,
       taskId: card.taskId,
@@ -123,7 +123,7 @@ const opened = (working: string) =>
     }
   })
 
-const workspacesOf = (taskId: string) =>
+const foldersOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{
@@ -133,11 +133,11 @@ const workspacesOf = (taskId: string) =>
       path: string
       toward: string | null
       state: string
-    }>`SELECT id, name, branch, path, toward, state FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+    }>`SELECT id, name, branch, path, toward, state FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 const changeOf = (taskId: string, name: string) =>
-  Effect.map(workspacesOf(taskId), (all) => all.find((one) => one.name === name) ?? assert.fail(`no change ${name}`))
+  Effect.map(foldersOf(taskId), (all) => all.find((one) => one.name === name) ?? assert.fail(`no change ${name}`))
 
 const notices = (threadId: string) =>
   Effect.map(items(threadId), (all) => all.flatMap((item) => (item.kind === 'notice' ? [String(item.content.title)] : [])))
@@ -228,7 +228,7 @@ describe('keeping a task’s changes together', () => {
         'the task’s first change has a pull request already: changes go together only before either ships.',
       )
       assert.lengthOf(
-        (yield* workspacesOf(task.taskId)).filter((one) => one.state === 'ready'),
+        (yield* foldersOf(task.taskId)).filter((one) => one.state === 'ready'),
         2,
       )
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -345,7 +345,7 @@ describe('dropping one of a task’s changes', () => {
       yield* Effect.gen(function* () {
         assert.include(yield* callTool(task.lead, 'join_changes', { change: 'Refused docs', into: 'Kept docs' }), 'Nothing was done')
         assert.include(
-          yield* callTool(task.lead, 'remove_part', { part: 'workspace', name: 'Refused docs', why: 'Not needed.' }),
+          yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Refused docs', why: 'Not needed.' }),
           'Nothing was done',
         )
       }).pipe(Effect.ensuring(Effect.sync(() => refusing.mockRestore())))
@@ -376,7 +376,7 @@ describe('dropping one of a task’s changes', () => {
         }
         return spawn(...args)
       })
-      const dropped = yield* callTool(task.lead, 'remove_part', { part: 'workspace', name: 'Busy docs', why: 'Not needed.' }).pipe(
+      const dropped = yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Busy docs', why: 'Not needed.' }).pipe(
         Effect.ensuring(Effect.sync(() => refusing.mockRestore())),
       )
       assert.include(dropped, 'Dropped “Busy docs”')
@@ -399,7 +399,7 @@ describe('dropping one of a task’s changes', () => {
         git(working, 'worktree', 'lock', '--reason', reason, docs.path)
         for (const [tool, args] of [
           ['join_changes', { change: 'Locked docs', into: 'Unlocked docs' }],
-          ['remove_part', { part: 'workspace', name: 'Locked docs', why: 'Not needed.' }],
+          ['remove_part', { part: 'folder', name: 'Locked docs', why: 'Not needed.' }],
         ] as const) {
           assert.include(yield* callTool(task.lead, tool, args), 'Nothing was done')
           assert.isTrue(existsSync(docs.path))
@@ -415,7 +415,7 @@ describe('dropping one of a task’s changes', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working)
-      const remove = (name: string) => callTool(task.lead, 'remove_part', { part: 'workspace', name, why: 'Not needed.' })
+      const remove = (name: string) => callTool(task.lead, 'remove_part', { part: 'folder', name, why: 'Not needed.' })
       assert.strictEqual(yield* remove('Nowhere'), 'The task has no change “Nowhere” here.')
       assert.strictEqual(
         yield* remove('althar/add-a-retry'),
@@ -445,7 +445,7 @@ describe('dropping one of a task’s changes', () => {
       assert.strictEqual(github.changes[0]?.state, 'open')
       assert.include(git(working, 'branch', '--list', 'althar/add-a-retry'), 'althar/add-a-retry')
       assert.deepStrictEqual(
-        (yield* workspacesOf(task.taskId)).filter((one) => one.state === 'ready').map((one) => one.name),
+        (yield* foldersOf(task.taskId)).filter((one) => one.state === 'ready').map((one) => one.name),
         ['Card sizes'],
       )
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -458,17 +458,17 @@ describe('dropping one of a task’s changes', () => {
       git(task.path, 'switch', '-q', '-c', 'althar/spike')
       commit(task.path, 'spike.txt', 'try it', 'Spike')
       yield* say(task.threadId, 'How is it going?')
-      yield* until(workspacesOf(task.taskId), (all) => all.length === 2 && all[1]?.state === 'ready')
+      yield* until(foldersOf(task.taskId), (all) => all.length === 2 && all[1]?.state === 'ready')
       writeFileSync(join(task.path, 'half.txt'), 'half\n')
       assert.include(
-        yield* callTool(task.lead, 'remove_part', { part: 'workspace', name: 'althar/spike', why: 'A dead end.' }),
+        yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'althar/spike', why: 'A dead end.' }),
         'Dropped “althar/spike”',
       )
       // The folder is the first change's again, on its branch; the spike's branch keeps all of its work.
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
       assert.isFalse(existsSync(join(task.path, 'half.txt')))
       assert.strictEqual(git(working, 'log', '-1', '--format=%s', 'althar/spike'), 'Work in progress, as its change was dropped')
-      const [first, spike] = yield* workspacesOf(task.taskId)
+      const [first, spike] = yield* foldersOf(task.taskId)
       assert.deepStrictEqual([first?.state, first?.path, spike?.state], ['ready', task.path, 'cleaned'])
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -481,7 +481,7 @@ describe('removing a task’s worktree', () => {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Docs' })
       assert.strictEqual(
-        yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }),
+        yield* callTool(task.lead, 'remove_part', { part: 'folder', why: 'Only reading now.' }),
         'The task has several changes: name the one to drop.',
       )
       // A task to work Local, not started, has no worktree to remove.
@@ -502,7 +502,7 @@ describe('removing a task’s worktree', () => {
     return Effect.gen(function* () {
       const task = yield* opened(working)
       writeFileSync(join(task.path, 'notes.txt'), 'half done\n')
-      assert.include(yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }), 'is a copy now')
+      assert.include(yield* callTool(task.lead, 'remove_part', { part: 'folder', why: 'Only reading now.' }), 'is a copy now')
       assert.strictEqual(
         git(working, 'log', '-1', '--format=%s', 'althar/add-a-retry'),
         'Work in progress, as the task’s worktree was removed',
@@ -525,7 +525,7 @@ describe('a test identity in the repository’s config', () => {
       // What a test left in the repository's own config, which every worktree of it shares.
       identify(working, 'T', 't@t.test')
       writeFileSync(join(task.path, 'notes.txt'), 'half done\n')
-      assert.include(yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }), 'is a copy now')
+      assert.include(yield* callTool(task.lead, 'remove_part', { part: 'folder', why: 'Only reading now.' }), 'is a copy now')
       assert.strictEqual(git(working, 'log', '-1', '--format=%an <%ae>', 'althar/add-a-retry'), 'Althar <althar@localhost>')
       const said = (yield* notices(task.threadId)).find((title) => title.startsWith('Git here would write commits as a test’s identity'))
       assert.include(said ?? '', '“T” (user.name) from ')
@@ -552,7 +552,7 @@ describe('pointing a running task’s change at another branch', () => {
         yield* callTool(task.lead, 'work_toward', { toward: 'release/0.8.0' }),
         /^Commit what's changed in .+ first \(notes\.txt\): then it moves\.$/,
       )
-      assert.strictEqual((yield* workspacesOf(task.taskId))[0]?.toward, null)
+      assert.strictEqual((yield* foldersOf(task.taskId))[0]?.toward, null)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -571,7 +571,7 @@ describe('pointing a running task’s change at another branch', () => {
       const warned = (yield* items(task.threadId)).findLast((item) => item.kind === 'notice')
       assert.strictEqual(warned?.content.severity, 'warning')
       // Pushed, its commits go onto a fresh branch, which conflicts too: it stays as it was.
-      const before = (yield* workspacesOf(task.taskId))[0] ?? assert.fail('no workspace')
+      const before = (yield* foldersOf(task.taskId))[0] ?? assert.fail('no folder')
       assert.match(
         yield* callTool(task.lead, 'work_toward', { toward: 'release/0.8.0' }),
         /still works toward main: its commits conflict with release\/0\.8\.0 in change\.txt\.$/,
@@ -579,7 +579,7 @@ describe('pointing a running task’s change at another branch', () => {
       // Nothing moved, it is refused, not done: whoever asked keeps the branch they named, and why.
       const refused = yield* Effect.flip((yield* Runs).workToward({ taskId: task.taskId, toward: 'release/0.8.0' }))
       assert.match(String((refused as { message?: unknown }).message), /still works toward main: its commits conflict/)
-      const after = (yield* workspacesOf(task.taskId))[0]
+      const after = (yield* foldersOf(task.taskId))[0]
       assert.deepStrictEqual([after?.branch, after?.toward], [before.branch, null])
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), before.branch)
       assert.strictEqual(git(working, 'branch', '--list', `${before.branch}-2`), '')
@@ -623,12 +623,12 @@ describe('a stack of changes', () => {
       const refused = yield* Effect.flip(press('cmd_1'))
       assert.match(refused.message, /stacked on another open pull request/)
       // The one below in another repository, its branch named the same: not what this one goes into.
-      const below = (yield* workspacesOf(task.taskId))[0]
+      const below = (yield* foldersOf(task.taskId))[0]
       const [binding] = yield* sql<{ projectId: string; createdAt: string }>`
-        SELECT project_id, created_at FROM repository_bindings WHERE id = (SELECT binding_id FROM workspaces WHERE id = ${below?.id ?? ''})`
+        SELECT project_id, created_at FROM repository_bindings WHERE id = (SELECT binding_id FROM folders WHERE id = ${below?.id ?? ''})`
       const other = `repo_${'0'.repeat(31)}1`
       yield* sql`INSERT INTO repository_bindings ${sql.insert({ id: other, projectId: binding?.projectId ?? '', slug: 'other', role: 'secondary', displayName: 'other', createdAt: binding?.createdAt ?? '' })}`
-      yield* sql`UPDATE workspaces SET binding_id = ${other} WHERE id = ${below?.id ?? ''}`
+      yield* sql`UPDATE folders SET binding_id = ${other} WHERE id = ${below?.id ?? ''}`
       assert.isUndefined(yield* belowOf)
       yield* press('cmd_2')
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -677,10 +677,7 @@ describe('a stack of changes', () => {
       commit(task.above, 'lanes.txt', 'taller still', 'Taller still')
       const head = git(task.above, 'rev-parse', 'HEAD')
       yield* say(task.threadId, 'Make it retry twice. [lead:commit]')
-      yield* until(
-        sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE path = ${task.path}`,
-        (rows) => rows[0]?.heldAt != null,
-      )
+      yield* until(sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE path = ${task.path}`, (rows) => rows[0]?.heldAt != null)
       const [run] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${task.taskId} ORDER BY created_at DESC LIMIT 1`
       const refused = yield* Effect.flip(
         (yield* Changes).publish({ projectId: task.projectId as ProjectId, taskId: task.taskId, runId: run?.id ?? '', end: 'draft' }),
@@ -691,7 +688,7 @@ describe('a stack of changes', () => {
         Effect.sync(() => git(bare, 'rev-parse', 'althar/lane-heights')),
         (now) => now === head,
       )
-      const [above] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE path = ${task.above}`
+      const [above] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE path = ${task.above}`
       assert.isNull(above?.heldAt ?? null)
       assert.include(yield* callTool(task.lead, 'push_to_pull_request', { pull_request: 2 }), "so there's nothing new to push.")
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -716,7 +713,7 @@ describe('a change that waits for another to merge', () => {
       github.mergeByHand(1)
       yield* (yield* Changes).refresh(task.taskId)
       yield* until(
-        sql<{ waitsFor: string | null }>`SELECT waits_for FROM workspaces WHERE task_id = ${task.taskId} AND name IS NOT NULL`,
+        sql<{ waitsFor: string | null }>`SELECT waits_for FROM folders WHERE task_id = ${task.taskId} AND name IS NOT NULL`,
         (rows) => rows.length === 2 && rows.every((row) => row.waitsFor === null),
       )
       const said = yield* until(notices(task.threadId), (lines) => lines.filter((line) => line.startsWith('PR #1 merged: ')).length === 2)
@@ -844,7 +841,7 @@ describe('following what a lead does with git', () => {
         git(colours.path, 'switch', '-q', '-c', 'althar/lane-colours-2')
         yield* say(task.threadId, 'And now?')
         const [made] = yield* until(
-          Effect.map(workspacesOf(task.taskId), (all) => all.filter((one) => one.branch === 'althar/lane-colours-2')),
+          Effect.map(foldersOf(task.taskId), (all) => all.filter((one) => one.branch === 'althar/lane-colours-2')),
           (found) => found.length === 1,
         )
         assert.deepStrictEqual([made?.name, made?.toward, made?.path], ['althar/lane-colours-2', 'althar/add-a-retry', colours.path])
@@ -873,10 +870,10 @@ describe('following what a lead does with git', () => {
       const task = yield* opened(working)
       git(task.path, 'switch', '-q', '-c', 'althar/spike')
       yield* say(task.threadId, 'How is it going?')
-      yield* until(workspacesOf(task.taskId), (all) => all.length === 2 && all[0]?.state === 'away')
+      yield* until(foldersOf(task.taskId), (all) => all.length === 2 && all[0]?.state === 'away')
       git(task.path, 'switch', '-q', 'althar/add-a-retry')
       yield* say(task.threadId, 'And now?')
-      const [first, spike] = yield* until(workspacesOf(task.taskId), (all) => all[0]?.state === 'ready' && all[1]?.state === 'away')
+      const [first, spike] = yield* until(foldersOf(task.taskId), (all) => all[0]?.state === 'ready' && all[1]?.state === 'away')
       assert.deepStrictEqual([first?.path, spike?.path], [task.path, task.path])
       // The first change's own again: no change is new.
       const started = (yield* items(task.threadId)).filter(
@@ -1023,7 +1020,7 @@ describe('following what a lead does with git', () => {
         const task = yield* opened(working)
         git(task.path, 'switch', '-q', '-c', 'althar/spike')
         yield* say(task.threadId, 'How is it going?')
-        assert.lengthOf(yield* workspacesOf(task.taskId), 1)
+        assert.lengthOf(yield* foldersOf(task.taskId), 1)
         assert.include(
           (yield* owed(task.threadId)).map((one) => one.state),
           'claimed',
@@ -1035,7 +1032,7 @@ describe('following what a lead does with git', () => {
         const sql = yield* SqlClient.SqlClient
         yield* settle()
         assert.deepStrictEqual(
-          (yield* workspacesOf(task.taskId)).map((one) => [one.branch, one.state]),
+          (yield* foldersOf(task.taskId)).map((one) => [one.branch, one.state]),
           [
             ['althar/add-a-retry', 'away'],
             ['althar/spike', 'ready'],
@@ -1050,7 +1047,7 @@ describe('following what a lead does with git', () => {
       // Given again, it follows nothing more.
       yield* Effect.gen(function* () {
         yield* settle()
-        assert.lengthOf(yield* workspacesOf(task.taskId), 2)
+        assert.lengthOf(yield* foldersOf(task.taskId), 2)
         assert.lengthOf(yield* started(task.threadId), 1)
       }).pipe(Effect.provide(launch()))
     })
@@ -1069,10 +1066,10 @@ describe('following what a lead does with git', () => {
       yield* say(task.threadId, 'How is it going?')
       const [made] = yield* until(
         sql<{ baseCommit: string | null; toward: string | null }>`
-          SELECT base_commit, toward FROM workspaces WHERE task_id = ${task.taskId} AND branch = 'althar/backport-2'`,
+          SELECT base_commit, toward FROM folders WHERE task_id = ${task.taskId} AND branch = 'althar/backport-2'`,
         (rows) => rows.length === 1,
       )
-      const [started] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM workspaces WHERE id = ${backport.id}`
+      const [started] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM folders WHERE id = ${backport.id}`
       assert.deepStrictEqual([made?.baseCommit, made?.toward], [started?.baseCommit, 'release/0.8.0'])
       assert.isNotNull(started?.baseCommit ?? null)
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -1105,8 +1102,8 @@ describe('following what a lead does with git', () => {
       github.addPullRequest({ path: ['meridian', 'api'], title: 'Notes', author: 'fake', source: 'althar/notes', target: 'main' })
       yield* say(task.threadId, 'And now?')
       yield* until(
-        sql<{ workspaceId: string | null }>`SELECT workspace_id FROM repository_changes WHERE branch = 'althar/notes'`,
-        (rows) => rows[0]?.workspaceId === notes.id,
+        sql<{ folderId: string | null }>`SELECT folder_id FROM repository_changes WHERE branch = 'althar/notes'`,
+        (rows) => rows[0]?.folderId === notes.id,
       )
       assert.lengthOf(
         (yield* notices(task.threadId)).filter((title) => title.endsWith(named)),

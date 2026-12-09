@@ -38,7 +38,7 @@ function Project({ onTask = vi.fn() }: { onTask?: (threadId: string) => void }) 
   )
 }
 
-/** The dock on its own, as the home opens it: the board's tasks and calls, answered or accepted there. */
+/** The dock on its own, as the workspace opens it: the board's tasks and calls, answered or accepted there. */
 function Docked({
   target,
   onTask = vi.fn(),

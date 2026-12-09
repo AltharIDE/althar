@@ -42,7 +42,7 @@ const fakeHost = () => {
         opened += 1
         const endpoint: LocalApiEndpoint = {
           protocol: 1,
-          homeId: HOME,
+          workspaceId: HOME,
           apiVersion: API_VERSION,
           address: join(given, 'api.sock'),
           secret: 'a'.repeat(64),

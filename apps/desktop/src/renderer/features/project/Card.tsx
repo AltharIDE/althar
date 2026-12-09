@@ -10,7 +10,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { opens } from '../../data/intent'
 import { useServices } from '../../data/Services'
 import { openBlockers, standsOf } from '../../shared/tasks/blockers'
-import { factsOf, readyText, readyWordOf, waitsToComeHome } from '../../shared/tasks/standing'
+import { factsOf, readyText, readyWordOf, waitsToComeBack } from '../../shared/tasks/standing'
 import { externalWaitWords, holdersWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/models/agents'
 import { type NameModel, type NameStepEfforts, useEffortNames, useModelNames, useStepEfforts } from '../../shared/models/modelNames'
 import { Holders } from '../../shared/cards/Holders'
@@ -22,7 +22,7 @@ import { useTaskTitle } from '../../shared/tasks/taskTitle'
 import { ago, clock } from '../../shared/words/time'
 import type { TaskCardContent } from '../../shared/thread/thread'
 import type { ProjectWorkers } from '../../shared/computers/useProjectWorkers'
-import { useHomeState } from '../homes/useHomes'
+import { useWorkspaceState } from '../workspaces/useWorkspaces'
 import { ANY, HOME, placementOf, runsOnText } from './runsOn'
 import s from './Card.module.css'
 
@@ -69,13 +69,13 @@ export interface CardActions {
   readonly agents: ReadonlyArray<AgentStatus>
   readonly agentName: (id: string | null) => string
   readonly workers?: ReadonlyArray<ProjectWorker>
-  /** How far the workers are known: none read yet, as kept from before, or as the home said them now. As `workers` where absent. */
+  /** How far the workers are known: none read yet, as kept from before, or as the workspace said them now. As `workers` where absent. */
   readonly workersRead?: ProjectWorkers
-  /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before. */
+  /** Where it runs: a worker, any free one, or null for the workspace; absent, where it was placed before. */
   readonly onStart: (planId: string, workerId?: string | null) => void | Promise<boolean>
   readonly onHold: (planId: string) => void
   /**
-   * Where a plan runs once it starts, chosen as it counts down or is held: a worker, any free one, or null for the home. Its
+   * Where a plan runs once it starts, chosen as it counts down or is held: a worker, any free one, or null for the workspace. Its
    * countdown starts it there; one counting down that the place can't take is held. Whether it went through.
    */
   readonly onPlace?: (planId: string, workerId: string | null, chosenAt: number) => Promise<boolean>
@@ -145,7 +145,7 @@ const fromOf = (card: TaskCardContent): IssueRefProps | undefined => {
  * The plan's steps as the kit shows them, by model; the agent's id rides on
  * the model's runtime. A review of someone else's pull request has one, its
  * lead, which reviews. A lead on a worker names only an effort set for it; the
- * review runs on the home.
+ * review runs on the workspace.
  */
 const launchSteps = (
   plan: Plan,
@@ -207,7 +207,7 @@ function PlanCard({
   /** Started, waiting for a free agent: what for. */
   queued?: string
   queuedTitle?: string
-  /** Started, waiting for room among the agents at work on the home, held back or not: a worker can take it now. */
+  /** Started, waiting for room among the agents at work on the workspace, held back or not: a worker can take it now. */
   waitsHere?: boolean
 }) {
   const title = useTaskTitle(card.taskId, card.title)
@@ -265,13 +265,14 @@ function PlanCard({
       ? actions.onChange(plan.id, next, nextEnd, nextWhere)
       : actions.onChange(plan.id, next, nextEnd, nextWhere, nextToward)
   }
-  // Where it runs, as it counts down or is held: the home, or one of its workers (ADR-103). The runtime keeps the choice, which
-  // its countdown starts it on, and checks it again as it starts. Started and waiting for room on the home, a worker picked
-  // starts it there now, checked as a start is: room on the home is when a worker helps most.
-  const homes = useServices().host.homes
-  const here = useHomeState(homes)
-  // The home by the window's name for it: This Mac, or the remote home's own; until the window has read which, neither.
-  const homeName = homes === undefined || here?.current.kind === 'local' ? device.This : here === null ? null : here.current.home.name
+  // Where it runs, as it counts down or is held: the workspace, or one of its workers (ADR-103). The runtime keeps the choice, which
+  // its countdown starts it on, and checks it again as it starts. Started and waiting for room on the workspace, a worker picked
+  // starts it there now, checked as a start is: room on the workspace is when a worker helps most.
+  const workspaces = useServices().host.workspaces
+  const here = useWorkspaceState(workspaces)
+  // The workspace by the window's name for it: This Mac, or the remote workspace's own; until the window has read which, neither.
+  const workspaceName =
+    workspaces === undefined || here?.current.kind === 'local' ? device.This : here === null ? null : here.current.workspace.name
   // The person's choice shows at once, kept until the plan's copy has it or a later choice (`runsOnChosenAt`), or the runtime
   // turned it down; a read that lands before then doesn't undo it. Each is stamped when it was made, later than the last, so the
   // runtime keeps the latest whatever order they reach it in.
@@ -294,7 +295,7 @@ function PlanCard({
       steps,
       requirements: plan.workerRequirements,
       worksIn: inWhere,
-      home: homeName,
+      workspace: workspaceName,
       agentName: (id) => actions.agentName(id),
       modelName: (agentId, model) => named(agentId, model).name,
     })
@@ -313,7 +314,7 @@ function PlanCard({
       .then(() => setHolding((was) => (was?.request === request ? null : was)))
   }
   const placeOn = (workerId: string) => {
-    // Waiting on the home already: the home is where it is.
+    // Waiting on the workspace already: the workspace is where it is.
     if (waitsHere && workerId === HOME) return setPlace(null)
     const request = ++requests.current
     const chosenAt = (lastChosen.current = Math.max(Date.now(), lastChosen.current + 1))
@@ -356,7 +357,7 @@ function PlanCard({
               onChange={(choice) => change(steps.map((candidate) => (candidate.key === step.id ? { ...candidate, ...choice } : candidate)))}
               variant="field"
               placement="below"
-              // The review runs on the home, whatever runs the lead.
+              // The review runs on the workspace, whatever runs the lead.
               {...(onWorker === undefined || step.id !== 'implement' ? {} : { worker: onWorker })}
             />
           )
@@ -374,7 +375,7 @@ function PlanCard({
       // Where the repository's host isn't connected, the task ends on its branch, and there is no ending to pick.
       {...(end === null ? { hideEnd: true } : { end: ENDS[end], onEndChange: (next: TaskEnd) => change(steps, endOf(next)) })}
       // A draft pull request is where tasks end until projects have rules for it, so no rule is named.
-      text={{ ruleNote: (_project, note) => note, ...(homeName === null ? { useHome: () => runsOnText.useHome } : {}) }}
+      text={{ ruleNote: (_project, note) => note, ...(workspaceName === null ? { useHome: () => runsOnText.useHome } : {}) }}
       // Where it works, until it starts: the coordinator's choice, the person's to change (ADR-091).
       {...(worksIn === undefined
         ? {}
@@ -418,8 +419,8 @@ function PlanCard({
             },
           })}
       {...(card.presetOffer === undefined ? {} : { footNote: <Offer card={card} /> })}
-      // The home by name where a place was chosen, so one chosen before and still being changed can't take its place; left out
-      // where none ever was, as homes from before placement can read.
+      // The workspace by name where a place was chosen, so one chosen before and still being changed can't take its place; left out
+      // where none ever was, as workspaces from before placement can read.
       onStart={() =>
         actions.onStart(plan.id, selected !== HOME ? selected : plan.runsOn !== undefined || place !== null ? null : undefined)
       }
@@ -528,10 +529,10 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // now, whatever its lead handed back or didn't.
   const word = card.phase === 'ready' ? readyWordOf(card) : null
   // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person, or its last work on
-  // its worker hasn't come home: why, in its lead's line.
+  // its worker hasn't come back: why, in its lead's line.
   const why =
     card.phase === 'ready'
-      ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? (waitsToComeHome(card) ? card.notHome : null) ?? null)
+      ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? (waitsToComeBack(card) ? card.notInWorkspace : null) ?? null)
       : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
   // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting

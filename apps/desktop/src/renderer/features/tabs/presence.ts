@@ -5,15 +5,15 @@ import type { Feed } from '../../data/feed'
 import { type KeptPlace, keptStoreOf } from './kept'
 
 /*
- * Where the person is looking in this window, said to their home (`SayPresence`), so the clients of their other
+ * Where the person is looking in this window, said to their workspace (`SayPresence`), so the clients of their other
  * devices can hear it on the live lane: the task whose thread is on show, the project, or the home. Said once the
  * screen on show has changed and painted, the latest of a quick run of them alone; again whenever the watch starts
- * listening, as it does after the connection broke, when the home has forgotten it; and again well within the time a
- * home keeps it (`PRESENCE_LASTS`), so it goes soon after the window does, closed or not. Nothing here shows anyone's
+ * listening, as it does after the connection broke, when the workspace has forgotten it; and again well within the time a
+ * workspace keeps it (`PRESENCE_LASTS`), so it goes soon after the window does, closed or not. Nothing here shows anyone's
  * presence yet.
  */
 
-/** How often it is said again where it hasn't moved: three times in the time a home keeps it. */
+/** How often it is said again where it hasn't moved: three times in the time a workspace keeps it. */
 const AGAIN = PRESENCE_LASTS / 3
 
 const payloadOf = (place: KeptPlace | undefined) =>
@@ -21,7 +21,7 @@ const payloadOf = (place: KeptPlace | undefined) =>
 
 /** Says where the person looks from now, as the window's screens change, until the returned function is called. */
 export const sayPresence = (client: Client, feed: Pick<Feed, 'rewatched'>): (() => void) => {
-  // A home from before presence hears none.
+  // A workspace from before presence hears none.
   if (!canCall(client, 'SayPresence')) return () => undefined
   const kept = keptStoreOf(client)
   let said: string | null = null

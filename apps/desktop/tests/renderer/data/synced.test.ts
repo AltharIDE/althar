@@ -1,23 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Edit, KeptObject } from '@althar/client-store'
-import { makeFakeHome } from '@althar/client-store/testing'
+import { makeFakeWorkspace } from '@althar/client-store/testing'
 import { ApiError, refusedAs } from '@althar/contracts'
 
 import { boardSnapshotOf, heldError, homeOf, UNREADABLE } from '../../../src/renderer/data/boards'
 import { caughtUp, settledCard, startSyncNow } from '../../../src/renderer/data/synced'
 
 /*
- * The window's store over a home (data/synced.ts, docs/plans/sync.md 2.4): a project's board, Home and a thread as the
+ * The window's store over a workspace (data/synced.ts, docs/plans/sync.md 2.4): a project's board, Home and a thread as the
  * store holds them, current as each change arrives with what it moved, and a press shown over them from the press until
  * what it caused arrives, whatever the call answers: refused, it goes at once; answered, or lost on the way, it stays
- * until the home says, and the old value never shows between.
+ * until the workspace says, and the old value never shows between.
  */
 
 const started = () => {
-  const fake = makeFakeHome()
+  const fake = makeFakeWorkspace()
   const projectId = fake.addProject('Kestrel')
-  const synced = startSyncNow(fake.home)
+  const synced = startSyncNow(fake.workspace)
   return { fake, projectId, synced }
 }
 
@@ -67,10 +67,10 @@ describe('the board in the window’s store', () => {
     await synced.stop()
   })
 
-  it('says why it doesn’t show: the home’s refusal, what it answered that can’t be read, or the project gone', () => {
+  it('says why it doesn’t show: the workspace’s refusal, what it answered that can’t be read, or the project gone', () => {
     const failed = { read: false, whole: false, stale: false, failed: true, missing: false }
-    const refused = new ApiError({ reason: 'Refused', message: 'The home is busy.' })
-    expect(heldError(failed, 'project', refused)).toBe('The home is busy.')
+    const refused = new ApiError({ reason: 'Refused', message: 'The workspace is busy.' })
+    expect(heldError(failed, 'project', refused)).toBe('The workspace is busy.')
     // Answered, so with no refusal: never that the runtime didn't answer.
     expect(heldError(failed, 'project', undefined)).toBe(UNREADABLE)
     expect(heldError({ ...failed, failed: false, missing: true }, 'project', undefined)).toMatch(/project/)
@@ -206,7 +206,7 @@ describe('a press on the window’s store', () => {
     answer()
     await going
     expect(synced.screens.pressesHeld().getSnapshot().has('c1')).toBe(true)
-    // What it caused arrives: the home's card from then on, and nothing between.
+    // What it caused arrives: the workspace's card from then on, and nothing between.
     fake.rename(taskId, 'new', { command: 'c1' })
     fake.deliver()
     expect((await settledCard(synced, 'c1', taskId))?.task?.title).toBe('new')
@@ -214,7 +214,7 @@ describe('a press on the window’s store', () => {
     await synced.stop()
   })
 
-  it('refused by the home, goes at once, and fails with the call’s own error', async () => {
+  it('refused by the workspace, goes at once, and fails with the call’s own error', async () => {
     const { fake, projectId, synced } = started()
     const taskId = fake.addTask(projectId, 'old')
     const shown = boardOf(synced, projectId, taskId)
@@ -238,7 +238,7 @@ describe('a press on the window’s store', () => {
     await synced.stop()
   })
 
-  it('lost on the way, stays shown until the home says it ran, and fails with why it was lost', async () => {
+  it('lost on the way, stays shown until the workspace says it ran, and fails with why it was lost', async () => {
     const { fake, projectId, synced } = started()
     const taskId = fake.addTask(projectId, 'old')
     const shown = boardOf(synced, projectId, taskId)

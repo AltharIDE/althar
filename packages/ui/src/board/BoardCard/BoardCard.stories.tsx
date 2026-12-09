@@ -100,7 +100,7 @@ export const ChangeRunningLocal: Story = {
 }
 export const ChangeRunningLocalDark: Story = { ...ChangeRunningLocal, globals: { theme: 'dark' } }
 /**
- * On one of the home's workers (ADR-103): at rest it looks as one on the home does; hovered, a tag on its top edge names
+ * On one of the workspace's workers (ADR-103): at rest it looks as one on the home does; hovered, a tag on its top edge names
  * the worker. Shown hovered here; a screen reader hears where it runs either way.
  */
 export const RunsOnAWorker: Story = {

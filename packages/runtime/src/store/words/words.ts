@@ -101,7 +101,7 @@ export const missingMcpWords = (worker: string, names: ReadonlyArray<string>) =>
 export const missingMcpKey = (workerId: string, names: ReadonlyArray<string>): string | null =>
   names.length === 0 ? null : JSON.stringify([workerId, [...names].sort()])
 
-/** What the home sent a worker as a task started there, for the thread: its size, and what it carried. */
+/** What the workspace sent a worker as a task started there, for the thread: its size, and what it carried. */
 export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {
   const size = sendSizeWords(sent.bytes)
   if (sent.thin) return `Sent ${size} to ${worker}: only what’s new to the history it keeps.`
@@ -272,9 +272,9 @@ const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'Pu
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
-/** A disk without room for a task's folder, or a task's work its worker hasn't sent home, in the words a client says it by. */
+/** A disk without room for a task's folder, or a task's work its worker hasn't sent back, in the words a client says it by. */
 const noRoom = (error: unknown): string | undefined => {
-  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotHome' ? codeOf(error) : undefined
+  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotInWorkspace' ? codeOf(error) : undefined
   return code === undefined ? undefined : codeWords(code)
 }
 
@@ -543,7 +543,7 @@ export const expected = new Set([
   'DraftChanged',
   'NoRoom',
   'CantMerge',
-  'NotHome',
+  'NotInWorkspace',
   'NoChangeToOpen',
   'TaskRefused',
   'NotConnected',

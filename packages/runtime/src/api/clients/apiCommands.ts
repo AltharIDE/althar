@@ -28,6 +28,13 @@ interface Stored {
 }
 
 /**
+ * A command's digest, as its receipt keeps it. Its identity is said as receipts kept it before workspaces named it, the
+ * workspace's id as `homeId`, so a command retried across the update matches the receipt it was given.
+ */
+export const requestDigest = (method: string, { workspaceId: homeId, ...identity }: ClientIdentity, payload: unknown) =>
+  sha256Hex(canonicalJson({ method, identity: { ...identity, homeId }, payload }))
+
+/**
  * Admission and receipts for API commands carrying commandId, shared by all connections.
  * Database transactions cover admission and completion only, never external I/O.
  * The admitted effect belongs to the runtime scope, not the requesting socket.
@@ -61,7 +68,7 @@ export class ApiCommands extends Context.Service<
           )
           const key = `${request.identity.actorId}:${request.commandId}`
           const digest = yield* Effect.try({
-            try: () => sha256Hex(canonicalJson({ method: request.method, identity: request.identity, payload: request.payload })),
+            try: () => requestDigest(request.method, request.identity, request.payload),
             catch: () => codedError({ _tag: 'CommandRefused', why: 'unencodable' }, { reason: 'InvalidCommand' }),
           })
           // A command must not inherit the RPC request's resource scope after admission.
@@ -91,7 +98,7 @@ export class ApiCommands extends Context.Service<
               yield* sql`INSERT INTO api_commands ${sql.insert({
                 actorId: request.identity.actorId,
                 commandId: request.commandId,
-                homeId: request.identity.homeId,
+                workspaceId: request.identity.workspaceId,
                 deviceId: request.identity.deviceId,
                 role: request.identity.role,
                 method: request.method,

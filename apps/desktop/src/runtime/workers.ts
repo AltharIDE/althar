@@ -3,20 +3,20 @@ import { join } from 'node:path'
 
 import { fileErrorCode } from '@althar/runtime/privateFiles'
 import type { WorkerExecutionPlatform } from '@althar/runtime'
-import type { listenWorkers, WorkerHomePaths, WorkerListener } from '@althar/runtime/workerHome'
+import type { listenWorkers, WorkerWorkspacePaths, WorkerListener } from '@althar/runtime/workerWorkspace'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { Effect, Scope } from 'effect'
 
 /*
- * This Mac's home and its workers (ADR-103). A profile that keeps a worker configuration listens for them from the
+ * This Mac's workspace and its workers (ADR-103). A profile that keeps a worker configuration listens for them from the
  * start; one that doesn't yet opens its worker port the first time the person adds a worker, as its own authority,
  * without a restart. The worker transport is loaded only then: a profile with no workers never loads it.
  */
 
-type Home = typeof import('@althar/runtime/workerHome')
+type Workspace = typeof import('@althar/runtime/workerWorkspace')
 
 export const workersForProfile = (
-  paths: WorkerHomePaths,
+  paths: WorkerWorkspacePaths,
   connectionChanged?: Parameters<typeof listenWorkers>[2],
   /** A port it opened after the runtime was ready, for main's list of the runtime's own ports. */
   opened?: (port: number) => void,
@@ -35,27 +35,27 @@ export const workersForProfile = (
       catch: () => 'Could not read the worker configuration directory.',
     }).pipe(Effect.catch((message) => Effect.as(Effect.logWarning(message), false)))
     const scope = yield* Effect.scope
-    let home: Home | undefined
+    let workspace: Workspace | undefined
     let execution: WorkerExecutionPlatform | undefined
-    // The home's names at Althar's relay, as the runtime gave them last, for a worker transport that loads after.
+    // The workspace's names at Althar's relay, as the runtime gave them last, for a worker transport that loads after.
     let atRelay: ReadonlyArray<string> = []
     let listener: WorkerListener | undefined
-    let homeId: string | undefined
+    let workspaceId: string | undefined
     const load = Effect.tryPromise({
-      try: async () => (home ??= await import('@althar/runtime/workerHome')),
-      catch: () => 'Could not load the home’s worker transport.',
+      try: async () => (workspace ??= await import('@althar/runtime/workerWorkspace')),
+      catch: () => 'Could not load the workspace’s worker transport.',
     })
-    /** The home's own tools' port, as the runtime said it before the transport was loaded: told to it once it is. */
+    /** The workspace's own tools' port, as the runtime said it before the transport was loaded: told to it once it is. */
     let toolPort: number | undefined
     /**
-     * The runs its workers kept going, or may still be at, from before the home's last restart or a dropped connection go to
-     * what takes them up or reconciles them, once both the worker port and the transport are the home's (as the host does).
-     * Until then the pool reconciles none of them, so a worker would hold a run's workspace, a finished task's too, for good.
+     * The runs its workers kept going, or may still be at, from before the workspace's last restart or a dropped connection go to
+     * what takes them up or reconciles them, once both the worker port and the transport are the workspace's (as the host does).
+     * Until then the pool reconciles none of them, so a worker would hold a run's folder, a finished task's too, for good.
      */
     const keepRuns = () => {
       if (listener !== undefined && execution?.kept !== undefined) listener.agentWorkers.keepRuns(execution.kept)
     }
-    const platform = (loaded: Home) => {
+    const platform = (loaded: Workspace) => {
       if (execution !== undefined) return execution
       const made = loaded.workerExecution(
         () => listener?.agentWorkers,
@@ -63,8 +63,8 @@ export const workersForProfile = (
         () =>
           Effect.gen(function* () {
             if (listener !== undefined) return listener
-            if (homeId === undefined) return yield* Effect.fail('The home isn’t ready yet. Try again in a moment.')
-            const opening = yield* loaded.openWorkers(paths, homeId, connectionChanged).pipe(
+            if (workspaceId === undefined) return yield* Effect.fail('The workspace isn’t ready yet. Try again in a moment.')
+            const opening = yield* loaded.openWorkers(paths, workspaceId, connectionChanged).pipe(
               Scope.provide(scope),
               Effect.mapError((error) => error.message),
             )
@@ -75,16 +75,16 @@ export const workersForProfile = (
           }),
       )
       execution = made
-      if (toolPort !== undefined) made.homeTools?.(toolPort)
-      // The home's names at Althar's relay, given before its workers loaded: theirs now.
+      if (toolPort !== undefined) made.workspaceTools?.(toolPort)
+      // The workspace's names at Althar's relay, given before its workers loaded: theirs now.
       made.relayNames?.(atRelay)
       keepRuns()
       return made
     }
     const loaded = exists ? yield* load.pipe(Effect.catch((message) => Effect.as(Effect.logWarning(message), undefined))) : undefined
-    // Each call goes to the worker transport once it is loaded; until then the home takes no workers, and adding one loads it.
-    const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This home has no workers yet.' })
-    const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: 'This home has no workers yet.' })
+    // Each call goes to the worker transport once it is loaded; until then the workspace takes no workers, and adding one loads it.
+    const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This workspace has no workers yet.' })
+    const unloaded = () => new AgentRequestFailed({ method: 'folder', failure: 'transient', message: 'This workspace has no workers yet.' })
     const delegating: WorkerExecutionPlatform = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
       relayNames: (names) => {
@@ -94,12 +94,14 @@ export const workersForProfile = (
       list: (projectId) => execution?.list(projectId) ?? [],
       enrolled: () => execution?.enrolled?.() ?? null,
       addresses: () => execution?.addresses?.() ?? null,
-      // Not loaded: the profile keeps no worker configuration, so the home adds them itself.
+      // Not loaded: the profile keeps no worker configuration, so the workspace adds them itself.
       adds: () => execution?.adds?.() ?? true,
-      revoke: (workerId) => (execution?.revoke === undefined ? Effect.fail('This home takes no workers.') : execution.revoke(workerId)),
-      update: (workerId) => (execution?.update === undefined ? Effect.fail('This home takes no workers.') : execution.update(workerId)),
+      revoke: (workerId) =>
+        execution?.revoke === undefined ? Effect.fail('This workspace takes no workers.') : execution.revoke(workerId),
+      update: (workerId) =>
+        execution?.update === undefined ? Effect.fail('This workspace takes no workers.') : execution.update(workerId),
       cancelUpdate: (workerId) =>
-        execution?.cancelUpdate === undefined ? Effect.fail('This home takes no workers.') : execution.cancelUpdate(workerId),
+        execution?.cancelUpdate === undefined ? Effect.fail('This workspace takes no workers.') : execution.cancelUpdate(workerId),
       admin: {
         add: (input) => Effect.flatMap(load, (loading) => platform(loading).admin!.add(input)),
         code: (name) => Effect.flatMap(load, (loading) => platform(loading).admin!.code(name)),
@@ -117,9 +119,9 @@ export const workersForProfile = (
       // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
       // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
       openTerminal: (input) => (execution?.openTerminal === undefined ? Effect.fail(notYet('terminal')) : execution.openTerminal(input)),
-      homeTools: (port) => {
+      workspaceTools: (port) => {
         toolPort = port
-        execution?.homeTools?.(port)
+        execution?.workspaceTools?.(port)
       },
       held: (workerId) => execution?.held?.(workerId),
       holds: (input) => execution?.holds?.(input) ?? false,
@@ -130,7 +132,7 @@ export const workersForProfile = (
       placed: (input) => execution?.placed?.(input),
       behind: (worktree) => execution?.behind?.(worktree),
       away: (worktree) => execution?.away?.(worktree),
-      reserve: (workerId, workspaceId) => execution?.reserve?.(workerId, workspaceId),
+      reserve: (workerId, folderId) => execution?.reserve?.(workerId, folderId),
       settle: (workerId) => execution?.settle?.(workerId) ?? false,
     }
     if (loaded !== undefined) platform(loaded)
@@ -140,7 +142,7 @@ export const workersForProfile = (
       inject: () => listener?.inject ?? null,
       listen: (id: string) =>
         Effect.gen(function* () {
-          homeId = id
+          workspaceId = id
           if (loaded === undefined) return undefined
           const listening = yield* loaded.listenWorkers(paths, id, connectionChanged)
           if (listening === undefined) return undefined

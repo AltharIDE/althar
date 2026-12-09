@@ -181,7 +181,7 @@ describe('a task’s findings', () => {
       assert.instanceOf(yield* Effect.flip(queries.fileDiff(task.taskId, '../README.md', true)), NotFound)
 
       // Two lines put in above it since: the finding moves with its line, in a file the change now changes.
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND access = 'write'`
       writeFileSync(join(worktree?.path ?? '', 'README.md'), '# Intro\n\n# Meridian\n')
       const [moved] = (yield* queries.findings(task.taskId)).findings
       assert.deepStrictEqual(moved?.at, { path: 'README.md', line: 3, changed: false, untouched: false })
@@ -203,7 +203,7 @@ describe('a task’s findings', () => {
       execFileSync('git', ['-C', path, 'add', '-A'], { env })
       const tree = execFileSync('git', ['-C', path, 'write-tree'], { env }).toString().trim()
       const snapshot = execFileSync('git', ['-C', path, 'commit-tree', tree, '-p', 'HEAD', '-m', 'read'], { env }).toString().trim()
-      yield* sql`UPDATE workspace_snapshots SET commit_sha = ${snapshot} WHERE node_attempt_id = ${attempt?.id ?? ''}`
+      yield* sql`UPDATE folder_snapshots SET commit_sha = ${snapshot} WHERE node_attempt_id = ${attempt?.id ?? ''}`
       const untracked = () =>
         Effect.map(queries.findings(task.taskId), (all) => all.findings.find((one) => one.title === 'The third line says too much')?.at)
       assert.deepStrictEqual(yield* untracked(), { path: 'notes.md', line: 3, changed: false, untouched: false })

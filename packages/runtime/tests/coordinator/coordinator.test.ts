@@ -197,21 +197,21 @@ describe('the coordinator loop', () => {
       assert.strictEqual(run?.state, 'succeeded')
       // Each round read a copy of the work as it stood, and the record keeps which code that was; the lead's branch is untouched.
       const snapshots = yield* sql<{ commitSha: string; nodeKey: string }>`
-        SELECT s.commit_sha, n.node_key FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+        SELECT s.commit_sha, n.node_key FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
         JOIN nodes n ON n.id = a.node_id ORDER BY s.taken_at`
       assert.deepStrictEqual(
         snapshots.map((snapshot) => snapshot.nodeKey),
         ['review', 'review'],
       )
-      const [workspace] = yield* sql<{ path: string; baseCommit: string }>`SELECT path, base_commit FROM workspaces`
+      const [folder] = yield* sql<{ path: string; baseCommit: string }>`SELECT path, base_commit FROM folders`
       // Beside the task's folder, not in it: `<project>/.review/<task>/<repository>`.
-      const taskFolder = dirname(workspace?.path ?? '')
-      const copy = join(dirname(taskFolder), '.review', basename(taskFolder), basename(workspace?.path ?? ''))
+      const taskFolder = dirname(folder?.path ?? '')
+      const copy = join(dirname(taskFolder), '.review', basename(taskFolder), basename(folder?.path ?? ''))
       const head = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd }).toString().trim()
       assert.strictEqual(head(copy), snapshots.at(-1)?.commitSha)
       // Althar commits nothing on the lead's branch: what is there, the lead committed.
       assert.deepStrictEqual(
-        execFileSync('git', ['log', '--format=%an %s', `${workspace?.baseCommit}..HEAD`], { cwd: workspace?.path })
+        execFileSync('git', ['log', '--format=%an %s', `${folder?.baseCommit}..HEAD`], { cwd: folder?.path })
           .toString()
           .trim()
           .split('\n'),
@@ -281,7 +281,7 @@ describe('the coordinator loop', () => {
       // built: without it, Althar asks.
       const [leadSession] = yield* sql<{ id: string }>`
         SELECT id FROM provider_sessions WHERE thread_id = ${ready?.threadId ?? ''} ORDER BY started_at DESC, rowid DESC LIMIT 1`
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${ready?.taskId ?? ''} LIMIT 1`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${ready?.taskId ?? ''} LIMIT 1`
       writeFileSync(join(worktree?.path ?? '', 'AGAIN.md'), 'Again.\n')
       execFileSync('git', ['-C', worktree?.path ?? '', 'add', 'AGAIN.md'])
       execFileSync('git', [
@@ -1981,7 +1981,7 @@ describe('a step whose agent stalls or goes round in circles', () => {
         severity: 'warning',
         title: 'Fake codex went quiet again after a fresh start. Stopped.',
         description: 'Start the lead again to carry on.',
-        // The home reads it as something the loop dealt with.
+        // The workspace reads it as something the loop dealt with.
         about: 'stall',
       })
       yield* until(

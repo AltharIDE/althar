@@ -282,7 +282,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     let now = card
     const { client, emit } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [now] })),
-      // The projects as the home lists them, naming the coordinator's thread: the store reads its conversation again,
+      // The projects as the workspace lists them, naming the coordinator's thread: the store reads its conversation again,
       // its cards with it, as the project's automations move.
       listProjects: vi.fn(async () => ({ cursor: 0, projects: [{ ...project, coordinatorThreadId: 'thc' }] })),
     })

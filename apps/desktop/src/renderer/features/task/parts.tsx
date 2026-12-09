@@ -188,7 +188,7 @@ export interface PartsActions {
   readonly move?: (to: 'worktree' | 'checkout', consent?: { readonly branch: string | null; readonly head: string }) => void
   /** Calls off a move that waits. */
   readonly dropMove?: () => void
-  /** Calls off a move between the home and a worker that waits for its lead's turn. */
+  /** Calls off a move between the workspace and a worker that waits for its lead's turn. */
   readonly dropPlace?: () => void
   /** Points the running task at another branch to work toward: why it was refused, or null. */
   readonly workToward?: (branch: string) => Promise<string | null>
@@ -235,7 +235,7 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
     const uncommitted = task.files.filter((file) => file.uncommitted).length
     const { move, dropMove } = act
     const moving = task.moving
-    // A move between the home and a worker that waits for its lead's turn: said, and called off, here.
+    // A move between the workspace and a worker that waits for its lead's turn: said, and called off, here.
     const placing = task.placing
     const moves =
       placing !== undefined && placing.why !== '' && act.dropPlace !== undefined
@@ -273,7 +273,7 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
         <WorktreeBody
           branch={task.branch}
           target={task.toward ?? baseOf(task.baseRef)}
-          // On a worker, its folder is there: the home's copy of it is no place to open.
+          // On a worker, its folder is there: the workspace's copy of it is no place to open.
           folder={task.workerId == null ? task.worktree : null}
           {...(task.workerId == null ? {} : { place: workerNameOf(task.workerId) })}
           files={task.files}
@@ -529,7 +529,7 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
   }
   for (const launch of task.launches.filter((one) => one.ended === null)) {
     const address = launch.url
-    // One on a worker answers through the home, at an address of Althar's own: it says its port by the worker's name, where its home does.
+    // One on a worker answers through the workspace, at an address of Althar's own: it says its port by the worker's name, where its home does.
     const on = launch.workerId === undefined ? null : workerNameOf(launch.workerId)
     const shown = address === null || (on !== null && launch.shown === undefined) ? null : addressOf(address, launch.shown)
     parts.push({

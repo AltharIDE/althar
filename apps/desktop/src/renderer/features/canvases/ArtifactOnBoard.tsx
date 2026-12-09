@@ -148,7 +148,7 @@ export function ArtifactOnBoard({
   const answer = (value: string) => {
     if (call === null || choices === null) return
     failedTo(call.id, null)
-    // At once: its call answered and its chat at work on it, in Running, held over its card in the store until the home
+    // At once: its call answered and its chat at work on it, in Running, held over its card in the store until the workspace
     // says so; back, saying why, where it didn't go through.
     const commandId = newCommandId()
     const answered = (card: CardObject): CardObject =>

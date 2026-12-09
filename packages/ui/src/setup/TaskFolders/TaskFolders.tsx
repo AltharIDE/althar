@@ -177,7 +177,7 @@ export interface TaskFoldersProps {
   error?: string
   /** The person was sent here to free space: the row comes into view and lights for a moment, so they see where they landed. */
   lit?: boolean
-  /** Whether the folders themselves are known: without them, as on a home that doesn't list them to this window, only the choice of when. */
+  /** Whether the folders themselves are known: without them, as on a workspace that doesn't list them to this window, only the choice of when. */
   listed?: boolean
   text?: Partial<TaskFoldersText>
 }

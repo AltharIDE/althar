@@ -39,15 +39,15 @@ interface Heard {
   readonly payload: Record<string, unknown>
 }
 
-const home = `home_${'1'.repeat(32)}`
-/** Where the home's own log stands, as the stand-in says it. */
-const place = { log: home, sequence: 4, checkpoint: '4'.repeat(32) }
+const workspace = `home_${'1'.repeat(32)}`
+/** Where the workspace's own log stands, as the stand-in says it. */
+const place = { log: workspace, sequence: 4, checkpoint: '4'.repeat(32) }
 const connection: ConnectionInfo = {
-  identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
+  identity: { workspaceId: workspace, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
   hostDeviceId: `dev_${'3'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'fixture',
-  positions: { homeId: home, logs: [place] },
+  positions: { workspaceId: workspace, logs: [place] },
 }
 
 /**
@@ -67,7 +67,7 @@ const standIn = async (): Promise<{ client: Client; heard: Array<Heard> }> => {
           return Stream.make({
             _tag: 'Changed' as const,
             cursor: 7,
-            log: home,
+            log: workspace,
             sequence: 5,
             checkpoint: '5'.repeat(32),
             aggregateType: 'task',
@@ -116,14 +116,14 @@ describe('what the client sends', () => {
     expect((await sent(heard, client.openProject({ grant: 'grant_1' }))).payload).toEqual({ grant: 'grant_1' })
   })
 
-  it('reads the collections its store asks together, and saved cards for home, with a date where given', async () => {
+  it('reads the collections its store asks together, and saved cards for workspace, with a date where given', async () => {
     const { client, heard } = await standIn()
     const read = reads(client)
     const asks = [
       { key: { of: 'open', projectId: 'p1' } },
       { key: { of: 'settled', projectId: 'p1' }, before: ['2026-10-01T00:00:00.000Z', 't1'] },
     ] as const
-    expect(await sent(heard, Effect.runPromise(client.home.getCollections(asks)))).toEqual({
+    expect(await sent(heard, Effect.runPromise(client.workspace.getCollections(asks)))).toEqual({
       tag: 'GetCollections',
       payload: { collections: asks },
     })
@@ -325,9 +325,9 @@ describe('what the client sends', () => {
   it('watches the logs from where its store stands, with the objects it wants, and what happens now apart, its words as they grow', async () => {
     const { client, heard } = await standIn()
     const events: Array<HeardEvent> = []
-    const positions = { homeId: home, logs: [place] }
+    const positions = { workspaceId: workspace, logs: [place] }
     const watch = Effect.runFork(
-      Stream.runForEach(client.home.watchFrom(positions, { kinds: ['card'] }), (event) => Effect.sync(() => events.push(event))),
+      Stream.runForEach(client.workspace.watchFrom(positions, { kinds: ['card'] }), (event) => Effect.sync(() => events.push(event))),
     )
     await waitFor(() => events.length)
     Effect.runFork(Fiber.interrupt(watch))

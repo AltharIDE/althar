@@ -26,7 +26,7 @@ import {
   streamed,
 } from '../../../fixtures'
 import { clock } from '../../../../src/renderer/shared/words/time'
-import type { HomeState, HomesHost } from '../../../../src/homes/homes'
+import type { WorkspaceState, WorkspacesHost } from '../../../../src/workspaces/workspaces'
 import type { Client } from '../../../../src/renderer/data/client'
 import { useSettingsOf, withServices, pickLayout } from '../../../render'
 
@@ -263,7 +263,7 @@ describe('running the project, with no agent', () => {
 describe('the project’s bar', () => {
   it('offers a task’s parts as a preset on its card: kept by the name given, or not offered again', async () => {
     const parts = {
-      workspace: 'worktree' as const,
+      folder: 'worktree' as const,
       checked: 'none' as const,
       end: 'none' as const,
       shelf: 'board' as const,
@@ -292,7 +292,7 @@ describe('the project’s bar', () => {
       card({
         presetOffer: {
           name: 'No review, no PR',
-          parts: { workspace: 'worktree', checked: 'none', end: 'none', shelf: 'board', lead: 'codex/large', reviewer: null, brief: '' },
+          parts: { folder: 'worktree', checked: 'none', end: 'none', shelf: 'board', lead: 'codex/large', reviewer: null, brief: '' },
           kept: { id: 'pst_1', name: 'Codex alone' },
         },
       }),
@@ -719,7 +719,7 @@ describe('the Talk room', () => {
     if (plan == null) throw new Error('The task card fixture needs a plan.')
     const held = card({
       phase: 'held',
-      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false } },
     })
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] })),
@@ -729,7 +729,7 @@ describe('the Talk room', () => {
         .mockRejectedValueOnce(new ApiError({ reason: 'Invalid', message: 'Linux worker aaaaaa has no room for another task now.' })),
     })
     withServices(<Project room={Room.Talk} />, client)
-    // Where it runs is a menu beside where it works: the home, then each worker with how it stands, and what that means at its foot.
+    // Where it runs is a menu beside where it works: the workspace, then each worker with how it stands, and what that means at its foot.
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
     expect(screen.getByText('The setup and lead run on the worker, the review on This Mac.')).toBeTruthy()
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker aaaaaa' }))
@@ -751,7 +751,7 @@ describe('the Talk room', () => {
         phase: 'running',
         planWaits: true,
         queued,
-        plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+        plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false } },
       })
     const getCoordinator = vi.fn(async () =>
       coordinatorSnapshot({ items: [items.card(waiting({ busy: 1, atOnce: 1, configured: 4, held: 'memory' }))] }),
@@ -791,7 +791,7 @@ describe('the Talk room', () => {
       plan: {
         ...plan,
         startsAt: null,
-        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
         steps: [
           { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'medium', skipped: false },
           { key: 'review', agentId: 'codex', model: 'gpt-6.2-sol', skipped: false },
@@ -827,14 +827,14 @@ describe('the Talk room', () => {
   }
   const hermesRow = () => screen.getByRole('menuitemradio', { name: /hermes-box/ })
 
-  it('shows a held plan’s Runs on with the card on a first read, before the home has said which workers it has', async () => {
+  it('shows a held plan’s Runs on with the card on a first read, before the workspace has said which workers it has', async () => {
     const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
     const read = pending()
     withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
     // Nothing kept from before: the picker is there all the same, saying it reads them.
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
-    expect(screen.getByText('Reading this home’s workers…')).toBeTruthy()
-    // The home answers: hermes-box is offered, to pick.
+    expect(screen.getByText('Reading this workspace’s workers…')).toBeTruthy()
+    // The workspace answers: hermes-box is offered, to pick.
     await act(async () => read.answer([hermes]))
     await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
     expect(hermesRow().textContent).toContain('6 GB free')
@@ -847,10 +847,10 @@ describe('the Talk room', () => {
     withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
     await act(async () => read.refuse(new Error('The runtime did not answer.')))
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
-    expect(await screen.findByText('Couldn’t read this home’s workers. Trying again.')).toBeTruthy()
+    expect(await screen.findByText('Couldn’t read this workspace’s workers. Trying again.')).toBeTruthy()
   })
 
-  it('lists the workers last read at once, none to pick until the home confirms them, and none where its read fails', async () => {
+  it('lists the workers last read at once, none to pick until the workspace confirms them, and none where its read fails', async () => {
     const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
     // Read once, as an earlier launch did.
     const first = withServices(
@@ -860,7 +860,7 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
     await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
     first.unmount()
-    // Launched again, the home slow to answer: hermes-box is listed with the card, checking.
+    // Launched again, the workspace slow to answer: hermes-box is listed with the card, checking.
     const slow = pending()
     const again = withServices(
       <Project room={Room.Talk} />,
@@ -872,7 +872,7 @@ describe('the Talk room', () => {
     await act(async () => slow.answer([hermes]))
     await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
     again.unmount()
-    // And where the home can't be read, it stays listed and can't be picked, saying so.
+    // And where the workspace can't be read, it stays listed and can't be picked, saying so.
     const failing = pending()
     withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: failing.listProjectWorkers }).client)
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
@@ -899,7 +899,7 @@ describe('the Talk room', () => {
       plan: {
         ...plan,
         startsAt: null,
-        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
         steps: [
           { key: 'implement', agentId: 'claude-code', model: 'opus', skipped: false },
           { key: 'review', agentId: 'codex', model: 'gpt-5.2-codex', skipped: false },
@@ -913,11 +913,11 @@ describe('the Talk room', () => {
       listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness }]),
     })
     withServices(<Project room={Room.Talk} />, client)
-    // The home: both steps run at a default it knows.
+    // The workspace: both steps run at a default it knows.
     await waitFor(() => expect(screen.getAllByText('by default')).toHaveLength(2))
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker bbbbbb' }))
-    // Only the review's, which runs on the home.
+    // Only the review's, which runs on the workspace.
     expect(screen.getAllByText('by default')).toHaveLength(1)
   })
 
@@ -930,7 +930,7 @@ describe('the Talk room', () => {
       plan: {
         ...plan,
         startsAt: new Date(Date.now() + 60_000).toISOString(),
-        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
       },
     })
     const { client } = fakeClient({
@@ -961,7 +961,7 @@ describe('the Talk room', () => {
         ...plan,
         startsAt: new Date(Date.now() + 60_000).toISOString(),
         worksIn: 'worktree',
-        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
       },
     })
     let changed: () => void = () => {}
@@ -975,7 +975,7 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker 999999' }))
     expect(screen.getByRole('button', { name: 'Start now' })).toBeTruthy()
     // Local can't go to a worker: the runtime holds it as it changes it, in the one request; shown held before it answers,
-    // saying why, with the way back to the home.
+    // saying why, with the way back to the workspace.
     await userEvent.click(screen.getByRole('radio', { name: 'Local' }))
     const [sent] = vi.mocked(client.changePlan).mock.calls.at(-1) ?? []
     expect([sent?.planId, sent?.worksIn]).toEqual(['pln1', 'checkout'])
@@ -997,7 +997,7 @@ describe('the Talk room', () => {
         startsAt: new Date(Date.now() + 60_000).toISOString(),
         runsOn: workerId,
         runsOnChosenAt: 1,
-        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
       },
     })
     const { client } = fakeClient({
@@ -1008,7 +1008,7 @@ describe('the Talk room', () => {
       }),
     })
     withServices(<Project room={Room.Talk} />, client)
-    // Placed on the worker before; the person moves it home, which the runtime turns down.
+    // Placed on the worker before; the person moves it to the workspace, which the runtime turns down.
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: Linux worker ffffff' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'This Mac' }))
     expect(client.placePlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: null, chosenAt: expect.any(Number) })
@@ -1017,7 +1017,7 @@ describe('the Talk room', () => {
     expect(screen.getByRole('button', { name: 'Start now' })).toBeTruthy()
   })
 
-  it('keeps the latest choice of where it runs while earlier ones are still on their way, and starts on the home by name', async () => {
+  it('keeps the latest choice of where it runs while earlier ones are still on their way, and starts on the workspace by name', async () => {
     const first = 'wrk_' + 'f'.repeat(32)
     const plan = card().plan
     if (plan == null) throw new Error('The task card fixture needs a plan.')
@@ -1025,7 +1025,7 @@ describe('the Talk room', () => {
       plan: {
         ...plan,
         startsAt: new Date(Date.now() + 60_000).toISOString(),
-        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
       },
     })
     const answers: Array<{ readonly placed: (placed: boolean) => void; readonly fail: (failure: unknown) => void }> = []
@@ -1046,17 +1046,17 @@ describe('the Talk room', () => {
     )
     await screen.findByText('Linux worker ffffff has no room for another task now.')
     expect(screen.getByRole('button', { name: 'Runs on: This Mac' })).toBeTruthy()
-    // Started while the second is still on its way: on the home, by name, not wherever the plan was placed before.
+    // Started while the second is still on its way: on the workspace, by name, not wherever the plan was placed before.
     await userEvent.click(screen.getByRole('button', { name: 'Start now' }))
     expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: null })
   })
 
-  it('offers the best available worker while keeping This home selected by default', async () => {
+  it('offers the best available worker while keeping This workspace selected by default', async () => {
     const plan = card().plan
     if (plan == null) throw new Error('The task card fixture needs a plan.')
     const held = card({
       phase: 'held',
-      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false } },
     })
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] })),
@@ -1083,7 +1083,7 @@ describe('the Talk room', () => {
     if (plan == null) throw new Error('The task card fixture needs a plan.')
     const held = card({
       phase: 'held',
-      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 2, homeOnly: false, readOnly: false } },
+      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 2, workspaceOnly: false, readOnly: false } },
     })
     const available = 'wrk_' + 'c'.repeat(32)
     const { client } = fakeClient({
@@ -1103,13 +1103,18 @@ describe('the Talk room', () => {
     expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: available })
   })
 
-  it('says under the head what keeps it from starting on a worker, and goes back to the home from there', async () => {
+  it('says under the head what keeps it from starting on a worker, and goes back to the workspace from there', async () => {
     const workerId = 'wrk_' + 'd'.repeat(32)
     const plan = card().plan
     if (plan == null) throw new Error('The task card fixture needs a plan.')
     const held = card({
       phase: 'held',
-      plan: { ...plan, startsAt: null, worksIn: 'worktree', workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+      plan: {
+        ...plan,
+        startsAt: null,
+        worksIn: 'worktree',
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
+      },
     })
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] })),
@@ -1118,7 +1123,7 @@ describe('the Talk room', () => {
     withServices(<Project room={Room.Talk} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker dddddd' }))
-    // Local can't go to a worker: Start waits, and the line says what to change, or goes back to the home.
+    // Local can't go to a worker: Start waits, and the line says what to change, or goes back to the workspace.
     await userEvent.click(screen.getByRole('radio', { name: 'Local' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Choose Worktree to run it on a worker.')
     expect(screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(true)
@@ -1128,39 +1133,44 @@ describe('the Talk room', () => {
     expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: null })
   })
 
-  it('names the home neutrally in a remote window until the window has read which home it is', async () => {
+  it('names the workspace neutrally in a remote window until the window has read which workspace it is', async () => {
     const workerId = 'wrk_' + 'e'.repeat(32)
     const plan = card().plan
     if (plan == null) throw new Error('The task card fixture needs a plan.')
     const held = card({
       phase: 'held',
-      plan: { ...plan, startsAt: null, worksIn: 'worktree', workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+      plan: {
+        ...plan,
+        startsAt: null,
+        worksIn: 'worktree',
+        workerRequirements: { repositoryCount: 1, workspaceOnly: false, readOnly: false },
+      },
     })
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] })),
       listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
     })
-    // The workers are in, and the window's read of its home hasn't answered yet.
-    let answer: (state: HomeState) => void = () => {}
-    const state = new Promise<HomeState>((resolve) => (answer = resolve))
-    const homes = { state: vi.fn(() => state), onState: () => () => {} } satisfies Partial<HomesHost>
-    withServices(<Project room={Room.Talk} />, client, fakeHost({ homes: homes as unknown as HomesHost }))
-    const button = await screen.findByRole('button', { name: 'Runs on: This home' })
+    // The workers are in, and the window's read of its workspace hasn't answered yet.
+    let answer: (state: WorkspaceState) => void = () => {}
+    const state = new Promise<WorkspaceState>((resolve) => (answer = resolve))
+    const workspaces = { state: vi.fn(() => state), onState: () => () => {} } satisfies Partial<WorkspacesHost>
+    withServices(<Project room={Room.Talk} />, client, fakeHost({ workspaces: workspaces as unknown as WorkspacesHost }))
+    const button = await screen.findByRole('button', { name: 'Runs on: This workspace' })
     expect(screen.queryByText('This Mac')).toBeNull()
     await userEvent.click(button)
-    expect(screen.getByText('The setup and lead run on the worker, the review on this home.')).toBeTruthy()
+    expect(screen.getByText('The setup and lead run on the worker, the review on this workspace.')).toBeTruthy()
     await userEvent.keyboard('{Escape}')
     await act(async () =>
       answer({
         current: {
           kind: 'ssh',
-          home: { id: `remote_${'1'.repeat(32)}`, name: 'studio', homeId: `home_${'2'.repeat(32)}`, ssh: { target: 'studio' } },
+          workspace: { id: `remote_${'1'.repeat(32)}`, name: 'studio', workspaceId: `home_${'2'.repeat(32)}`, ssh: { target: 'studio' } },
         },
         connection: 'connected',
       }),
     )
     expect(await screen.findByRole('button', { name: 'Runs on: studio' })).toBeTruthy()
-    // Start still sends it to the home the window is on.
+    // Start still sends it to the workspace the window is on.
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1' })
   })
@@ -1596,7 +1606,7 @@ describe('the Talk room', () => {
   })
 
   it('folds the coordinator’s work under how long it took as it starts to answer, its turn still running', async () => {
-    // Its answer the last of its items, as the home numbers them.
+    // Its answer the last of its items, as the workspace numbers them.
     const answered = (): ReadonlyArray<ThreadItem> => {
       const work = [items.you('What runs?'), items.says('I’ll check the board.'), items.tool({ title: 'Read checkout.ts' })]
       const said = items.says('Two tasks are running.')
@@ -1709,7 +1719,7 @@ describe('the Talk room', () => {
       act(() => emit({ _tag: 'Context', threadId: 'thc', used: 100_000, size: 1_000_000 }))
       expect(await screen.findByRole('button', { name: 'Context 10% used' })).toBeTruthy()
 
-      // What waited delivered, its card's task moved on and what it was saying said in full: the home's items as the store
+      // What waited delivered, its card's task moved on and what it was saying said in full: the workspace's items as the store
       // reads them, and a head that holds none.
       const said = [
         { ...queued, input: { state: 'delivered' as const, interrupting: false } },
@@ -1777,7 +1787,7 @@ describe('the Talk room', () => {
       expect(screen.getAllByText('Then the changelog.')).toHaveLength(1)
       const move = screen.getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
-      // Queued after all: the home's thread has it, as the store reads it, and its head says the turn runs.
+      // Queued after all: the workspace's thread has it, as the store reads it, and its head says the turn runs.
       getCoordinator.mockImplementation(async () => ({
         ...idle,
         items: [...idle.items, stored],
@@ -1818,7 +1828,7 @@ describe('the Talk room', () => {
       expect(within(queue).getByText('Then the changelog.')).toBeTruthy()
       const move = within(queue).getByText('Then the changelog.').closest('[data-move]')?.getAttribute('data-move')
       expect(move).toMatch(/^message:sending:/)
-      // Delivered after all: the home's thread has it, as the store reads it, and its head says the turn ended.
+      // Delivered after all: the workspace's thread has it, as the store reads it, and its head says the turn ended.
       getCoordinator.mockImplementation(async () => ({
         ...busy,
         items: [...busy.items, stored],

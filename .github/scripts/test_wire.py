@@ -133,7 +133,7 @@ def payloads(before, after, **defs):
 
 
 READS = 'GetThing: an older desktop or phone fails to read its answer'
-BEHIND = 'GetThing: a newer desktop or phone fails to read its answer from an older home'
+BEHIND = 'GetThing: a newer desktop or phone fails to read its answer from an older workspace'
 CALLS = "SetThing: an older desktop or phone can't make this call. Its payload"
 
 
@@ -205,123 +205,123 @@ class Calls(unittest.TestCase):
 
 
 class Payloads(unittest.TestCase):
-    """What an older client sends, which a newer home must take."""
+    """What an older client sends, which a newer workspace must take."""
 
     def test_refuses_a_field_added_as_required(self):
         self.assertEqual(payloads(struct(id=STRING), struct(id=STRING, title=STRING)),
-                         [f"{CALLS} at title: the home requires it now, and an older client doesn't send it."])
+                         [f"{CALLS} at title: the workspace requires it now, and an older client doesn't send it."])
 
     def test_refuses_a_field_required_that_was_optional(self):
         self.assertEqual(payloads(struct(id=STRING, title=maybe(STRING)), struct(id=STRING, title=STRING)),
-                         [f'{CALLS} at title: the home requires it now, and an older client may leave it out.'])
+                         [f'{CALLS} at title: the workspace requires it now, and an older client may leave it out.'])
 
     def test_refuses_a_command_made_of_a_call(self):
         self.assertEqual(payloads(struct(id=STRING), struct(id=STRING, commandId=STRING)),
-                         [f"{CALLS} at commandId: the home requires it now, and an older client doesn't send it."])
+                         [f"{CALLS} at commandId: the workspace requires it now, and an older client doesn't send it."])
 
     def test_lets_a_field_be_added_as_optional_made_optional_or_dropped(self):
         self.assertEqual(payloads(struct(id=STRING), struct(id=STRING, title=maybe(STRING))), [])
         self.assertEqual(payloads(struct(id=STRING, title=STRING), struct(id=STRING, title=maybe(STRING))), [])
-        # The home drops a key it doesn't know, as Effect's structs do.
+        # The workspace drops a key it doesn't know, as Effect's structs do.
         self.assertEqual(payloads(struct(id=STRING, title=STRING), struct(id=STRING)), [])
 
     def test_lets_a_payload_that_took_nothing_take_an_optional_field_but_not_a_required_one(self):
         self.assertEqual(payloads(NOTHING, struct(refresh=maybe(nullable(BOOLEAN)))), [])
         self.assertEqual(payloads(NOTHING, struct(projectId=STRING)),
-                         [f"{CALLS} at projectId: the home requires it now, and an older client doesn't send it."])
+                         [f"{CALLS} at projectId: the workspace requires it now, and an older client doesn't send it."])
 
     def test_refuses_a_payload_that_takes_fewer_values_and_lets_it_take_more(self):
         self.assertEqual(payloads(struct(mode=literals('fast', 'careful')), struct(mode=literals('careful'))),
-                         [f'{CALLS} at mode: the home refuses "fast" now, which an older client may send.'])
+                         [f'{CALLS} at mode: the workspace refuses "fast" now, which an older client may send.'])
         self.assertEqual(payloads(struct(mode=literals('careful')), struct(mode=literals('fast', 'careful'))), [])
         self.assertEqual(payloads(struct(mode=literals('careful')), struct(mode=STRING)), [])
         self.assertEqual(payloads(struct(mode=STRING), struct(mode=literals('careful'))),
-                         [f'{CALLS} at mode: the home takes only "careful" now, where an older client sends any value.'])
+                         [f'{CALLS} at mode: the workspace takes only "careful" now, where an older client sends any value.'])
 
     def test_refuses_a_union_of_structs_that_takes_fewer(self):
         fast, careful = struct(kind=literals('fast')), struct(kind=literals('careful'), why=STRING)
         self.assertEqual(payloads(struct(plan=union(fast, careful)), struct(plan=fast)),
-                         [f'{CALLS} at plan: the home refuses a member whose kind is "careful" now, which an older client may send.'])
+                         [f'{CALLS} at plan: the workspace refuses a member whose kind is "careful" now, which an older client may send.'])
 
     def test_refuses_a_type_changed_and_lets_a_payload_take_null_too(self):
         self.assertEqual(payloads(struct(limit=INTEGER), struct(limit=STRING)),
-                         [f'{CALLS} at limit: the home takes only a string now, where an older client sends a whole number.'])
+                         [f'{CALLS} at limit: the workspace takes only a string now, where an older client sends a whole number.'])
         self.assertEqual(payloads(struct(limit=INTEGER), struct(limit=nullable(INTEGER))), [])
         self.assertEqual(payloads(struct(limit=nullable(INTEGER)), struct(limit=INTEGER)),
-                         [f'{CALLS} at limit: the home takes only a whole number now, where an older client sends null.'])
+                         [f'{CALLS} at limit: the workspace takes only a whole number now, where an older client sends null.'])
         self.assertEqual(payloads(struct(limit=INTEGER), struct(limit=NUMBER)), [])
 
     def test_refuses_a_tighter_limit_and_lets_a_looser_one(self):
         self.assertEqual(payloads(struct(title={'maxLength': 200, 'type': 'string'}), struct(title={'maxLength': 100, 'type': 'string'})),
-                         [f'{CALLS} at title: the home refuses longer than 100 characters now, which an older client may send.'])
+                         [f'{CALLS} at title: the workspace refuses longer than 100 characters now, which an older client may send.'])
         self.assertEqual(payloads(struct(title={'maxLength': 100, 'type': 'string'}), struct(title=STRING)), [])
         self.assertEqual(payloads(struct(limit={'maximum': 100, 'minimum': 1, 'type': 'integer'}), struct(limit={'maximum': 50, 'minimum': 1, 'type': 'integer'})),
-                         [f'{CALLS} at limit: the home refuses above 50 now, which an older client may send.'])
+                         [f'{CALLS} at limit: the workspace refuses above 50 now, which an older client may send.'])
         self.assertEqual(payloads(struct(ids=array(STRING)), struct(ids=array(STRING, maxItems=10))),
-                         [f'{CALLS} at ids: the home refuses more than 10 items now, which an older client may send.'])
+                         [f'{CALLS} at ids: the workspace refuses more than 10 items now, which an older client may send.'])
         self.assertEqual(payloads(struct(slug=STRING), struct(slug={'pattern': '^[a-z]+$', 'type': 'string'})),
-                         [f"{CALLS} at slug: the home refuses a string that doesn't match ^[a-z]+$ now, which an older client may send."])
+                         [f"{CALLS} at slug: the workspace refuses a string that doesn't match ^[a-z]+$ now, which an older client may send."])
         self.assertEqual(payloads(struct(note=STRING), struct(note={'minLength': 1, 'type': 'string'})),
-                         [f'{CALLS} at note: the home refuses shorter than 1 characters now, which an older client may send.'])
+                         [f'{CALLS} at note: the workspace refuses shorter than 1 characters now, which an older client may send.'])
         self.assertEqual(payloads(struct(ids=array(STRING)), struct(ids=array(STRING, minItems=1))),
-                         [f'{CALLS} at ids: the home refuses fewer than 1 items now, which an older client may send.'])
+                         [f'{CALLS} at ids: the workspace refuses fewer than 1 items now, which an older client may send.'])
         # A bound the older client's schema didn't say is none.
         self.assertEqual(payloads(struct(limit={'type': 'integer'}), struct(limit={'minimum': 0, 'type': 'integer'})),
-                         [f'{CALLS} at limit: the home refuses below 0 now, which an older client may send.'])
+                         [f'{CALLS} at limit: the workspace refuses below 0 now, which an older client may send.'])
 
-    def test_refuses_a_limit_the_home_requires_besides_its_type(self):
+    def test_refuses_a_limit_the_workspace_requires_besides_its_type(self):
         also = lambda kind, **limits: {'allOf': [{'type': kind, **limits}], 'type': kind}
         self.assertEqual(payloads(struct(note=STRING), struct(note=also('string', maxLength=10))),
-                         [f'{CALLS} at note: the home refuses longer than 10 characters now, which an older client may send.'])
+                         [f'{CALLS} at note: the workspace refuses longer than 10 characters now, which an older client may send.'])
         self.assertEqual(payloads(struct(limit=INTEGER), struct(limit=also('integer', minimum=0))),
-                         [f'{CALLS} at limit: the home refuses below 0 now, which an older client may send.'])
+                         [f'{CALLS} at limit: the workspace refuses below 0 now, which an older client may send.'])
         self.assertEqual(payloads(struct(mode=literals('a', 'abc')), struct(mode=also('string', maxLength=2))),
-                         [f'{CALLS} at mode: the home refuses "abc" now, which an older client may send.'])
+                         [f'{CALLS} at mode: the workspace refuses "abc" now, which an older client may send.'])
 
     def test_judges_each_value_an_older_client_may_send(self):
         sends = lambda *values: struct(mode=literals(*values))
         self.assertEqual(payloads(sends('fast'), struct(mode=NOTHING)), [])
         self.assertEqual(payloads(sends('careful'), struct(mode={'maxLength': 4, 'type': 'string'})),
-                         [f'{CALLS} at mode: the home refuses "careful" now, which an older client may send.'])
+                         [f'{CALLS} at mode: the workspace refuses "careful" now, which an older client may send.'])
         self.assertEqual(payloads(sends('Fast'), struct(mode={'pattern': '^[a-z]+$', 'type': 'string'})),
-                         [f'{CALLS} at mode: the home refuses "Fast" now, which an older client may send.'])
+                         [f'{CALLS} at mode: the workspace refuses "Fast" now, which an older client may send.'])
         # A pattern Python can't read, as JavaScript's \p, takes nothing it could be sure of.
         self.assertEqual(payloads(sends('fast'), struct(mode={'pattern': '^\\p{Ll}+$', 'type': 'string'})),
-                         [f'{CALLS} at mode: the home refuses "fast" now, which an older client may send.'])
+                         [f'{CALLS} at mode: the workspace refuses "fast" now, which an older client may send.'])
         self.assertEqual(payloads(struct(limit={'enum': [5], 'type': 'integer'}), struct(limit={'minimum': 10, 'type': 'integer'})),
-                         [f'{CALLS} at limit: the home refuses 5 now, which an older client may send.'])
+                         [f'{CALLS} at limit: the workspace refuses 5 now, which an older client may send.'])
         self.assertEqual(payloads(struct(level=INTEGER), struct(level={'enum': [1, 2], 'type': 'integer'})),
-                         [f'{CALLS} at level: the home takes only 1 or 2 now, where an older client sends any value.'])
+                         [f'{CALLS} at level: the workspace takes only 1 or 2 now, where an older client sends any value.'])
         self.assertEqual(payloads(sends('today'), struct(mode={'format': 'date', 'type': 'string'})),
                          [f"{CALLS} at mode: this check can't judge what format takes: compare it by hand, and teach .github/scripts/wire.py to read it."])
 
-    def test_refuses_a_string_the_home_takes_now_as_any_but_a_few(self):
+    def test_refuses_a_string_the_workspace_takes_now_as_any_but_a_few(self):
         self.assertEqual(payloads(struct(note=STRING), struct(note=NOTHING)), [])
         self.assertEqual(payloads(struct(mode=STRING), struct(mode=none_of(['auto']))),
-                         [f'{CALLS} at mode: the home refuses "auto" now, which an older client may send.'])
+                         [f'{CALLS} at mode: the workspace refuses "auto" now, which an older client may send.'])
         # Unless the older client's can't be that one.
         self.assertEqual(payloads(struct(mode={'minLength': 5, 'type': 'string'}), struct(mode=none_of(['auto']))), [])
         self.assertEqual(payloads(struct(mode={'pattern': '^[0-9]+$', 'type': 'string'}), struct(mode=none_of(['auto']))), [])
 
-    def test_refuses_a_field_the_home_doesnt_know_where_it_takes_none_or_takes_them_by_a_schema(self):
+    def test_refuses_a_field_the_workspace_doesnt_know_where_it_takes_none_or_takes_them_by_a_schema(self):
         self.assertEqual(payloads(struct(id=STRING, note=STRING), strict(id=STRING)),
-                         [f'{CALLS} at note: the home refuses it now, and an older client sends it.'])
+                         [f'{CALLS} at note: the workspace refuses it now, and an older client sends it.'])
         self.assertEqual(payloads(struct(id=STRING, count=INTEGER), indexed(STRING, id=STRING)),
-                         [f'{CALLS} at count: the home takes only a string now, where an older client sends a whole number.'])
+                         [f'{CALLS} at count: the workspace takes only a string now, where an older client sends a whole number.'])
 
-    def test_judges_what_a_payload_with_an_index_sends_by_each_field_the_home_takes(self):
+    def test_judges_what_a_payload_with_an_index_sends_by_each_field_the_workspace_takes(self):
         self.assertEqual(payloads(indexed(STRING, id=STRING), struct(id=STRING, count=maybe(INTEGER))),
-                         [f'{CALLS} at count: the home takes only a whole number now, where an older client sends a string.'])
+                         [f'{CALLS} at count: the workspace takes only a whole number now, where an older client sends a string.'])
         self.assertEqual(payloads(indexed(STRING, id=STRING), strict(id=STRING)),
-                         [f'{CALLS} at [*]: the home refuses it now, and an older client sends it.'])
+                         [f'{CALLS} at [*]: the workspace refuses it now, and an older client sends it.'])
 
     def test_says_a_break_once_where_a_union_sends_it_twice(self):
         self.assertEqual(payloads(union(STRING, {'maxLength': 5, 'type': 'string'}), INTEGER),
-                         ["SetThing: an older desktop or phone can't make this call. Its payload: the home takes only a whole number now, where an older client sends a string."])
+                         ["SetThing: an older desktop or phone can't make this call. Its payload: the workspace takes only a whole number now, where an older client sends a string."])
 
 
 class Answers(unittest.TestCase):
-    """What a newer home sends, as success, each element of a stream and error, which an older client must read."""
+    """What a newer workspace sends, as success, each element of a stream and error, which an older client must read."""
 
     def test_refuses_a_closed_union_with_a_new_member_as_a_notices_role_was(self):
         reads = "GetThread: an older desktop or phone fails to read its answer at items[kind=notice].content.role, in NoticeItem"
@@ -366,7 +366,7 @@ class Answers(unittest.TestCase):
     def test_refuses_a_field_whose_type_changed(self):
         self.assertEqual(answers(struct(count=INTEGER), struct(count=STRING)), [
             f'{READS} at count: it can be a string now, where it reads only a whole number.',
-            f'{BEHIND} at count: it reads only a string now, where an older home sends a whole number.',
+            f'{BEHIND} at count: it reads only a string now, where an older workspace sends a whole number.',
         ])
         # Effect's number says what JSON can't as words, which a whole number doesn't take either.
         self.assertEqual(answers(struct(count=INTEGER), struct(count=NUMBER)), [
@@ -394,7 +394,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(answers(union(message, thought), struct(kind=literals('agent_message', 'agent_thought'), text=STRING)), [])
         self.assertEqual(answers(union(message, thought), struct(kind=literals('agent_message', 'agent_said'), text=STRING)), [
             f'{READS}: a member whose kind is "agent_said" is new there, and the union it reads isn\'t open.',
-            f'{BEHIND}: a member whose kind is "agent_thought" is gone there, which an older home may send, and the union it reads isn\'t open.',
+            f'{BEHIND}: a member whose kind is "agent_thought" is gone there, which an older workspace may send, and the union it reads isn\'t open.',
         ])
 
     def test_judges_each_element_of_a_stream_and_the_error(self):
@@ -427,56 +427,56 @@ class Answers(unittest.TestCase):
     def test_says_a_break_once_where_an_answer_could_be_it_twice(self):
         self.assertEqual(answers(INTEGER, union(STRING, {'maxLength': 5, 'type': 'string'})), [
             f'{READS}: it can be a string now, where it reads only a whole number.',
-            f'{BEHIND}: it reads only a string now, where an older home sends a whole number.',
+            f'{BEHIND}: it reads only a string now, where an older workspace sends a whole number.',
         ])
 
 
-class OlderHomes(unittest.TestCase):
-    """What an older home sends, as success, each element of a stream and error, which a newer client must read, for a call both have."""
+class OlderWorkspaces(unittest.TestCase):
+    """What an older workspace sends, as success, each element of a stream and error, which a newer client must read, for a call both have."""
 
     def test_refuses_a_field_added_as_required_or_made_required(self):
         self.assertEqual(answers(struct(id=STRING), struct(id=STRING, title=STRING)),
-                         [f"{BEHIND} at title: it is new and required, and an older home doesn't send it."])
+                         [f"{BEHIND} at title: it is new and required, and an older workspace doesn't send it."])
         self.assertEqual(answers(struct(id=STRING, title=maybe(STRING)), struct(id=STRING, title=STRING)),
-                         [f'{BEHIND} at title: it is required now, and an older home may leave it out.'])
+                         [f'{BEHIND} at title: it is required now, and an older workspace may leave it out.'])
 
     def test_lets_a_call_be_added_whatever_it_answers(self):
         # A newer client doesn't make a call its home doesn't say it has.
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(), GetOther=call(success=struct(id=STRING)))), [])
 
     def test_refuses_a_closed_union_that_loses_a_member_and_lets_an_open_one(self):
-        reads = 'GetThread: a newer desktop or phone fails to read its answer from an older home at items[kind=notice].content.role, in NoticeItem'
+        reads = 'GetThread: a newer desktop or phone fails to read its answer from an older workspace at items[kind=notice].content.role, in NoticeItem'
         self.assertEqual(breaks(thread(literals(*ROLES, 'compacted')), thread(literals(*ROLES))),
-                         [f'{reads}: "compacted" is gone there, which an older home may send, and the union it reads isn\'t open.'])
+                         [f'{reads}: "compacted" is gone there, which an older workspace may send, and the union it reads isn\'t open.'])
         self.assertEqual(breaks(thread(open_literals(*ROLES, 'compacted')), thread(open_literals(*ROLES))), [])
 
     def test_refuses_a_union_of_structs_that_loses_a_member_and_lets_an_open_one(self):
         defs = {'NoticeItem': notice(literals(*ROLES)), 'AgentMessageItem': AGENT_MESSAGE}
         self.assertEqual(answers(union(ref('NoticeItem'), ref('AgentMessageItem')), ref('AgentMessageItem'), **defs),
-                         [f'{BEHIND}: a member whose kind is "notice" is gone there, which an older home may send, and the union it reads isn\'t open.'])
+                         [f'{BEHIND}: a member whose kind is "notice" is gone there, which an older workspace may send, and the union it reads isn\'t open.'])
         known, task = [ref('NoticeItem'), ref('AgentMessageItem')], struct(kind=literals('task'), taskId=STRING)
         for shape in (lambda *members: open_union('kind', *members, defs=defs), lambda *members: array(open_union('kind', *members, defs=defs))):
             self.assertEqual(answers(shape(*known, task), shape(*known), **defs), [])
 
     def test_refuses_an_answer_narrowed(self):
         self.assertEqual(answers(struct(title=nullable(STRING)), struct(title=STRING)),
-                         [f'{BEHIND} at title: it reads only a string now, where an older home sends null.'])
+                         [f'{BEHIND} at title: it reads only a string now, where an older workspace sends null.'])
         self.assertEqual(answers(struct(state=STRING), struct(state=literals('open', 'done'))),
-                         [f'{BEHIND} at state: it reads only "open" or "done" now, where an older home sends any value.'])
+                         [f'{BEHIND} at state: it reads only "open" or "done" now, where an older workspace sends any value.'])
         self.assertEqual(answers(struct(title=STRING), struct(title={'maxLength': 100, 'type': 'string'})),
-                         [f'{BEHIND} at title: it refuses longer than 100 characters now, which an older home may send.'])
+                         [f'{BEHIND} at title: it refuses longer than 100 characters now, which an older workspace may send.'])
         self.assertEqual(answers(struct(count=NUMBER), struct(count=INTEGER))[0],
-                         f'{BEHIND} at count: it reads only a whole number now, where an older home sends a number.')
+                         f'{BEHIND} at count: it reads only a whole number now, where an older workspace sends a number.')
 
     def test_judges_the_error_too(self):
         closed = {'ApiErrorEncoded': struct(_tag=literals('ApiError'), reason=literals('NotFound'), message=STRING)}
         wider = {'ApiErrorEncoded': struct(_tag=literals('ApiError'), reason=literals('NotFound', 'Gone'), message=STRING)}
         self.assertEqual(breaks(snapshot(GetThing=call(), defs=wider), snapshot(GetThing=call(), defs=closed)),
-                         ['GetThing: a newer desktop or phone fails to read its error from an older home at reason, in ApiErrorEncoded: '
-                          '"Gone" is gone there, which an older home may send, and the union it reads isn\'t open.'])
+                         ['GetThing: a newer desktop or phone fails to read its error from an older workspace at reason, in ApiErrorEncoded: '
+                          '"Gone" is gone there, which an older workspace may send, and the union it reads isn\'t open.'])
 
     def test_lets_a_field_be_dropped_or_made_optional_and_a_union_be_opened_or_widened(self):
-        # Each of these an older client may not survive, which the checks above judge; a newer one reads the older home.
+        # Each of these an older client may not survive, which the checks above judge; a newer one reads the older workspace.
         self.assertEqual(answers(struct(id=STRING, note=STRING), struct(id=STRING)), [f'{READS} at note: it is gone, and an older client needs it.'])
         self.assertEqual(answers(struct(id=STRING, note=STRING), struct(id=STRING, note=maybe(STRING))),
                          [f'{READS} at note: it can be left out now, and an older client needs it.'])
@@ -487,14 +487,14 @@ class OlderHomes(unittest.TestCase):
 
     def test_refuses_a_newer_client_that_takes_no_field_it_doesnt_know(self):
         self.assertEqual(answers(struct(id=STRING, note=maybe(STRING)), strict(id=STRING)),
-                         [f"{BEHIND} at note: it takes no field it doesn't know there now, and an older home sends it."])
+                         [f"{BEHIND} at note: it takes no field it doesn't know there now, and an older workspace sends it."])
 
-    def test_refuses_a_type_an_older_home_may_send_of_those_it_said(self):
+    def test_refuses_a_type_an_older_workspace_may_send_of_those_it_said(self):
         self.assertEqual(answers({'type': ['string', 'null']}, STRING),
-                         [f'{BEHIND}: it reads only a string now, where an older home sends null.'])
+                         [f'{BEHIND}: it reads only a string now, where an older workspace sends null.'])
         self.assertEqual(answers(union(STRING, {'maxLength': 5, 'type': 'string'}), INTEGER), [
             f'{READS}: it can be a whole number now, where it reads only a string.',
-            f'{BEHIND}: it reads only a whole number now, where an older home sends a string.',
+            f'{BEHIND}: it reads only a whole number now, where an older workspace sends a string.',
         ])
 
 
@@ -507,12 +507,12 @@ class Definitions(unittest.TestCase):
         self.assertEqual(answers(ref('Tree'), ref('Tree'), **tree(STRING)), [])
         self.assertEqual(breaks(snapshot(GetTree=call(success=ref('Tree')), defs=tree(STRING)), snapshot(GetTree=call(success=ref('Tree')), defs=tree(INTEGER))),
                          ['GetTree: an older desktop or phone fails to read its answer at leaf, in Tree: it can be a whole number now, where it reads only a string.',
-                          'GetTree: a newer desktop or phone fails to read its answer from an older home at leaf, in Tree: it reads only a whole number now, where an older home sends a string.'])
+                          'GetTree: a newer desktop or phone fails to read its answer from an older workspace at leaf, in Tree: it reads only a whole number now, where an older workspace sends a string.'])
 
     def test_judges_a_records_values_and_a_lists_items(self):
         self.assertEqual(answers(struct(env=record(STRING)), struct(env=record(INTEGER))),
                          [f'{READS} at env[*]: it can be a whole number now, where it reads only a string.',
-                          f'{BEHIND} at env[*]: it reads only a whole number now, where an older home sends a string.'])
+                          f'{BEHIND} at env[*]: it reads only a whole number now, where an older workspace sends a string.'])
         self.assertEqual(answers(struct(ids=array(STRING)), struct(ids=array(nullable(STRING)))),
                          [f'{READS} at ids[]: it can be null now, where it reads only a string.'])
         self.assertEqual(payloads(struct(env=record(STRING)), struct(env=record(nullable(STRING)))), [])
@@ -632,14 +632,14 @@ class Run(unittest.TestCase):
         self.assertIn('::warning file=packages/contracts/api.schema.json,title=GetThread::', passed.stdout)
         self.assertIn('API_VERSION goes from 1 to 2 here', passed.stdout)
 
-    def test_refuses_a_newer_clients_break_on_an_older_home_unless_api_version_goes_up(self):
+    def test_refuses_a_newer_clients_break_on_an_older_workspace_unless_api_version_goes_up(self):
         self.write(thread(literals(*ROLES, 'compacted')))
         self.git('add', '.')
         self.git('commit', '--quiet', '-m', 'main')
         self.write(thread(literals(*ROLES)))
         refused = self.run_script('--base', 'HEAD')
         self.assertEqual(refused.returncode, 1)
-        self.assertIn('GetThread: a newer desktop or phone fails to read its answer from an older home '
+        self.assertIn('GetThread: a newer desktop or phone fails to read its answer from an older workspace '
                       'at items[kind=notice].content.role, in NoticeItem: "compacted" is gone there', refused.stdout)
         raised = thread(literals(*ROLES))
         raised['apiVersion'] = 2

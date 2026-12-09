@@ -749,7 +749,7 @@ describe('accounts', () => {
         id: string
       }>`SELECT id FROM provider_sessions WHERE thread_id = ${ran.threadId} AND account_id = ${work.id} ORDER BY started_at DESC LIMIT 1`
       // And the Compose stack its task's folder names (kit/machine/machine.ts).
-      const [worktree] = yield* sqlWorker<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${ran.taskId}`
+      const [worktree] = yield* sqlWorker<{ path: string }>`SELECT path FROM folders WHERE task_id = ${ran.taskId}`
       assert.deepStrictEqual(Object.fromEntries(launched), {
         ALTHAR_WORKER: worker?.id ?? '',
         FAKE_HOME: workFolder,

@@ -314,8 +314,8 @@ export class MergeReviews extends Context.Service<
             SELECT w.id, w.path, coalesce(w.base_commit, w.base_ref) AS base, coalesce(c.branch, w.branch) AS branch,
               c.head_commit AS pushed,
               (SELECT l.path FROM repository_locations l WHERE l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}) AS repository
-            FROM workspaces w
-            LEFT JOIN repository_changes c ON c.workspace_id = w.id AND c.pull_request_url = ${url}
+            FROM folders w
+            LEFT JOIN repository_changes c ON c.folder_id = w.id AND c.pull_request_url = ${url}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId}
             ORDER BY c.id IS NULL, w.created_at, w.rowid LIMIT 1`
           return row
@@ -358,13 +358,13 @@ export class MergeReviews extends Context.Service<
        * with that tree; null where none read it, or none on the branch holds
        * what it read.
        */
-      const reviewedUpTo = (workspaceId: string, dir: string, head: string) =>
+      const reviewedUpTo = (folderId: string, dir: string, head: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [last] = yield* sql<{ commitSha: string | null }>`
-            SELECT s.commit_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+            SELECT s.commit_sha FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
             JOIN nodes n ON n.id = a.node_id
-            WHERE s.workspace_id = ${workspaceId} AND n.node_key = 'review' AND s.commit_sha IS NOT NULL
+            WHERE s.folder_id = ${folderId} AND n.node_key = 'review' AND s.commit_sha IS NOT NULL
               AND a.state = 'succeeded' AND json_extract(a.output, '$.verdict') IS NOT NULL
             ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
           if (last?.commitSha == null) return null

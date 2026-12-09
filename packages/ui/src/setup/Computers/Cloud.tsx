@@ -14,7 +14,7 @@ import tt from '../ToolTiles/ToolTiles.module.css'
 import s from './Computers.module.css'
 
 /*
- * Althar Cloud, where a home may run tasks that would wait (ADR-103), paid by
+ * Althar Cloud, where a workspace may run tasks that would wait (ADR-103), paid by
  * the hour up to a monthly limit: a control panel, not a computer. What runs
  * there now, this month's use (spend against the limit and where it ends at
  * this pace, hours, tasks, each day's spend), whether it takes tasks that
@@ -22,7 +22,7 @@ import s from './Computers.module.css'
  * versions. Computers keeps a line for it (`CloudLine`), which opens its own
  * page of Settings (`CloudPage`); opened from that line, the page has a way
  * back to Computers at its top. Nothing in the app has it yet: these are
- * here for when a home does.
+ * here for when a workspace does.
  */
 
 /** A task running in Althar Cloud: its agent's mark, its title, its project and how long it has run. */
@@ -48,7 +48,7 @@ export interface CloudMonth {
   next: string
 }
 
-/** A home's use of Althar Cloud this month, and its two controls. */
+/** A workspace's use of Althar Cloud this month, and its two controls. */
 export interface CloudUse {
   /** Dollars spent this month. */
   spent: number

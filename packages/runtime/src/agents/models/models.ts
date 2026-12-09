@@ -690,7 +690,7 @@ export class Models extends Context.Service<
         })
 
       /**
-       * The person's preferences of an agent's models written, and said on the home's own log in the same transaction, by
+       * The person's preferences of an agent's models written, and said on the workspace's own log in the same transaction, by
        * the agent, so every picker on every client offers what they do now (docs/research/what-spans-projects.md), and
        * none lands unsaid. Nothing counts them: each is the first.
        */

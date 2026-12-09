@@ -12,7 +12,7 @@ import {
 import { transferMsOf } from './agentCheckout.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
-/** The largest file a worker sends of its folder, or the home reads of its copy in its place. */
+/** The largest file a worker sends of its folder, or the workspace reads of its copy in its place. */
 export const MAX_WORKER_FILE_BYTES = 16 * 1024 * 1024
 const MAX_FILE = MAX_WORKER_FILE_BYTES
 const MAX_CHUNK = 2048
@@ -40,7 +40,7 @@ export type FilePutPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, {
 export type FileListingPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'fileListing' }>
 export type RefsResultPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'refsResult' }>
 
-/** A ref the home brings into a run's checkout, by its full name there, at a commit. */
+/** A ref the workspace brings into a run's checkout, by its full name there, at a commit. */
 export interface WorkerRef {
   readonly name: string
   readonly commit: string
@@ -56,7 +56,7 @@ export interface WorkerRefsBundle {
 /** The most refs one bring sets on a worker. */
 export const MAX_WORKER_REFS = 16
 const MAX_BUNDLE = 2 ** 32 - 1
-/** Where a worker sets a ref the home brings: never HEAD, nor a name of Althar's own transfer. */
+/** Where a worker sets a ref the workspace brings: never HEAD, nor a name of Althar's own transfer. */
 export const validWorkerRef = (ref: WorkerRef) =>
   /^refs\/(remotes|tags|heads|althar)\//.test(ref.name) &&
   !/^refs\/althar\/(incoming|have)\//.test(ref.name) &&
@@ -73,7 +73,7 @@ export interface WorkerListedFile {
 /** The most files a worker lists of a folder: more, and it says it can't. */
 export const MAX_WORKER_LISTED_FILES = 512
 
-/** Where a worker takes a file the home puts in a run's checkout: beneath its .althar folder, and nowhere else. */
+/** Where a worker takes a file the workspace puts in a run's checkout: beneath its .althar folder, and nowhere else. */
 export const validWorkerPutPath = (path: string) => path.startsWith('.althar/') && validWorkerFilePath(path)
 
 export const makeWorkerFiles = (
@@ -99,7 +99,7 @@ export const makeWorkerFiles = (
     clear()
     file.done.resolve({ bytes: transfer.bytes, sha256: actual.toString('hex') })
   }
-  /** The file the home is putting in the checkout now, one at a time, until the worker says it was written. */
+  /** The file the workspace is putting in the checkout now, one at a time, until the worker says it was written. */
   let putting: { readonly id: string; readonly done: Deferred<void>; readonly timer: ReturnType<typeof setTimeout> } | undefined
   const putDone = () => {
     const put = putting
@@ -140,7 +140,7 @@ export const makeWorkerFiles = (
      * Brings refs into a repository of the checkout, from a bundle thin against what it holds: settles once the worker
      * says each is set at its commit, or fails with why not, in words to show.
      */
-    async bring(workspaceId: string, refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle) {
+    async bring(folderId: string, refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle) {
       if (
         !owns() ||
         bringing !== undefined ||
@@ -172,7 +172,7 @@ export const makeWorkerFiles = (
           case: 'refsPut',
           value: create(AgentRefsPutSchema, {
             file,
-            workspaceId,
+            workspaceId: folderId,
             size: bundle.size,
             sha256: bundle.sha256,
             refs: refs.map(({ name, commit }) => ({ name, commit })),
@@ -199,7 +199,7 @@ export const makeWorkerFiles = (
     brought(frame: RefsResultPayload) {
       const bring = bringing
       if (bring === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== bring.id)
-        return invalid('The worker answered refs the home didn’t bring.')
+        return invalid('The worker answered refs the workspace didn’t bring.')
       bringDone()
       const { unavailable, problem } = frame.value
       if (unavailable)
@@ -214,7 +214,7 @@ export const makeWorkerFiles = (
       else bring.done.resolve()
     },
     /** The regular files beneath a folder of the checkout, by their paths from it, as the worker lists them. */
-    list(workspaceId: string, relativePath: string): Promise<ReadonlyArray<WorkerListedFile>> {
+    list(folderId: string, relativePath: string): Promise<ReadonlyArray<WorkerListedFile>> {
       if (!owns() || listing !== undefined || !validWorkerFilePath(relativePath))
         return Promise.reject(new Error('The worker can’t list this folder now.'))
       const fileId = 'wfl_' + randomBytes(16).toString('hex')
@@ -225,13 +225,13 @@ export const makeWorkerFiles = (
         done,
         timer: setTimeout(() => invalid('The worker did not list the folder.'), FILE_TIMEOUT).unref(),
       }
-      send({ case: 'fileList', value: create(AgentFileListSchema, { file: { runId, fileId }, workspaceId, relativePath }) })
+      send({ case: 'fileList', value: create(AgentFileListSchema, { file: { runId, fileId }, workspaceId: folderId, relativePath }) })
       return done.promise
     },
     listed(frame: FileListingPayload) {
       const list = listing
       if (list === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== list.id)
-        return invalid('The worker listed a folder the home didn’t ask for.')
+        return invalid('The worker listed a folder the workspace didn’t ask for.')
       const { unavailable, files } = frame.value
       if (
         (unavailable && files.length > 0) ||
@@ -246,7 +246,7 @@ export const makeWorkerFiles = (
       else list.done.resolve(files.map(({ path, size }) => ({ path, size })))
     },
     /** Puts a file beneath the checkout's .althar folder, replacing one there: settles once the worker says it was written. */
-    async write(workspaceId: string, relativePath: string, bytes: Uint8Array) {
+    async write(folderId: string, relativePath: string, bytes: Uint8Array) {
       if (!owns() || putting !== undefined || !validWorkerPutPath(relativePath) || bytes.byteLength > MAX_FILE)
         throw new Error('The worker can’t take this file now.')
       const fileId = 'wfl_' + randomBytes(16).toString('hex')
@@ -259,7 +259,10 @@ export const makeWorkerFiles = (
       }
       const file = { runId, fileId }
       const sha256 = createHash('sha256').update(bytes).digest()
-      send({ case: 'filePut', value: create(AgentFilePutSchema, { file, workspaceId, relativePath, size: bytes.byteLength, sha256 }) })
+      send({
+        case: 'filePut',
+        value: create(AgentFilePutSchema, { file, workspaceId: folderId, relativePath, size: bytes.byteLength, sha256 }),
+      })
       for (let offset = 0; offset < bytes.byteLength; offset += MAX_CHUNK)
         send({ case: 'filePutChunk', value: create(AgentFileChunkSchema, { file, data: bytes.subarray(offset, offset + MAX_CHUNK) }) })
       return done.promise
@@ -267,19 +270,19 @@ export const makeWorkerFiles = (
     written(frame: FilePutPayload) {
       const put = putting
       if (put === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== put.id)
-        return invalid('The worker answered a file the home didn’t put.')
+        return invalid('The worker answered a file the workspace didn’t put.')
       putDone()
       if (frame.value.unavailable) put.done.reject(new Error('The worker couldn’t write the file in its checkout.'))
       else put.done.resolve()
     },
-    read(workspaceId: string, relativePath: string) {
+    read(folderId: string, relativePath: string) {
       if (!owns() || active !== undefined || !validWorkerFilePath(relativePath))
         return Promise.reject(new Error('This worker file is unavailable.'))
       const fileId = 'wfl_' + randomBytes(16).toString('hex')
       const done = deferred<WorkerFile>()
       void done.promise.catch(() => undefined)
       active = { id: fileId, done, timer: setTimeout(() => invalid('The worker did not return the requested file.'), FILE_TIMEOUT).unref() }
-      send({ case: 'fileRequest', value: create(AgentFileRequestSchema, { file: { runId, fileId }, workspaceId, relativePath }) })
+      send({ case: 'fileRequest', value: create(AgentFileRequestSchema, { file: { runId, fileId }, workspaceId: folderId, relativePath }) })
       return done.promise
     },
     receive(frame: FilePayload) {

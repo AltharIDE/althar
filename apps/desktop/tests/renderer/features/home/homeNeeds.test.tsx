@@ -138,8 +138,8 @@ describe('a ready task’s line', () => {
     const waits = needsOf({
       calls: [],
       ready: [
-        task({ kind: 'change', change: passed, notHome: why }),
-        task({ taskId: 't2', kind: 'change', change: passed, held, notHome: why }),
+        task({ kind: 'change', change: passed, notInWorkspace: why }),
+        task({ taskId: 't2', kind: 'change', change: passed, held, notInWorkspace: why }),
       ],
       refs,
       agentName,

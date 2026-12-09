@@ -68,9 +68,9 @@ UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(ST
 MADE = re.compile(r'\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+(%s)\b' % '|'.join(table for table in STATES if table != 'external_links'), re.I)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.
 MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
-# The home's worker ledger, its own SQLite file (api/workerHome/store.ts), and an UPDATE of one of its tables with a
+# The workspace's worker ledger, its own SQLite file (api/workerWorkspace/store.ts), and an UPDATE of one of its tables with a
 # state, its attempts' and agent runs', by name or by a table given it as it is written (`${table}`).
-LEDGER = 'packages/runtime/src/api/workerHome/'
+LEDGER = 'packages/runtime/src/api/workerWorkspace/'
 LEDGER_UPDATE = re.compile(r'\bUPDATE\s+(?:diagnostic|project_attempt|agent_worker_run|\$\{\w+\})\s+SET\b(.*?)(?:\bWHERE\b|`)', re.S)
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
@@ -86,14 +86,14 @@ WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\bal
 WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
 # A property at the start of its line, as the formatter puts each of a long object's.
 PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
-# An error the home makes for a client itself; and where the runtime says its errors in words, and gives them their codes.
+# An error the workspace makes for a client itself; and where the runtime says its errors in words, and gives them their codes.
 API_ERROR = re.compile(r'\bnew\s+ApiError\(')
 EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
 # A runtime error words.ts says, by its tag: a case of its switches. ApiError, worded already, passes through as it is.
 WORDED_CASE = re.compile(r"\bcase\s+'([A-Z]\w*)'\s*:")
 # A tag errorCodes.ts gives a code: a case of what it makes of an error, or one of its lists of tags, comments apart.
 CODED_LIST = re.compile(r'\bconst\s+(?:BARE|CARRIED)\s*=\s*\[(.*?)\]', re.S)
-# The parts of the desktop app and the host that are the home's, and send its errors: the desktop's runtime process.
+# The parts of the desktop app and the host that are the workspace's, and send its errors: the desktop's runtime process.
 HOME_SIDE = ('apps/desktop/src/runtime', 'apps/host/src')
 # Each file and folder counted by name is named from the root, so the reorganization's mover rewrites it as it moves
 # (scripts/structure/move.ts).
@@ -291,10 +291,10 @@ def arguments(source, start):
     return source[start + 1:]
 
 
-def uncoded(sources, home=()):
-    """The ApiErrors the home makes with no code, and the runtime's errors it says in words that it gives none."""
+def uncoded(sources, workspace=()):
+    """The ApiErrors the workspace makes with no code, and the runtime's errors it says in words that it gives none."""
     made = 0
-    for source in [*sources.values(), *home]:
+    for source in [*sources.values(), *workspace]:
         # Strings and comments apart: `code` in words isn't a code given.
         bare = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
         made += sum(not re.search(r'\bcode\b', arguments(bare, match.end() - 1)) for match in API_ERROR.finditer(bare))

@@ -9,7 +9,7 @@ import { selfSignedCertificate } from '@althar/transport-node'
 import { Clock, Effect, Exit, Scope } from 'effect'
 
 /*
- * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
+ * Letting phones in to This Mac's workspace (Settings › Computers, Pair a phone):
  * the runtime's HTTPS listener, the one althar-host opens on a server, on the
  * Mac's own Bonjour name on the local network, with a certificate the Mac
  * makes itself. A phone trusts it by the pin and the certificate its pairing
@@ -103,7 +103,7 @@ export const tlsFor = (profile: string, name: string) =>
 export const tlsHere = (profile: string) => Effect.flatMap(hostHere, (name) => tlsFor(profile, name))
 
 /**
- * Lets a window switch phones in and out of the runtime's home, and opens the
+ * Lets a window switch phones in and out of the runtime's workspace, and opens the
  * listener at once where the person had let them in before.
  */
 export const phonesIn = (profile: string, host: Host) =>

@@ -40,7 +40,7 @@ const { Queries } = QueriesModule
 /*
  * Places among the agents at work, from `ALTHAR_PLACES` (the environment only: this is read before anything else is):
  * unless it says, the test support's roomy machine's, which Althar's most at once caps at 16 (kit/machine/atOnce.ts).
- * More stands for agents at work on the home's workers, whose streams come through this runtime all the same, as a
+ * More stands for agents at work on the workspace's workers, whose streams come through this runtime all the same, as a
  * team's do in the cloud. Places are taken as an agent starts: a run whose agents started as it seeded may give their
  * sessions turns past them (a run of 12 agents with 4 places had 10.7 in a turn at once).
  */
@@ -203,7 +203,7 @@ const say = (...what: ReadonlyArray<unknown>) =>
 /**
  * Statements the runtime runs for what the run counts, where no span names it: the card watcher's look at what changed,
  * once a round at 9cde0f5 (Queries `cardsMoved`); and the first a card worked out runs, wherever it is worked out (a
- * board, the home, an item, the watcher), at 9cde0f5 and since (Queries `cardFor`), so cards count alike on both.
+ * board, the workspace, an item, the watcher), at 9cde0f5 and since (Queries `cardFor`), so cards count alike on both.
  */
 const SIGNATURES = {
   cardRound: /^sql:\s+SELECT c\.cursor, c\.project_id, CASE c\.aggregate_type WHEN 'task'/,
@@ -554,7 +554,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
         say('quiet', quiet)
 
         // The windows: the first on the project's screen, its board and its coordinator's thread, the second on the long
-        // task's, and so on, each with the projects in its sidebar and the home held off screen; and the edge.
+        // task's, and so on, each with the projects in its sidebar and the workspace held off screen; and the edge.
         const setups: Array<WindowSetup> = Array.from({ length: WINDOWS }, (_, index) => ({
           name: `window-${index + 1}`,
           kind: 'window' as const,
@@ -807,7 +807,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
             })
             if (!live) yield* Effect.ignore(sessions.startLast(shipped.threadId))
             yield* until(
-              sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${shipped.taskId}`,
+              sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${shipped.taskId}`,
               (rows) => rows[0]?.heldAt != null,
               'the commit held',
             )

@@ -732,7 +732,7 @@ export const threadReads = (
           (SELECT json_extract(r.rules, '$.resolveConflicts') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1) AS project_resolves,
           k.allow_everything, ${sql.unsafe(PROJECT_ALLOWS('p.id'))} AS project_allows
         FROM threads t JOIN tasks k ON k.id = t.task_id JOIN projects p ON p.id = t.project_id
-        LEFT JOIN workspaces w ON w.id = (SELECT f.id FROM workspaces f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
+        LEFT JOIN folders w ON w.id = (SELECT f.id FROM folders f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
         WHERE t.id = ${threadId} AND t.kind = 'task'`
       if (head === undefined) return yield* new NotFound({ kind: 'task thread', id: threadId })
       const sentWith = yield* sql<{ content: string }>`
@@ -810,7 +810,7 @@ export const threadReads = (
       const usage = yield* spendingOf({ taskId: head.taskId }).pipe(Effect.orElseSucceed(() => []))
       // Its lead's helpers at work (ADR-087), each on its change.
       const helpersAtWork = yield* sql<{ id: string; name: string; change: string | null; agentId: string; model: string | null }>`
-        SELECT h.id, h.name, w.name AS change, h.agent_id, h.model FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
+        SELECT h.id, h.name, w.name AS change, h.agent_id, h.model FROM helpers h LEFT JOIN folders w ON w.id = h.folder_id
         WHERE h.task_id = ${head.taskId} AND h.state = 'working' ORDER BY h.started_at`
       // Its changes, where it holds several: each with its stack, its wait, its pull request, what waits for Ship and its helper.
       const lineRows = yield* sql<{
@@ -823,14 +823,14 @@ export const threadReads = (
         helper: string | null
       }>`
         SELECT w.id, w.name, w.branch,
-          (SELECT coalesce(o.name, o.branch) FROM workspaces o WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id
+          (SELECT coalesce(o.name, o.branch) FROM folders o WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id
             AND o.branch = w.toward AND o.id <> w.id LIMIT 1) AS stacked_on,
-          (SELECT coalesce(o.name, o.branch) FROM workspaces o WHERE o.id = w.waits_for) AS waits_for,
-          (SELECT c.pull_request_url FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL
+          (SELECT coalesce(o.name, o.branch) FROM folders o WHERE o.id = w.waits_for) AS waits_for,
+          (SELECT c.pull_request_url FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL
             ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1) AS url,
-          (SELECT h.name FROM helpers h WHERE h.task_id = w.task_id AND h.workspace_id = w.id AND h.state = 'working'
+          (SELECT h.name FROM helpers h WHERE h.task_id = w.task_id AND h.folder_id = w.id AND h.state = 'working'
             ORDER BY h.started_at LIMIT 1) AS helper
-        FROM workspaces w
+        FROM folders w
         WHERE w.task_id = ${head.taskId} AND w.access = 'write' AND w.reviewing IS NULL AND w.state IN ('ready', 'away')
         ORDER BY w.created_at, w.rowid`
       // The route its Ship takes when pressed without one, while something waits for Ship (held, or commits for a pull request
@@ -866,9 +866,9 @@ export const threadReads = (
       const [moving] = yield* sql<{ to: 'worktree' | 'checkout'; why: string | null; branch: string | null; head: string | null }>`
         SELECT w.moving_to AS "to", json_extract(e.payload, '$.why') AS why, json_extract(e.payload, '$.seen.branch') AS branch,
           json_extract(e.payload, '$.seen.head') AS head
-        FROM workspaces w LEFT JOIN record_events e ON e.rowid = (
+        FROM folders w LEFT JOIN record_events e ON e.rowid = (
           SELECT max(x.rowid) FROM record_events x
-          WHERE x.aggregate_type = 'workspace' AND x.aggregate_id = w.id AND x.type = 'workspace.move_waits')
+          WHERE x.aggregate_type = 'folder' AND x.aggregate_id = w.id AND x.type = 'folder.move_waits')
         WHERE w.task_id = ${head.taskId} AND w.moving_to IS NOT NULL LIMIT 1`
       // An artifact's own chat opens as the artifact (ADR-104, "Talking to an artifact"): the canvas it is about.
       const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null }>`
@@ -942,7 +942,7 @@ export const threadReads = (
           checksBack: card?.checksBack ?? null,
           conflictUnsent: card?.conflictUnsent ?? null,
           conflictUnchecked: card?.conflictUnchecked ?? null,
-          notHome: card?.notHome ?? null,
+          notInWorkspace: card?.notInWorkspace ?? null,
           madeChangeAt: head.madeChangeAt,
           waits: card?.waits ?? null,
           ...(card?.reconnects == null ? {} : { reconnects: card.reconnects }),

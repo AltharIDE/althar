@@ -5,10 +5,10 @@ import type { ComputerWorker } from '../../setup/Computers/Computers'
 import type { WorkerReachView } from '../../setup/Computers/WorkerReachStrip'
 
 /*
- * The home's workers on a Tuesday afternoon: a build box at work on two of
+ * The workspace's workers on a Tuesday afternoon: a build box at work on two of
  * the six tasks it takes at once, a spare one free, one out of disk space, and one that
  * hasn't connected since the weekend. And Althar Cloud's use this month, for
- * when a home has it. Every number is made up, and the same on every run.
+ * when a workspace has it. Every number is made up, and the same on every run.
  */
 
 const codex = { name: 'Codex', mark: Brand.Codex }
@@ -141,7 +141,7 @@ const dailyOf = (spent: number) => {
   return SHAPE.map((one) => (spent * one) / sum)
 }
 
-/** A home's use of Althar Cloud this month: two tasks running there, well under its $40. */
+/** A workspace's use of Althar Cloud this month: two tasks running there, well under its $40. */
 export const CLOUD_USE: CloudUse = {
   spent: 12.4,
   limit: 40,

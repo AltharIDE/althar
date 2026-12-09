@@ -8,7 +8,7 @@ export const structure = {
   entries: [
     {
       path: 'index.ts',
-      purpose: "The package's main entry: the API, its areas' calls and what they are made of, as every client and home reads them",
+      purpose: "The package's main entry: the API, its areas' calls and what they are made of, as every client and workspace reads them",
     },
   ],
   folders: [
@@ -20,12 +20,12 @@ export const structure = {
     },
     {
       path: 'versions',
-      purpose: 'What a client of another version reads: unions a newer home may add to, and what went wrong as a stable code',
+      purpose: 'What a client of another version reads: unions a newer workspace may add to, and what went wrong as a stable code',
     },
     {
-      path: 'homes',
+      path: 'workspaces',
       purpose:
-        "A home and reaching it: its identity, pairing a device by the operator's code, what counts as a local address, and its names and pass at Althar's relay",
+        "A workspace and reaching it: its identity, pairing a device by the operator's code, what counts as a local address, and its names and pass at Althar's relay",
     },
     {
       path: 'agents',
@@ -44,7 +44,7 @@ export const structure = {
     {
       path: 'attention',
       purpose:
-        'What waits on the person: what a home nudges about, the one rule every place counts, and what stands between a ready change and merging it',
+        'What waits on the person: what a workspace nudges about, the one rule every place counts, and what stands between a ready change and merging it',
     },
     { path: 'automations', purpose: 'Automations as the window and the coordinator see them, and when one runs' },
     { path: 'canvases', purpose: "A project's canvases, as every side reads them" },

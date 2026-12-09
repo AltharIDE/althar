@@ -21,7 +21,7 @@ import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
 import { type DecisionSender, envelope } from '../../store/records/envelope'
-import { NoChangeToOpen, NotFound, NotHome, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
+import { NoChangeToOpen, NotFound, NotInWorkspace, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from '../../store/instance/failures'
@@ -85,7 +85,7 @@ import {
   waitingOf,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
-import { homeFirst } from '../../store/plans/workerExecution'
+import { backFirst } from '../../store/plans/workerExecution'
 import { type Placed, makeRunRecovery } from './recovery'
 import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
@@ -335,7 +335,7 @@ export class Runs extends Context.Service<
     /** Calls off a move that waits: the task stays where it works. */
     dropMove(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<void, unknown>
     /**
-     * Moves a running task between the home and its workers, or between workers (workspace/workers/taskPlaces.ts): between its lead's turns,
+     * Moves a running task between the workspace and its workers, or between workers (workspace/workers/taskPlaces.ts): between its lead's turns,
      * with its work, and its lead started afresh there, on the model picked for there where its own isn't offered.
      */
     place(input: {
@@ -816,8 +816,8 @@ export class Runs extends Context.Service<
             if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
             // An abandoned task's branch stays as it is; so does a merged one's, but for commits after its pull requests.
             if (task.state === 'abandoned') return yield* new NoChangeToOpen({ taskId, why: 'settled' })
-            // What its lead did on its worker comes home first: what it opens is read from the home's copy, and goes up.
-            yield* provide(homeFirst(taskId))
+            // What its lead did on its worker comes back first: what it opens is read from the workspace's copy, and goes up.
+            yield* provide(backFirst(taskId))
             // A plain task that hasn't changed the repository has no branch: there is nothing to open one for.
             if (yield* unbranched(taskId)) return yield* new NoChangeToOpen({ taskId, why: 'nothing' })
             const opened = yield* changes.ofTask(taskId)
@@ -877,7 +877,7 @@ export class Runs extends Context.Service<
           }),
         )
 
-      /** Keep publication's branch switch and recorded workspace together, and fence Stop after waiting for that lock. */
+      /** Keep publication's branch switch and recorded folder together, and fence Stop after waiting for that lock. */
       const publishForStep = (run: RunRow, attemptId: string, input: Parameters<typeof changes.publish>[0]) =>
         changes.exclusive(
           run.taskId,
@@ -890,8 +890,8 @@ export class Runs extends Context.Service<
                 if (attempt?.state !== 'running') return yield* new RunStopped({ runId: run.runId })
               }),
             )
-            // What its lead did on its worker comes home first, as for the person's Ship: what goes up is all of it.
-            yield* provide(homeFirst(run.taskId))
+            // What its lead did on its worker comes back first, as for the person's Ship: what goes up is all of it.
+            yield* provide(backFirst(run.taskId))
             return yield* changes.publish(input)
           }),
         )
@@ -1631,7 +1631,7 @@ export class Runs extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [thread] = yield* sql<{ taskId: string }>`
             SELECT t.task_id FROM threads t WHERE t.id = ${threadId} AND t.kind = 'task'
-              AND EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = t.task_id AND w.access = 'write' AND w.branched_at IS NULL)`
+              AND EXISTS (SELECT 1 FROM folders w WHERE w.task_id = t.task_id AND w.access = 'write' AND w.branched_at IS NULL)`
           if (thread !== undefined) yield* changes.exclusive(thread.taskId, branchOnFirstWrite(thread.taskId))
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look for a plain task’s first change', cause)))
 
@@ -2371,7 +2371,7 @@ export class Runs extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          // A change's own Ship reads only its admitted workspaces; ones added later wait for the next Ship.
+          // A change's own Ship reads only its admitted folders; ones added later wait for the next Ship.
           const ships = (yield* parametersNow(run)).ships
           const only = ships?.heads === undefined ? ships?.only : Object.keys(ships.heads)
           const read = (yield* worktreesOf(run.taskId)).filter((one) => only === undefined || only.includes(one.id))
@@ -2381,20 +2381,20 @@ export class Runs extends Context.Service<
             round === 0 || first === undefined
               ? []
               : yield* sql<{ commitSha: string | null }>`
-                  SELECT s.commit_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+                  SELECT s.commit_sha FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
                   JOIN nodes n ON n.id = a.node_id
-                  WHERE n.execution_id = ${run.executionId} AND n.node_key = 'review' AND s.workspace_id = ${first.id}
+                  WHERE n.execution_id = ${run.executionId} AND n.node_key = 'review' AND s.folder_id = ${first.id}
                   ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
           const reread = before?.commitSha ?? null
           // The round reads a copy of the work as it stands now, in each repository, and the record keeps which code that was (ADR-008).
           const snapshots: Record<string, string> = {}
-          for (const workspace of read) {
-            const snapshot = yield* snapshotForReview(workspace.path, round)
-            snapshots[workspace.id] = snapshot.commit
-            yield* sql`INSERT INTO workspace_snapshots ${sql.insert({
-              id: yield* newId(Ids.workspaceSnapshot),
+          for (const folder of read) {
+            const snapshot = yield* snapshotForReview(folder.path, round)
+            snapshots[folder.id] = snapshot.commit
+            yield* sql`INSERT INTO folder_snapshots ${sql.insert({
+              id: yield* newId(Ids.folderSnapshot),
               projectId: run.projectId,
-              workspaceId: workspace.id,
+              folderId: folder.id,
               nodeAttemptId: attemptId,
               commitSha: snapshot.commit,
               treeSha: snapshot.tree,
@@ -3169,7 +3169,7 @@ export class Runs extends Context.Service<
       )
       freshen = (threadId) => stalls.fresh(threadId)
 
-      /** The home's worker a run's parameters place it on, or none where it runs here. */
+      /** The workspace's worker a run's parameters place it on, or none where it runs here. */
       const runsOnOf = (parameters: string) => (JSON.parse(parameters) as { workerId?: string }).workerId
 
       /**
@@ -3480,7 +3480,7 @@ export class Runs extends Context.Service<
           if (input.change !== undefined) {
             const asked = input.change.trim()
             const [named] = yield* sql<{ name: string | null; branch: string }>`
-              SELECT name, branch FROM workspaces WHERE task_id = ${input.taskId} AND device_id = ${instance.deviceId}
+              SELECT name, branch FROM folders WHERE task_id = ${input.taskId} AND device_id = ${instance.deviceId}
                 AND access = 'write' AND reviewing IS NULL AND state = 'ready'
                 AND (lower(coalesce(name, '')) = lower(${asked}) OR branch = ${asked}) LIMIT 1`
             if (named === undefined) return yield* new ToolRefused({ message: `The task has no change “${input.change}” here.` })
@@ -3543,7 +3543,7 @@ export class Runs extends Context.Service<
               const error = Cause.findErrorOption(sent.cause)
               const working =
                 Option.isSome(error) &&
-                ((error.value instanceof ShipRefused && error.value.why === 'working') || error.value instanceof NotHome)
+                ((error.value instanceof ShipRefused && error.value.why === 'working') || error.value instanceof NotInWorkspace)
               // Still at work after the turn, or its last work still on its worker: it waits for that too, rather than being
               // dropped as the lead's turn ends. Not past the person's Stop, which a request made before it keeps intact.
               if (!working || (yield* stoppedNow(input.taskId)) || (yield* Clock.currentTimeMillis) >= over)

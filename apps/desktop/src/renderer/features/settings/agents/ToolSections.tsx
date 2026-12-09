@@ -82,7 +82,7 @@ function ServerOpened({
         ? {
             onKeepOut: (agent: string, out: boolean) => model.keep('server', agent as SyncedAgent, name, out),
             onUseWay: (agent: string) => model.pick('server', name, agent as SyncedAgent),
-            // A server's sign-in runs the agent's own command where it is: a window on another computer's home has none to open.
+            // A server's sign-in runs the agent's own command where it is: a window on another computer's workspace has none to open.
             ...(canCall(client, 'SignInToolServer') ? { onSignIn: (agent: string) => model.signIn(agent as SyncedAgent, name) } : {}),
             onRemove: () => {
               setRemoving(true)

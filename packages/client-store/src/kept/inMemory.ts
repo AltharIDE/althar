@@ -8,7 +8,7 @@ import type { Kept } from './kept'
 /*
  * The store kept in memory, for as long as it lives: the same across stores made from it, as a client's storage is
  * across runs, so a client that connects again opens on what it showed and goes on from where it stood. Each write puts
- * what changed in its place, by key and by name; the objects are the home's, which nothing changes, so they are kept as
+ * what changed in its place, by key and by name; the objects are the workspace's, which nothing changes, so they are kept as
  * given. A client keeps it until it has storage of its own (the desktop's, until IndexedDB).
  */
 export const keptInMemory = (): Kept => {

@@ -5,7 +5,7 @@ import type { RpcClient, RpcClientError } from 'effect/rpc'
 
 export type PreviewClient = RpcClient.FromGroup<typeof WorkerPreviewApi, RpcClientError.RpcClientError>
 
-/** Keeps the loopback adapter's browser socket behind the authenticated home connection. */
+/** Keeps the loopback adapter's browser socket behind the authenticated workspace connection. */
 export const workerPreviewTransport = async (client: PreviewClient, run: WorkerPreviewRun, signal: AbortSignal): Promise<Duplex> => {
   const socket = await Effect.runPromise(client.OpenLaunchPreviewSocket(run), { signal })
   const fromWorker = client.ReadLaunchPreviewSocket({ socket }).pipe(Stream.map((data) => Buffer.from(data, 'base64')))

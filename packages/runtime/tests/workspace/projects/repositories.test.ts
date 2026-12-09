@@ -189,7 +189,7 @@ describe('a task of several repositories', () => {
       const task = yield* createTask(opened.projectId, ['web', 'API'])
       const sql = yield* SqlClient.SqlClient
       const worktrees = yield* sql<{ path: string; branch: string }>`
-        SELECT w.path, w.branch FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        SELECT w.path, w.branch FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       assert.deepStrictEqual(
         worktrees.map((worktree) => basename(worktree.path)),
@@ -252,7 +252,7 @@ describe('a task of several repositories', () => {
         draft: true,
         repositories: ['api', 'web'],
       })
-      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`) {
+      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`) {
         writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
         git(worktree.path, 'add', '.')
         git(worktree.path, 'commit', '-q', '-m', 'Retry')
@@ -305,7 +305,7 @@ describe('a task of several repositories', () => {
         draft: true,
         repositories: ['api', 'web'],
       })
-      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`) {
+      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`) {
         writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
         git(worktree.path, 'add', '.')
         git(worktree.path, 'commit', '-q', '-m', 'Retry')
@@ -465,7 +465,7 @@ describe('a task of several repositories', () => {
         repositories: ['api', 'web'],
       })
       const worktrees = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       for (const worktree of worktrees) {
         writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
         git(worktree.path, 'add', '.')

@@ -34,7 +34,7 @@ import { Queries } from '../read/queries/queries'
 import { Foreground } from '../kit/machine/spawner'
 import * as Runtime from '../runtime'
 import { AnswersFrom, apiKit, ConnectionSender } from './kit'
-import { homeHandlers } from './home'
+import { workspaceHandlers } from './workspace'
 import { devicesHandlers } from './devices'
 import { attentionHandlers } from './attention'
 import { projectsHandlers } from './projects'
@@ -88,7 +88,7 @@ export const handlers = apiLayer(
     const kit = yield* apiKit
     const areas = answeredOnce(
       {
-        home: yield* homeHandlers(kit),
+        workspace: yield* workspaceHandlers(kit),
         devices: yield* devicesHandlers(kit),
         attention: yield* attentionHandlers,
         projects: yield* projectsHandlers(kit),
@@ -117,7 +117,7 @@ export const handlers = apiLayer(
       'none',
     )
     return {
-      ...areas.home,
+      ...areas.workspace,
       ...areas.devices,
       ...areas.attention,
       ...areas.projects,
@@ -190,7 +190,7 @@ export const connection = (
       const behind = yield* Behind
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
-          homeId: instance.homeId,
+          workspaceId: instance.workspaceId,
           actorId: instance.personId,
           deviceId: sender.kind === 'paired_device' ? sender.deviceId : instance.deviceId,
           // The command line's own task has a window's powers: what it says is the person's word, as a window's is.

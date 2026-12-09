@@ -263,7 +263,7 @@ describe('an artifact’s own chat on the board', () => {
 
   it('says so on its tile where the answer couldn’t go', async () => {
     const answerQuestion = vi.fn(async () => {
-      throw new Error('The home is offline.')
+      throw new Error('The workspace is offline.')
     })
     const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]), answerQuestion })
     view(board([chatOn('waiting')], [question]), client)

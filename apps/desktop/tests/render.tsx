@@ -16,14 +16,14 @@ import { fakeHost } from './fixtures'
 /** What a window holds: the client, the host, a cache of its own, its store, holding the projects as a window does, and a watch on the client. */
 export const servicesFor = (client: Client, host: Host = fakeHost()): Services => {
   const cache = makeQueryClient()
-  const synced = startSyncNow(client.home)
+  const synced = startSyncNow(client.workspace)
   void synced.hold({ of: 'projects' })
   return { client, host, cache, feed: follow(client, cache, synced), synced }
 }
 
 /**
  * Waits for the window's store, not the clock: until it has heard every change the test emitted so far (`cursor`, where
- * the fake home's order stands) and read again what they touched of a project's open cards or a thread's items.
+ * the fake workspace's order stands) and read again what they touched of a project's open cards or a thread's items.
  */
 export const storeSettled = (services: Services, cursor: number, of: { readonly projectId: string } | { readonly threadId: string }) => {
   const { synced } = services

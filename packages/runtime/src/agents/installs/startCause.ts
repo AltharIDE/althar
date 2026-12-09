@@ -92,7 +92,7 @@ export const diagnose = (input: {
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [where] = yield* sql<{ path: string }>`
-      SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND device_id = ${input.deviceId} AND state = 'ready'
+      SELECT path FROM folders WHERE task_id = ${input.taskId} AND device_id = ${input.deviceId} AND state = 'ready'
       ORDER BY created_at, rowid LIMIT 1`
     const [session] = yield* sql<{ externalSessionId: string | null; accountId: string | null; turnAt: string | null }>`
       SELECT s.external_session_id, s.account_id,
@@ -135,7 +135,7 @@ export const askToFix = (attentionId: string, envelope: CommandEnvelope) =>
     if (task === undefined) return yield* new NotFound({ kind: 'task', id: call.taskId })
     if (home === undefined) return yield* new NotFound({ kind: 'coordinator', id: call.projectId })
     const [where] = yield* sql<{ path: string }>`
-      SELECT path FROM workspaces WHERE task_id = ${call.taskId} AND state = 'ready' ORDER BY created_at, rowid LIMIT 1`
+      SELECT path FROM folders WHERE task_id = ${call.taskId} AND state = 'ready' ORDER BY created_at, rowid LIMIT 1`
     const waiting = yield* sql<{ slug: string }>`
       SELECT DISTINCT k.slug FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
       JOIN runs r ON r.id = e.run_id JOIN tasks k ON k.id = r.task_id

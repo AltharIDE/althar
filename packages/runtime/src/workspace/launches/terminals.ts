@@ -13,7 +13,7 @@ import { Live } from '../../store/instance/live'
 import type { AssignedTerminal, WorkerTerminal } from '../../store/plans/workerExecution'
 
 /*
- * The person's own terminals ([decisions](../../../../../docs/decisions/workspaces-and-runs.md#terminals)): a shell in a pseudo-terminal, as an
+ * The person's own terminals ([decisions](../../../../../docs/decisions/folders-and-runs.md#terminals)): a shell in a pseudo-terminal, as an
  * editor's terminal is, in the folder a run ran in, a task's worktree or the
  * project's repository; for a task that works on a worker, in its folder there,
  * the shell the worker's own (`workerPty`), the rest as here. Althar owns the process and nothing reads it: what it
@@ -217,7 +217,7 @@ const workerPty = (
   rows: number,
 ) =>
   Effect.gen(function* () {
-    if (open === undefined) return yield* Effect.fail(new Error('This home can’t open terminals on its workers: update Althar here.'))
+    if (open === undefined) return yield* Effect.fail(new Error('This workspace can’t open terminals on its workers: update Althar here.'))
     const decoder = new TextDecoder()
     const data = new Set<(data: string) => void>()
     const ended = new Set<(exit: { readonly exitCode: number; readonly signal?: number | undefined }) => void>()

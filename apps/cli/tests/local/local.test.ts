@@ -120,8 +120,8 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
   ),
 )
 
-/** Where a home with nothing in its logs yet stands, as a thread read from its latest says it. */
-const AT_START = { homeId: `home_${'1'.repeat(32)}`, logs: [] }
+/** Where a workspace with nothing in its logs yet stands, as a thread read from its latest says it. */
+const AT_START = { workspaceId: `home_${'1'.repeat(32)}`, logs: [] }
 
 it.live('says a turn’s end that waits as the session is stopped from outside, as Ctrl-C does', () =>
   Effect.scoped(

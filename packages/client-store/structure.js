@@ -9,15 +9,15 @@ export const structure = {
     {
       path: 'index.ts',
       purpose:
-        "The package's main entry: the store, what keeps it current with its home, and what screens read of it; its testing entry points into its folder",
+        "The package's main entry: the store, what keeps it current with its workspace, and what screens read of it; its testing entry points into its folder",
     },
   ],
   folders: [
     {
       path: 'store',
-      purpose: 'The store itself: the objects as the home said them, the collections held, the presses held, and each snapshot',
+      purpose: 'The store itself: the objects as the workspace said them, the collections held, the presses held, and each snapshot',
     },
-    { path: 'sync', purpose: 'What keeps the store current: the home it reads, the reads gathered, the watch and the presses sent' },
+    { path: 'sync', purpose: 'What keeps the store current: the workspace it reads, the reads gathered, the watch and the presses sent' },
     { path: 'kept', purpose: 'Where a client keeps the store between runs: the port a client gives it, and the store kept in memory' },
     {
       path: 'screens',
@@ -25,7 +25,8 @@ export const structure = {
     },
     {
       path: 'testing',
-      purpose: 'What the tests of a client stand on: a home in small, objects in its shape, the store kept in memory, and random numbers',
+      purpose:
+        'What the tests of a client stand on: a workspace in small, objects in its shape, the store kept in memory, and random numbers',
     },
   ],
 }

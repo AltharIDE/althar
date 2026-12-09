@@ -18,7 +18,7 @@ import { tabsStoreOf } from './store'
  * its tasks; the home's stays. A task's screen drawn ahead (`prepare`) is drawn
  * hidden from the first, as React draws what is hidden, when nothing else is
  * to be done: shown, it starts as a kept one shows again. Where the person
- * looks, the one on show, is said to the home (`sayPresence`).
+ * looks, the one on show, is said to the workspace (`sayPresence`).
  */
 export function KeptScreens() {
   const { client, feed } = useServices()

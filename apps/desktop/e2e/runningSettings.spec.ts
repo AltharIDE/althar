@@ -29,7 +29,7 @@ const LABS = [
   'graph',
   'ship',
   'blockers',
-  'homes',
+  'workspaces',
   'import',
 ]
 const PROTOTYPES = ['task-setup', 'handoff', 'clear-chat', 'capable', 'browser', 'many-repos', 'settings', 'small-change', 'branch-card']

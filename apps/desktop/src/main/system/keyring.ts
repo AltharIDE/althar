@@ -182,7 +182,7 @@ export const protectConnectionCredential = async (
   }
   const backend = platform === 'linux' ? storage.getSelectedStorageBackend() : 'keychain'
   if (!storage.isEncryptionAvailable() || !keyringIsSafe(platform, backend))
-    throw new Error('Unlock the system keyring before pairing this home. Connection keys cannot be saved here safely yet.')
+    throw new Error('Unlock the system keyring before pairing this workspace. Connection keys cannot be saved here safely yet.')
   try {
     if (sealing) {
       const encrypted = storage.encryptString(value)
@@ -193,6 +193,6 @@ export const protectConnectionCredential = async (
     if (platform === 'linux' && !sealedBySyncKeyring(encrypted)) throw new Error('No keyring seal')
     return storage.decryptString(encrypted)
   } catch {
-    throw new Error('This connection key could not be opened by the system keyring. Unlock it or pair the home again.')
+    throw new Error('This connection key could not be opened by the system keyring. Unlock it or pair the workspace again.')
   }
 }

@@ -6,7 +6,7 @@ import type { EnrolledWorkerState, WorkerExecutionPlatform } from '../../../src/
 import { awayWords, holdOn, holdWords } from '../../../src/store/plans/workerWait'
 
 /*
- * What keeps a worker from a lead's run (store/plans/workerWait.ts): the home's own list of the workers it enrolled where it has
+ * What keeps a worker from a lead's run (store/plans/workerWait.ts): the workspace's own list of the workers it enrolled where it has
  * one, else the project's; and what the thread says while the lead waits.
  */
 
@@ -22,14 +22,14 @@ const listedAs = (busy: boolean): WorkerExecutionPlatform => ({
 })
 
 describe('a worker’s hold', () => {
-  it('is the home’s own word where it enrolled the worker, the workspace its run holds with it', () => {
+  it('is the workspace’s own word where it enrolled the worker, the folder its run holds with it', () => {
     expect(holdOn(enrolledAs({}), 'project', 'worker')).toBeUndefined()
     expect(holdOn(enrolledAs({ busy: true }), 'project', 'worker')).toEqual({ kind: 'busy' })
-    expect(holdOn(enrolledAs({ connected: false, workspaceId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'away', workspaceId: 'ws' })
-    expect(holdOn(enrolledAs({ busy: true, workspaceId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'busy', workspaceId: 'ws' })
+    expect(holdOn(enrolledAs({ connected: false, folderId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'away', folderId: 'ws' })
+    expect(holdOn(enrolledAs({ busy: true, folderId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'busy', folderId: 'ws' })
   })
 
-  it('tells one that has never connected from one gone offline, where the home says', () => {
+  it('tells one that has never connected from one gone offline, where the workspace says', () => {
     expect(holdOn(enrolledAs({ connected: false, seen: null }), 'project', 'worker')).toEqual({ kind: 'away', never: true })
     expect(holdOn(enrolledAs({ connected: false, seen: { connectedAt: 1, leftAt: 2 } }), 'project', 'worker')).toEqual({ kind: 'away' })
     expect(holdOn(enrolledAs({ connected: false }), 'project', 'worker')).toEqual({ kind: 'away' })
@@ -40,7 +40,7 @@ describe('a worker’s hold', () => {
       list: () => [{ workerId: 'worker', providers: [], busy: updating, sideBySide: true }],
       open,
       enrolled: () => [
-        { workerId: 'worker', connected: true, busy: true, sideBySide: true, workspaceId: 'ws', providers: [], projectIds: [] },
+        { workerId: 'worker', connected: true, busy: true, sideBySide: true, folderId: 'ws', providers: [], projectIds: [] },
       ],
     })
     expect(holdOn(sideBySide(false), 'project', 'worker')).toBeUndefined()
@@ -72,20 +72,20 @@ describe('what the thread says while its lead waits', () => {
     expect(other.title).toBe('Waiting for hermes: “Retry uploads” runs there.')
     expect(other.description).toContain('one task at a time')
     // Held only by a run the person started there, no lead's turn frees it: stopping that run does.
-    const run = holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 0, commands: 1 })
+    const run = holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { folderId: 'ws', agents: 0, commands: 1 })
     expect(run).toEqual({
       title: 'Waiting for hermes: a run of “Retry uploads” holds it.',
       description:
         'The lead starts there once that run is stopped: its release works on one task at a time. Update it to run tasks side by side.',
     })
     expect(
-      holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 1, commands: 1 }).title,
+      holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { folderId: 'ws', agents: 1, commands: 1 }).title,
     ).toBe('Waiting for hermes: “Retry uploads” runs there.')
   })
 
   it('says one that never connected hasn’t yet, and where to find out why', () => {
     const never = holdWords('hermes-box', { kind: 'away', never: true }, undefined)
-    expect(never.title).toBe('Waiting for hermes-box: it hasn’t connected to this home yet.')
+    expect(never.title).toBe('Waiting for hermes-box: it hasn’t connected to this workspace yet.')
     expect(never.description).toContain('Settings › Computers')
   })
 })
@@ -93,8 +93,8 @@ describe('what the thread says while its lead waits', () => {
 describe('why a start gives up on a worker that stays away', () => {
   it('says it never connected, or isn’t connected now, and where to see why', () => {
     expect(awayWords('hermes-box', { kind: 'away', never: true })).toBe(
-      'hermes-box has never connected to this home, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the home.',
+      'hermes-box has never connected to this workspace, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the workspace.',
     )
-    expect(awayWords('hermes-box', { kind: 'away' })).toContain('isn’t connected to this home')
+    expect(awayWords('hermes-box', { kind: 'away' })).toContain('isn’t connected to this workspace')
   })
 })

@@ -4,7 +4,7 @@ import type { AtOnce } from '../../workflow/busy/busy'
 import { type AtOnceDefault, atOnceFor, clamp, MEMORY_KEPT } from './atOnce'
 
 /*
- * How many of the home's tasks one of its workers runs at once (DEV-289): its own number, as the person set it in
+ * How many of the workspace's tasks one of its workers runs at once (DEV-289): its own number, as the person set it in
  * Settings › Computers, else a default worked out from its own cores and memory as this computer's is (atOnce.ts). A
  * worker of an older release runs one task at a time, whatever the number. Tasks on a worker take none of this computer's
  * places: the worker's number is what holds them back, counted as this computer's is, by the tasks whose agents are at work
@@ -18,7 +18,7 @@ const MIB_PER_GB = 1024
 
 /**
  * A worker's default and what it came from: its cores, and all the memory its runs may use. A worker that doesn't say its
- * memory in all (an older release says only what is free) has it worked out from the most it has said free since this home
+ * memory in all (an older release says only what is free) has it worked out from the most it has said free since this workspace
  * started (`seenFreeMib`), as though that were all of it but what is kept for its system: never from the tasks counted
  * there, so reservations and starts against one report don't raise it, and a burst stops at it. One that says nothing of
  * itself takes one task.

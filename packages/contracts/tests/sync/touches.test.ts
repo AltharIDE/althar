@@ -19,14 +19,14 @@ const change = (aggregateType: string, more: Partial<Touching> = {}): Touching =
 const kinds = (places: ReadonlyArray<Place>) => places.map((one) => one.place).sort()
 
 describe('touches', () => {
-  it('moves a card where it shows: the home, the projects, its board, its coordinator and its artifacts', () => {
+  it('moves a card where it shows: the workspace, the projects, its board, its coordinator and its artifacts', () => {
     const places = touches(change('card'))
     assert.deepStrictEqual(kinds(places), ['artifacts', 'board', 'coordinator', 'home', 'projects'])
     assert.isTrue(places.some((one) => one.place === 'board' && one.projectId === 'prj_1'))
     assert.isTrue(places.some((one) => one.place === 'coordinator' && one.projectId === 'prj_1'))
   })
 
-  it('moves the home with no more than a decision the rules made, and no board', () => {
+  it('moves the workspace with no more than a decision the rules made, and no board', () => {
     assert.deepStrictEqual(kinds(touches(change('decision'))), ['home'])
   })
 
@@ -91,7 +91,7 @@ describe('touches', () => {
 
   it('moves the folders with a task or its worktree', () => {
     assert.isTrue(touchesAny(change('task'), 'folders'))
-    assert.isTrue(touchesAny(change('workspace'), 'folders'))
+    assert.isTrue(touchesAny(change('folder'), 'folders'))
   })
 
   it('touches nothing a client shows for a kind it doesn’t know, nor any place twice', () => {

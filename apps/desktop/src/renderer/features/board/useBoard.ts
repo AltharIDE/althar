@@ -14,7 +14,7 @@ import { type WorkActions, useWorkActions } from './useWorkActions'
  * A project's board: every task it hasn't settled, its settled ones newest
  * first, as many as the person has asked for, and every call that waits on the
  * person, as the window's store holds them (data/boards.ts), current with the
- * home. From it the person answers calls, accepts a pull request by merging
+ * workspace. From it the person answers calls, accepts a pull request by merging
  * it, or sends the work back to its lead with a note.
  */
 
@@ -65,11 +65,11 @@ export interface LineActions {
   readonly failed: string | null
 }
 
-/** A task started anyway, as shown from the press until the home says so: at work, out of Up next. */
+/** A task started anyway, as shown from the press until the workspace says so: at work, out of Up next. */
 const startedOf = (card: CardObject): CardObject =>
   card.task === null ? card : { ...card, task: { ...card.task, queued: null, inLine: false, continues: false } }
 
-/** Start anyway answered that nothing of the task waited any more: its press goes back at once, as one the home refused. */
+/** Start anyway answered that nothing of the task waited any more: its press goes back at once, as one the workspace refused. */
 const NOTHING_WAITED = new ApiError({ reason: 'NothingWaited', message: 'Nothing of it waited any more.' })
 
 export const useBoard = (projectId: string): BoardModel => {
@@ -118,7 +118,7 @@ export const useBoard = (projectId: string): BoardModel => {
       oldestFirst: () => void lined(() => client.lineOldestFirst({ projectId })).catch(() => undefined),
       // Stopping its lead's turn between turns lets go of the one that waits (`Interrupt`).
       cancelTurn: (threadId) => void lined(() => client.interrupt({ threadId })).catch(() => undefined),
-      // At work from the press, held over its card in the store until the home says so; back where the runtime refuses it.
+      // At work from the press, held over its card in the store until the workspace says so; back where the runtime refuses it.
       startAnyway: (taskId) => {
         const commandId = newCommandId()
         void lined(() =>

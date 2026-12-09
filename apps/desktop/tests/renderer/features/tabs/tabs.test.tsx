@@ -24,7 +24,7 @@ import { afterClosing, beside, byNumber, firstOpen, keptFrom, whereOf } from '..
 import type { Host } from '../../../../src/renderer/data/Services'
 import { forgetHiddenUpdates } from '../../../../src/renderer/features/updates/hidden'
 import { forgetPressed } from '../../../../src/renderer/shared/computers/workerUpdates'
-import { card, changed, fakeClient, fakeHost, home, load, onLinuxHome, project, remoteConnection } from '../../../fixtures'
+import { card, changed, fakeClient, fakeHost, home, load, onLinuxWorkspace, project, remoteConnection } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 const halyard: ProjectSummary = { ...project, id: 'p2', name: 'halyard', slug: 'halyard', running: 0, working: 0, yours: 0 }
@@ -324,10 +324,10 @@ describe('the window’s tabs', () => {
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Projects' })).toBeNull())
   })
 
-  it('open New project where another window’s Manage homes asks for it', async () => {
+  it('open New project where another window’s Manage workspaces asks for it', async () => {
     let asked: () => void = () => {}
-    const homes = { onProject: () => () => {}, onNewProject: (listener: () => void) => ((asked = listener), () => {}) }
-    const { client } = windowAt('/projects/p1', [project], fakeHost({ homes: homes as unknown as Host['homes'] }))
+    const workspaces = { onProject: () => () => {}, onNewProject: (listener: () => void) => ((asked = listener), () => {}) }
+    const { client } = windowAt('/projects/p1', [project], fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] }))
     await waitFor(() => expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running']))
     act(() => asked())
     await waitFor(() => expect(where()).toBe('/new'))
@@ -483,7 +483,7 @@ describe('the window’s tabs', () => {
     expect(row().textContent).toContain('hermes-box can update to 0.3.0')
     await userEvent.click(within(row()).getByRole('button', { name: 'Update' }))
     expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'wrk_hermes' })
-    // Asked, it shows at once, before the home says.
+    // Asked, it shows at once, before the workspace says.
     expect(row().textContent).toContain('Updating hermes-box')
   })
 
@@ -667,7 +667,7 @@ describe('how hard the Mac works, in the bar', () => {
   })
 
   it('in a window on a Linux home, goes by that home’s name, says which agents run on its workers, and opens one in Computers there', async () => {
-    const studio = onLinuxHome('studio')
+    const studio = onLinuxWorkspace('studio')
     const worker = {
       workerId: `wrk_${'2'.repeat(32)}`,
       connected: true,
@@ -676,7 +676,7 @@ describe('how hard the Mac works, in the bar', () => {
       projects: [],
       task: { taskId: 't1', threadId: 'th1', title: 'Fix the login redirect', project: 'kestrel' },
     }
-    const { router } = windowAt('/projects/p2', undefined, fakeHost({ homes: studio.homes }), undefined, {
+    const { router } = windowAt('/projects/p2', undefined, fakeHost({ workspaces: studio.workspaces }), undefined, {
       connection: studio.connection,
       getPlaces: vi.fn(async () => ({ busy: 1, configured: 4, atOnce: 4, why: null, waiting: 0, onWorkers: 1 })),
       getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker] })),

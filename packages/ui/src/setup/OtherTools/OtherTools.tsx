@@ -10,7 +10,7 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './OtherTools.module.css'
 
 /*
- * What other tools left for a project, to bring in (docs/decisions/workspaces-and-runs.md, "Bringing in other tools'
+ * What other tools left for a project, to bring in (docs/decisions/folders-and-runs.md, "Bringing in other tools'
  * work"): a tile for each tool, its mark, how much it has and its most pressing fact. A press on a tile takes all of
  * it, or leaves all of it; its chevron opens what's in it in a panel under its row, to pick inside. The panel grows
  * out of its row on the kit's fold, a notch under the tile it opened from; another tile in the row slides the notch

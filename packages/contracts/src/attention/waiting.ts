@@ -3,7 +3,7 @@ import { isBlocked, pushResolves, standingOf } from './standing'
 
 /*
  * What waits on the person, the one rule every place counts and says it by:
- * the board's Needs you and its tabs, the home, the edge of the screen, the
+ * the board's Needs you and its tabs, the workspace, the edge of the screen, the
  * bar's preview, a task's header, and the runtime's Dock badge, menu bar
  * count and notifications. A task's card says where it stands (its phase);
  * from its cards and the calls that wait, `waitingOn` places each task, and
@@ -59,7 +59,7 @@ export const readyText = {
   mergeConflict: 'Merge conflict',
   /**
    * A pull request with a conflict or a failed check in its way, or a change whose lead's last work on its worker hasn't
-   * come home: not yet ready to accept.
+   * come back: not yet ready to accept.
    */
   blocked: 'Not ready to accept',
   /** A conflict the commits waiting to be pushed resolve: ready once the person pushes them. */
@@ -108,7 +108,7 @@ export interface ReadyTask {
   readonly reviewing?: Reviewing
   readonly handedBack?: string | null | undefined
   readonly conflictUnsent?: string | null | undefined
-  readonly notHome?: string | null | undefined
+  readonly notInWorkspace?: string | null | undefined
   readonly unshipped?: unknown
   readonly nothingBuilt?: boolean | undefined
   readonly held?: unknown
@@ -117,17 +117,17 @@ export interface ReadyTask {
 }
 
 /**
- * Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come home: a change, or commits
+ * Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come back: a change, or commits
  * held for Ship, whose card says it hasn't. A task with nothing to ship or merge waits on nothing.
  */
-export const waitsToComeHome = (task: Pick<ReadyTask, 'kind' | 'notHome' | 'held'>): boolean =>
-  task.notHome != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
+export const waitsToComeBack = (task: Pick<ReadyTask, 'kind' | 'notInWorkspace' | 'held'>): boolean =>
+  task.notInWorkspace != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
 
 /**
- * A ready task in a word, as its card, its header, the home, the edge, the
+ * A ready task in a word, as its card, its header, the workspace, the edge, the
  * bar and a notification all say it. What a review after a merge found
  * comes first; then a review drafted; a change, or what waits for Ship,
- * whose lead's last work on its worker hasn't come home; what waits for
+ * whose lead's last work on its worker hasn't come back; what waits for
  * Ship; a task that isn't a change, finished. A change: its lead's answer,
  * unread, where no open pull request says more; a conflict that is the
  * person's (its lead couldn't resolve it, or wasn't asked); nothing built;
@@ -140,8 +140,8 @@ export const waitsToComeHome = (task: Pick<ReadyTask, 'kind' | 'notHome' | 'held
 export const readyWordOf = (task: ReadyTask): string => {
   if (task.afterMerge?.state === 'found') return foundWords(task.afterMerge.findings)
   if (task.kind === 'review' && !isAnswered(task.reviewing)) return kindWords.drafted
-  // Its lead's last work still on its worker: nothing of it ships or merges until it comes home.
-  if (waitsToComeHome(task)) return readyText.blocked
+  // Its lead's last work still on its worker: nothing of it ships or merges until it comes back.
+  if (waitsToComeBack(task)) return readyText.blocked
   if (task.held !== undefined) return kindWords.notShipped
   if (task.kind === 'plain' || task.kind === 'review') return kindWords.finished
   const latest = task.change ?? null
@@ -297,7 +297,7 @@ export const waitingOn = <T extends Placed, C extends Asked>(
   }
 }
 
-/** How many things wait on the person, each once: what the board's Needs you, its tab, the home, the edge and the Dock count. */
+/** How many things wait on the person, each once: what the board's Needs you, its tab, the workspace, the edge and the Dock count. */
 export const waitingCount = (on: Omit<WaitingOn<unknown, unknown>, 'unread'>): number =>
   on.waiting.length + on.issues.length + on.calls.length + on.ready.length + on.abandoned.length
 

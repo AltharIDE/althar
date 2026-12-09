@@ -17,13 +17,13 @@ the others and the agents do as it happens. Once written, it was checked against
 code and Linear's record to prove it wrong. What that found is folded in, and
 listed with the plan's weak points in [Review](#review).
 
-It is now one part of [the shape plan](shape.md), which says where homes run
+It is now one part of [the shape plan](shape.md), which says where workspaces run
 as Althar grows: positions become per project there (1.1), and in Althar
-Cloud the cloud's sync service speaks this protocol on its homes' behalf.
+Cloud the cloud's sync service speaks this protocol on its workspaces' behalf.
 
 ## In short
 
-1. **Every client keeps a store of the objects it may see.** The home keeps
+1. **Every client keeps a store of the objects it may see.** The workspace keeps
    it current by pushing the objects themselves, in one order, over the one
    socket each client already has. Screens read the store, and never wait on
    the network to show what is known. This is Linear's read path. The store
@@ -34,25 +34,25 @@ Cloud the cloud's sync service speaks this protocol on its homes' behalf.
    up by what changed. These are Linear's lazy collections, one level deep.
 3. **There are two kinds of object.** The first is records people edit
    together: a task's title and description, who is on it, a project's notes
-   and rules. The second is views the home works out: a task's card, a
+   and rules. The second is views the workspace works out: a task's card, a
    thread's item, a call. Clients edit the first and only read the second.
-   What the home works out from git, sessions and code hosts stays on the
-   home, written once.
+   What the workspace works out from git, sessions and code hosts stays on the
+   workspace, written once.
 4. **There are three kinds of write.**
    - A field of a shared record shows at once and holds until confirmed. The
-     home orders it, and the last writer wins. This is Linear's write path.
+     workspace orders it, and the last writer wins. This is Linear's write path.
    - Text several people type in at once goes through Yjs.
    - Anything that starts work or reaches outside Althar (start, stop, send,
      answer, merge, ship) stays a command, as now. It carries its id and,
      where it decides on what was read, an expected revision. It is never
      queued to run later while offline.
-5. **One writer per project stays.** A home on a laptop holds a person's
-   projects. In Althar Cloud, an organization's home holds its projects,
+5. **One writer per project stays.** A workspace on a laptop holds a person's
+   projects. In Althar Cloud, an organization's workspace holds its projects,
    behind the cloud's sync service ([the shape plan](shape.md)). The
    protocol is the same.
 6. **It builds on what is there.** That means the change feed's cursor and
    checkpoint, `WatchFrom` and `SnapshotRequired`, command ids and their
-   receipts, ids the window makes, held changes, the cards the home already
+   receipts, ids the window makes, held changes, the cards the workspace already
    keeps, and `@althar/access`.
 7. **No GraphQL.** One socket already carries every call at once, and loads
    of several collections go together in one call. The
@@ -95,8 +95,8 @@ was right then. It no longer holds:
 |---|---|---|
 | Where a read goes | A utility process on the same disk | Across the relay, a VPS or cellular, hundreds of milliseconds away |
 | Who changes things | The person and their agents | Every member and every member's agents |
-| Clients per home | A window or two | Every member's windows, phones and command lines |
-| What a change costs the home | One re-read per window | One re-read per client per change, so it grows with people times activity |
+| Clients per workspace | A window or two | Every member's windows, phones and command lines |
+| What a change costs the workspace | One re-read per window | One re-read per client per change, so it grows with people times activity |
 | Conflicts | None | Two people edit one task, press Start together, or type in one description |
 | What a client must know | What this person did | What anyone did, who did it, and who is here now |
 
@@ -121,10 +121,10 @@ sequenceDiagram
   R->>H: passed through
   H->>H: works those screens out again on its readers, git included
   H-->>P: whole snapshots, through the relay
-  Note over P,H: Every change costs each client another round trip and whole screens. Every client costs the home its projections again.
+  Note over P,H: Every change costs each client another round trip and whole screens. Every client costs the workspace its projections again.
 ```
 
-- **The phone marks Home stale on every change in the home,** and every read
+- **The phone marks Home stale on every change in the workspace,** and every read
   keyed to that project and that thread (`althar-mobile/src/data/queries.ts`,
   `link.onChange`). Whatever of them is on screen is read again whole, as
   often as every 120 ms while agents work.
@@ -138,13 +138,13 @@ sequenceDiagram
   `CARDS`, `AUTOMATIONS` and the rest); the phone's is a cruder copy. A new
   screen edits both, and each must stay true to what the runtime's
   projections read.
-- **Every client re-runs the home's projections.** These are
+- **Every client re-runs the workspace's projections.** These are
   `packages/runtime/src/read/queries/`: `standing.ts` and `thread.ts` are
   over 1,100 lines each, git included. The responsiveness run's
   `window.board` showed what one window's re-reads cost under agents' work.
   Every member's device multiplies it.
 - **The desktop window starts cold.** Its cache lives in memory for the
-  window's life (TanStack Query). As a client of a remote home, it opens by
+  window's life (TanStack Query). As a client of a remote workspace, it opens by
   reading across the network.
 
 ### What is there already
@@ -154,15 +154,15 @@ Most of what a Linear-style engine needs on the server is built:
 | Linear | Althar today |
 |---|---|
 | An ordered sync log, `lastSyncId` | `change_log.cursor`, added in the transaction that makes the change (`Ledger.record`, `Ledger.notify`) |
-| Catch up from a cursor, a full bootstrap when too far behind | `WatchFrom` from a place in each log, or `SnapshotRequired` for one log (`elsewhere`, `mismatch`, `too_old`) in `packages/runtime/src/api/home.ts` |
-| Nothing like it | A checkpoint on each entry, so a restored or moved home is caught rather than skipped (`FeedPosition`) |
+| Catch up from a cursor, a full bootstrap when too far behind | `WatchFrom` from a place in each log, or `SnapshotRequired` for one log (`elsewhere`, `mismatch`, `too_old`) in `packages/runtime/src/api/workspace.ts` |
+| Nothing like it | A checkpoint on each entry, so a restored or moved workspace is caught rather than skipped (`FeedPosition`) |
 | Ids made on the client | The window makes a project's id (`proj_` and a UUIDv7) |
 | No id to de-duplicate a resent transaction | Every command carries an id, and a retry is answered from the first one's receipt |
 | A local change held until the server's update has it | `usePress`, and rule 2 of [The UI is instant](../decisions/foundations.md#the-ui-is-instant) |
 | Model logic shared by client and server | `@althar/domain` and `@althar/contracts` (rule 4) |
 | An object worked out on the server and pushed | Partly: the card watcher keeps each task's card (`board_card_views`) and says `card` only where it came out different (`read/queries/cardWatcher.ts`) |
 | Only the latest of a fast-changing value | `Streaming` with `offset` deltas, and `newestOf` for what is sent whole |
-| Sync groups | `@althar/access`: roles, project access levels, `visibleProjects(index, actor, now)`, a signed access list the home enforces |
+| Sync groups | `@althar/access`: roles, project access levels, `visibleProjects(index, actor, now)`, a signed access list the workspace enforces |
 | Lazy collections that know whether they are whole | Made by hand for each screen: a thread's earlier pages, merged and dropped when its conversation's version moves (the desktop's `useConversation`, the phone's `src/data/pages.ts`); a board's newest settled, `GetOlderSettled` and `settledTotal` |
 
 What is missing: the feed names what changed but never carries it, and
@@ -200,9 +200,9 @@ workspaces make close to a million actions a day.
 | Sync groups and subscriptions | **Take**, as scopes (a project the person may see) and followed collections |
 | Full, partial and lazy loading | **Take**, as eager and lazy collections per scope |
 | Collections that know whether they are whole, filled from memory, disk, then the server, in batches | **Take**, one level deep: a parent and its members. Not Linear's nested partial indexes, and no query language on the client |
-| Clients work out every view from raw models | **Change.** The home keeps working out the views: cards, items, calls. Their inputs include git, sessions and code hosts, which no client holds. |
+| Clients work out every view from raw models | **Change.** The workspace keeps working out the views: cards, items, calls. Their inputs include git, sessions and code hosts, which no client holds. |
 | The log stores each action's entity | **Change.** The log stays identities. Objects are made as they are sent, once per revision, and only the newest of each goes. |
-| A schema hash forces a reload | **Change.** We can't make every client reload, since homes, desktops and phones ship apart. We use open unions, the wire check, and a projection number per kind instead. |
+| A schema hash forces a reload | **Change.** We can't make every client reload, since workspaces, desktops and phones ship apart. We use open unions, the wire check, and a projection number per kind instead. |
 | Edits replayed offline | **Leave** for intents (start, stop, send, answer, merge). Keep for fields. |
 | GraphQL mutations | **Leave.** One socket already carries every call at once. |
 | A native engine per mobile platform | **Leave.** One TypeScript store runs on the renderer and on Hermes. |
@@ -219,7 +219,7 @@ Linear's incidents say what to build in from the start:
 
 ## The design
 
-### The home: one order, each object made once
+### The workspace: one order, each object made once
 
 The log stays as it is: a cursor, a checkpoint, and the record's kind, id,
 revision and project. Each change also gains its **actor** (a person,
@@ -232,7 +232,7 @@ An **object** is what a screen is made of, of a kind the contract names:
 
 | Kind | What it is | Made by |
 |---|---|---|
-| `card` | A task as Home and its board show it (`BoardTask` with its project), with the calls it waits on, and where it shows: on Home or not, open or among the recently settled on its board. Or a project's own calls | The card watcher, which already has the card and its calls in hand when it decides to say `card`. Where it shows is the runtime's rule (`onHome`), so the home says it rather than each client working it out |
+| `card` | A task as Home and its board show it (`BoardTask` with its project), with the calls it waits on, and where it shows: on Home or not, open or among the recently settled on its board. Or a project's own calls | The card watcher, which already has the card and its calls in hand when it decides to say `card`. Where it shows is the runtime's rule (`onHome`), so the workspace says it rather than each client working it out |
 | `item` | A thread's item (`ThreadItem`) | What `GetThreadItems` reads (`read/queries/items.ts`) |
 | `project` | A project as listed (`ProjectSummary`), with the counts its board shows (`settledTotal`) | The projects' read |
 | `task` | The fields of a task people edit: title, description, who is on it | The record (Phase 4) |
@@ -291,7 +291,7 @@ sequenceDiagram
   D->>D: the store applies them, and screens redraw what changed
   P->>P: the store applies them, saved with the cursor
   B->>B: the store applies them
-  Note over D,B: No client reads again. The home works the card out once, however many are watching.
+  Note over D,B: No client reads again. The workspace works the card out once, however many are watching.
 ```
 
 ### Scopes: who gets what
@@ -299,20 +299,20 @@ sequenceDiagram
 A **scope** is what a watch is given. There are three:
 
 - **A project** the actor may see (`visibleProjects(index, actor, now)`).
-- **The home's own:** the projects as listed, plan usage, and this device.
+- **The workspace's own:** the projects as listed, plan usage, and this device.
 - **The person's own:** their drafts and asides.
 
 The fan-out checks access with the same functions the reads do. A test
 holds every object a watch is sent to the read that would return it to that
 actor (`policy/permissions/callAccess.ts`).
 
-- **Join.** A grant added: the home says `ScopeJoined`. The client reads that
+- **Join.** A grant added: the workspace says `ScopeJoined`. The client reads that
   project's eager collections (`GetCollections`) and carries on from its
   position.
 - **Leave.** A grant removed, a grant expired, or the project removed: the
-  home says `ScopeLeft`, and the client deletes that project's objects, in
+  workspace says `ScopeLeft`, and the client deletes that project's objects, in
   memory and on disk. Grants have a time, and nothing is written when one
-  runs out. So the home checks each at its expiry, on a loop started by name
+  runs out. So the workspace checks each at its expiry, on a loop started by name
   (`every`).
 - **A device offline when it leaves** deletes on its next connect. Until
   then, only bounded retention protects what it holds. The phone's plan
@@ -323,7 +323,7 @@ flowchart TB
   Device["A member's device"] --> Access["@althar/access<br/>visibleProjects(actor, now)"]
   Access --> A["Project A"]
   Access --> B["Project B"]
-  Own["The home's own<br/>projects as listed, plan usage, this device"] --> Eager
+  Own["The workspace's own<br/>projects as listed, plan usage, this device"] --> Eager
   A --> Eager["Eager collections, read at once<br/>open cards, calls, members,<br/>the newest settled"]
   A --> Lazy["Lazy collections, read as opened<br/>a thread's items, older settled"]
   Lazy -->|"while it is open"| Follow["Followed<br/>its members pushed"]
@@ -341,7 +341,7 @@ list a screen shows is one, or a filter over one:
 
 | Collection | Members, in order | Eager or lazy | What puts a member in it |
 |---|---|---|---|
-| A project's open cards | Its tasks not settled, in the order the home gives | Eager | Where the card shows, which the home says |
+| A project's open cards | Its tasks not settled, in the order the workspace gives | Eager | Where the card shows, which the workspace says |
 | A project's settled cards | Its settled tasks, newest first | The newest page eager, older pages lazy | Where the card shows |
 | A project's calls | Calls that wait on the person | Eager | The call's project |
 | A thread's items | Its items, by sequence | Lazy, newest page first | The item's thread |
@@ -349,7 +349,7 @@ list a screen shows is one, or a filter over one:
 | A project's notes | Its notes (Phase 4) | Lazy | The note's project |
 
 Home is a filter over every project's open cards and calls: a card shows
-there where the home says it does. The coordinator's cards are cards by id.
+there where the workspace says it does. The coordinator's cards are cards by id.
 
 - **Each collection knows its range:** which part of it the client holds, and
   as of which position. That is either all of it, or from one member to the
@@ -373,8 +373,8 @@ there where the home says it does. The coordinator's cards are cards by id.
   restored or forgotten (`ConversationView.version`). Then the collection's range is dropped and
   read again, as both clients do by hand now.
 - **It fills from the nearest place first:** memory, then disk, then the
-  home. Loads asked for within about 20 ms go in one `GetCollections` call,
-  naming several collections and the range each needs, and the home answers
+  workspace. Loads asked for within about 20 ms go in one `GetCollections` call,
+  naming several collections and the range each needs, and the workspace answers
   on its readers. This is the batching Linear's loader does, without GraphQL.
 - **What is open is followed.** A collection a screen holds is followed by
   the watch, so its members are pushed. One closed is let go after a short
@@ -382,7 +382,7 @@ there where the home says it does. The coordinator's cards are cards by id.
 - **A kept collection catches up by what changed.** The feed still names
   changes to a thread no watch follows, with the thread, so the store marks
   that collection out of date from that cursor. Opened again, it asks
-  `GetCollections` with `since`, and the home sends only the members changed
+  `GetCollections` with `since`, and the workspace sends only the members changed
   after it. That reads changes by thread (`change_log_of`'s `thread_id`),
   which needs an index on the thread and the cursor, in a migration. Past a
   bound, it reads the newest page again.
@@ -400,7 +400,7 @@ flowchart LR
   Disk --> Show
   Ensure -->|"partly, or out of date"| Gather["Gathered for 20 ms<br/>with other loads"]
   Gather --> Get["GetCollections<br/>a range, or since a position"]
-  Get --> Home["The home, on its readers"]
+  Get --> Home["The workspace, on its readers"]
   Home --> Write["Members and range written<br/>with the position"]
   Write --> Show
   Show --> Follow["Followed while open:<br/>new members pushed"]
@@ -437,9 +437,9 @@ stateDiagram-v2
   one in each log (`WatchFrom`). After `SnapshotRequired` it reads the scope again. For a kind
   whose projection number changed, it drops what it kept of that kind and
   reads it again.
-- **Reading again is spread out.** After a home is restored or moved, or
+- **Reading again is spread out.** After a workspace is restored or moved, or
   raises a projection number, every client reads again at once. They wait a random moment
-  first, and the home answers scopes on the background lane, a few at a time.
+  first, and the workspace answers scopes on the background lane, a few at a time.
   Linear's forced reload overloaded its API.
 
 ```mermaid
@@ -451,11 +451,11 @@ stateDiagram-v2
   Resuming --> Live: WatchFrom catches up
   Resuming --> Reading: SnapshotRequired (elsewhere, mismatch, too_old)
   Live --> Reconnecting: the socket dropped
-  Reconnecting --> Resuming: the home answers
+  Reconnecting --> Resuming: the workspace answers
   Live --> Reading: ScopeJoined
   Live --> Live: ScopeLeft, its objects deleted
   Live --> Refused: access refused
-  Refused --> [*]: everything kept for this home deleted
+  Refused --> [*]: everything kept for this workspace deleted
 ```
 
 ### Writes
@@ -466,7 +466,7 @@ flowchart TD
   Which -->|"a field of a shared record:<br/>a title, who is on it, a note"| Field["Field edit<br/>shown at once, kept until confirmed,<br/>sent in order, last writer wins"]
   Which -->|"text several people type in:<br/>a description, the project's notes"| Text["Shared text<br/>a Yjs update merged on the home,<br/>plain text kept for agents and search"]
   Which -->|"what starts work or reaches outside:<br/>start, stop, send, answer, merge, ship"| Intent["A command<br/>its id and expected revision,<br/>never queued while offline"]
-  Field --> Home["The home orders it, records it,<br/>and pushes the object to everyone"]
+  Field --> Home["The workspace orders it, records it,<br/>and pushes the object to everyone"]
   Text --> Home
   Intent --> Home
 ```
@@ -475,7 +475,7 @@ flowchart TD
 
 - **Each kind says which of its fields may be edited.** It names the
   permission needed and one function that applies the edit, in the contract.
-  Both the home and the client store run that function (rule 4).
+  Both the workspace and the client store run that function (rule 4).
 - **Edits are calls in their area's module**, as every call is
   (`EditTask`, `EditProjectNote`, …): the fields changed and the revision the
   editor saw. `RenameTask` folds into `EditTask`, and `EditProjectNote` takes
@@ -485,13 +485,13 @@ flowchart TD
   id, and the receipt answers it. The phone's `src/data/inputJournal.ts`
   already keeps a draft and the exact command it may have sent, id and all,
   across a killed app.
-- **The home applies edits in the order they arrive. The last writer wins,
+- **The workspace applies edits in the order they arrive. The last writer wins,
   field by field.** Where the field changed after the revision the editor
-  saw, the home still applies the edit, and tells the editor who changed it
+  saw, the workspace still applies the edit, and tells the editor who changed it
   meanwhile.
 - **A client re-applies its pending edits over each object that arrives.**
   It lets an edit go once an object names that edit as its cause.
-- **An edit the home refuses is taken back, with a line** (rule 3). Refused
+- **An edit the workspace refuses is taken back, with a line** (rule 3). Refused
   edits are a lack of access or a record that is gone.
 - **Undo** is another edit: each edit keeps the value it replaced.
 
@@ -514,10 +514,10 @@ sequenceDiagram
 #### Shared text
 
 - **A task's description and a project's notes become Yjs documents.** Each
-  is kept on the home beside its record. On each merge the home writes the
+  is kept on the workspace beside its record. On each merge the workspace writes the
   plain text into the record, so agents, search and older clients read text
   as now.
-- **An agent's edit to that text is a Yjs update made on the home,** so it
+- **An agent's edit to that text is a Yjs update made on the workspace,** so it
   merges with what people type.
 - **Updates travel on the socket for the documents open.** Who is typing,
   and where, goes on the presence channel.
@@ -568,7 +568,7 @@ sequenceDiagram
   object gains is optional. The wire check covers objects, since they are
   stream elements in `packages/contracts/api.schema.json`
   ([Clients of another version](../decisions/foundations.md#clients-of-another-version)).
-- **Each kind has a projection number,** in `ConnectionInfo`. A home that
+- **Each kind has a projection number,** in `ConnectionInfo`. A workspace that
   changes how it works out an object, rather than the object's shape, raises
   its kind's number, and clients drop and re-read that kind. This is
   Linear's schema hash and database version, one per kind, for clients we
@@ -588,9 +588,9 @@ sequenceDiagram
   - the pending edits over them, and each scope's position;
   - subscriptions for screens (`useSyncExternalStore`).
 - **Where it keeps objects:**
-  - memory, for a desktop on its own computer's home;
+  - memory, for a desktop on its own computer's workspace;
   - SQLite, on the phone, as `src/data/disk.ts` does now;
-  - IndexedDB, for a desktop on a remote home.
+  - IndexedDB, for a desktop on a remote workspace.
 - **Screens are selectors over it:**
   - Home: a filter over every project's open cards and calls;
   - a board: a project's open and settled cards, and its calls;
@@ -602,7 +602,7 @@ sequenceDiagram
   `src/data/queries.ts` on the phone.
 - **Screens subscribe by key, not through MobX.** Linear's models are MobX
   observables because a Linear client works out its own graph: it follows
-  references between models and edits their fields in place. Here the home
+  references between models and edits their fields in place. Here the workspace
   works out the views and sends each one whole, made once per revision. So
   the store keeps read-only objects and replaces one when it changes. A
   screen subscribes to what it reads (an object, a collection, or a selector
@@ -637,7 +637,7 @@ sequenceDiagram
   - **More than half of it is a query engine we wouldn't use.** That means a
     builder, a compiler and optimizer, joins, grouping, and incremental
     views (`@tanstack/db-ivm`). A client that works out its own views needs
-    them. Here the home works the views out, and a screen filters the
+    them. Here the workspace works the views out, and a screen filters the
     objects it was sent. Bundled with esbuild, minified, with React left
     out, `createCollection` alone is 118 KB (36 KB gzipped). With
     `useLiveQuery` it is 235 KB (73 KB gzipped).
@@ -689,17 +689,17 @@ sequenceDiagram
 
 ### In the cloud
 
-- **[The shape plan](shape.md) decides where projects live there:** a home
+- **[The shape plan](shape.md) decides where projects live there:** a workspace
   per project, and the cloud's sync service, which speaks this protocol to
   every client and fans objects out by access with `althar-access`, the
-  same rules every home runs.
+  same rules every workspace runs.
 - **No Postgres authority.** An earlier version of this plan ended with a
-  cloud home on Postgres, as doc 07 had. The desktop can't run Postgres, and
-  each project would still have one running home, so every home keeps
+  cloud workspace on Postgres, as doc 07 had. The desktop can't run Postgres, and
+  each project would still have one running workspace, so every workspace keeps
   SQLite.
 - **Zero isn't used.** Its 1.0 shipped in June 2026, and its
   server-authoritative mutators are this design's. But it needs Postgres and
-  can't serve the home on a person's own computer, so it would split one
+  can't serve the workspace on a person's own computer, so it would split one
   protocol in two.
 - **Linear's scale work comes with Linear's scale:** cached bootstrap dumps,
   change data capture, and an index for the read path.
@@ -711,12 +711,12 @@ sequenceDiagram
 - Queuing intents offline.
 - Clients reading raw tables or working out cards.
 - A second database on workers.
-- Two-way sync between homes.
+- Two-way sync between workspaces.
 
 ## Phases
 
 Sizes are effort, not dates: S is days, M a week or two, L several weeks.
-Every step keeps reading again as the fallback, so a client or a home of
+Every step keeps reading again as the fallback, so a client or a workspace of
 another release, or a kind not yet pushed, works as now.
 
 ```mermaid
@@ -727,13 +727,13 @@ flowchart LR
   G --> P3["Phase 3<br/>Many people:<br/>who did it, presence, load"]
   P2 --> P3
   P3 --> P4["Phase 4<br/>Editing together:<br/>field edits, then shared text"]
-  P4 -.-> P5["The shape plan<br/>an organization's home<br/>in Althar Cloud"]
+  P4 -.-> P5["The shape plan<br/>an organization's workspace<br/>in Althar Cloud"]
 ```
 
 ### Phase 0: measure, one rule, the phone resumes
 
 - **0.1 Measure (S).** For each client: reads per change, bytes a minute,
-  and the time from a change to the screen. For the home: read time per
+  and the time from a change to the screen. For the workspace: read time per
   extra watching client. Measure on a phone through the relay with three
   agents at work, and on the responsiveness run's store: 400 tasks, a thread
   of 5,000 items, a coordinator of 2,000, and a million changes. What can be
@@ -760,7 +760,7 @@ down, with no change to the wire.
 - **1.1 Who and why beside each change (S).** Each change's actor and the
   command that caused it, in a table beside `change_log`, written by the
   ledger from the command's context.
-- **1.2 Each object made once (M).** The home keeps what it made by kind,
+- **1.2 Each object made once (M).** The workspace keeps what it made by kind,
   id and revision. `card` comes from the watcher, `item` from `items.ts`,
   `project` from the projects' read. Each is encoded once per revision.
 - **1.3 On the wire (S).** `objects` on `Watch` and `WatchFrom`, `deltas` on
@@ -775,7 +775,7 @@ down, with no change to the wire.
 - **1.6 An object equals its read (S).** In the runtime's tests, for every
   object the feed sends, a read at the same cursor gives the same object.
 
-Done when a card that moves makes no read on a phone, and the home's read
+Done when a card that moves makes no read on a phone, and the workspace's read
 time per extra watching client stays flat.
 
 ### Phase 2: a store on every client
@@ -788,7 +788,7 @@ time per extra watching client stays flat.
   while an agent streams. Neither the package nor MobX is used
   ([The client store](#the-client-store)).
 - **2.1 `@althar/client-store` (M):** objects and collections, with memory
-  and SQLite, tested against a fake home (the phone's `tests/fakeHome.ts`).
+  and SQLite, tested against a fake workspace (the phone's `tests/fakeHome.ts`).
   Screens read it only through its own API.
 - **2.2 `GetCollections` (M).** Several collections in one call, each by
   range or since a position, with the position it read at. Its `since` needs
@@ -797,7 +797,7 @@ time per extra watching client stays flat.
   and threads' items. It reads every project it holds offline, not only the
   screens it visited. Bounds are set from 0.1.
 - **2.4 The desktop on the store (M).** The same screens, in IndexedDB on a
-  remote home and in memory on its own computer's.
+  remote workspace and in memory on its own computer's.
 - **2.5 Hand-kept maps retire (S).** `feed.ts`'s sets shrink to what isn't
   synced, and a measure of them falls.
 - **2.6 Pages made by hand retire (S).** The phone's `useEarlier`
@@ -810,7 +810,7 @@ was known, and a cold phone shows every visible project's board.
 
 ### Phase 3: many people
 
-- **3.1 Fan-out by access (M). No member connects to a home before this
+- **3.1 Fan-out by access (M). No member connects to a workspace before this
   lands.**
   - Every watch carries its actor. Objects, changes, streaming and presence
     go only where `visibleProjects` allows.
@@ -829,7 +829,7 @@ was known, and a cold phone shows every visible project's board.
     and resumes the log from its position.
   - Measured with many simulated clients on the responsiveness run's store.
 
-Done when 20 watching clients cost the home about what two do (the number is
+Done when 20 watching clients cost the workspace about what two do (the number is
 set from 0.1), and no test finds an object sent where its read is refused.
 
 ### Phase 4: editing together
@@ -846,7 +846,7 @@ set from 0.1), and no test finds an object sent where its read is refused.
 - **4.3 Changed under you (S).** From the revision the editor saw, the editor
   is told who changed the field meanwhile.
 - **4.4 Shared text (L).** Yjs for descriptions and notes:
-  - each document kept on the home, its plain text written into the record;
+  - each document kept on the workspace, its plain text written into the record;
   - agents' edits made through it;
   - who is typing, and where, on presence.
   Only once 4.1–4.3 have shipped, and people are measured typing in the same
@@ -858,7 +858,7 @@ and nothing either typed is lost without a line saying so.
 
 ### Then: the cloud
 
-An organization's home in Althar Cloud, and the cloud's sync service
+An organization's workspace in Althar Cloud, and the cloud's sync service
 speaking the same protocol, with positions per project. That is [the shape
 plan](shape.md)'s, not this one's.
 
@@ -886,9 +886,9 @@ plan](shape.md)'s, not this one's.
 | An object goes where its read is refused (Linear, March 2026) | 3.1 holds every fan-out to the read's check, and gates members connecting |
 | Every client reads again at once (Linear, January 2024) | A random wait, scopes on the background lane, a projection number per kind rather than one for all |
 | A phone holds too much | Bounds per collection, the least recently opened let go first, and only followed collections pushed |
-| A client and a home of other releases | Objects are additive; open union of kinds; reading again is the fallback |
+| A client and a workspace of other releases | Objects are additive; open union of kinds; reading again is the fallback |
 | Two ways to keep a screen current, for ever | Reading again is today's way, kept small; per kind, it goes once every supported client takes objects |
-| The home's thread under many watchers | Objects made on the readers, encoded once, sent off the writer (3.5) |
+| The workspace's thread under many watchers | Objects made on the readers, encoded once, sent off the writer (3.5) |
 | Our store meets bugs TanStack DB has already fixed | 2.0 ports the cases its oracle tests cover, and the random test above holds every whole collection to a fresh read |
 | Pending edits replayed after a re-pair, under another identity | Pending edits are bound to their home and device. After a re-pair they are shown for the person to send again, never sent by themselves (the phone's plan) |
 
@@ -910,9 +910,9 @@ What the check found, and what changed:
    says one rule decides, on both sides. So the card says where it shows,
    worked out on the home.
 3. **`WatchFrom` takes no `deltas`.** Only `Watch` does, so the phone and a
-   window on a remote home are sent an agent's message whole each time it
+   window on a remote workspace are sent an agent's message whole each time it
    grows. 1.3 adds it, since every member's device would be sent the same.
-4. **A window on its own computer's home watches with `Watch`, not
+4. **A window on its own computer's workspace watches with `Watch`, not
    `WatchFrom`.** Objects go on both.
 5. **A board's settled count would go stale once cards are patched in rather
    than read.** The `project` object carries the counts a board shows.
@@ -931,7 +931,7 @@ Raised after the plan was pushed:
   version and catching up `since` a position (Collections, 2.2, 2.6).
 - **Linear keeps its models in MobX. Should the store?** No. MobX fits
   models a client edits in place and follows references between. This
-  plan's objects come whole from the home, and screens subscribe to them by
+  plan's objects come whole from the workspace, and screens subscribe to them by
   key, as the window already does. MobX would add a second model of each
   kind beside the contract's. It would also hide edits from
   `althar/press-at-once`, and React Compiler can't compile `observer`
@@ -943,7 +943,7 @@ Raised after the plan was pushed:
   waits, a change someone else made to another field stays hidden. Many
   people editing the same records is the premise of this plan, so that
   difference rules the package out unless we fork its state core. Second,
-  more than half of it is a query engine that the home's views make
+  more than half of it is a query engine that the workspace's views make
   unnecessary: 118 KB minified for collections alone, 235 KB with live
   queries. What we lose is fixes arriving with updates, so 2.0 ports the
   cases its tests cover. It is worth asking again if clients ever need
@@ -982,7 +982,7 @@ Choices it weighed, and kept:
 15. **Phase 1 isn't wasted once Phase 2 lands.** Objects on the feed are what
     the store is made of. Patching what clients hold (1.4) pays on its own if
     Phase 2 waits, and the store then replaces it.
-16. **A desktop on its own computer's home gets the store too, in memory.**
+16. **A desktop on its own computer's workspace gets the store too, in memory.**
     Reads there are fast, and the decision this amends was right about that.
     But the store removes the maps kept by hand and the re-reads under
     agents' work, and with members connected, that window is one of many.
@@ -995,7 +995,7 @@ Where the plan is weakest:
 - **Last writer wins loses an edit.** Until 4.4, a description is one
   field, so two people saving it at once keep only the later. The other is
   told, by name, but their words are only in their own undo.
-- **Screens the home makes no objects for gain nothing:** settings,
+- **Screens the workspace makes no objects for gain nothing:** settings,
   connections and a thread's head stay read again. That is most screens by
   count, if few by traffic.
 - **It is months of work.** Phases 2, 3 and 4 are each several weeks, and

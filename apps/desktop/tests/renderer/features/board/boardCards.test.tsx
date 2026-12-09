@@ -571,7 +571,7 @@ describe('the dock, for each', () => {
     withServices(<Docked target={target} onTask={onTask} />, client)
     return { client, onTask, docked: async () => within(await screen.findByRole('complementary', { name: 'Beside the board' })) }
   }
-  /** The task a call waits on, on the board with it: a call waits on its task's card, as the home holds it. */
+  /** The task a call waits on, on the board with it: a call waits on its task's card, as the workspace holds it. */
   const asking = task({ taskId: 't3', threadId: 'th3', title: 'Ship it', phase: 'waiting', step: 'implement' })
 
   it('opens a question in its task, where it was asked, with nothing to answer here', async () => {
@@ -717,7 +717,7 @@ describe('the board’s model', () => {
       ),
     })
     const { result, rerender } = boardOf(client, 'p1')
-    // In the home's order, which places one settled at no known time by when it was made.
+    // In the workspace's order, which places one settled at no known time by when it was made.
     await waitFor(() => expect(result.current.board?.tasks.map((work) => work.taskId).toSorted()).toEqual(['s0', 's00', 's1']))
     expect(result.current.moreSettled).toBe(true)
     // Another project's board has none of this one's settled work.
@@ -848,7 +848,7 @@ describe('a card whose task runs on a worker', () => {
     expect(await screen.findByText('Runs on hermes-box')).toBeTruthy()
     expect(cardOf('On hermes').getByText('Runs on hermes-box')).toBeTruthy()
     expect(cardOf('On atlas').getByText('Runs on atlas, offline')).toBeTruthy()
-    // Its plan says it runs on the home, whatever orion still holds.
+    // Its plan says it runs on the workspace, whatever orion still holds.
     expect(cardOf('Moved home').queryByText(/^Runs on/)).toBeNull()
     expect(cardOf('On the home').queryByText(/^Runs on/)).toBeNull()
     expect(screen.queryByText(/orion/)).toBeNull()
@@ -907,15 +907,15 @@ describe('a card whose task runs on a worker', () => {
 })
 
 describe('a card of a change whose last work is still on its worker', () => {
-  const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+  const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back. Ship and Merge wait for it.'
   const passed = change({ draft: false, checks: { outcome: 'passed', passed: 1, failed: 0, running: 0, total: 1, failing: [], list: [] } })
 
-  it('says it isn’t ready to accept, and why, with nothing to press until the work comes home', () => {
+  it('says it isn’t ready to accept, and why, with nothing to press until the work comes back', () => {
     const { unmount } = render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed }))} />)
     expect(screen.getByText('Ready to accept')).toBeTruthy()
     expect(screen.getByText('Accept and merge')).toBeTruthy()
     unmount()
-    render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed, notHome: away }))} />)
+    render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed, notInWorkspace: away }))} />)
     expect(screen.getByText('Not ready to accept')).toBeTruthy()
     expect(screen.getByText(away)).toBeTruthy()
     expect(screen.queryByText('Accept and merge')).toBeNull()
@@ -926,12 +926,12 @@ describe('a card of a change whose last work is still on its worker', () => {
     const ships = render(<BoardCard {...readyCardOf(task(held))} />)
     expect(screen.getByText('Ship')).toBeTruthy()
     ships.unmount()
-    const waits = render(<BoardCard {...readyCardOf(task({ ...held, notHome: away }))} />)
+    const waits = render(<BoardCard {...readyCardOf(task({ ...held, notInWorkspace: away }))} />)
     expect(screen.getByText('Not ready to accept')).toBeTruthy()
     expect(screen.getByText(away)).toBeTruthy()
     expect(screen.queryByText('Ship')).toBeNull()
     waits.unmount()
-    render(<BoardCard {...readyCardOf(task({ phase: 'ready', kind: 'plain', notHome: away }))} />)
+    render(<BoardCard {...readyCardOf(task({ phase: 'ready', kind: 'plain', notInWorkspace: away }))} />)
     expect(screen.queryByText(away)).toBeNull()
   })
 })

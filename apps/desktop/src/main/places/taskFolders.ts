@@ -220,9 +220,9 @@ export const stateOf = async (place: {
 }): Promise<TaskFolders> => {
   // Home as given and as the disk has it, links followed (a Mac's /var is /private/var): a folder under either is shown from ~.
   const realHome = await real(place.home)
-  const homeOf = (path: string) => (inside(path, realHome, place.platform) ? realHome : place.home)
-  const show = (path: string) => shownAt(path, homeOf(path), place.platform)
-  const crumbs = (path: string) => crumbsOf(path, homeOf(path), place.platform)
+  const workspaceOf = (path: string) => (inside(path, realHome, place.platform) ? realHome : place.home)
+  const show = (path: string) => shownAt(path, workspaceOf(path), place.platform)
+  const crumbs = (path: string) => crumbsOf(path, workspaceOf(path), place.platform)
   const problem = place.env === undefined && place.chosen !== null ? await usable(place.chosen, place.platform) : null
   const folder = place.env ?? (place.chosen !== null && problem === null ? place.chosen : place.fallback)
   const shown = place.chosen !== null && place.env === undefined ? place.chosen : folder

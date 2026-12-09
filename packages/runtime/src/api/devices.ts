@@ -14,7 +14,7 @@ import { AdminListener, isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
 /**
- * Which clients may reach the home: pairing a device, the phone, reaching it from anywhere through Althar's relay, and
+ * Which clients may reach the workspace: pairing a device, the phone, reaching it from anywhere through Althar's relay, and
  * the devices and sockets registered. Includes the connection info a client reads about itself.
  */
 export const devicesHandlers = ({ identity, api }: ApiKit) =>
@@ -37,16 +37,16 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
           Effect.gen(function* () {
             // Where each log the connection may see stands now: what it watches from, after its first reads.
             const { places } = yield* queries.positionsAt(yield* queries.cursor)
-            // Where the home can be reached away from its network, so a device paired before its relay was on learns it.
+            // Where the workspace can be reached away from its network, so a device paired before its relay was on learns it.
             const relays = yield* pairings.relays()
             return {
               identity,
               hostDeviceId: instance.deviceId,
               apiVersion: API_VERSION,
               appVersion: config.appVersion,
-              positions: wirePositions(instance.homeId, places),
+              positions: wirePositions(instance.workspaceId, places),
               ...(identity.role === 'socket' ? { calls: [...socketCallsOf(listener && isAdmin(identity, instance))] } : {}),
-              // What this home has, so a client of a newer release makes none of what it doesn't.
+              // What this workspace has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],
               ...(relays.length === 0 ? {} : { relays: [...relays] }),
               // How each kind of object the feed sends is worked out: a client drops a kind whose number moved.

@@ -38,7 +38,7 @@ export const MemoryShort: Story = { args: { load: LOAD_MEMORY_SHORT, agents: AGE
 export const FewerForTheCpu: Story = { args: { load: LOAD_NEAR_MAX, agents: AGENTS_FEWER_CPU } }
 export const NothingRunning: Story = { args: { load: LOAD_NOTHING_RUNNING, agents: AGENTS_IDLE } }
 /**
- * A home with workers: each under the home's readings, where it stands; a row opens it in Settings › Computers. The
+ * A workspace with workers: each under the workspace's readings, where it stands; a row opens it in Settings › Computers. The
  * agents' number counts those on its workers too, and says how many run there.
  */
 export const WithWorkers: Story = {
@@ -53,7 +53,7 @@ export const WithWorkers: Story = {
     await expect(args.onWorker).toHaveBeenCalledWith(LOAD_WORKERS[1]?.id)
   },
 }
-/** Where its agents can't be read, as from a home on an older Althar: CPU and memory alone. */
+/** Where its agents can't be read, as from a workspace on an older Althar: CPU and memory alone. */
 export const AgentsUnknown: Story = { args: { agents: null } }
 /** Just opened: one reading. */
 export const FirstReading: Story = { args: { load: LOAD_FIRST_READING } }

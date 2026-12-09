@@ -59,7 +59,7 @@ export interface RepositoryPickProps {
   picked: readonly string[]
   /** Ticks a repository, or unticks it. */
   onPick: (id: string) => void
-  /** Asks for a folder to add; without it, only those found are offered, as on a home on another computer. */
+  /** Asks for a folder to add; without it, only those found are offered, as on a workspace on another computer. */
   onAdd?: () => void
   className?: string
   text?: Partial<RepositoryPickText>

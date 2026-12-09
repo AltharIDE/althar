@@ -18,7 +18,7 @@ import l from './WhatsNew.module.css'
 
 /*
  * What's new, after an update: the release on Althar's own light, the one
- * the launch and the home at rest stand on, with the mark coming up in
+ * the launch and the workspace at rest stand on, with the mark coming up in
  * halftone, the version the person came from, and the release's lead large
  * over it; no buttons. Then the lead drawn, where it has a picture; the rest
  * of what's new as tiles, each with its small picture where it has one; what

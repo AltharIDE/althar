@@ -32,7 +32,7 @@ describe('private durable host files', () => {
     expect(readdirSync(root)).toEqual([])
   })
 
-  it('tightens only its own directory and refuses non-directories and absent homes', async () => {
+  it('tightens only its own directory and refuses non-directories and absent workspaces', async () => {
     const root = temporary()
     const directory = join(root, 'private')
     await expect(privateDirectory(parse(root).root, true)).rejects.toMatchObject({ code: 'UnsafePermissions' })

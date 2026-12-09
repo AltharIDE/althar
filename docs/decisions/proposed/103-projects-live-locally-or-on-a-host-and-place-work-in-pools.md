@@ -20,7 +20,7 @@
   sign-ins a host can use.
   Also amends [ADR-003](../foundations.md#the-shell-and-the-runtime) (remote project connections),
   [ADR-028](../packaging.md#off-a-mac-windows-and-the-keyring) (headless sealing),
-  [ADR-091](../workspaces-and-runs.md#local)
+  [ADR-091](../folders-and-runs.md#local)
   (Local belongs to a particular computer), and
   [ADR-100](../desktop-app.md#a-web-page-beside-the-conversation)
   (forwarded previews). Except for the accepted subset recorded in Foundations,
@@ -38,16 +38,16 @@
 
 ## Decision
 
-Separate the project's home, its task compute and the device showing it.
+Separate the project's workspace, its task compute and the device showing it.
 The same app can show local, self-hosted and Althar-hosted projects.
 
 | Part | Owns | Can run on |
 | --- | --- | --- |
-| Project home | Canonical state, conversations, always-on coordinator, scheduling and asks | This computer, another computer the person owns, an organization's own server, or Althar Cloud, with a home for each project there |
-| Worker | A task's agents, workspaces, commands, builds and runs | This computer, personal remote hosts, or managed cloud hosts |
+| Project workspace | Canonical state, conversations, always-on coordinator, scheduling and asks | This computer, another computer the person owns, an organization's own server, or Althar Cloud, with a workspace for each project there |
+| Worker | A task's agents, folders, commands, builds and runs | This computer, personal remote hosts, or managed cloud hosts |
 | Client | Presentation, the person's input, local editor and browser | Desktop, and later phone or web |
 
-A home can also be a worker. In fully local use these parts stay on one
+A workspace can also be a worker. In fully local use these parts stay on one
 computer, with the utility process and MessagePorts Althar has today.
 Nothing requires an account, relay or remote machine for that use.
 
@@ -66,12 +66,12 @@ flowchart TB
     UI -.-> Relay
     Phone -.-> Relay
     Relay -.-> Home
-    Sync[Althar Cloud sync service: the only way to a home in the cloud]
+    Sync[Althar Cloud sync service: the only way to a workspace in the cloud]
     UI -.-> Sync
     Phone -.-> Sync
     Sync -.-> Home
-    subgraph Authority[Project home: this computer, own host, or Althar Cloud with one per project]
-        Home[TypeScript/Node home, coordinator and scheduler]
+    subgraph Authority[Project workspace: this computer, own host, or Althar Cloud with one per project]
+        Home[TypeScript/Node workspace, coordinator and scheduler]
         DB[(SQLite and durable artifacts)]
         Home --> DB
     end
@@ -87,11 +87,11 @@ flowchart TB
 
 ### One project authority, several clients
 
-The home is the only writer of its project record. Desktop clients, CLI
+The workspace is the only writer of its project record. Desktop clients, CLI
 clients and workers never open its SQLite file. On the person's own computer
 or server, and on an organization's, its profile can hold several projects,
 as now, with no database or process per project. In Althar Cloud too, an
-organization's home holds its projects, the same runtime, and clients reach
+organization's workspace holds its projects, the same runtime, and clients reach
 it through Althar Cloud's sync service, never directly
 ([the shape](../../plans/shape.md)).
 Project ids are resolved with their home, rather than treated as local paths.
@@ -99,21 +99,21 @@ Project ids are resolved with their home, rather than treated as local paths.
 Keep SQLite's exclusive lock and backups. Do not put it on a network share,
 replicate a writable copy to each client, or have every worker start the
 whole orchestration layer. Workers keep only their execution journal,
-workspace bytes and pending uploads. Several Macs see the same ordered
+folder bytes and pending uploads. Several Macs see the same ordered
 record through the API. Commands carry ids and expected revisions;
 reconnection never blindly repeats a merge, push or other external effect.
 
-The coordinator is always on at the home. Leads and the coordinator share
+The coordinator is always on at the workspace. Leads and the coordinator share
 one pool of tools and MCP servers. Placement changes where a tool executes,
 not which role is allowed to use it.
 
-A remote home continues while a client sleeps, quits or updates. Reconnect
+A remote workspace continues while a client sleeps, quits or updates. Reconnect
 reads changes from a durable cursor, or refreshes a snapshot when that cursor
 is too old, then resumes live events. Pending asks remain in their threads
-and Needs you. A local home still depends on that computer being awake and
+and Needs you. A local workspace still depends on that computer being awake and
 running; a relay or remote worker does not change that fact.
 
-Moving a project home is a stopped, versioned export/import: state, artifact
+Moving a project workspace is a stopped, versioned export/import: state, artifact
 manifest, repository bindings and pending inputs, with accounts rebound at
 the destination. Fence and retire the old writer before enabling the new
 one. No automatic migration or two-way database sync in the first slice.
@@ -123,7 +123,7 @@ one. No automatic migration or two-way database sync in the first slice.
 #### Worker ownership and access
 
 Every pool has one owner, either a person or an organization. The
-[existing project owner contract](../../../packages/contracts/src/homes/identities.ts)
+[existing project owner contract](../../../packages/contracts/src/workspaces/identities.ts)
 already represents both kinds of owner. Use the durable person identity
 for personal projects and private worker pools. Linking a cloud account
 adds a login and billing relationship for managed services while retaining
@@ -131,11 +131,11 @@ the person's existing local identity. An organization has its own
 ownership and billing records. Its members act through their individual
 accounts with roles granted by the organization.
 
-The home is the project writer and scheduler. A project and its home have
-an owner scope, and projects in a home initially share that scope. Keep
-ownership separate from the home ID, machine and endpoint. Moving the
-home preserves project and pool ownership. One computer can serve a
-personal home and attach as a client to a company home, one the
+The workspace is the project writer and scheduler. A project and its home have
+an owner scope, and projects in a workspace initially share that scope. Keep
+ownership separate from the workspace ID, machine and endpoint. Moving the
+workspace preserves project and pool ownership. One computer can serve a
+personal workspace and attach as a client to a company workspace, one the
 organization runs on its own server. The company's projects in Althar
 Cloud are reached through its sync service instead. Each connection
 uses the identity and grants for its own home.
@@ -143,28 +143,28 @@ uses the identity and grants for its own home.
 A worker registration belongs to a pool. For private capacity the owner
 administers its workers. For managed capacity Althar operates the
 machines and allocates workers for the owner's pool. A pool grants
-specific homes and projects access. Within a home, a project can use its
+specific workspaces and projects access. Within a workspace, a project can use its
 owner's approved pools, subject to the person's role and the project's
 placement policy. Personal Linux workers enroll separately with each
-home. One Linux user account can hold one active agent lease at a time,
-including across homes. A shared managed pool will need an allocator that
+workspace. One Linux user account can hold one active agent lease at a time,
+including across workspaces. A shared managed pool will need an allocator that
 reserves resources across workers and checks the project’s grants.
 
-The selected project determines the owner scope before the home resolves
+The selected project determines the owner scope before the workspace resolves
 eligible pools. Check the authenticated person's permission, the project
-and home grant, capacity, and the payer's limit before dispatch. A worker
+and workspace grant, capacity, and the payer's limit before dispatch. A worker
 receives credentials for the authorized project and attempt. Keep work,
 secrets and artifacts within that scope. Revocation blocks new
-admissions. The home applies the existing lease and cancellation policy
+admissions. The workspace applies the existing lease and cancellation policy
 to work already admitted.
 
 | Situation | Pool available to the project | Who pays |
 | --- | --- | --- |
 | Personal Pro user runs a personal project in Althar Cloud | Their personal managed pool, provided when they link their cloud account | Their personal cloud account |
 | The same user runs a personal project on their own worker | Their personal private pool | They operate their machine |
-| The same user opens a company project from the company home | A company pool approved for that project, subject to their company role | The company operates private capacity or pays for its managed capacity |
+| The same user opens a company project from the company workspace | A company pool approved for that project, subject to their company role | The company operates private capacity or pays for its managed capacity |
 
-Managed admissions record the payer and cap with the project, home,
+Managed admissions record the payer and cap with the project, workspace,
 pool and attempt. Reuse the same reservation and receipt for delivery
 retries. Membership changes affect future authorization while historic
 receipts retain the payer recorded at admission. A personal plan can
@@ -179,35 +179,35 @@ collaboration ships.
 #### Placement
 
 The first worker placement contract uses a project's enrolled workers and
-their connected providers and availability. The home reads repository
+their connected providers and availability. The workspace reads repository
 requirements from the task. Desktop uses the same eligibility rules as the
-home and shows where the lead runs before Start. The home rechecks the
+workspace and shows where the lead runs before Start. The workspace rechecks the
 choice when it accepts the plan. Taking a plan back to Hold lets the person
 choose its place again.
 
 | Capability | On the home today | On an enrolled worker today |
 | --- | --- | --- |
 | Task shape | Worktree or existing checkout, one or several repositories, private copies | Implement lead in separate worktrees for up to eight repositories |
-| Other roles | Coordinator, helpers, reviewers and pull request reviews | Helpers can join the lead’s checkout or use a separate copy on the same worker. The home runs the coordinator and reviews. |
-| Execution environment | Althar-managed setup, runs, skills, configured MCP and local platform tools | The Linux worker’s installed toolchain, provider account and project setup. Built-in and selected HTTP MCP tools connect through the home. Selected command-based MCP tools use executables registered on the worker. Codex and Claude leads and helpers can load selected skills. |
+| Other roles | Coordinator, helpers, reviewers and pull request reviews | Helpers can join the lead’s checkout or use a separate copy on the same worker. The workspace runs the coordinator and reviews. |
+| Execution environment | Althar-managed setup, runs, skills, configured MCP and local platform tools | The Linux worker’s installed toolchain, provider account and project setup. Built-in and selected HTTP MCP tools connect through the workspace. Selected command-based MCP tools use executables registered on the worker. Codex and Claude leads and helpers can load selected skills. |
 | State and output | Task state, approvals, worktrees and managed runs | Agent messages, Git changes, managed command output, private HTTP and WebSocket previews, verified local Git copies and named files from an active checkout |
-| Assignment | The task's own home | An available worker granted access to the project that advertises the lead's provider |
+| Assignment | The task's own workspace | An available worker granted access to the project that advertises the lead's provider |
 
 Linux workers now report their platform, architecture, usable CPU cores,
-available memory and workspace volume space over the authenticated lease.
-The home offers automatic selection for an eligible project worker and
+available memory and folder volume space over the authenticated lease.
+The workspace offers automatic selection for an eligible project worker and
 resolves that choice again at Start. The worker reserves one execution
 lease. A Linux worker account takes a local lock before accepting the
 checkout transfer. It checks the previous systemd unit and its process
-group before admitting another run. Two homes with the same worker account
-share this limit. A busy worker can refuse the start before the home sends
+group before admitting another run. Two workspaces with the same worker account
+share this limit. A busy worker can refuse the start before the workspace sends
 the checkout.
 Mac and Windows worker services and requirements for specialized toolchains
 still need their own platform support.
 
-The worker must eventually describe the tools, workspace shapes and
+The worker must eventually describe the tools, folder shapes and
 runtime safeguards it can provide. Placement can then explain the first
-unmet requirement while keeping the person's choice and the home as the
+unmet requirement while keeping the person's choice and the workspace as the
 authority for admission.
 
 A project names the pools it may use. A pool supplies private workers or
@@ -219,7 +219,7 @@ project-scoped grant.
 Place each new task on an eligible worker across those pools. Check required
 platform, repository access, credentials and capacity first; prefer prepared
 source and caches, then available capacity. Reserve resources atomically at
-the worker so two homes cannot both count the same spare memory. Limits
+the worker so two workspaces cannot both count the same spare memory. Limits
 include host concurrency, disk reserve, per-project concurrency and any
 person-set spending cap. An unavailable eligible worker leaves the task
 waiting with its reason. Never spill into a pool the project isn't assigned,
@@ -248,12 +248,12 @@ greyed out with why, and refuses a run with the same words; Bun, Node, pnpm and 
 own folder before a task's setup; anything else its lead installs into its own
 folders, asking the person before root, and records as the project's setup for
 workers. A worker task's model picker offers that worker's models only. A
-running task moves between the home and its workers, or between workers, from
-its menu, between its lead's turns: the worker's work comes home first, its
+running task moves between the workspace and its workers, or between workers, from
+its menu, between its lead's turns: the worker's work comes back first, its
 lead starts afresh where it runs now with a handover, and where its model
 isn't offered there the person picks one that is. Where the worker can't bring
-its work home, the task stays where it runs unless the person says to move
-from what its last turn brought home. This is the handoff above,
+its work back, the task stays where it runs unless the person says to move
+from what its last turn brought back. This is the handoff above,
 between turns rather than mid-attempt.
 
 Pools express placement. Confidentiality also needs separate credentials,
@@ -263,12 +263,12 @@ client's general pool merely because both belong to the same person.
 
 ### Local, runs, files and the editor
 
-The first Desktop copy action downloads the home’s verified Git bundle for
+The first Desktop copy action downloads the workspace’s verified Git bundle for
 each task repository. The worker returns its commit, working files and
-staged files under one checkpoint. The home verifies all three before
+staged files under one checkpoint. The workspace verifies all three before
 packaging them and keeps its own staging area separate. Desktop verifies
 each digest and keeps the copy in its own folder. If the worker cannot checkpoint, the
-person can deliberately choose the home’s current mirror.
+person can deliberately choose the workspace’s current mirror.
 
 **Local keeps its meaning:** the person's existing checkout on a named
 computer, with its simulators and services. It pins execution to that
@@ -295,7 +295,7 @@ two-way checkout mirror, and no general helper that lets a remote agent
 drive a client's computer. Automated macOS or Windows checks use an enrolled
 worker of that platform; missing checks stay unverified.
 
-`run_project` starts and supervises a service on the workspace's worker.
+`run_project` starts and supervises a service on the folder's worker.
 Run's list names its place and opens a preview through an authenticated
 tunnel. Forward HTTP, WebSockets, hot reload and the run's related API ports;
 manage reconnects, origin mapping and cookies without exposing a public
@@ -311,24 +311,24 @@ an artifact. This does not share the client's browser cookies or the
 agent's browser session. Streamed remote browsers and native desktops come
 later if needed.
 
-Diffs and source reads execute where the workspace lives. Replace bare paths
+Diffs and source reads execute where the folder lives. Replace bare paths
 with host/workspace ids plus relative paths. Artifacts and attachments use
 bounded, resumable transfers with hashes, permission checks and retention;
-the home keeps their durable manifest and required bytes before calling a
+the workspace keeps their durable manifest and required bytes before calling a
 result complete. Local file grants do not become remote path grants.
 Uploads reject traversal and escaping links, retain existing size limits,
 and make executable content inert until explicitly used. Offline clients
 see cached data labelled as such.
 
-**Open in VS Code** uses Remote-SSH for a remote workspace; the local test
+**Open in VS Code** uses Remote-SSH for a remote folder; the local test
 copy opens locally. Other editors use their supported remote integration
-or the local copy. The runtime returns a workspace reference; the client
+or the local copy. The runtime returns a folder reference; the client
 validates it and constructs the editor action rather than executing a URL
 or shell command supplied by a worker.
 
 ### Connections and the person's word
 
-Connect directly to a reachable home with HTTPS for pairing and connection
+Connect directly to a reachable workspace with HTTPS for pairing and connection
 management, and WSS for commands, replies and streamed events. Carry the
 shared versioned client API with bounded messages and backpressure; do not
 create a second set of task or permission semantics. Local MessagePorts and
@@ -365,8 +365,8 @@ Each client has a revocable identity; record actor and device per command.
 Bootstrap pairing is confirmed by a trusted owner client through an
 expiring, single-use challenge, pinned to the home identity. Review the
 initial owner enrollment and recovery path before release. Its private
-device key stays on the client, outside host workspaces and agents' readable
-files. The home verifies a connection challenge, command id and replay
+device key stays on the client, outside host folders and agents' readable
+files. The workspace verifies a connection challenge, command id and replay
 protection. Several paired
 devices can connect; revoking one stops its streams and future commands.
 CLI/socket callers and worker tokens cannot claim to be a paired person.
@@ -376,19 +376,19 @@ Pairing authenticates a device, not physical human intent for every action.
 The trusted approval path must preserve that distinction.
 
 For direct HTTPS permission answers, the paired connection can request a
-one-use confirmation for a specific open ask. The home presents the exact
+one-use confirmation for a specific open ask. The workspace presents the exact
 decision on its own HTTPS origin and requires a WebAuthn assertion with
 user verification from a security key linked to that device. An enrollment
 produces a public key for the administrator to verify and install. It grants
-authority only after the home reads its administrator-owned key list. The
-device keeps socket authority throughout. The home checks revocation and the
+authority only after the workspace reads its administrator-owned key list. The
+device keeps socket authority throughout. The workspace checks revocation and the
 open request again before applying the decision, and records the actor and
 device with its receipt.
 
 ADR-081/086's rule stays: fresh words from the window or a paired device,
 or an authorized errand, supply the person's word in the turn they start.
 Bind that provenance at authenticated ingress, not from a `byPerson` field
-supplied by an agent. The home rechecks it, current state and cancellation
+supplied by an agent. The workspace rechecks it, current state and cancellation
 when an irreversible action is actually dispatched. Permission answers and
 changes that loosen rules keep their existing person-only checks. Remote
 execution creates no new approval category; permissive defaults and the
@@ -397,14 +397,14 @@ person's Never rules stay.
 ### Worker protocol, failure and recovery
 
 Build the worker supervisor and small sandbox execution agent in Rust;
-keep the existing TypeScript/Node home and scheduler. Define their separate
+keep the existing TypeScript/Node workspace and scheduler. Define their separate
 worker protocol in Protobuf, generating TypeScript and Rust bindings from
 one versioned schema. gRPC is the initial transport candidate to validate
 across the real boundary, including authentication, cancellation,
 backpressure, reconnect and compatible upgrades. Do not convert the client
 API to Protobuf just because the worker uses it. The worker can invoke
 provider adapters and toolchains that still require Node; do not duplicate
-the home runtime or claim the execution environment is Node-free.
+the workspace runtime or claim the execution environment is Node-free.
 
 Enrollment grants a worker identity scoped to its home and assigned work,
 never person authority. Negotiate versions and capabilities before
@@ -412,33 +412,33 @@ admitting work. A decoded Protobuf message still needs bounds, semantic
 validation and authorization. Pin generators/toolchains, verify generated
 binding drift and test old/new peers before requiring a protocol feature.
 
-The home issues an attempt id, controller generation, lease and fencing
+The workspace issues an attempt id, controller generation, lease and fencing
 token. The worker journals accepted commands and ordered events before
 acknowledging them. Heartbeats renew the lease; reconnect resends unacknowledged
 events by sequence. Tool requests to the home carry the session, project,
-attempt and token. The home enforces their tool role and current lease;
+attempt and token. The workspace enforces their tool role and current lease;
 the worker's loopback MCP gateway exposes only that session's tools.
 
 Keep worker connection and enrollment separate from that execution
-protocol. The personal-host diagnostic dials a reachable home and verifies
+protocol. The personal-host diagnostic dials a reachable workspace and verifies
 its certificate with mutual TLS. An operator-provisioned relay carries
-the same encrypted connection over two outbound WSS links, and the home
+the same encrypted connection over two outbound WSS links, and the workspace
 can keep its worker port on loopback. Reuse that transport for the
-desktop home and eventual managed workers. The Protobuf execution
+desktop workspace and eventual managed workers. The Protobuf execution
 messages, capability negotiation, journal and replay rules apply to each
 route. See the [outbound worker relay guide](../../../packages/worker-protocol/README.md#outbound-worker-relay).
 Verify both application identities and their grants across the gateway.
-Bind a managed worker credential to its allocation, home and expiry, then
-bind each start to the home-issued project, attempt, fence and execution
+Bind a managed worker credential to its allocation, workspace and expiry, then
+bind each start to the workspace-issued project, attempt, fence and execution
 lease. Document the gateway's visibility into routed worker messages and
 the separate storage used for scoped data transfers. A cloud account can
-buy capacity. The home authorizes work and mediated actions, and the person
+buy capacity. The workspace authorizes work and mediated actions, and the person
 authorizes protected approvals.
 
 A client disconnect does not end a task. Losing the worker's connection to
 the home is different: after its bounded lease grace, it stops starting
 work and stops owned processes, retaining source, logs and results for
-reconciliation. It cannot approve its own ask while disconnected. The home
+reconciliation. It cannot approve its own ask while disconnected. The workspace
 does not launch a replacement solely because a heartbeat expired: expiry
 cannot prove an old process or external effect stopped. Stale results are
 observations until reconciled, never current authority. Fence database
@@ -447,7 +447,7 @@ without claiming exactly-once execution.
 
 Stopping a task cancels its attempts and complete process trees, including
 runs and setup. An unreachable worker shows cancellation as unconfirmed.
-After a host restart, reconcile the journal, process ownership, workspace
+After a host restart, reconcile the journal, process ownership, folder
 and provider resume support before resuming. Retain unpushed work and
 uploaded snapshots; neither a dead worker nor expired capacity means a
 task is disposable. Loss of the only disk still loses unsnapshotted work.
@@ -481,7 +481,7 @@ from ciphertext. Automatic restart requires an available unsealing key;
 passphrase-only sealing instead requires an unlock after reboot. Encryption
 protects copied secret files only while the key stays separate, not a
 compromised host administrator or a disk copy containing both. Keep agent
-users away from the home profile, pairing keys and secret store.
+users away from the workspace profile, pairing keys and secret store.
 
 Give workers project- and attempt-bound credentials over the authenticated
 channel only where execution needs them. A worker's approved `gh`, `glab`
@@ -514,19 +514,19 @@ IPC. A command reader or bearer token readable by those processes is not
 that boundary.
 
 Managed cloud needs an isolated task environment and a tenant boundary:
-each organization's home runs on its own, and agents' tasks run in
+each organization's workspace runs on its own, and agents' tasks run in
 sandboxes of their own. How Althar Cloud provides them is its own choice. Cache prepared
 images and dependencies, restore snapshots and add credentials after
 restoration.
 Measure warm/cold allocation to first usable command and first useful agent
 response, p50/p95, queue time, idle memory and active process-tree memory.
 Include repository setup, caches, toolchains, provider startup and
-authentication. Report the home, supervisor and guest process costs
+authentication. Report the workspace, supervisor and guest process costs
 separately. Do not infer task startup speed from VM boot or Rust alone.
 
-Client, home and worker exchange protocol versions, build versions and
+Client, workspace and worker exchange protocol versions, build versions and
 capabilities before use. Refuse incompatible commands with a route to
-update; a stale client must not make a home migrate or downgrade its store.
+update; a stale client must not make a workspace migrate or downgrade its store.
 The app manages signed host updates, backups and rollback of binaries.
 The first standalone host checks/downloads/verifies automatically and applies
 explicitly by default. Optional automatic activation happens on the next
@@ -535,14 +535,14 @@ maintenance stops agents; finish active work first. Idle-time application
 needs a real admission/drain barrier and is not implemented. Schema rollback
 may restore a snapshot only during storage-only preparation; after an
 incompatible runtime may have acted, keep data and require a corrected
-release. Installing a new desktop alone does not restart a remote home.
+release. Installing a new desktop alone does not restart a remote workspace.
 Roll out compatible workers before requiring their features.
 The native worker needs its own signed artifact, version/capability checks
 and process-ownership proof before updates may replace it. Reuse the host
 release trust and recovery rules; the existing Node host updater does not
 already provide a Rust worker rollout or an admission/drain barrier.
 
-Keep structured logs on both sides with home, host, task, attempt, command
+Keep structured logs on both sides with workspace, host, task, attempt, command
 and event ids. Show connection loss, queue reason, last heartbeat, version,
 disk pressure and failed setup where the person can act on them. Bound and
 rotate logs, redact secrets, and export diagnostics deliberately. Headless
@@ -552,7 +552,7 @@ health and any managed-service metering are separate from product analytics.
 ### Local, Connect, Hosted and cloud workers
 
 The proposed first paid product is **managed worker capacity for an
-existing home**. A desktop home or a personally hosted home offers
+existing workspace**. A desktop workspace or a personally hosted workspace offers
 **Run in cloud** for an eligible new task. Sustained capacity pressure can
 surface that action when a task is likely to wait. The first release asks
 the person to confirm placement and spend, and keeps running attempts on
@@ -563,24 +563,24 @@ from model usage.
 
 The cloud service provisions and retires an isolated runner, issues its
 short-lived credential, connects it to the home and meters its compute.
-The home owns scheduling, approval policy, conversations, project state
+The workspace owns scheduling, approval policy, conversations, project state
 and the final task record. Give the runner the chosen source snapshot and only the
 credentials and artifact access that attempt needs. Authorize each transfer
 separately. Scope retention and cleanup to the attempt so a worker can be
-retired after preserving its result. A desktop home still needs to be
+retired after preserving its result. A desktop workspace still needs to be
 awake to coordinate and respond to asks. If it goes offline, the worker
-follows the bounded lease and reconciliation rules, and the home can pick
+follows the bounded lease and reconciliation rules, and the workspace can pick
 up retained results when it returns.
 
-The proposed second paid product is **hosting a home**. In Althar Cloud an
-organization's projects, or a person's own, live in a home there, the same
+The proposed second paid product is **hosting a workspace**. In Althar Cloud an
+organization's projects, or a person's own, live in a workspace there, the same
 runtime, which keeps their coordinators and records available when the
 person's devices are offline. Clients reach it through Althar Cloud's sync service, never
 directly. Moving a project there and back, recovery and export belong to
 that product.
 
 Keep these independent: local/self-hosted single-player; optional **Connect**
-relay access to running homes; **Hosted** for projects in Althar Cloud,
+relay access to running workspaces; **Hosted** for projects in Althar Cloud,
 each with its own home; cloud workers as optional compute; and multiplayer
 collaboration. This is a technical service boundary, not a relay pricing
 decision. Direct use and managed hosting do not require a relay. Hosting
@@ -594,7 +594,7 @@ it or an organization does. Backups and failover must fence the old writer
 before a replacement opens it. Postgres holds only Althar Cloud's accounts,
 organizations, access and billing, never a project's record: this replaces
 the multiplayer Postgres authority doc 07 once proposed
-([the shape](../../plans/shape.md)). How the cloud runs its homes is its
+([the shape](../../plans/shape.md)). How the cloud runs its workspaces is its
 own. A pool's own provider bill stays with its owner.
 
 ## What changes, by package
@@ -604,25 +604,25 @@ New hosts and protocols named here still have to be built.
 
 | Package/app | Change and starting files |
 | --- | --- |
-| `apps/host` | Existing plain Node home, service lifecycle, secrets and signed updates. Add direct HTTPS/WSS and reviewed enrollment without moving project authority into a worker. Keep Electron imports out of the runtime. |
-| Native worker and worker protocol (new; paths to choose in the first slice) | Rust supervisor and sandbox execution agent, canonical Protobuf schemas and generated TypeScript/Rust bindings. Build the authenticated execution/journal/recovery boundary, not another home. Pin toolchains and add language-specific CI before shipping. |
+| `apps/host` | Existing plain Node workspace, service lifecycle, secrets and signed updates. Add direct HTTPS/WSS and reviewed enrollment without moving project authority into a worker. Keep Electron imports out of the runtime. |
+| Native worker and worker protocol (new; paths to choose in the first slice) | Rust supervisor and sandbox execution agent, canonical Protobuf schemas and generated TypeScript/Rust bindings. Build the authenticated execution/journal/recovery boundary, not another workspace. Pin toolchains and add language-specific CI before shipping. |
 | `packages/transport-node` | Existing bounded socket/SSH clients; add the Node side of direct HTTPS/WSS while keeping authority, version and checked-feed rules shared with other client transports. |
 | `apps/desktop` main/preload | Route local and remote connections in [`main.ts`](../../../apps/desktop/src/main/main.ts), `startRuntime` and `connect`; keep local supervision. Implement pairing, tunnels and client-side file/editor grants. Split native actions out of [`runtime.ts`](../../../apps/desktop/src/runtime/runtime.ts); route forwarded runs through [`browser/pages.ts`](../../../apps/desktop/src/main/browser/pages.ts). |
-| `apps/desktop` renderer | Home-aware clients and caches in [`data/client.ts`](../../../apps/desktop/src/renderer/data/client.ts); host/pool setup, connection state, run location and local test copies. Never resolve a remote path with the client's filesystem. |
+| `apps/desktop` renderer | Workspace-aware clients and caches in [`data/client.ts`](../../../apps/desktop/src/renderer/data/client.ts); host/pool setup, connection state, run location and local test copies. Never resolve a remote path with the client's filesystem. |
 | `apps/cli` | [`main.ts`](../../../apps/cli/src/main.ts) attaches through the API (DEV-128), locally or remotely. An attached CLI is not the person's paired device merely because SSH authenticated it. |
 | `packages/contracts` | [`transport.ts`](../../../packages/contracts/src/protocol/transport.ts), [`api.ts`](../../../packages/contracts/src/protocol/api.ts) and [`files.ts`](../../../packages/contracts/src/messages/files.ts): version handshake, authenticated connection roles, home/workspace references, durable cursors, file transfers and previews. Keep worker control separate from person commands. |
-| `packages/domain` | Host, pool, placement, attempt/lease and snapshot identities, states and commands in [`src`](../../../packages/domain/src). Keep project authority distinct from workspace location. |
+| `packages/domain` | Host, pool, placement, attempt/lease and snapshot identities, states and commands in [`src`](../../../packages/domain/src). Keep project authority distinct from folder location. |
 | `packages/persistence-sqlite` | Migrations from [`schema.sql`](../../../packages/persistence-sqlite/schema.sql) for pool assignments, host locations, leases, acknowledgements and snapshots. Keep [`database.ts`](../../../packages/persistence-sqlite/src/database/database.ts)'s exclusive lock. |
 | `packages/runtime` control | [`src/runtime.ts`](../../../packages/runtime/src/runtime.ts), [`config.ts`](../../../packages/runtime/src/store/instance/config.ts), [`api/api.ts`](../../../packages/runtime/src/api/api.ts), [`instance.ts`](../../../packages/runtime/src/store/instance/instance.ts) and [`toolServer.ts`](../../../packages/runtime/src/agents/tools/toolServer.ts): host services, actor provenance, placement, fenced worker dispatch and result reconciliation. The current tool server is loopback HTTP with per-session role tokens, not a remote UI endpoint. |
 | `packages/runtime` execution/files | [`projects/projects.ts`](../../../packages/runtime/src/workspace/projects/projects.ts), [`local.ts`](../../../packages/runtime/src/workspace/worktrees/local.ts), [`sessions/sessions.ts`](../../../packages/runtime/src/sessions/sessions.ts), [`runs.ts`](../../../packages/runtime/src/workflow/runs/runs.ts), [`launches/launches.ts`](../../../packages/runtime/src/workspace/launches/launches.ts), [`projects/folders.ts`](../../../packages/runtime/src/workspace/projects/folders.ts), [`diffs.ts`](../../../packages/runtime/src/workspace/worktrees/diffs.ts), [`sentFiles.ts`](../../../packages/runtime/src/sessions/input/sentFiles.ts) and [`artifacts/artifacts.ts`](../../../packages/runtime/src/store/artifacts/artifacts.ts): move filesystem/process operations behind host-qualified execution and transfer interfaces. Today they assume local paths and processes. |
 | `packages/provider-adapters`, `packages/skills` | [`agentConnection.ts`](../../../packages/provider-adapters/src/connection/agentConnection.ts) and [`projection.ts`](../../../packages/skills/src/runs/projection.ts): run ACP beside the agent, host capability probes, supported headless auth and portable skill projection. Extend #684's `agentTools.ts`, `mcpSync.ts`, `skillSync.ts` and `agentServers.ts` when it lands; those files are still on its branch at this writing. |
-| Managed services | First, account linking, an outbound execution gateway, isolated worker allocation, bounded artifact transfer and metering. Later, a managed home for each hosted project, which clients reach through Althar Cloud's sync service, and the optional client relay. Preserve home and person authority across all three. |
+| Managed services | First, account linking, an outbound execution gateway, isolated worker allocation, bounded artifact transfer and metering. Later, a managed workspace for each hosted project, which clients reach through Althar Cloud's sync service, and the optional client relay. Preserve workspace and person authority across all three. |
 
 The desktop host waits for the first screen before connector fetches,
 seals through main, and asks main to draw screenshots. The headless host must
 replace those dependencies or it will still depend on an open window.
 Native attention now uses the shared typed API; pending asks remain durable
-in the home rather than depending on notification delivery.
+in the workspace rather than depending on notification delivery.
 The CLI's present in-process layer uses `Secrets.none`; it is not a complete
 remote host just by exposing a socket.
 
@@ -639,7 +639,7 @@ remote files/previews, provider validation, pools and workers remain ahead.
 Registered devices currently act for one profile owner; they are not a
 multiplayer permission model. Pricing and entitlements remain separate.
 
-**Host service foundation implemented, 15 Nov 2026:** [`apps/host`](../../../apps/host/README.md) now supplies a persistent Node home, versioned private API, separate-key authenticated encryption, health, restart/signal cleanup and a systemd user service with delivered credentials. Signed portable Linux releases and managed updates include independent supervision, verified staging, explicit application by default, optional compatible next-start activation and phase-aware database/code recovery. This is a trusted single-user process, with co-located agents rather than isolated workers. Production signing-key provisioning/publication, actual VPS/systemd reboot validation, provider headless login/refresh, protected client enrollment, SSH bootstrap and remote files/previews remain work before a usable remote project ships. No pools, worker leases, relay or multiplayer authorization are implied.
+**Host service foundation implemented, 15 Nov 2026:** [`apps/host`](../../../apps/host/README.md) now supplies a persistent Node workspace, versioned private API, separate-key authenticated encryption, health, restart/signal cleanup and a systemd user service with delivered credentials. Signed portable Linux releases and managed updates include independent supervision, verified staging, explicit application by default, optional compatible next-start activation and phase-aware database/code recovery. This is a trusted single-user process, with co-located agents rather than isolated workers. Production signing-key provisioning/publication, actual VPS/systemd reboot validation, provider headless login/refresh, protected client enrollment, SSH bootstrap and remote files/previews remain work before a usable remote project ships. No pools, worker leases, relay or multiplayer authorization are implied.
 
 **SSH attachment implemented, 15 Nov 2026:** the host's `connect-stdio`
 bridge and CLI attach through the private socket or system OpenSSH with
@@ -658,44 +658,44 @@ setup/certificate provisioning, protected approvals and real provider/VPS
 validation remain release work.
 
 **Native worker diagnostic:** [the Protobuf foundation](https://github.com/AltharIDE/althar/pull/1026)
-merged on 18 Nov. The opt-in Linux home listener authenticates a worker
-using mutual TLS and a durable enrollment. The home can issue a single
+merged on 18 Nov. The opt-in Linux workspace listener authenticates a worker
+using mutual TLS and a durable enrollment. The workspace can issue a single
 fenced start grant for a fixed diagnostic. The worker journals the start
-and result, and the home persists a replayed result or records an unknown
+and result, and the workspace persists a replayed result or records an unknown
 outcome after an interrupted attempt. The
 [operator guide](../../../apps/host/README.md#native-worker-diagnostic)
 covers certificate and journal setup.
 
-**Workers added from the window, 23 Nov 2026:** a personal worker is added from Settings › Computers over SSH or with a one-time code; the home is its own certificate authority, signs the worker's own key and opens its worker port on demand; the worker runs from the signed release as a systemd user service that updates itself, offers its agents for any project the home grants, and says which are signed in. Projects are granted in the window. [Foundations](../foundations.md#remote-connections-and-native-workers) records the trust model; [the host README](../../../apps/host/README.md#add-a-worker) how it runs.
+**Workers added from the window, 23 Nov 2026:** a personal worker is added from Settings › Computers over SSH or with a one-time code; the workspace is its own certificate authority, signs the worker's own key and opens its worker port on demand; the worker runs from the signed release as a systemd user service that updates itself, offers its agents for any project the workspace grants, and says which are signed in. Projects are granted in the window. [Foundations](../foundations.md#remote-connections-and-native-workers) records the trust model; [the host README](../../../apps/host/README.md#add-a-worker) how it runs.
 
-**Workers update when asked, 28 Nov 2026:** the window offers a worker's update against the newest worker release, in Settings › Computers and under the bar's Updates glyph. The home asks a worker that says it can (`AgentWorkerUpdate`, between runs, kept across its streams until it is idle or connects); the worker runs the updater its timer runs, in a unit of its own, and says how it ended (`AgentWorkerUpdateState`), or comes back on its new release. [Packaging](../packaging.md#every-update-under-one-glyph) records how the window shows it.
+**Workers update when asked, 28 Nov 2026:** the window offers a worker's update against the newest worker release, in Settings › Computers and under the bar's Updates glyph. The workspace asks a worker that says it can (`AgentWorkerUpdate`, between runs, kept across its streams until it is idle or connects); the worker runs the updater its timer runs, in a unit of its own, and says how it ended (`AgentWorkerUpdateState`), or comes back on its new release. [Packaging](../packaging.md#every-update-under-one-glyph) records how the window shows it.
 
-**A task on a worker works as one here does, 29 Nov 2026:** a worker that starts agents beside its run's own keeps a task's folder open while anything of the task uses it: its lead and helpers, each beside the run's own idle agent, and the commands the person runs there. Run opens the folder as the lead's start would, setup and all, and runs until it is stopped, whether or not the lead does; a lead started meanwhile joins that folder instead of waiting for it. The folder's work comes home every few seconds while it is open and once more as it closes, after the last of them ends, so diffs and files read on the home are the worker's. With nothing open there, a task's files and a copy of it come from the home's copy, which then holds all of its work, unless the worker dropped out first, which is said. Commands and helpers find the tools the task's setup installed, as its lead does. A canvas on a worker task works as one here does: `canvas_get` puts the version in the lead's folder there too (`AgentFilePut`, beneath the checkout's `.althar` folder only), with the `.gitignore` that keeps it out of the lead's commits, and the worker sends `.althar/canvases/` home with its checkpoints all the same, so `canvas_publish` publishes it in one call. A checkpoint takes whatever the home ignores as the worker has it, and lands whole or not at all; one that still can't land never refuses the lead's tools: the thread says why, once, and they act on the home's copy as it was. What still holds on an older release: one task at a time, eight commands at once, no terminals.
+**A task on a worker works as one here does, 29 Nov 2026:** a worker that starts agents beside its run's own keeps a task's folder open while anything of the task uses it: its lead and helpers, each beside the run's own idle agent, and the commands the person runs there. Run opens the folder as the lead's start would, setup and all, and runs until it is stopped, whether or not the lead does; a lead started meanwhile joins that folder instead of waiting for it. The folder's work comes back every few seconds while it is open and once more as it closes, after the last of them ends, so diffs and files read on the home are the worker's. With nothing open there, a task's files and a copy of it come from the workspace's copy, which then holds all of its work, unless the worker dropped out first, which is said. Commands and helpers find the tools the task's setup installed, as its lead does. A canvas on a worker task works as one here does: `canvas_get` puts the version in the lead's folder there too (`AgentFilePut`, beneath the checkout's `.althar` folder only), with the `.gitignore` that keeps it out of the lead's commits, and the worker sends `.althar/canvases/` workspace with its checkpoints all the same, so `canvas_publish` publishes it in one call. A checkpoint takes whatever the workspace ignores as the worker has it, and lands whole or not at all; one that still can't land never refuses the lead's tools: the thread says why, once, and they act on the workspace's copy as it was. What still holds on an older release: one task at a time, eight commands at once, no terminals.
 
-**Tasks run side by side on a worker, and its folders outlive the home's absence, 29 Nov 2026:** a worker of this release runs as many tasks at once as its home starts there. Each run holds a record of its own on the worker's login, rather than one reservation for all of it, and the worker keeps one stream waiting beside those at work, so a start goes to the waiting one, or to the next as the worker opens it; a lead never waits for a worker busy with other tasks, and the home's ledger keeps a run for each workspace rather than one for each worker. A task's folder there opens with no agent of its own (`AgentRunStart.provider_id` empty, `keep`): its leads, helpers, commands and terminals start beside it, as many at once as the worker has room for. When the home's stream for it ends, a restart or a connection that drops, the worker stops what ran in it, as a home's own runs stop with it, and keeps the folder going for up to a week, its lease its own, naming it in each hello (`detached_runs`). The home keeps what taking it up again needs in its worker ledger, as each sync leaves it; once the worker is back, a waiting stream takes it up (`AgentRunResume`), the folder's work comes home at once, and it stays open ten minutes for the lead or a command to join as it was, setup, builds and all. One the home doesn't want any more is reconciled, and one the worker stopped keeping first is said behind. A worker task's terminal opens in its folder there: the person's shell in a pseudo-terminal of the worker's, held by the run's lease like any command, its size, what is typed and what runs in front of it going to and from the home's terminal as a local one's do. The canvases above a task's several repositories go to the worker as its folder opens and come home with its checkpoints, file by file (`file_list`, and reads and writes at a set's own folder), so `canvas_get` and `canvas_publish` work there as for one repository.
+**Tasks run side by side on a worker, and its folders outlive the workspace's absence, 29 Nov 2026:** a worker of this release runs as many tasks at once as its home starts there. Each run holds a record of its own on the worker's login, rather than one reservation for all of it, and the worker keeps one stream waiting beside those at work, so a start goes to the waiting one, or to the next as the worker opens it; a lead never waits for a worker busy with other tasks, and the workspace's ledger keeps a run for each folder rather than one for each worker. A task's folder there opens with no agent of its own (`AgentRunStart.provider_id` empty, `keep`): its leads, helpers, commands and terminals start beside it, as many at once as the worker has room for. When the workspace's stream for it ends, a restart or a connection that drops, the worker stops what ran in it, as a workspace's own runs stop with it, and keeps the folder going for up to a week, its lease its own, naming it in each hello (`detached_runs`). The workspace keeps what taking it up again needs in its worker ledger, as each sync leaves it; once the worker is back, a waiting stream takes it up (`AgentRunResume`), the folder's work comes back at once, and it stays open ten minutes for the lead or a command to join as it was, setup, builds and all. One the workspace doesn't want any more is reconciled, and one the worker stopped keeping first is said behind. A worker task's terminal opens in its folder there: the person's shell in a pseudo-terminal of the worker's, held by the run's lease like any command, its size, what is typed and what runs in front of it going to and from the workspace's terminal as a local one's do. The canvases above a task's several repositories go to the worker as its folder opens and come back with its checkpoints, file by file (`file_list`, and reads and writes at a set's own folder), so `canvas_get` and `canvas_publish` work there as for one repository.
 
-**A worker runs as many tasks as its own number, 30 Nov 2026:** the home's scheduler (`busy.ts`) follows the worker. Each worker has its own Agents at once in Settings › Computers, the person's number or a default from its own cores and memory by the formula this computer's comes from (it now says all the memory its runs may use, `total_memory_mib`; an older one's default is worked out from what is free). A task placed there waits only while as many other tasks have agents at work there as that number, or while the worker updates: never for a folder it keeps open for a task done, kept, stopped or abandoned. So capacity adds up: this computer's number plus each worker's. The window shows a worker as itself, how busy it is against its number ("2 of 3 at work"), and every task at work there, never as one task ([scheduling](../scheduling.md#on-the-homes-workers)). The desktop home also takes up and reconciles the runs a worker kept through a restart or a dropped connection, as the Linux host does, so one the home no longer wants stops holding the worker.
+**A worker runs as many tasks as its own number, 30 Nov 2026:** the workspace's scheduler (`busy.ts`) follows the worker. Each worker has its own Agents at once in Settings › Computers, the person's number or a default from its own cores and memory by the formula this computer's comes from (it now says all the memory its runs may use, `total_memory_mib`; an older one's default is worked out from what is free). A task placed there waits only while as many other tasks have agents at work there as that number, or while the worker updates: never for a folder it keeps open for a task done, kept, stopped or abandoned. So capacity adds up: this computer's number plus each worker's. The window shows a worker as itself, how busy it is against its number ("2 of 3 at work"), and every task at work there, never as one task ([scheduling](../scheduling.md#on-the-workspaces-workers)). The desktop workspace also takes up and reconciles the runs a worker kept through a restart or a dropped connection, as the Linux host does, so one the workspace no longer wants stops holding the worker.
 
-What still holds, each for a reason: a worker not connected takes nothing; an older release runs one task at a time, eight commands at once and no terminal, and says so with the update that changes it; what ran in a folder stops when its home goes, as a home's own runs do, while the folder itself and all of its work stay; a folder kept for a home that hasn't come back in a week stops, and its work since its last checkpoint goes with it, as the home's copy then says; and the worker's own restart, an update say, stops its runs, their folders kept until the home reconciles them.
+What still holds, each for a reason: a worker not connected takes nothing; an older release runs one task at a time, eight commands at once and no terminal, and says so with the update that changes it; what ran in a folder stops when its home goes, as a workspace's own runs do, while the folder itself and all of its work stay; a folder kept for a workspace that hasn't come back in a week stops, and its work since its last checkpoint goes with it, as the workspace's copy then says; and the worker's own restart, an update say, stops its runs, their folders kept until the workspace reconciles them.
 
-**A worker that can't reach its home says why, 29 Nov 2026:** a worker calls its home on the addresses the home gave it, so only the worker can say which it reaches. Its release's `reach` command tries each on the home's worker port and says what came back, with its own network and whether it is on Tailscale; the window runs it over SSH (`worker-reach`). Adding a worker over SSH now ends with its connection: one that hasn't connected shortly after its check is asked why, and the step fails there with the likelier fix first, rather than ending done. The home keeps when each worker was last connected, so Computers tells a worker that never connected from one gone offline, and since when, and opens one that isn't connected on what it found. A code's `join` that reaches no address names each one and what to do, on the machine. A lead waiting on a worker that stays away gives up saying so, and where to look. The account-backed relay stays out of this.
+**A worker that can't reach its home says why, 29 Nov 2026:** a worker calls its home on the addresses the workspace gave it, so only the worker can say which it reaches. Its release's `reach` command tries each on the workspace's worker port and says what came back, with its own network and whether it is on Tailscale; the window runs it over SSH (`worker-reach`). Adding a worker over SSH now ends with its connection: one that hasn't connected shortly after its check is asked why, and the step fails there with the likelier fix first, rather than ending done. The workspace keeps when each worker was last connected, so Computers tells a worker that never connected from one gone offline, and since when, and opens one that isn't connected on what it found. A code's `join` that reaches no address names each one and what to do, on the machine. A lead waiting on a worker that stays away gives up saying so, and where to look. The account-backed relay stays out of this.
 
 Client enrollment, self-hosted projects and managed worker capacity can
-advance independently where they share the existing home and execution
+advance independently where they share the existing workspace and execution
 contract. The first paid release tests a managed worker from an existing
-home. A hosted home follows as its own product. The following work remains
+workspace. A hosted workspace follows as its own product. The following work remains
 proposed beyond the accepted transport and language choices.
 
 ```mermaid
 flowchart TD
-    Existing[Shared API, identities and persistent Node home]
+    Existing[Shared API, identities and persistent Node workspace]
     Existing --> Direct[SSH setup and direct HTTPS pairing]
     Existing --> Worker[Enrolled Rust worker and recoverable diagnostic]
     Direct --> Approval[Verified security-key approvals]
     Worker --> Commands[Project work, isolation and process-tree cancellation]
     Commands --> Proof[One real project task on a separate worker]
-    Proof --> Cloud[First paid product: managed workers for existing homes]
-    Cloud --> Hosted[Second paid product: managed home and recovery]
+    Proof --> Cloud[First paid product: managed workers for existing workspaces]
+    Cloud --> Hosted[Second paid product: managed workspace and recovery]
     Approval --> Personal[Usable personal remote project]
     Proof --> Personal
     Proof --> Pools[Several assigned workers and local testing]
@@ -719,18 +719,18 @@ flowchart TD
    unconfirmed external effects. Add automated enrollment and a signed
    worker artifact. Capture the warm/cold and memory baseline described
    above with real project setup and provider startup.
-3. **Managed workers for existing homes.** Prove one eligible Linux task
-   initiated from a desktop home behind NAT. Reserve capped compute for a
+3. **Managed workers for existing workspaces.** Prove one eligible Linux task
+   initiated from a desktop workspace behind NAT. Reserve capped compute for a
    linked account, provision one isolated runner, transfer a scoped
-   workspace, and return logs and a durable result to the existing home.
-   Offer the same execution path from a personal Node home. Prove retry
+   folder, and return logs and a durable result to the existing workspace.
+   Offer the same execution path from a personal Node workspace. Prove retry
    deduplication for allocation and metering, credential expiry, cancellation
    and recovery, source and secret isolation, regional placement, provider
    sign-in, cleanup and recovery of unpushed work. Verify reusable images
    and snapshots are free of credentials. Measure time to useful work
    before widening the platform, provider or account matrix.
 4. **One usable personal remote project.** Connect the client and worker
-   paths. Co-locate a personal Linux home and worker initially; create a
+   paths. Co-locate a personal Linux workspace and worker initially; create a
    remote project and clone its repositories rather than silently moving a
    local one. Ship host-side agent login, setup, files/diffs/artifacts,
    run forwarding and editor handoff. Complete signed release publication
@@ -742,9 +742,9 @@ flowchart TD
    pools, resource reservations, fenced leases, host outages and snapshots;
    Run on this computer and platform-qualified setup. Prove a saturated host
    sends a new task to another approved worker, unassigned pools stay unused,
-   concurrent homes cannot overbook, a stale attempt cannot complete, and
+   concurrent workspaces cannot overbook, a stale attempt cannot complete, and
    local verification includes uncommitted remote source without losing edits.
-6. **Hosted single-player.** A managed home for each project, reached
+6. **Hosted single-player.** A managed workspace for each project, reached
    through Althar Cloud's sync service; recovery and export, secrets,
    independent updates and entitlements. Use the person's own pools first;
    distinguish coordinator availability, provider usage and worker
@@ -754,14 +754,14 @@ flowchart TD
 **Optional later connection work:** an encrypted relay can reuse the paired
 client API after a routing, abuse-control, privacy and operating-cost review.
 Prove relayed and direct commands have identical authority and revocation
-rules; relay availability does not keep a sleeping local home running.
+rules; relay availability does not keep a sleeping local workspace running.
 Phone/web clients additionally need their protected-key, recovery, origin
 and input-provenance proof, whether they connect directly or through a relay.
 
 **Separate later collaboration work:** organization membership, project
 invites, roles and shared authority build on the actor/project identities.
 Owner-device registration is not a substitute for that authorization model.
-Collaboration need not block a managed single-player home, and a relay
+Collaboration need not block a managed single-player workspace, and a relay
 account alone never grants access to someone's project.
 
 Each slice includes focused contract/failure tests. Fake agents prove protocol
@@ -788,10 +788,10 @@ provide those deployment proofs.
   this proposal is accepted; do not treat it as measured provider support.
 - **Trust:** a personal VPS administrator can compromise its runtime and
   credentials. Paired-client keys protect the ingress distinction, not a
-  malicious project home. Managed tenancy needs independent isolation checks.
+  malicious project workspace. Managed tenancy needs independent isolation checks.
 - **Recovery:** choose lease grace, snapshot cadence, backup retention and
   recovery targets from failure tests. Do not promise zero loss of bytes that
-  only exist on a failed worker. A home outage also pauses orchestration.
+  only exist on a failed worker. A workspace outage also pauses orchestration.
 - **Resources:** measure idle and active coordinator footprint, MCP processes,
   sustained builds, disk growth and startup. Fast cloud task creation needs
   prepared capacity and compatible cache keys. No benchmark is claimed here.
@@ -804,7 +804,7 @@ provide those deployment proofs.
 ## Alternatives and references
 
 Keeping every project on the laptop and adding SSH workers relieves builds
-but keeps orchestration dependent on it. Requiring a remote home for everyone
+but keeps orchestration dependent on it. Requiring a remote workspace for everyone
 breaks local use. Per-host task databases create competing boards. A hosted
 Postgres service first makes personal VPS use wait for multiplayer machinery.
 The separation above avoids those dependencies while retaining a local path.

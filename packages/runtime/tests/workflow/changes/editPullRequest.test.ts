@@ -80,7 +80,7 @@ const withSlug = (working: string) =>
     const made = yield* withPullRequest(working)
     const sql = yield* SqlClient.SqlClient
     const [binding] = yield* sql<{ slug: string }>`
-      SELECT b.slug FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${made.taskId}`
+      SELECT b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${made.taskId}`
     return { ...made, lead: { ...made.lead, coordinatorAccess: made.coordinator }, slug: binding?.slug ?? '' }
   })
 
@@ -303,7 +303,7 @@ describe('a lead’s later description', () => {
       const { taskId } = yield* withPullRequest(working)
       const sql = yield* SqlClient.SqlClient
       const [binding] = yield* sql<{ slug: string }>`
-        SELECT b.slug FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${taskId}`
+        SELECT b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${taskId}`
       const slug = binding?.slug ?? ''
       const changes = yield* Changes
       assert.deepStrictEqual(yield* changes.redescribe(taskId, { [slug]: 'Retries twice now.' }, null), ['PR #1 has your new description.'])

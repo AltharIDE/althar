@@ -10,19 +10,19 @@ import { sameBoard, useHeld, useView } from './synced'
 /*
  * A project's board and Home as the window's store holds them (data/synced.ts), in the shapes their screens draw: a
  * board's tasks and calls (`BoardSnapshot`), Home's across the projects (`HomeTask`, `HomeCall`). What the store holds
- * shows at once; nothing shows before the first read, never an empty board; a read that failed, or a project the home
+ * shows at once; nothing shows before the first read, never an empty board; a read that failed, or a project the workspace
  * hasn't, says so.
  */
 
 /**
- * What a screen says of a part the home answered for that it can't show: sent in a way this release doesn't know, as a
- * newer home's, or still short of what was asked. The store asks again in a moment.
+ * What a screen says of a part the workspace answered for that it can't show: sent in a way this release doesn't know, as a
+ * newer workspace's, or still short of what was asked. The store asks again in a moment.
  */
-export const UNREADABLE = 'This home sent what this Althar can’t read. Update this one, then open it again.'
+export const UNREADABLE = 'This workspace sent what this Althar can’t read. Update this one, then open it again.'
 
 /**
- * Why what a screen holds of the store doesn't show: its read failed, as the home said why (`Synced.why`); it answered,
- * but with what the store can't hold, where there is no why; or the home has none of it. Null where it shows.
+ * Why what a screen holds of the store doesn't show: its read failed, as the workspace said why (`Synced.why`); it answered,
+ * but with what the store can't hold, where there is no why; or the workspace has none of it. Null where it shows.
  */
 export const heldError = (held: HeldPart, what: 'project' | 'task', why: unknown): string | null => {
   if (held.missing) return messageOf(codedError({ _tag: 'NotFound', what }))

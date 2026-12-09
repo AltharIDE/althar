@@ -4,7 +4,7 @@ import type { UpdateKind } from '@althar/ui/chrome'
 
 /*
  * The updates the person put aside in the bar's Updates, each until its next
- * release: by what it is (Althar's, the home's, its workers'), the release it
+ * release: by what it is (Althar's, the workspace's, its workers'), the release it
  * offered then. This window's own, kept across launches; a newer release than
  * the one put aside shows again.
  */
@@ -18,9 +18,11 @@ const read = (): Hidden => {
     const kept: unknown = JSON.parse(window.localStorage.getItem(KEY) ?? '{}')
     if (typeof kept !== 'object' || kept === null) return {}
     return Object.fromEntries(
-      Object.entries(kept).filter(
-        ([kind, version]) => (kind === 'app' || kind === 'home' || kind === 'workers') && typeof version === 'string',
-      ),
+      Object.entries(kept).flatMap(([kept, version]) => {
+        // Put aside before workspaces were called so, the workspace's own update is kept as `home`.
+        const kind = kept === 'home' ? 'workspace' : kept
+        return (kind === 'app' || kind === 'workspace' || kind === 'workers') && typeof version === 'string' ? [[kind, version]] : []
+      }),
     )
   } catch {
     return {}

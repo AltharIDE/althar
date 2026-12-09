@@ -2,17 +2,17 @@
  * A worker's update, as the window offers and runs it, and the whole fleet's
  * in a line: what the bar's Updates and Settings › Computers both say. The
  * consumer works out where each worker's update stands (its release against
- * the newest, and what its home says of an update asked for); this says it.
+ * the newest, and what its workspace says of an update asked for); this says it.
  */
 
 /** Where a worker's update stands, as the window shows it. */
 export type WorkerUpdateView =
-  /** A newer release is out, and its home can ask it to update now. */
+  /** A newer release is out, and its workspace can ask it to update now. */
   | { readonly state: 'offer'; readonly to: string; readonly from?: string | undefined }
   /** A newer release is out, and it can't be asked (an older worker, or one set up by hand): it updates on its own timer. */
   | { readonly state: 'byItself'; readonly to: string }
   /**
-   * Asked while something runs there: it updates once that ends, before its next task. What it waits for, where its home
+   * Asked while something runs there: it updates once that ends, before its next task. What it waits for, where its workspace
    * says: a task's work, a command the person runs in a task's folder, or a task's last work there, not yet back.
    */
   | { readonly state: 'afterTask'; readonly to: string; readonly waitsFor?: readonly WorkerUpdateWait[] | undefined }
@@ -26,7 +26,7 @@ export type WorkerUpdateView =
   | { readonly state: 'done'; readonly version: string }
   | { readonly state: 'failed'; readonly to: string; readonly message: string }
 
-/** What of its home's a worker's update waits for: a task, by its title, and why. */
+/** What of its workspace's a worker's update waits for: a task, by its title, and why. */
 export interface WorkerUpdateWait {
   readonly title: string
   readonly why: 'work' | 'commands' | 'unsent'

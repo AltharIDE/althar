@@ -184,7 +184,7 @@ describe('thread reads that outlive a cache update', () => {
         const session = snapshot().session!
         const first = kind === 'coordinator' ? coordinatorSnapshot({ session, items: [said] }) : snapshot({ session, items: [said] })
         let headAt: number | null = null
-        // Its head at once: idle, then running, read as of `headAt` in the home's order.
+        // Its head at once: idle, then running, read as of `headAt` in the workspace's order.
         const read = async ({ limit }: { readonly limit?: number }) =>
           limit !== 0
             ? first

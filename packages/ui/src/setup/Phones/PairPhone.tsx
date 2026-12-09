@@ -11,38 +11,38 @@ import { qrOf, qrPath } from './qr'
 import s from './PairPhone.module.css'
 
 /*
- * Pairing a phone with a home: the QR, which is a link a phone's own camera
- * opens (Althar where it has it, its store where it hasn't), the home's print
+ * Pairing a phone with a workspace: the QR, which is a link a phone's own camera
+ * opens (Althar where it has it, its store where it hasn't), the workspace's print
  * and three words beside it, which the phone shows too and asks the person to
  * check, and the code itself to paste. Under the QR, its five minutes run
  * down while it waits. Paired, the print takes the QR's place with its point
- * lit, as on the phone. Before phones can reach the home at all, it says what
+ * lit, as on the phone. Before phones can reach the workspace at all, it says what
  * that takes. Wide in a sheet or a dialog, narrow in a popover. It shows what
  * it is given: the app makes the code, ticks the time and hears the phone.
  */
 
 export type PairPhoneState =
-  /** The home is making the code. */
+  /** The workspace is making the code. */
   | { readonly kind: 'making' }
-  /** Phones can't reach the home: This Mac can let them in (switchable); a host's is set up on it. */
+  /** Phones can't reach the workspace: This Mac can let them in (switchable); a host's is set up on it. */
   | { readonly kind: 'closed'; readonly switchable: boolean; readonly letting?: boolean; readonly problem?: string }
   | { readonly kind: 'waiting'; readonly code: string; readonly link: string; readonly left: number }
   | { readonly kind: 'expired'; readonly code: string; readonly link: string }
   | { readonly kind: 'paired'; readonly code: string; readonly device: string }
-  /** The home couldn't make a code: why, in its words; `again` where trying again may help. */
+  /** The workspace couldn't make a code: why, in its words; `again` where trying again may help. */
   | { readonly kind: 'failed'; readonly problem: string; readonly again?: boolean }
 
 export interface PairPhoneProps {
-  /** The home, as the window names it: This Mac, or a remote home's name. */
-  readonly home: string
+  /** The workspace, as the window names it: This Mac, or a remote workspace's name. */
+  readonly workspace: string
   readonly state: PairPhoneState
   readonly layout?: 'wide' | 'narrow'
-  /** Where phones reach the home, in a line, under the code: "On the same Wi-Fi as this Mac." */
+  /** Where phones reach the workspace, in a line, under the code: "On the same Wi-Fi as this Mac." */
   readonly reach?: string
   readonly onLetIn?: () => void
   /** Stops letting phones in, where the window can (This Mac); paired phones stay paired for when they're let in again. */
   readonly onShutOut?: () => void
-  /** Why stopping didn't take, in the home's words. */
+  /** Why stopping didn't take, in the workspace's words. */
   readonly shutProblem?: string
   readonly onNewCode: () => void
   readonly onDone: () => void
@@ -57,7 +57,7 @@ export const minutesLeft = (ms: number) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-/** The home's id and key pin, from inside the code: what its print is drawn from, as the phone draws it. */
+/** The workspace's id and key pin, from inside the code: what its print is drawn from, as the phone draws it. */
 const seedOfCode = (code: string): string | null => {
   try {
     const body = code
@@ -75,7 +75,7 @@ const seedOfCode = (code: string): string | null => {
 /** The QR, dark on light in either appearance, as a phone's camera reads it best. */
 export function Qr({ text, size, className }: { text: string; size: number; className?: string }) {
   const path = useMemo(() => {
-    // A home whose certificate is large makes a code past what a QR holds: the code to paste stays.
+    // A workspace whose certificate is large makes a code past what a QR holds: the code to paste stays.
     try {
       const matrix = qrOf(text)
       return { d: qrPath(matrix, 2), n: matrix.size + 4 }
@@ -85,7 +85,9 @@ export function Qr({ text, size, className }: { text: string; size: number; clas
   }, [text])
   if (path === null)
     return (
-      <span className={cx(s.tooLong, className)}>This home’s code is too long for a QR. Paste it in Althar on your phone instead.</span>
+      <span className={cx(s.tooLong, className)}>
+        This workspace’s code is too long for a QR. Paste it in Althar on your phone instead.
+      </span>
     )
   return (
     <svg className={cx(s.qr, className)} width={size} height={size} viewBox={`0 0 ${path.n} ${path.n}`} shapeRendering="crispEdges">
@@ -95,8 +97,8 @@ export function Qr({ text, size, className }: { text: string; size: number; clas
   )
 }
 
-/** A home's print, as the phone draws it: lit at its point once a phone is paired. */
-export function HomePrint({ seed, size, lit = false }: { seed: string; size: number; lit?: boolean }) {
+/** A workspace's print, as the phone draws it: lit at its point once a phone is paired. */
+export function WorkspacePrint({ seed, size, lit = false }: { seed: string; size: number; lit?: boolean }) {
   const dots = useMemo(() => printDots(seed, size >= 120 ? 1.4 : 1.66), [seed, size])
   return (
     <svg className={s.print} width={size} height={size} viewBox="0 0 60 60" aria-hidden="true">
@@ -110,13 +112,15 @@ export function HomePrint({ seed, size, lit = false }: { seed: string; size: num
 }
 
 function Closed({
-  home,
+  workspace,
   state,
   layout,
   onLetIn,
   onShutOut,
   shutProblem,
-}: Pick<PairPhoneProps, 'home' | 'layout' | 'onLetIn' | 'onShutOut' | 'shutProblem'> & { state: PairPhoneState & { kind: 'closed' } }) {
+}: Pick<PairPhoneProps, 'workspace' | 'layout' | 'onLetIn' | 'onShutOut' | 'shutProblem'> & {
+  state: PairPhoneState & { kind: 'closed' }
+}) {
   return (
     <div className={s.pairing} data-layout={layout}>
       <div className={s.tile} data-empty="">
@@ -127,7 +131,7 @@ function Closed({
       <div className={s.side}>
         {state.switchable ? (
           <>
-            <span className={s.lead}>Let phones in to {home}</span>
+            <span className={s.lead}>Let phones in to {workspace}</span>
             <span className={s.note}>
               Phones on the same Wi-Fi reach it while this Mac is awake. Each one pairs with a code from here before it can open anything.
             </span>
@@ -142,8 +146,10 @@ function Closed({
           </>
         ) : (
           <>
-            <span className={s.lead}>{home} doesn’t take phones yet</span>
-            <span className={s.note}>A phone reaches a home over HTTPS. Run this on it, restart its host, and the code shows here.</span>
+            <span className={s.lead}>{workspace} doesn’t take phones yet</span>
+            <span className={s.note}>
+              A phone reaches a workspace over HTTPS. Run this on it, restart its host, and the code shows here.
+            </span>
             <span className={s.command}>
               <Code className={s.commandLine}>{CONFIGURE}</Code>
               <CopyButton value={CONFIGURE} ghost />
@@ -156,7 +162,7 @@ function Closed({
 }
 
 export function PairPhone({
-  home,
+  workspace,
   state,
   layout = 'wide',
   reach,
@@ -173,7 +179,7 @@ export function PairPhone({
   if (state.kind === 'closed')
     return frame(
       <Closed
-        home={home}
+        workspace={workspace}
         state={state}
         layout={layout}
         {...(onLetIn === undefined ? {} : { onLetIn })}
@@ -200,11 +206,11 @@ export function PairPhone({
     return frame(
       <div className={s.pairing} data-layout={layout}>
         <div className={s.tile} data-paired="">
-          {seed !== null && <HomePrint seed={seed} size={layout === 'wide' ? 148 : 132} lit />}
+          {seed !== null && <WorkspacePrint seed={seed} size={layout === 'wide' ? 148 : 132} lit />}
         </div>
         <div className={s.side}>
           <output className={s.lead}>{state.device} is paired</output>
-          <span className={s.note}>It opens {home} now, with its projects and tasks.</span>
+          <span className={s.note}>It opens {workspace} now, with its projects and tasks.</span>
           <span className={s.actions}>
             <Button onClick={onDone}>Done</Button>
             <LinkButton onClick={onPairAnother}>Pair another phone</LinkButton>
@@ -250,7 +256,7 @@ export function PairPhone({
         </span>
         {seed !== null && (
           <span className={s.check}>
-            <HomePrint seed={seed} size={52} />
+            <WorkspacePrint seed={seed} size={52} />
             <span className={s.checkWords}>
               <span>Your phone shows this print</span>
               <span className={s.words}>{wordsOf(seed)}</span>

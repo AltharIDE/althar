@@ -31,14 +31,14 @@ describe('an edit outside the worktree, where the coordinator decides', () => {
       yield* sessions.start({ threadId: project.coordinatorThreadId, agentId: 'claude-code', model: 'small' })
       const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'codex', model: 'large' })
       yield* until(turns(created.threadId), (rows) => rows.length > 0 && rows.every((row) => row.state === 'completed'))
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       const context: RequestContext = {
         projectId: Schema.decodeUnknownSync(Ids.project.schema)(project.projectId),
         threadId: created.threadId,
         taskId: created.taskId,
         sessionId,
         meanings: codexLikeMeanings,
-        rules: { role: 'task', context: { worktree: workspace?.path ?? '', defaultBranch: 'main', taskBranch: 'althar/notes' } },
+        rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch: 'main', taskBranch: 'althar/notes' } },
       }
       const edit: PermissionRequest = {
         sessionId: 'provider-session',

@@ -32,7 +32,7 @@ interface Tunnel {
   attached: boolean
 }
 
-/** `busy`: whether a call failed only because another connection held the home's worker ledger for a moment. */
+/** `busy`: whether a call failed only because another connection held the workspace's worker ledger for a moment. */
 export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => false) => {
   const tunnels = new Map<string, Tunnel>()
   return {
@@ -122,11 +122,11 @@ export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => fal
             clearTimeout(timer)
             output = read
             write.on('data', (chunk: Buffer) => {
-              // Asked as the preview's bytes come, off any frame: a busy ledger ends the preview, never the home.
+              // Asked as the preview's bytes come, off any frame: a busy ledger ends the preview, never the workspace.
               try {
                 if (!offered.active() || workerId() !== enrolled) return fail(status.PERMISSION_DENIED, 'The preview has ended.')
               } catch (error) {
-                return fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The home couldn’t check the preview.')
+                return fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The workspace couldn’t check the preview.')
               }
               for (let offset = 0; offset < chunk.byteLength; offset += CHUNK) {
                 const data = chunk.subarray(offset, offset + CHUNK)

@@ -103,8 +103,8 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
           throw new Error(`Home exited ${String(code)}: ${stderr}`)
         }),
       ])
-      const ready = JSON.parse(line as string) as { homeId: string; workerPort: number }
-      match(ready.homeId, /^home_[a-f0-9]{32}$/)
+      const ready = JSON.parse(line as string) as { workspaceId: string; workerPort: number }
+      match(ready.workspaceId, /^home_[a-f0-9]{32}$/)
       equal(typeof ready.workerPort, 'number')
       return { child, ...ready }
     } finally {
@@ -118,7 +118,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
     mkdirSync(checkout)
     await exec('/usr/bin/git', ['init', '--quiet', checkout])
   }
-  const initialized = await host<{ homeId: string; projects: string[] }>('init', projectPilot ? ['--project', checkout] : [])
+  const initialized = await host<{ workspaceId: string; projects: string[] }>('init', projectPilot ? ['--project', checkout] : [])
   await host('configure-workers', [
     '--listen-port',
     '0',
@@ -136,9 +136,9 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
   const queue = async () => (await host('worker-run', ['--worker-id', worker])).attemptId ?? ''
   const query = (attempt: string) => host('worker-result', ['--attempt-id', attempt])
   const logs = (attempt: string, offset = 0) => host('worker-log', ['--attempt-id', attempt, '--offset', String(offset)])
-  const workerArgs = (home: { workerPort: number; homeId: string }, ca = path('home-ca.pem')) => [
+  const workerArgs = (home: { workerPort: number; workspaceId: string }, ca = path('home-ca.pem')) => [
     `https://localhost:${gateway?.port ?? home.workerPort}`,
-    home.homeId,
+    home.workspaceId,
     worker,
     ca,
     path('enrolled.pem'),
@@ -146,10 +146,10 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
     path('journal'),
     ...(gatewayUrl === undefined ? [] : ['--relay', `${gatewayUrl}/worker`, path('worker-token'), path('other-ca.pem')]),
   ]
-  const run = (home: { workerPort: number; homeId: string }, ca = path('home-ca.pem'), flags: string[] = []) =>
+  const run = (home: { workerPort: number; workspaceId: string }, ca = path('home-ca.pem'), flags: string[] = []) =>
     exec(binary, [...workerArgs(home, ca), ...flags], { timeout: 15000, maxBuffer: 4096 })
   const first = await start()
-  equal(first.homeId, initialized.homeId)
+  equal(first.workspaceId, initialized.workspaceId)
   if (projectPilot) {
     const [projectId] = initialized.projects
     ok(projectId)
@@ -180,7 +180,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
       ok(result.attemptId)
       return result.attemptId
     }
-    await rejects(enqueue(`proj_${'0'.repeat(32)}`), { stderr: /registered on this home/ })
+    await rejects(enqueue(`proj_${'0'.repeat(32)}`), { stderr: /registered on this workspace/ })
 
     const completed = await enqueue()
     match(completed, /^wpr_[a-f0-9]{32}$/)
@@ -291,7 +291,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
       }),
     )
     const hello = (await frames.next()).value?.payload
-    if (hello?.case !== 'hello') throw new Error('Expected authenticated home hello')
+    if (hello?.case !== 'hello') throw new Error('Expected authenticated workspace hello')
     equal(hello.value.supportsDiagnosticLeaseRenewal, routed)
     equal(hello.value.supportsDiagnosticLogs, routed)
     const offered = (await frames.next()).value?.payload
@@ -350,7 +350,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
   }
 
   const second = await start()
-  equal(second.homeId, first.homeId)
+  equal(second.workspaceId, first.workspaceId)
   equal((await query(completed)).output, 'Linux\n')
   match((await run(second)).stdout, /DIAGNOSTIC_OUTCOME_UNKNOWN/)
   equal((await query(lost)).state, 'unknown')
@@ -377,7 +377,7 @@ void test(
   (t) => recoverWorker(t, false, true),
 )
 
-void test('the home accepts bounded log chunks only on the stream holding the live grant', { timeout: 20000 }, async (t) => {
+void test('the workspace accepts bounded log chunks only on the stream holding the live grant', { timeout: 20000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-worker-live-log-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root)
@@ -388,7 +388,7 @@ void test('the home accepts bounded log chunks only on the stream holding the li
   const registered = workerCertificateFingerprint(new X509Certificate(certificate).raw)
   let chunks = 0
   const listener = await bindWorkerHandshake('127.0.0.1:0', {
-    homeId: `home_${'1'.repeat(32)}`,
+    workspaceId: `home_${'1'.repeat(32)}`,
     certificateAuthorityPem: readFileSync(path('home-ca.pem')),
     certificatePem: readFileSync(path('home.pem')),
     privateKeyPem: readFileSync(path('home.key')),
@@ -468,7 +468,7 @@ void test('a restarted worker replays its journal after its result could not be 
   const root = mkdtempSync(join(tmpdir(), 'althar-worker-replay-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root)
-  const homeId = `home_${'1'.repeat(32)}`
+  const workspaceId = `home_${'1'.repeat(32)}`
   const workerId = `wrk_${'2'.repeat(32)}`
   const attemptId = `watt_${'3'.repeat(32)}`
   const fence = `wfn_${'4'.repeat(32)}`
@@ -479,7 +479,7 @@ void test('a restarted worker replays its journal after its result could not be 
   let output = ''
   const start = (loseResult: boolean) =>
     bindWorkerHandshake('127.0.0.1:0', {
-      homeId,
+      workspaceId,
       certificateAuthorityPem: readFileSync(path('home-ca.pem')),
       certificatePem: readFileSync(path('home.pem')),
       privateKeyPem: readFileSync(path('home.key')),
@@ -493,7 +493,7 @@ void test('a restarted worker replays its journal after its result could not be 
         complete: (_, result) => {
           equal(result.outcome, DiagnosticOutcome.SUCCEEDED)
           output = Buffer.from(result.output).toString()
-          if (loseResult) throw new Error('The home stopped before committing the result')
+          if (loseResult) throw new Error('The workspace stopped before committing the result')
           return true
         },
       },
@@ -501,7 +501,7 @@ void test('a restarted worker replays its journal after its result could not be 
   const run = (port: number) =>
     exec(
       binary,
-      [`https://localhost:${port}`, homeId, workerId, path('home-ca.pem'), path('enrolled.pem'), path('enrolled.key'), journal],
+      [`https://localhost:${port}`, workspaceId, workerId, path('home-ca.pem'), path('enrolled.pem'), path('enrolled.key'), journal],
       { timeout: 10000 },
     )
   const first = await start(true)

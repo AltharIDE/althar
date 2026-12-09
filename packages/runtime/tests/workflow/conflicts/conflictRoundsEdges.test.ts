@@ -85,7 +85,7 @@ describe('a round across two repositories that an earlier launch left under way'
         })
         const worktrees = yield* until(
           sql<{ slug: string; name: string; path: string; state: string }>`
-            SELECT b.slug, b.display_name AS name, w.path, w.state FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            SELECT b.slug, b.display_name AS name, w.path, w.state FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`,
           (rows) => rows.length === 2 && rows.every((row) => row.state === 'ready'),
         )

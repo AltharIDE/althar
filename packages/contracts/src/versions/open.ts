@@ -1,8 +1,8 @@
 import { Schema, SchemaAST, SchemaGetter, SchemaTransformation } from 'effect'
 
 /*
- * What a client makes of what a newer home says (docs/decisions/foundations.md,
- * "Clients of another version"). A home and its clients ship apart, so a home
+ * What a client makes of what a newer workspace says (docs/decisions/foundations.md,
+ * "Clients of another version"). A workspace and its clients ship apart, so a workspace
  * can send a member of a union that a client built before it doesn't know: a
  * notice's role, an item's kind, an event. That would fail the whole answer.
  * An open union decodes a member it doesn't know as its fallback instead, and
@@ -19,7 +19,7 @@ const notOneOf = (known: ReadonlyArray<string>) =>
 const neverSent = (fallback: string) =>
   SchemaGetter.forbidden<never, unknown>(() => `"${fallback}" is what a client makes of a member it doesn't know, and is never sent`)
 
-/** Literals a newer home may add to: one this client doesn't know decodes as `fallback`. */
+/** Literals a newer workspace may add to: one this client doesn't know decodes as `fallback`. */
 export const OpenLiterals = <const L extends ReadonlyArray<string>, const F extends string>(literals: L, fallback: F) =>
   Schema.Union([
     Schema.Literals(literals),
@@ -52,7 +52,7 @@ type Taken<M extends ReadonlyArray<Schema.Top>, K extends string> = M[number]['E
  * built of schemas alone, and what it decodes is the members' own decoding.
  */
 
-/** Structs told apart by `key`, which a newer home may add to: one whose `key` this client doesn't know decodes as `{ [key]: fallback }`. */
+/** Structs told apart by `key`, which a newer workspace may add to: one whose `key` this client doesn't know decodes as `{ [key]: fallback }`. */
 export function OpenUnion<const K extends string, const M extends ReadonlyArray<Schema.Top>, const F extends string>(
   key: K,
   members: M,

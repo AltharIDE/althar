@@ -15,7 +15,7 @@ import { type Canvases, startCanvases } from './views'
  * app is ready (ADR-104): each in its project's canvas partition, drawn from
  * the artifact store the runtime keeps in the profile, a canvas of boards on
  * Althar's own ground; reaching none of the ports Althar's runtime listens
- * on; and answering only Althar's own windows on this computer's home.
+ * on; and answering only Althar's own windows on this computer's workspace.
  */
 
 export interface CanvasesHere {
@@ -24,7 +24,7 @@ export interface CanvasesHere {
   readonly profile: string
   /** The ports Althar's runtime listens on, as it says once it is ready. */
   readonly listening: () => ReadonlySet<number>
-  /** Whether web contents are one of Althar's own windows on this computer's home. */
+  /** Whether web contents are one of Althar's own windows on this computer's workspace. */
   readonly mineLocal: (contents: WebContents) => boolean
 }
 

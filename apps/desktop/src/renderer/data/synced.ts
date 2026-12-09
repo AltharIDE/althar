@@ -13,7 +13,7 @@ import {
 import {
   type Board,
   type HeldPart,
-  type Home,
+  type Workspace,
   type HomeScreen,
   type Kept,
   keptInMemory,
@@ -27,9 +27,9 @@ import {
 import { Cause, Effect, Exit, Scope, Stream } from 'effect'
 
 /*
- * The window's store (@althar/client-store, docs/plans/sync.md 2.4): what it keeps of its home, by kind and id, current
- * with it, for every screen that shows a board, Home or a thread. One a home connection: it reads what a screen holds
- * that it lacks, watches the home's logs from where it stands, with the objects each change moved, and holds each press
+ * The window's store (@althar/client-store, docs/plans/sync.md 2.4): what it keeps of its workspace, by kind and id, current
+ * with it, for every screen that shows a board, Home or a thread. One a workspace connection: it reads what a screen holds
+ * that it lacks, watches the workspace's logs from where it stands, with the objects each change moved, and holds each press
  * over what it shows until what the press caused arrives. A screen holds what it shows while it shows it (`useHeld`),
  * and reads its view (`useView`): what the store held shows at once, never empty before it is read.
  *
@@ -58,18 +58,18 @@ export interface Synced {
   /**
    * Shows a press at once over the store's objects (its `edits`) and sends it, under its command's id: answered with
    * what the call answers, or failing with the call's own failure, so a screen says it through `messageOf` and decides by
-   * it through `refusedAs`. What it shows is held until what it caused arrives; taken back where the home refused it.
+   * it through `refusedAs`. What it shows is held until what it caused arrives; taken back where the workspace refused it.
    */
   readonly press: <A>(press: Press, send: () => Promise<A>) => Promise<A>
   /** Why the last read of a collection failed, where it did: what a screen says of one held that shows as failed. */
   readonly why: (key: CollectionKey) => unknown
-  /** Where the store stands in the home's order: the newest change it heard, or its first read, as of. */
+  /** Where the store stands in the workspace's order: the newest change it heard, or its first read, as of. */
   readonly cursor: () => number
   /** Calls `listener` each time the store has taken in what it heard, though nothing a screen reads moved. */
   readonly onHeard: (listener: () => void) => () => void
-  /** Calls `listener` with each change of the home's logs as the store hears it, until the returned function is called. */
+  /** Calls `listener` with each change of the workspace's logs as the store hears it, until the returned function is called. */
   readonly heard: (listener: (event: WatchEvent) => void) => () => void
-  /** Calls `listener` each time the home refuses the watch whole, and the store starts over from a fresh read. */
+  /** Calls `listener` each time the workspace refuses the watch whole, and the store starts over from a fresh read. */
   readonly refused: (listener: () => void) => () => void
   readonly stop: () => Promise<void>
 }
@@ -82,25 +82,25 @@ const settled = <A>(effect: Effect.Effect<A, unknown>): Promise<A> =>
   })
 
 /**
- * What each home's store keeps, by the home, for as long as the page lives: one connected again opens on it. A reload is a
- * new page, which starts with none, so it holds one for each home this page has been connected to, most often just one.
+ * What each workspace's store keeps, by the workspace, for as long as the page lives: one connected again opens on it. A reload is a
+ * new page, which starts with none, so it holds one for each workspace this page has been connected to, most often just one.
  */
 const keptBy = new Map<string, Kept>()
 
-/** The store kept for a home, in memory: kept on disk across reloads (IndexedDB) is for later. */
-export const keptFor = (homeId: string): Kept => {
-  const found = keptBy.get(homeId)
+/** The store kept for a workspace, in memory: kept on disk across reloads (IndexedDB) is for later. */
+export const keptFor = (workspaceId: string): Kept => {
+  const found = keptBy.get(workspaceId)
   if (found !== undefined) return found
   const made = keptInMemory()
-  keptBy.set(homeId, made)
+  keptBy.set(workspaceId, made)
   return made
 }
 
 /**
- * A home whose watch is heard as the store hears it, which the window's other reads follow, and whose reads that fail
+ * A workspace whose watch is heard as the store hears it, which the window's other reads follow, and whose reads that fail
  * are kept by what they read, for a screen to say why: the store only marks them failed.
  */
-const tapped = (home: Home) => {
+const tapped = (workspace: Workspace) => {
   const listeners = new Set<(event: WatchEvent) => void>()
   const refusals = new Set<() => void>()
   const failures = new Map<string, unknown>()
@@ -108,10 +108,10 @@ const tapped = (home: Home) => {
     if (!isKnownEvent(event)) return
     for (const listener of listeners) listener(event)
   }
-  const heard: Home = {
-    ...home,
+  const heard: Workspace = {
+    ...workspace,
     getCollections: (asks) =>
-      home.getCollections(asks).pipe(
+      workspace.getCollections(asks).pipe(
         Effect.tapCause((cause) =>
           Effect.sync(() => {
             for (const ask of asks) failures.set(collectionName(ask.key), Cause.squash(cause))
@@ -124,7 +124,7 @@ const tapped = (home: Home) => {
         ),
       ),
     watchFrom: (positions, objects) =>
-      home.watchFrom(positions, objects).pipe(
+      workspace.watchFrom(positions, objects).pipe(
         Stream.tap((event) => Effect.sync(() => tell(event))),
         Stream.tapError((failure) =>
           Effect.sync(() => {
@@ -173,14 +173,14 @@ const syncedOf = (sync: Sync, scope: Scope.Closeable, tap: ReturnType<typeof tap
 }
 
 /**
- * How the window's store is made: kept where the home's is, and a thread's items read as many to a page as a thread's
+ * How the window's store is made: kept where the workspace's is, and a thread's items read as many to a page as a thread's
  * read has always given (`PAGE`), so scrolling back reads as often as it did.
  */
 const optionsOf = (kept: Kept | undefined) => ({ pages: { items: PAGE }, ...(kept === undefined ? {} : { kept }) })
 
-/** Starts the window's store on a home, in a scope of its own, until `stop`. */
-export const startSync = async (home: Home, kept?: Kept): Promise<Synced> => {
-  const tap = tapped(home)
+/** Starts the window's store on a workspace, in a scope of its own, until `stop`. */
+export const startSync = async (workspace: Workspace, kept?: Kept): Promise<Synced> => {
+  const tap = tapped(workspace)
   const scope = await Effect.runPromise(Scope.make())
   const sync = await Effect.runPromise(
     makeSync(tap.heard, optionsOf(kept)).pipe(
@@ -191,15 +191,15 @@ export const startSync = async (home: Home, kept?: Kept): Promise<Synced> => {
   return syncedOf(sync, scope, tap)
 }
 
-/** Starts a store at once, on a home that answers at once, as a test's does. */
-export const startSyncNow = (home: Home, kept?: Kept): Synced => {
-  const tap = tapped(home)
+/** Starts a store at once, on a workspace that answers at once, as a test's does. */
+export const startSyncNow = (workspace: Workspace, kept?: Kept): Synced => {
+  const tap = tapped(workspace)
   const scope = Effect.runSync(Scope.make())
   const sync = Effect.runSync(makeSync(tap.heard, optionsOf(kept)).pipe(Scope.provide(scope)))
   return syncedOf(sync, scope, tap)
 }
 
-/** Once a press is let go, what caused it arrived or it was taken back: a card as the home then has it, if the store holds it. */
+/** Once a press is let go, what caused it arrived or it was taken back: a card as the workspace then has it, if the store holds it. */
 export const settledCard = (synced: Pick<Synced, 'screens'>, commandId: string, id: string): Promise<CardObject | undefined> =>
   new Promise((resolve) => {
     const held = synced.screens.pressesHeld()
@@ -217,7 +217,7 @@ const CATCH_UP = 2_000
 
 /**
  * Once the store holds a collection read, as current as the changes it heard, and has heard as far as a read beside it
- * was made (`cursor`, the read's place in the home's order), or its read failed: what is read beside it, as a thread's
+ * was made (`cursor`, the read's place in the workspace's order), or its read failed: what is read beside it, as a thread's
  * head, waits for this, so the two show as of one moment. Given up as `signal` says the wait is for nothing now, as the
  * screen went to another thread or is gone, and after a while all the same.
  */

@@ -27,11 +27,11 @@ import { BY_RECORD, type CardRow, itemsMoved, ownCard, projectObject, taskCard }
  * feed sends for them, made as objects.ts makes them, so a client keeps one store whichever brought one. A thread's
  * items as its page reads them, by sequence; a project's open cards as its board reads them, its own first; its settled
  * cards newest first, a page at a time; the projects as listed. Each part read says where it begins, so the client
- * knows how much it holds, and where it reaches the start, that it holds it whole. A thread or a project the home has
+ * knows how much it holds, and where it reaches the start, that it holds it whole. A thread or a project the workspace has
  * none of is not found, never an empty collection, which a client would draw as empty. A thread's items and a project's
  * settled cards are read a page at a time (`COLLECTION_PAGE`); its open cards and the projects whole.
  *
- * All read at one place in the home's order, taken before any row, as every read says it (`readAt`): each member is
+ * All read at one place in the workspace's order, taken before any row, as every read says it (`readAt`): each member is
  * as new as it and may show more.
  *
  * A thread's items kept by a client that no longer followed them catch up by what changed since (`since`): the
@@ -50,10 +50,10 @@ export const CatchingUp = Context.Reference<{ readonly changes: number; readonly
   defaultValue: () => ({ changes: 5_000, items: 200 }),
 })
 
-/** A collection's read, without where the home's order stood: that is the call's, once. */
+/** A collection's read, without where the workspace's order stood: that is the call's, once. */
 type Read = CollectionRange | CollectionChanges | CollectionNotFound
 
-/** A thread or a project the home has none of: not an empty collection, which a client would draw as empty. */
+/** A thread or a project the workspace has none of: not an empty collection, which a client would draw as empty. */
 const NOT_FOUND = { _tag: 'NotFound' } satisfies CollectionNotFound
 
 /** The collections a client asks for, each read as the feed makes its members. */
@@ -258,7 +258,7 @@ export const collectionReads = (
     }
   }
 
-  /** Every collection asked, in order, at one place in the home's order. */
+  /** Every collection asked, in order, at one place in the workspace's order. */
   const collections = (asks: ReadonlyArray<CollectionAsk>) =>
     Effect.gen(function* () {
       const at = yield* readAt

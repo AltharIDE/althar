@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { HomeWorker } from '@althar/contracts'
+import type { WorkspaceWorker } from '@althar/contracts'
 
 import {
   checkedLine,
@@ -68,8 +68,8 @@ describe('where adding a worker stopped, in words', () => {
     expect(problemOf('CannotDownload', setup, 'curl: (6) Could not resolve host: github.com').body).toBeUndefined()
     expect(problemOf('UploadFailed', setup).body).toBeUndefined()
     expect(problemOf('LingerOff', setup).command).toBeUndefined()
-    expect(problemOf('WorkerNotAdded', setup, 'The home is busy.').title).toBe('The home is busy.')
-    expect(problemOf('WorkerNotAdded', setup).title).toBe('The home couldn’t sign the worker’s key.')
+    expect(problemOf('WorkerNotAdded', setup, 'The workspace is busy.').title).toBe('The workspace is busy.')
+    expect(problemOf('WorkerNotAdded', setup).title).toBe('The workspace couldn’t sign the worker’s key.')
     expect(problemOf('Whatever', setup, 'it broke').body).toBeUndefined()
     expect(problemOf('Whatever', setup).body).toBeUndefined()
   })
@@ -163,7 +163,7 @@ describe('what a worker’s check found, in words', () => {
 
 describe('a worker, as the window lists it', () => {
   const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 1, freeMemoryMib: 2048, freeDiskMib: 640 } as const
-  const worker: HomeWorker = {
+  const worker: WorkspaceWorker = {
     workerId: `wrk_${'1'.repeat(32)}`,
     connected: true,
     busy: false,
@@ -202,11 +202,11 @@ describe('a worker, as the window lists it', () => {
 
   describe('one that can’t take a task yet', () => {
     const readiness = { sandbox: { starts: true as const }, tools: [], models: [] }
-    const said = (agents: ReadonlyArray<{ providerId: string; starts: boolean; problem?: string }>): HomeWorker['readiness'] => ({
+    const said = (agents: ReadonlyArray<{ providerId: string; starts: boolean; problem?: string }>): WorkspaceWorker['readiness'] => ({
       ...readiness,
       agents,
     })
-    const added: HomeWorker = { ...worker, capacity, anyProject: true, providers: ['claude-code', 'codex'], signedIn: ['claude-code'] }
+    const added: WorkspaceWorker = { ...worker, capacity, anyProject: true, providers: ['claude-code', 'codex'], signedIn: ['claude-code'] }
     const names = (id: string) => (id === 'claude-code' ? 'Claude Code' : 'Codex')
 
     it('is not ready where none of the agents signed in there could start, with why, and free where any did', () => {
@@ -243,7 +243,7 @@ describe('a worker, as the window lists it', () => {
       expect(workerStateOf({ ...failing, readiness: readiness })).toBe('free')
       expect(workerStateOf({ ...failing, busy: true })).toBe('working')
       expect(workerStateOf({ ...failing, connected: false })).toBe('offline')
-      // One its home didn't set up says nothing of sign-ins: each agent its check started counts.
+      // One its workspace didn't set up says nothing of sign-ins: each agent its check started counts.
       const { signedIn: _none, ...enrolled } = failing
       expect(workerStateOf(enrolled)).toBe('unready')
     })
@@ -304,8 +304,8 @@ describe('a worker, as the window lists it', () => {
     expect(computerWorkerOf({ ...worker, signedIn: [] }, (id) => id, true)).toMatchObject({ reachable: false })
   })
 
-  it('names home agents the worker cannot run and the provider sign-ins it needs', () => {
-    const homeAgents = [
+  it('names workspace agents the worker cannot run and the provider sign-ins it needs', () => {
+    const workspaceAgents = [
       { id: 'copilot-direct', installed: true, accounts: [] },
       {
         id: 'opencode',
@@ -328,7 +328,7 @@ describe('a worker, as the window lists it', () => {
       { ...worker, connected: true, anyProject: true, providers: ['opencode'], signedIn: [] },
       (id) => id,
       false,
-      homeAgents,
+      workspaceAgents,
     )
     expect(shown.agents).toEqual([
       expect.objectContaining({ id: 'opencode', signedIn: false, providerNames: ['OpenCode Go'] }),
@@ -359,7 +359,7 @@ describe('a worker, as the window lists it', () => {
 })
 
 describe('a code’s way, as the dialog draws it', () => {
-  it('gives its line, says it is being made, or why the home made none', () => {
+  it('gives its line, says it is being made, or why the workspace made none', () => {
     const now = 1_000_000
     const base = 'https://github.com/AltharIDE/althar/releases/download/host-v0.2.0'
     // From the host release that has workers, not the repository's latest, which is the desktop's.
@@ -370,7 +370,7 @@ describe('a code’s way, as the dialog draws it', () => {
     expect(codeView({ code: 'c', expiresAt: now }, null, now, base)).toEqual({ command: null })
     expect(codeView({ code: 'c', expiresAt: now + 20_000 }, null, now, null)).toEqual({ command: null })
     expect(codeView(null, null, now, base)).toEqual({ command: null })
-    expect(codeView(null, 'The home is busy.', now, base)).toEqual({ command: null, failed: 'The home is busy.' })
+    expect(codeView(null, 'The workspace is busy.', now, base)).toEqual({ command: null, failed: 'The workspace is busy.' })
   })
 })
 
@@ -383,7 +383,7 @@ describe('the last step of adding a worker, its connection', () => {
     log: [],
     workerId: `wrk_${'7'.repeat(32)}`,
   }
-  const words = { home: 'This Mac', addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] }
+  const words = { workspace: 'This Mac', addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] }
   const unreached = {
     tried: [
       { address: '192.168.1.24:6770', result: 'no-answer' as const },
@@ -399,7 +399,7 @@ describe('the last step of adding a worker, its connection', () => {
     expect(connectOf({ ...base, at: 5 }, words)).toBeUndefined()
   })
 
-  it('fails there where it can’t reach its home, with what it found and what to do', () => {
+  it('fails there where it can’t reach its workspace, with what it found and what to do', () => {
     const connect = connectOf({ ...base, reach: { kind: 'reach', reach: unreached } }, words)
     expect(connect?.failed).toBe('It can’t reach This Mac.')
     expect(connect?.reach).toMatchObject({
@@ -409,7 +409,7 @@ describe('the last step of adding a worker, its connection', () => {
     expect(connect?.reach?.ways[0]?.title).toBe('Install Tailscale on hermes-box')
   })
 
-  it('fails where it reaches its home yet hasn’t connected by its deadline', () => {
+  it('fails where it reaches its workspace yet hasn’t connected by its deadline', () => {
     const reached = {
       ...base,
       reach: { kind: 'reach' as const, reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' as const }] } },
@@ -420,7 +420,7 @@ describe('the last step of adding a worker, its connection', () => {
     })
   })
 
-  it('doesn’t fail where it reaches its home: it connects in a moment', () => {
+  it('doesn’t fail where it reaches its workspace: it connects in a moment', () => {
     const connect = connectOf(
       { ...base, reach: { kind: 'reach', reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' }] } } },
       words,

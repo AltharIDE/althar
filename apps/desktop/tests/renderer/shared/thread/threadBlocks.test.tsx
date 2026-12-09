@@ -212,15 +212,15 @@ describe('an answer given elsewhere than this window', () => {
     expect(screen.queryByText(/Studio/)).toBeNull()
   })
 
-  it('in a window on another computer’s home, takes its own answers as here, and the home’s window’s as elsewhere', () => {
-    const identity = { homeId: 'home_studio', actorId: 'act_you', deviceId: 'dev_laptop', role: 'socket' as const }
+  it('in a window on another computer’s workspace, takes its own answers as here, and the workspace’s window’s as elsewhere', () => {
+    const identity = { workspaceId: 'home_studio', actorId: 'act_you', deviceId: 'dev_laptop', role: 'socket' as const }
     const { client } = fakeClient({
       connection: {
         identity,
         hostDeviceId: 'dev_mac',
         apiVersion: API_VERSION,
         appVersion: 'test',
-        positions: { homeId: identity.homeId, logs: [{ log: identity.homeId, sequence: 0, checkpoint: null }] },
+        positions: { workspaceId: identity.workspaceId, logs: [{ log: identity.workspaceId, sequence: 0, checkpoint: null }] },
       },
     })
     const thread = [

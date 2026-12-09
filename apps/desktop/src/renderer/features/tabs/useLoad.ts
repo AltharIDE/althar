@@ -11,7 +11,7 @@ import { brandOf } from '../../shared/models/agents'
 import { usePlaces } from '../../shared/computers/usePlaces'
 import { loadWorkerOf, useWorkers } from '../../shared/computers/useWorkers'
 import { usePreferences } from '../../shared/window/usePreferences'
-import { useWindowHome } from '../homes/windowHome'
+import { useWindowWorkspace } from '../workspaces/windowWorkspace'
 
 /*
  * How hard this computer works, for the meter in the window's bar: the
@@ -152,8 +152,8 @@ export const useLoad = (projects: boolean): LoadModel => {
   const agents = usePlaces(on)
   const workers = useWorkers(on)
   // The agents a worker couldn't start, named as this home names them.
-  const homeAgents = useQuery({ ...reads(client).status(), enabled: on }).data?.agents
-  const home = useWindowHome()
+  const workspaceAgents = useQuery({ ...reads(client).status(), enabled: on }).data?.agents
+  const home = useWindowWorkspace()
 
   const open = (id: string) => {
     const share = load?.shares?.find((one) => idOf(one) === id)
@@ -170,7 +170,7 @@ export const useLoad = (projects: boolean): LoadModel => {
     workers:
       workers === null
         ? null
-        : workers.workers.map((worker) => loadWorkerOf(worker, (id) => homeAgents?.find((agent) => agent.id === id)?.name ?? id)),
+        : workers.workers.map((worker) => loadWorkerOf(worker, (id) => workspaceAgents?.find((agent) => agent.id === id)?.name ?? id)),
     openWorker: (id) => void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: id } }),
     open,
     hide: () => set('showLoad', false),

@@ -22,7 +22,7 @@ import { onTestClock, repository, runtime, until } from '../../support/support'
 
 /*
  * A worker asked to update updates before its next task, and waits for nothing that can't end on its own: a lead at rest
- * there, its turn over and waiting on the person, lets its session go, so its task's folder brings its work home and closes
+ * there, its turn over and waiting on the person, lets its session go, so its task's folder brings its work back and closes
  * and the worker is told. What is said to the lead after starts it again once the worker is back on its new release; a
  * task started meanwhile waits for it, as it does once the update has started.
  */
@@ -137,7 +137,7 @@ describe('a worker asked to update', () => {
       ],
       open: (request) =>
         Effect.gen(function* () {
-          opened.push(request.workspaceId)
+          opened.push(request.folderId)
           const path = repository()
           const transport = yield* fakeWorker(path, stopped)
           return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }

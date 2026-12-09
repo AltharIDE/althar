@@ -10,10 +10,10 @@ import { Ledger } from '@althar/persistence-sqlite'
 import { makeFakeService } from '@althar/connectors/testing'
 import { holds, SCREENSHOT_PNG } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Exit, Fiber, Layer, Queue, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
-import { authenticateApiClient, openApiSocket } from '@althar/transport-node'
+import { LocalApiEndpoint, authenticateApiClient, openApiSocket } from '@althar/transport-node'
 
 import { services } from '../../../src/api/api'
 import { listenLocalApi } from '../../../src/api/clients/apiSocket'
@@ -47,11 +47,11 @@ const client = (port: Parameters<typeof clientProtocol>[0]) =>
     return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
   })
 
-/** A client of the home's API over its socket, as a window on another computer has, with the launch secret. */
+/** A client of the workspace's API over its socket, as a window on another computer has, with the launch secret. */
 const overSocket = Effect.gen(function* () {
   const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
   const port = yield* openApiSocket(endpoint.address)
-  yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+  yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
   return yield* client(port)
 })
 
@@ -88,7 +88,7 @@ type Told = readonly ['changed', string, number, string] | readonly ['restart', 
  * Not a project's calls, which the card watcher says on its log as its first change of no task comes (`card`), when it
  * comes to it.
  */
-const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
+const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, workspaceId = '') =>
   Effect.gen(function* () {
     const heard = yield* Queue.unbounded<Told>()
     const kept = new Map<string, FeedPosition>()
@@ -113,19 +113,26 @@ const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
           Effect.forEach(Array.from({ length: n }), () => Queue.take(heard)),
           '10 seconds',
         ),
-      positions: (): FeedPositions => ({ homeId, logs: [...kept.values()] }),
+      positions: (): FeedPositions => ({ workspaceId, logs: [...kept.values()] }),
     }
   })
 
 describe('the authenticated private API', () => {
-  it.live('never signs a challenge for another home, device or API version', () =>
+  it.live('never signs a challenge for another workspace, device or API version', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const homeId = `home_${'1'.repeat(32)}`
+        const workspaceId = `home_${'1'.repeat(32)}`
         const deviceId = `dev_${'2'.repeat(32)}`
-        const challenge = { protocol: 1, homeId, deviceId, apiVersion: API_VERSION, nonce: 'A'.repeat(43), expiresAt: Date.now() + 30_000 }
+        const challenge = {
+          protocol: 1,
+          workspaceId,
+          deviceId,
+          apiVersion: API_VERSION,
+          nonce: 'A'.repeat(43),
+          expiresAt: Date.now() + 30_000,
+        }
         for (const changed of [
-          { homeId: `home_${'3'.repeat(32)}` },
+          { workspaceId: `home_${'3'.repeat(32)}` },
           { deviceId: `dev_${'4'.repeat(32)}` },
           { apiVersion: API_VERSION + 1 },
         ]) {
@@ -139,7 +146,7 @@ describe('the authenticated private API', () => {
           channel.port1.on('message', () => channel.port1.postMessage({ ...challenge, ...changed }))
           let signed = false
           const refused = yield* Effect.flip(
-            authenticateApiClient(emitterPort(channel.port2), homeId, {
+            authenticateApiClient(emitterPort(channel.port2), workspaceId, {
               kind: 'device',
               deviceId,
               sign: () =>
@@ -156,13 +163,13 @@ describe('the authenticated private API', () => {
     ),
   )
 
-  it.live('rejects a successful handshake for another home or version, or one that upgrades launch-secret authority', () =>
+  it.live('rejects a successful handshake for another workspace or version, or one that upgrades launch-secret authority', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const homeId = `home_${'1'.repeat(32)}`
-        const identity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' }
+        const workspaceId = `home_${'1'.repeat(32)}`
+        const identity = { workspaceId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' }
         for (const changed of [
-          { identity: { ...identity, homeId: `home_${'4'.repeat(32)}` } },
+          { identity: { ...identity, workspaceId: `home_${'4'.repeat(32)}` } },
           { apiVersion: API_VERSION + 1 },
           { identity: { ...identity, role: 'window' } },
         ]) {
@@ -177,7 +184,7 @@ describe('the authenticated private API', () => {
             channel.port1.postMessage({ type: 'Authenticated', identity, apiVersion: API_VERSION, ...changed }),
           )
           const refused = yield* Effect.flip(
-            authenticateApiClient(emitterPort(channel.port2), homeId, { kind: 'secret', secret: '0'.repeat(64) }),
+            authenticateApiClient(emitterPort(channel.port2), workspaceId, { kind: 'secret', secret: '0'.repeat(64) }),
           )
           assert.strictEqual(refused.reason, 'AuthenticationFailed')
         }
@@ -204,14 +211,17 @@ describe('the authenticated private API', () => {
       yield* Effect.addFinalizer(() => Scope.close(launch, Exit.void))
       const first = yield* listenLocalApi(profile).pipe(Scope.provide(launch))
       const port = yield* openApiSocket(first.address)
-      yield* authenticateApiClient(port, first.homeId, { kind: 'secret', secret: first.secret })
+      yield* authenticateApiClient(port, first.workspaceId, { kind: 'secret', secret: first.secret })
       const api = yield* client(port)
       yield* api.GetConnectionInfo({})
       const second = yield* listenLocalApi(profile)
       assert.notStrictEqual(first.secret, second.secret)
       yield* Scope.close(launch, Exit.void)
       assert.isTrue(Exit.isFailure(yield* Effect.exit(api.GetConnectionInfo({}))))
-      assert.deepStrictEqual(JSON.parse(readFileSync(join(profile, 'api', 'endpoint.json'), 'utf8')), second)
+      assert.deepStrictEqual(
+        JSON.parse(readFileSync(join(profile, 'api', 'endpoint.json'), 'utf8')),
+        Schema.encodeSync(LocalApiEndpoint)(second),
+      )
       assert.strictEqual((yield* Effect.flip(openApiSocket(first.address))).reason, 'SocketUnavailable')
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
@@ -221,17 +231,17 @@ describe('the authenticated private API', () => {
       const profile = mkdtempSync(join(tmpdir(), 'althar-api-profile-'))
       const endpoint = yield* listenLocalApi(profile)
       const published = JSON.parse(readFileSync(join(profile, 'api', 'endpoint.json'), 'utf8'))
-      assert.deepStrictEqual(published, endpoint)
+      assert.deepStrictEqual(published, Schema.encodeSync(LocalApiEndpoint)(endpoint))
       if (process.platform !== 'win32') {
         assert.strictEqual(statSync(join(profile, 'api')).mode & 0o777, 0o700)
         assert.strictEqual(statSync(join(profile, 'api', 'endpoint.json')).mode & 0o777, 0o600)
         assert.strictEqual(statSync(endpoint.address).mode & 0o777, 0o600)
       }
       const port = yield* openApiSocket(endpoint.address)
-      const identity = yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+      const identity = yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
       assert.strictEqual(identity.role, 'socket')
       const api = yield* client(port)
-      assert.strictEqual((yield* api.GetConnectionInfo({})).identity.homeId, endpoint.homeId)
+      assert.strictEqual((yield* api.GetConnectionInfo({})).identity.workspaceId, endpoint.workspaceId)
       assert.strictEqual(
         (yield* Effect.flip(api.RevokeClientDevice({ commandId: commandId(), deviceId: identity.deviceId }))).reason,
         'PersonRequired',
@@ -243,7 +253,7 @@ describe('the authenticated private API', () => {
     Effect.gen(function* () {
       const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')), { admin: false })
       const port = yield* openApiSocket(endpoint.address)
-      const identity = yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+      const identity = yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
       assert.strictEqual(identity.role, 'socket')
       const api = yield* client(port)
       // Anything running as the person reaches the desktop's socket: it pairs no device and opens no way in from elsewhere.
@@ -267,7 +277,10 @@ describe('the authenticated private API', () => {
       const profile = mkdtempSync(join(tmpdir(), 'althar-api-profile-'))
       const endpoint = yield* listenLocalApi(profile)
       const port = yield* openApiSocket(endpoint.address)
-      assert.strictEqual((yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })).role, 'socket')
+      assert.strictEqual(
+        (yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })).role,
+        'socket',
+      )
       const api = yield* client(port)
       const calls = (yield* api.GetConnectionInfo({})).calls ?? []
       for (const tag of ['ConnectToken', 'StartSignIn', 'AddAccount', 'StartAccountSignIn']) assert.include(calls, tag)
@@ -313,7 +326,10 @@ describe('the authenticated private API', () => {
       const profile = mkdtempSync(join(tmpdir(), 'althar-api-profile-'))
       const endpoint = yield* listenLocalApi(profile)
       const port = yield* openApiSocket(endpoint.address)
-      assert.strictEqual((yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })).role, 'socket')
+      assert.strictEqual(
+        (yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })).role,
+        'socket',
+      )
       const api = yield* client(port)
       const calls = (yield* api.GetConnectionInfo({})).calls ?? []
       for (const tag of ['SetAgentsAtOnce', 'GetTaskFolders']) assert.include(calls, tag)
@@ -340,14 +356,17 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
-  it.live('shows a socket its home’s own MCP servers and skills, as a home set up with althar-host has them', () => {
-    // As apps/host sets a home up: its skills' store in its profile, and its agents' settings in its user's own folder.
+  it.live('shows a socket its home’s own MCP servers and skills, as a workspace set up with althar-host has them', () => {
+    // As apps/host sets a workspace up: its skills' store in its profile, and its agents' settings in its user's own folder.
     const profile = mkdtempSync(join(tmpdir(), 'althar-api-profile-'))
     const home = mkdtempSync(join(tmpdir(), 'althar-socket-user-'))
     return Effect.gen(function* () {
       const endpoint = yield* listenLocalApi(profile)
       const port = yield* openApiSocket(endpoint.address)
-      assert.strictEqual((yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })).role, 'socket')
+      assert.strictEqual(
+        (yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })).role,
+        'socket',
+      )
       const api = yield* client(port)
       const tools = yield* api.GetAgentTools({ projectId: null })
       assert.isTrue(tools.enabled)
@@ -370,7 +389,7 @@ describe('the authenticated private API', () => {
   })
 
   it.live(
-    'sets a goal for a socket, the home’s own or a device paired with a code, that drives its lead as the socket’s messages do',
+    'sets a goal for a socket, the workspace’s own or a device paired with a code, that drives its lead as the socket’s messages do',
     () => {
       const gate = holds()
       return Effect.gen(function* () {
@@ -378,16 +397,16 @@ describe('the authenticated private API', () => {
         const sql = yield* SqlClient.SqlClient
         const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
         const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
-        // The home's own socket, as a window over SSH reaches it, and a device paired with a code, as a phone or a window
+        // The workspace's own socket, as a window over SSH reaches it, and a device paired with a code, as a phone or a window
         // on another computer is: both sockets, which give the person's word to nothing.
         const operator = yield* openApiSocket(endpoint.address)
-        yield* authenticateApiClient(operator, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+        yield* authenticateApiClient(operator, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
         const pair = generateKeyPairSync('ed25519')
         const publicKey = pair.publicKey.export({ format: 'jwk' }).x
         if (publicKey === undefined) throw new Error('Missing Ed25519 public key')
         const registered = yield* (yield* ClientIdentities).register({ name: 'Phone', publicKey, role: 'socket' })
         const paired = yield* openApiSocket(endpoint.address)
-        yield* authenticateApiClient(paired, endpoint.homeId, {
+        yield* authenticateApiClient(paired, endpoint.workspaceId, {
           kind: 'device',
           deviceId: registered.deviceId,
           sign: (message) => Effect.sync(() => sign(null, Buffer.from(message), pair.privateKey).toString('base64url')),
@@ -476,7 +495,7 @@ describe('the authenticated private API', () => {
       const registered = yield* identities.register({ name: 'Paired desktop', publicKey, role: 'paired_device' })
       const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
       const port = yield* openApiSocket(endpoint.address)
-      yield* authenticateApiClient(port, endpoint.homeId, {
+      yield* authenticateApiClient(port, endpoint.workspaceId, {
         kind: 'device',
         deviceId: registered.deviceId,
         sign: (message) => Effect.sync(() => sign(null, Buffer.from(message), pair.privateKey).toString('base64url')),
@@ -492,7 +511,7 @@ describe('the authenticated private API', () => {
       const [host] = yield* sql<{ looked: string | null }>`SELECT home_looked_at AS looked FROM devices WHERE id = ${instance.deviceId}`
       assert.isNull(host?.looked)
       const reconnected = yield* openApiSocket(endpoint.address)
-      yield* authenticateApiClient(reconnected, endpoint.homeId, {
+      yield* authenticateApiClient(reconnected, endpoint.workspaceId, {
         kind: 'device',
         deviceId: registered.deviceId,
         sign: (message) => Effect.sync(() => sign(null, Buffer.from(message), pair.privateKey).toString('base64url')),
@@ -513,8 +532,8 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
-  it.live('gives a socket and a paired device a picture the home keeps, through their own authenticated connections', () => {
-    // A home's store holding a lead's screenshot, as the runtime keeps it by its digest.
+  it.live('gives a socket and a paired device a picture the workspace keeps, through their own authenticated connections', () => {
+    // A workspace's store holding a lead's screenshot, as the runtime keeps it by its digest.
     const artifacts = mkdtempSync(join(tmpdir(), 'althar-socket-artifacts-'))
     const png = Buffer.from(SCREENSHOT_PNG, 'base64')
     const digest = createHash('sha256').update(png).digest('hex')
@@ -525,7 +544,7 @@ describe('the authenticated private API', () => {
       const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
       // A window on another computer, over SSH: the launch secret's socket authority.
       const socket = yield* openApiSocket(endpoint.address)
-      yield* authenticateApiClient(socket, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+      yield* authenticateApiClient(socket, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
       const read = yield* (yield* client(socket)).ReadPicture({ digest })
       assert.deepStrictEqual(Buffer.from(read.bodyBase64, 'base64'), png)
       // A phone or a desktop paired over HTTPS: its own device key.
@@ -533,7 +552,7 @@ describe('the authenticated private API', () => {
       const publicKey = pair.publicKey.export({ format: 'jwk' }).x ?? ''
       const registered = yield* identities.register({ name: 'Phone', publicKey, role: 'paired_device' })
       const paired = yield* openApiSocket(endpoint.address)
-      yield* authenticateApiClient(paired, endpoint.homeId, {
+      yield* authenticateApiClient(paired, endpoint.workspaceId, {
         kind: 'device',
         deviceId: registered.deviceId,
         sign: (message) => Effect.sync(() => sign(null, Buffer.from(message), pair.privateKey).toString('base64url')),
@@ -546,48 +565,52 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(services({ ...options, artifactsRoot: artifacts })))
   })
 
-  it.live('refuses wrong launch secrets, homes and protocol versions before serving any RPC', () =>
+  it.live('refuses wrong launch secrets, workspaces and protocol versions before serving any RPC', () =>
     Effect.gen(function* () {
       const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
       const wrongSecret = yield* openApiSocket(endpoint.address)
       assert.isTrue(
-        Exit.isFailure(yield* Effect.exit(authenticateApiClient(wrongSecret, endpoint.homeId, { kind: 'secret', secret: '0'.repeat(64) }))),
+        Exit.isFailure(
+          yield* Effect.exit(authenticateApiClient(wrongSecret, endpoint.workspaceId, { kind: 'secret', secret: '0'.repeat(64) })),
+        ),
       )
-      const wrongHome = yield* openApiSocket(endpoint.address)
+      const wrongWorkspace = yield* openApiSocket(endpoint.address)
       assert.isTrue(
         Exit.isFailure(
-          yield* Effect.exit(authenticateApiClient(wrongHome, `home_${'0'.repeat(32)}`, { kind: 'secret', secret: endpoint.secret })),
+          yield* Effect.exit(authenticateApiClient(wrongWorkspace, `home_${'0'.repeat(32)}`, { kind: 'secret', secret: endpoint.secret })),
         ),
       )
       const wrongVersion = yield* openApiSocket(endpoint.address)
       assert.isTrue(
         Exit.isFailure(
-          yield* Effect.exit(authenticateApiClient(wrongVersion, endpoint.homeId, { kind: 'secret', secret: endpoint.secret }, 999)),
+          yield* Effect.exit(authenticateApiClient(wrongVersion, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret }, 999)),
         ),
       )
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
   it.live(
-    'refuses a watch from another home’s places, and reads again a log its place is ahead of or no log here, the others going on',
+    'refuses a watch from another workspace’s places, and reads again a log its place is ahead of or no log here, the others going on',
     () =>
       Effect.gen(function* () {
         const api = yield* overSocket
         const elsewhere = `home_${'0'.repeat(32)}`
         const other = yield* Effect.flip(
-          Stream.runHead(api.WatchFrom({ positions: { homeId: elsewhere, logs: [{ log: elsewhere, sequence: 0, checkpoint: null }] } })),
+          Stream.runHead(
+            api.WatchFrom({ positions: { workspaceId: elsewhere, logs: [{ log: elsewhere, sequence: 0, checkpoint: null }] } }),
+          ),
         )
         assert.strictEqual(other.reason, 'SnapshotRequired')
         const a = yield* project('Alpha')
         yield* changeOf(a, 'x_a1')
         const { positions, identity } = yield* api.GetConnectionInfo({})
-        const home = identity.homeId
+        const home = identity.workspaceId
         const at = placesOf(positions)
         const gone = `proj_${'0'.repeat(32)}`
         const heard = yield* hearing(
           api.WatchFrom({
             positions: {
-              homeId: home,
+              workspaceId: home,
               logs: [
                 ...positions.logs.map((place) => (place.log === a ? { ...place, sequence: Number.MAX_SAFE_INTEGER } : place)),
                 { log: gone, sequence: 3, checkpoint: '1'.repeat(32) },
@@ -613,10 +636,10 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
-      // Where each log stood as the window read: the home's own and each project's.
+      // Where each log stood as the window read: the workspace's own and each project's.
       const { positions } = yield* api.ListProjects()
       assert.isDefined(positions)
-      const home = (yield* api.GetConnectionInfo({})).identity.homeId
+      const home = (yield* api.GetConnectionInfo({})).identity.workspaceId
       const at = placesOf(positions)
       assert.sameMembers(
         positions.logs.map((place) => place.log),
@@ -662,7 +685,7 @@ describe('the authenticated private API', () => {
       for (const id of ['x_1', 'x_2', 'x_3']) yield* changeOf(a, id)
       for (const id of ['x_c1', 'x_c2', 'x_c3']) yield* changeOf(c, id)
       const { positions, identity } = yield* api.GetConnectionInfo({})
-      const home = identity.homeId
+      const home = identity.workspaceId
       const at = placesOf(positions)
       // The place before c's last, as a client that heard it holds it: a change of c's, with its checkpoint.
       const [before] = yield* sql<{ checkpoint: string }>`
@@ -672,7 +695,7 @@ describe('the authenticated private API', () => {
       const heard = yield* hearing(
         api.WatchFrom({
           positions: {
-            homeId: home,
+            workspaceId: home,
             logs: positions.logs.map((place) =>
               place.log === a
                 ? { ...place, sequence: 0, checkpoint: null }
@@ -741,9 +764,9 @@ describe('the authenticated private API', () => {
       const api = yield* overSocket
       const { positions } = yield* api.ListProjects()
       assert.isDefined(positions)
-      const home = (yield* api.GetConnectionInfo({})).identity.homeId
+      const home = (yield* api.GetConnectionInfo({})).identity.workspaceId
       const watching = yield* hearing(api.WatchFrom({ positions }))
-      // Once it hears a change of the home's, the watch is open.
+      // Once it hears a change of the workspace's, the watch is open.
       yield* changeOf(undefined, 'x_0')
       assert.deepStrictEqual(yield* watching.next(1), [['changed', home, placesOf(positions)(home) + 1, 'x_0']])
       const c = yield* project('Gamma')
@@ -754,7 +777,7 @@ describe('the authenticated private API', () => {
       assert.deepStrictEqual(made, ['changed', c, 1, c])
       assert.deepStrictEqual([then?.[0], then?.[1], then?.[3]], ['changed', c, 'x_1'])
       // A client that stood before it was made, coming back, holds no place in it: it is told to read it, from where it
-      // stands, and it goes on from there, the home's log from its place; a project with no change yet comes from its start.
+      // stands, and it goes on from there, the workspace's log from its place; a project with no change yet comes from its start.
       const d = yield* project('Delta')
       const back = yield* hearing(api.WatchFrom({ positions }))
       const [told] = yield* back.next(1)
@@ -774,7 +797,7 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const queries = yield* Queries
       const api = yield* overSocket
-      const home = (yield* api.GetConnectionInfo({})).identity.homeId
+      const home = (yield* api.GetConnectionInfo({})).identity.workspaceId
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
       yield* changeOf(a, 'x_1')
       yield* changeOf(b, 'x_2')
@@ -817,13 +840,13 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
-  it.live('numbers each log without gaps as many write at once, what is of no project on the home’s log', () =>
+  it.live('numbers each log without gaps as many write at once, what is of no project on the workspace’s log', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
       const { positions, identity } = yield* api.GetConnectionInfo({})
-      const home = identity.homeId
+      const home = identity.workspaceId
       const at = placesOf(positions)
       const heard = yield* hearing(api.WatchFrom({ positions }))
       // Changes of two projects and of none from many fibers at once, every fifth in a transaction that fails.
@@ -849,7 +872,7 @@ describe('the authenticated private API', () => {
           of.map((_, n) => at(log) + n + 1),
         )
       }
-      // In the store too, the home's with no project's changes alone.
+      // In the store too, the workspace's with no project's changes alone.
       const kept = yield* sql<{ log: string; type: string; projectId: string | null }>`
         SELECT p.log, c.aggregate_type AS type, c.project_id FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor
         WHERE c.aggregate_id LIKE 'x!_%' ESCAPE '!'`

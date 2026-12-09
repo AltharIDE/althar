@@ -15,7 +15,7 @@ import type { Edit, KeptObject } from '../../src'
 import { boardTask, listedProject, message, taskCard, wordsOf } from '../../src/testing'
 
 /*
- * Objects and events as a home sends them, in its shape, for the store's own tests.
+ * Objects and events as a workspace sends them, in its shape, for the store's own tests.
  */
 
 /** A place's checkpoint, as a change's at that cursor has it (`changed`). */
@@ -106,7 +106,7 @@ export const said = (
 /** An answer to a read, at a cursor, with every log where it stood. */
 export const answer = (cursor: number, collections: ReadonlyArray<CollectionRead>): CollectionsRead => ({
   cursor,
-  positions: { homeId: HOME, logs: [{ log: PROJECT, sequence: cursor, checkpoint: cursor === 0 ? null : hex(cursor) }] },
+  positions: { workspaceId: HOME, logs: [{ log: PROJECT, sequence: cursor, checkpoint: cursor === 0 ? null : hex(cursor) }] },
   collections,
 })
 
@@ -131,7 +131,7 @@ export const since = (key: CollectionKey, cursor: number, version: number | null
 /** An older page of a collection, before a place. */
 export const before = (key: CollectionKey, place: CollectionPlace): CollectionAsk => ({ key, before: place })
 
-/** A press that renames a card, over whatever the home last said of it. */
+/** A press that renames a card, over whatever the workspace last said of it. */
 export const renaming = (id: string, title: string): Edit => ({
   kind: 'card',
   id,
@@ -139,7 +139,7 @@ export const renaming = (id: string, title: string): Edit => ({
     synced?.kind === 'card' && synced.task !== null ? { ...synced, task: { ...synced.task, title } } : null,
 })
 
-/** A press that sends a message, shown on its way as the item it makes; tied to the home's own by its words, where asked. */
+/** A press that sends a message, shown on its way as the item it makes; tied to the workspace's own by its words, where asked. */
 export const sending = (one: ItemObject, byWords = false): Edit => ({
   kind: 'item',
   id: one.id,

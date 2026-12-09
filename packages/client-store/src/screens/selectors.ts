@@ -122,9 +122,9 @@ const byMade = (a: CardObject, b: CardObject) =>
   (a.task?.createdAt ?? '').localeCompare(b.task?.createdAt ?? '') || a.id.localeCompare(b.id)
 
 /**
- * Home, from the projects and the cards of every project whose open cards are held: a task's card where the home says
+ * Home, from the projects and the cards of every project whose open cards are held: a task's card where the workspace says
  * Home shows it (`onHome`); the calls of those, and of each card of no task, the projects' own and those that wait on a
- * task no board shows, which the home never puts on Home itself.
+ * task no board shows, which the workspace never puts on Home itself.
  */
 export const home = () =>
   selector(

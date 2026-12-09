@@ -2,12 +2,12 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, SINCE, TESSERA } from '../../../src/fixtures/home/home'
-import { type HomeNeed, type HomeProject, Home } from '../../../src/screens/Home/Home'
+import { type HomeNeed, type WorkspaceProject, Home } from '../../../src/screens/Home/Home'
 
 /* Home's words, as they count what needs you and what happened, and the calls arriving after rest. */
 
 const need = (key: string, project: typeof KESTREL): HomeNeed => ({ key, project, line: <p>A call from {project.name}</p> })
-const fresh = (project: typeof KESTREL, id: string): HomeProject => ({ id, project, yours: 0, note: 'No tasks yet', fresh: true })
+const fresh = (project: typeof KESTREL, id: string): WorkspaceProject => ({ id, project, yours: 0, note: 'No tasks yet', fresh: true })
 
 afterEach(() => vi.restoreAllMocks())
 

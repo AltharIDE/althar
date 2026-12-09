@@ -34,7 +34,7 @@ describe('what a burst of changes touched in a thread', () => {
       if (event.type === 'updated' && event.query.queryHash === JSON.stringify(keys.thread('th1')) && event.action.type === 'success')
         writes.push(((event.query.state.data as ThreadSnapshot | undefined)?.items ?? []).map((item) => item.id))
     })
-    // The home has them as they are now: two changed, one more, and the one kept for Althar gone from what it shows.
+    // The workspace has them as they are now: two changed, one more, and the one kept for Althar gone from what it shows.
     const now = ['i1', 'i2', 'i3'].map((id) => ({ ...items.says(`Read again: ${id}`), id }))
     vi.mocked(fake.client.getThread).mockImplementation(async () => snapshot({ items: now }))
     const whole = () => vi.mocked(fake.client.getThread).mock.calls.filter(([ask]) => ask.limit === undefined).length

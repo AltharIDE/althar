@@ -2,8 +2,8 @@ import { defineConfig } from 'vite-plus'
 import { releaseLicenses } from './scripts/releaseLicenses'
 
 /*
- * A worker's own release's JavaScript (src/worker.ts): its setup's commands alone, without the home, into
- * `dist/worker/`, beside the home's `dist/althar-host.js`. Its notices are of what this build takes in.
+ * A worker's own release's JavaScript (src/worker.ts): its setup's commands alone, without the workspace, into
+ * `dist/worker/`, beside the workspace's `dist/althar-host.js`. Its notices are of what this build takes in.
  */
 export default defineConfig({
   plugins: [releaseLicenses()],

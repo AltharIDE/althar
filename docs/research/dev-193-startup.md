@@ -36,7 +36,7 @@ Repository network fetches, model-facts refreshes, agent checks and plan-usage r
 flowchart LR
   A[Process starts] --> B[Open store and run migrations]
   B --> C[Build services and serve local queries]
-  C --> D[Read projects and home]
+  C --> D[Read projects and workspace]
   D --> E[Draw the first screen]
   E --> F[Agent checks and model discovery]
   E --> G[Network fetches and plan usage]
@@ -61,6 +61,6 @@ This builds the app and opens it three times quietly, with real agent CLIs, on a
 
 ## Validation and limits
 
-Focused runtime tests cover building the store and answering local reads with the network gate closed, cancellation while waiting, fetching only after the gate, existing model-facts and plan-usage behavior, and agent-status failures. A route regression holds agent status indefinitely while the home renders. Electron startup tests check the populated home, startup log ordering, and the slow line in light and dark; the smoke spec makes the first project. SQLite schema, backup and held-store tests cover store instrumentation. Package checks cover desktop, runtime, persistence, UI and their CLI/site consumers.
+Focused runtime tests cover building the store and answering local reads with the network gate closed, cancellation while waiting, fetching only after the gate, existing model-facts and plan-usage behavior, and agent-status failures. A route regression holds agent status indefinitely while the workspace renders. Electron startup tests check the populated workspace, startup log ordering, and the slow line in light and dark; the smoke spec makes the first project. SQLite schema, backup and held-store tests cover store instrumentation. Package checks cover desktop, runtime, persistence, UI and their CLI/site consumers.
 
 The person's live profile, large message histories, many live worktree diffs, packaged updater delivery and Flatpak's device check were not benchmarked. The retained per-step logs and size counts make a slow case there diagnosable without repeating this investigation.

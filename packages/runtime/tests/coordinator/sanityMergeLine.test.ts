@@ -436,12 +436,12 @@ describe('sanity pass: the merge line and queue', () => {
       const at = yield* timestamp
       yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: access.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: String(pr.number), ref: String(pr.number), key: String(pr.number), url: pr.url, ...snapshotColumns({ state: 'open', url: pr.url, headSha: pr.headSha }), createdAt: at, updatedAt: at })}`
       // The first hold read is clear, then the host check read gives another fiber the opportunity to record the hold.
-      hold = sql`UPDATE workspaces SET held_at = ${at} WHERE task_id = ${task.taskId}`.pipe(Effect.asVoid, Effect.orDie)
+      hold = sql`UPDATE folders SET held_at = ${at} WHERE task_id = ${task.taskId}`.pipe(Effect.asVoid, Effect.orDie)
       const message = yield* turn(access, 'person')
       assert.match(yield* merge(access, { pull_request: `#${pr.number}`, head: pr.headSha, message }), /wait for Ship/)
       assert.deepStrictEqual(service.merged, [])
       hold = Effect.void
-      yield* sql`UPDATE workspaces SET held_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = NULL WHERE task_id = ${task.taskId}`
       yield* takeStep(access, (yield* errandsOf(access)).get(pr.number)?.id ?? '')
       assert.lengthOf(service.merged, 1)
     }).pipe(Effect.provide(layer(github)))
@@ -462,13 +462,13 @@ describe('sanity pass: the merge line and queue', () => {
       const sql = yield* SqlClient.SqlClient
       const at = yield* timestamp
       yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: access.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: String(pr.number), ref: String(pr.number), key: String(pr.number), url: pr.url, ...snapshotColumns({ state: 'open', url: pr.url, headSha: pr.headSha }), createdAt: at, updatedAt: at })}`
-      yield* sql`UPDATE workspaces SET held_at = ${at} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${at} WHERE task_id = ${task.taskId}`
       const message = yield* turn(access, 'person')
       assert.match(yield* merge(access, { pull_request: `#${pr.number}`, head: pr.headSha, message }), /held for Ship/)
       yield* sweep(access)
       yield* takeStep(access, (yield* errandsOf(access)).get(pr.number)?.id ?? '')
       assert.deepStrictEqual(service.merged, [])
-      yield* sql`UPDATE workspaces SET held_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = NULL WHERE task_id = ${task.taskId}`
       yield* takeStep(access, (yield* errandsOf(access)).get(pr.number)?.id ?? '')
       assert.lengthOf(service.merged, 1)
     }).pipe(Effect.provide(layer(service)))
@@ -612,12 +612,12 @@ describe('sanity pass: a task’s pull request Althar itself brought up to date'
         )
         const [ready] = yield* until(taskCards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
         const threadId = ready?.threadId ?? ''
-        const [workspace] = yield* sql<{
+        const [folder] = yield* sql<{
           path: string
           branch: string
-        }>`SELECT path, branch FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
-        const path = workspace?.path ?? ''
-        const branch = workspace?.branch ?? ''
+        }>`SELECT path, branch FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
+        const path = folder?.path ?? ''
+        const branch = folder?.branch ?? ''
         // Main moves on, and Althar brings the pull request up to date with it on the host, as often as asked: GitHub's
         // update-branch. Each time, Althar reads the pull request at the head it lands at.
         for (const answer of answers) {

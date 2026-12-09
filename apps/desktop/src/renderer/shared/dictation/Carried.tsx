@@ -13,7 +13,7 @@ import { cancelIn, keptAway, SHORTCUT, stopIn, writeIn } from './useDictation'
 /*
  * Dictation carried with the person once they leave its composer (ADR-017,
  * `sessions.ts`). It shows over the composer on screen, above all that floats
- * there, so it covers none of it; where no composer shows (the home, the
+ * there, so it covers none of it; where no composer shows (the workspace, the
  * board), at the window's foot. It says whose it is, and stops, throws away,
  * and once written, sends it there, or moves it into the composer on screen
  * instead. Sending from here says it as its composer would when nothing else

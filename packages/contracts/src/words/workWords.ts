@@ -5,7 +5,7 @@ import { fiveOf } from './sentence'
 /*
  * What a client says of the codes about a task's work: its changes and presets, the review after a merge, skills and
  * MCP servers, undoing a turn, a branch, screenshots, attaching and reviewing a pull request, running the project,
- * and where a task runs. Each in the words the runtime said before codes; what only the home has (its computer's
+ * and where a task runs. Each in the words the runtime said before codes; what only the workspace has (its computer's
  * name, and what a worker, a fetch or the merge line said) it says, and a client by its message.
  */
 
@@ -287,7 +287,7 @@ export const reviewRefused = (code: CodeOf<'ReviewRefused'>): string | undefined
   }
 }
 
-/** Why it can't run as asked; what names the home's computer, and what a worker or a fetch said, the home says. */
+/** Why it can't run as asked; what names the workspace's computer, and what a worker or a fetch said, the workspace says. */
 export const launchRefused = (code: CodeOf<'LaunchRefused'>): string | undefined => {
   const { repository = '', repositories = [], runnable = '', worker = '', on, port } = code
   switch (code.why) {
@@ -306,7 +306,7 @@ export const launchRefused = (code: CodeOf<'LaunchRefused'>): string | undefined
     case 'no_way_to_run':
       return `Althar can't tell how ${repositories.join(' or ')} runs${on === undefined ? '' : ` on ${on}`}: it has no dev, start or serve script, Procfile or Makefile target. Ask the coordinator to keep how it runs.`
     case 'worker_old':
-      return `This home can’t run commands on ${worker}: update Althar here.`
+      return `This workspace can’t run commands on ${worker}: update Althar here.`
     case 'worker_taken':
       return `${worker} took another task just now, and its release works on one task at a time. Update it to run tasks side by side, or run this once that’s done.`
     case 'project_removed':
@@ -328,7 +328,7 @@ export const launchRefused = (code: CodeOf<'LaunchRefused'>): string | undefined
     case 'no_worktree_for_worker':
       return 'The task has no worktree on this computer to open on its worker.'
     case 'worker_no_terminals':
-      return `This home can’t open terminals on ${worker}: update Althar here.`
+      return `This workspace can’t open terminals on ${worker}: update Althar here.`
     case 'project_off_computer':
       return 'The project has no repository on this computer.'
     case 'task_off_computer':
@@ -347,31 +347,31 @@ export const launchRefused = (code: CodeOf<'LaunchRefused'>): string | undefined
 
 /** Where a task runs that can't be as asked, by why: as a worker's check or the task's plan says it, by the worker's name. */
 export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | undefined => {
-  const { name = 'That worker', count = 0, most = 1, home } = code
+  const { name = 'That worker', count = 0, most = 1, workspace } = code
   switch (code.why) {
     case 'aside':
-      return 'An aside runs on the home.'
+      return 'An aside runs on the workspace.'
     case 'none_free':
       return 'No worker is free for this task now.'
     case 'started':
       return 'This task has started already, so where it runs can’t change now.'
     case 'not_under_way':
       return 'Only a task under way moves. One not started yet runs where its plan places it, and one that ended stays where it ran.'
-    case 'not_brought_home':
-      return `${name} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`
-    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes home.
+    case 'not_brought_back':
+      return `${name} couldn’t bring its work back just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought back.`
+    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes back.
     case 'kept_there':
       return code.problem === undefined
-        ? `${name} has work that hasn’t come home yet, so the task stays there with it. Try the move again in a moment.`
-        : `${name} has work that hasn’t come home yet, so the task stays there with it: ${code.problem}`
+        ? `${name} has work that hasn’t come back yet, so the task stays there with it. Try the move again in a moment.`
+        : `${name} has work that hasn’t come back yet, so the task stays there with it: ${code.problem}`
     case 'on_worker':
-      return `This task runs on ${name}. Move it to ${home ?? 'the home'} first, then to Local.`
-    case 'update_home':
+      return `This task runs on ${name}. Move it to ${workspace ?? 'the workspace'} first, then to Local.`
+    case 'update_workspace':
       return planUnfitWords({ kind: 'unknown' })
-    case 'home':
+    case 'workspace':
     case 'review':
     case 'local':
-      return planUnfitWords({ kind: code.why }, home)
+      return planUnfitWords({ kind: code.why }, workspace)
     case 'repositories':
       return repositoriesWords(code.name ?? 'A worker', count, most)
     case 'lead':

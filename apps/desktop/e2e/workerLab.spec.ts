@@ -55,7 +55,7 @@ test('adds a fresh Linux machine as a worker over SSH, picks its project and sig
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Computers' }).click()
     await expect(main.getByRole('heading', { name: 'Computers', level: 1 })).toBeVisible()
 
-    // Add a worker: its SSH address, as for a home.
+    // Add a worker: its SSH address, as for a workspace.
     await main.getByRole('button', { name: /^Add a worker/ }).click()
     const dialog = page.getByRole('dialog', { name: `Add a worker to ${THIS}` })
     await dialog.getByLabel('SSH address').fill('build-box')

@@ -83,8 +83,8 @@ export const carried = <T extends SentCode['_tag']>() =>
   Schema.declare((value: unknown): value is Carried<T> => typeof value === 'object' && value !== null && '_tag' in value)
 
 /**
- * What an error that carries its code says: the code's words, else, for a code whose words only the home has (its
- * computer's name, or what a worker, git or a host said), the home's own (`said`).
+ * What an error that carries its code says: the code's words, else, for a code whose words only the workspace has (its
+ * computer's name, or what a worker, git or a host said), the workspace's own (`said`).
  */
 export const saidOf = (code: SentCode, said = ''): string => codeWords(code) ?? said
 
@@ -149,10 +149,10 @@ const made = (error: unknown): unknown => {
         detail: text(error, 'detail'),
       }
     }
-    case 'NotHome':
+    case 'NotInWorkspace':
       return { _tag: tag, why: fieldOf(error, 'why'), name: text(error, 'name') }
     case 'NoChangeToOpen': {
-      // The files by their paths, and in the words a home of the release before sent them in, for its clients.
+      // The files by their paths, and in the words a workspace of the release before sent them in, for its clients.
       const paths = fieldOf(error, 'files')
       return {
         _tag: tag,
@@ -238,7 +238,7 @@ const made = (error: unknown): unknown => {
       return { _tag: tag, ...some('service', productName(text(error, 'product')) ?? '') }
     case 'NotAnIssue':
       return { _tag: tag, what: text(error, 'what') }
-    // Said by the home, naming its computer: nothing of it crosses that the code's words would need.
+    // Said by the workspace, naming its computer: nothing of it crosses that the code's words would need.
     case 'CliSignedOut':
       return { _tag: tag }
     case 'CliUnanswered':
@@ -262,7 +262,7 @@ const made = (error: unknown): unknown => {
       const why = text(error, 'why')
       const signIn = fieldOf(error, 'signIn')
       const needs = fieldOf(error, 'needs')
-      // Pushed with a connection's sign-in and refused: whose, and what its host's tokens need, which only its home says.
+      // Pushed with a connection's sign-in and refused: whose, and what its host's tokens need, which only its workspace says.
       const withSignIn = (why === 'forbidden' || why === 'denied') && typeof signIn === 'object' && signIn !== null
       const held = why === 'protected' && Array.isArray(needs)
       // Only what its words say: what the remote said, for one it refused, or its push address, or the files held back; the host
@@ -278,7 +278,7 @@ const made = (error: unknown): unknown => {
         ...(held ? { needs: strings(error, 'needs') } : {}),
       }
     }
-    // The command that signs it out, only where it stays: the words say it then, and it names a folder on the home's computer.
+    // The command that signs it out, only where it stays: the words say it then, and it names a folder on the workspace's computer.
     case 'SignOutFailed':
       return fieldOf(error, 'staying') === true ? { _tag: tag, staying: true, line: text(error, 'line') } : { _tag: tag, staying: false }
     case 'DraftClosed':

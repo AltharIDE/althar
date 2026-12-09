@@ -45,10 +45,11 @@ export const firstConnectionsOf = (
   const connected = list.connections.flatMap((connection) => serviceOf(list.products, connection.product) ?? [])
   const place = list.places.find((one) => one.project === project)
   const home = place === undefined ? undefined : serviceOf(list.products, place.product)
-  const homeConnected = place !== undefined && list.connections.some((one) => one.product === place.product && one.webUrl === place.webUrl)
+  const workspaceConnected =
+    place !== undefined && list.connections.some((one) => one.product === place.product && one.webUrl === place.webUrl)
   const anyHost = connected.some(hostsCode)
   return {
-    ...(may.hosts && home !== undefined && !homeConnected
+    ...(may.hosts && home !== undefined && !workspaceConnected
       ? { host: { service: option(home), ...(place?.repositories[0] === undefined ? {} : { where: place.repositories[0] }) } }
       : {}),
     hosts: may.hosts && home === undefined && !anyHost ? offered.filter(hostsCode).map(option) : [],

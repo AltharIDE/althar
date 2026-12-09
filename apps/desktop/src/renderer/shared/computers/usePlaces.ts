@@ -19,7 +19,7 @@ import { useServices } from '../../data/Services'
 /** How often they are read again while they show. */
 const EVERY = 3_000
 
-/** Null while nothing shows them, before the first reading, or where the home can't say, as an older Althar can't. */
+/** Null while nothing shows them, before the first reading, or where the workspace can't say, as an older Althar can't. */
 export const usePlaces = (shown: boolean): Places | null => {
   const { client } = useServices()
   const reading = useQuery({

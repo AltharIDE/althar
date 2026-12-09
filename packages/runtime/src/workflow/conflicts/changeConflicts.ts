@@ -177,12 +177,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             c.failure, c.ended, c.pushed_head, c.asked_sequence, c.updated_at, c.waiting`
 
     /**
-     * The rounds whose lead's work on its worker hasn't come home, by task: why, as the worker said. The branch here isn't
+     * The rounds whose lead's work on its worker hasn't come back, by task: why, as the worker said. The branch here isn't
      * what the lead did, so nothing is settled on it, and asking the lead again changes nothing, its work being done there:
      * each waits, said once, and is looked at again as Althar next looks at its pull request, or once the lead's next turn
      * ends. Kept here alone: a restart takes each up again as a round its lead was at (`resumeRound`).
      */
-    const awaitingHome = new Map<string, { readonly roundId: string; readonly why: string }>()
+    const awaitingBack = new Map<string, { readonly roundId: string; readonly why: string }>()
 
     /** The task's round under way, resolving or waiting for its checks: one at most. */
     const underWay = (taskId: string) =>
@@ -212,7 +212,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const rows = yield* sql<{ slug: string; path: string }>`
-            SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
         return new Map(rows.map((row) => [row.slug, row.path]))
       })
@@ -360,8 +360,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             SELECT id FROM conflict_resolutions WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
         const round = latest === undefined ? undefined : yield* roundOf({ id: latest.id })
         if (round?.state === 'resolving') {
-          // Its lead's work not home yet, nobody is resolving it: why, beside Look again.
-          const home = awaitingHome.get(taskId)
+          // Its lead's work not workspace yet, nobody is resolving it: why, beside Look again.
+          const home = awaitingBack.get(taskId)
           if (home?.roundId === round.id) return { state: 'unchecked', why: home.why }
           return { state: 'resolving', checks: round.pushedHead !== null }
         }
@@ -439,9 +439,9 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     /**
      * On a worker, what the lead is asked to merge is brought to its
-     * checkout there first, as its start was: the home fetched it, and the
-     * checkout there shares none of the home's refs. Each at the commit the
-     * home has it at now. One that can't go is said in the thread, with why.
+     * checkout there first, as its start was: the workspace fetched it, and the
+     * checkout there shares none of the workspace's refs. Each at the commit the
+     * workspace has it at now. One that can't go is said in the thread, with why.
      */
     const bringConflicts = (round: {
       readonly id: string
@@ -476,12 +476,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       })
 
     /**
-     * Where the task works on a worker, what its lead did there comes home
-     * before Althar looks at the branch, which it reads in the home's copy:
+     * Where the task works on a worker, what its lead did there comes back
+     * before Althar looks at the branch, which it reads in the workspace's copy:
      * why not, in words, where it couldn't; null where it came, or the task
      * works here.
      */
-    const workHome = (round: { readonly projectId: ProjectId; readonly taskId: string }, worktrees: ReadonlyMap<string, string>) =>
+    const workBack = (round: { readonly projectId: ProjectId; readonly taskId: string }, worktrees: ReadonlyMap<string, string>) =>
       Effect.gen(function* () {
         const workerId = yield* taskWorker(round.taskId)
         const checkpoint = (yield* RuntimeConfig).workers?.checkpointWorktree
@@ -705,25 +705,25 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * for the person; not, the lead is asked once more with why, unless it
      * was stopped or has been asked enough, and then it is the person's.
      */
-    /** A round whose lead's work hasn't come home waits for it: said in the thread once, for as long as the reason stays. */
-    const awaitHome = (round: RoundRow, conflicts: ReadonlyArray<Conflict>, why: string) =>
+    /** A round whose lead's work hasn't come back waits for it: said in the thread once, for as long as the reason stays. */
+    const awaitBack = (round: RoundRow, conflicts: ReadonlyArray<Conflict>, why: string) =>
       Effect.gen(function* () {
-        const was = awaitingHome.get(round.taskId)
-        awaitingHome.set(round.taskId, { roundId: round.id, why: `What the lead did on its worker hasn’t come home yet. ${why}` })
+        const was = awaitingBack.get(round.taskId)
+        awaitingBack.set(round.taskId, { roundId: round.id, why: `What the lead did on its worker hasn’t come back yet. ${why}` })
         yield* touchCard(round.taskId)
         if (was?.roundId === round.id && was.why.endsWith(why)) return
         yield* addItem({ projectId: round.projectId, threadId: round.threadId }, 'notice', {
           source: 'runtime',
           severity: 'warning',
-          title: 'What the lead did on its worker hasn’t come home yet.',
+          title: 'What the lead did on its worker hasn’t come back yet.',
           description: `${why} Althar looks at the conflict with ${whereLine(conflicts)} again once it has, without asking the lead again.`,
         })
       })
 
-    /** A round that waited for its lead's work, looked at again: settled once it has come home, or the task left its worker. */
-    const lookHomeAgain = (taskId: string): Effect.Effect<void, unknown, Store> =>
+    /** A round that waited for its lead's work, looked at again: settled once it has come back, or the task left its worker. */
+    const lookBackAgain = (taskId: string): Effect.Effect<void, unknown, Store> =>
       Effect.suspend(() => {
-        const waits = awaitingHome.get(taskId)
+        const waits = awaitingBack.get(taskId)
         // Under the task's lock, as each look at it is.
         return waits === undefined ? Effect.void : settleRound(waits.roundId)
       })
@@ -740,10 +740,10 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (round === undefined || round.state !== 'resolving') return
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
-        const away = yield* workHome(round, worktrees)
-        // Not home, the branch here isn't what the lead did: the round waits for its work, unless the person stopped the lead.
-        if (away !== null && how.stopped !== true) return yield* awaitHome(round, conflicts, away)
-        awaitingHome.delete(round.taskId)
+        const away = yield* workBack(round, worktrees)
+        // Not workspace, the branch here isn't what the lead did: the round waits for its work, unless the person stopped the lead.
+        if (away !== null && how.stopped !== true) return yield* awaitBack(round, conflicts, away)
+        awaitingBack.delete(round.taskId)
         const several = conflicts.length > 1
         const failures: Array<string> = []
         // Where all that is left is to commit the merge.
@@ -764,8 +764,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           failures.push(several ? `${conflict.name}: ${left.why}` : left.why)
           if (left.uncommitted) uncommitted.push(conflict)
         }
-        // The home's copy may be behind the worker's, which is the branch as it is: nothing is settled, or pushed, on it.
-        if (away !== null) failures.unshift(`What the lead did on its worker didn't come home to be looked at: ${away}`)
+        // The workspace's copy may be behind the worker's, which is the branch as it is: nothing is settled, or pushed, on it.
+        if (away !== null) failures.unshift(`What the lead did on its worker didn't come back to be looked at: ${away}`)
         const ended = yield* endedOf(round.taskId, conflicts)
         // Asked to fix the checks on what Althar pushed: what it pushed is where a fix goes on top.
         const fixing = round.pushedHead
@@ -787,7 +787,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         }
         const failure = [...(how.why === undefined ? [] : [how.why]), ...failures].join(' ')
         const what = fixing === null ? `the conflict with ${whereLine(conflicts)}` : `the checks on the merge`
-        // Its agent went on its own partway, as a lead on a worker does when the home's connection to it drops: that try
+        // Its agent went on its own partway, as a lead on a worker does when the workspace's connection to it drops: that try
         // isn't the lead's, and it is asked again, once for each, where its work there, a merge under way, waits for it.
         const tried = `${round.id}:${round.attempt}`
         if (how.lost === true && fixing === null && !lostOn.has(tried)) {
@@ -937,7 +937,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     /**
      * Where a pull request's target branch is, fetched into the task's
-     * workspace at most every few turns, unless `fresh`: the worktrees of a
+     * folder at most every few turns, unless `fresh`: the worktrees of a
      * repository share what one fetched. Where it couldn't be fetched, git's
      * failure, which its caller puts in words.
      */
@@ -945,7 +945,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     const PARENT_FETCHED = 'refs/althar/parent/'
 
     const baseOf = (
-      workspace: { readonly path: string; readonly binding: string },
+      folder: { readonly path: string; readonly binding: string },
       host: CodeHost,
       repository: Repository,
       branch: string,
@@ -953,12 +953,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       fresh: boolean,
     ) =>
       Effect.gen(function* () {
-        const key = `${workspace.binding}:${ref}`
+        const key = `${folder.binding}:${ref}`
         const at = yield* Clock.currentTimeMillis
         const known = fetchedAt.get(key)
         if (!fresh && known !== undefined && at - known.at < baseEvery) return known.tip
         const tip = yield* fetchedInto(
-          workspace.path,
+          folder.path,
           yield* host.pushTarget(repository),
           branch,
           ref.startsWith('refs/') ? ref : `refs/remotes/${ref}`,
@@ -999,8 +999,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if ((yield* worktreeOf(link.taskId, seen.url))?.heldAt != null) return false
         const first = yield* askable(link.taskId, seen.url, { force: how.force })
         if (first === 'off') return pressed.has(link.taskId) ? false : yield* Effect.as(forgetUnsent(link.taskId), false)
-        // Under way; one that waits for its lead's work to come home is looked at again.
-        if (first === 'resolving') return yield* Effect.as(lookHomeAgain(link.taskId), false)
+        // Under way; one that waits for its lead's work to come back is looked at again.
+        if (first === 'resolving') return yield* Effect.as(lookBackAgain(link.taskId), false)
         // Turned off, nothing is merged here for it: where its host says it conflicts, its card says why it waits for the person.
         if (typeof first === 'object' && first.off === true)
           return now.conflicts === true
@@ -1013,20 +1013,20 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         // A round waiting on the checks of its merge is under way all the same: it goes on, not the person's. Looked at, what it
         // merged having moved on and conflicting again overtakes it, its host silent or not.
         const couldnt = (why: string) => (first === 'checking' ? Effect.void : notSent(link.taskId, why, true, says))
-        const [workspace] = yield* sql<{ path: string; binding: string; slug: string; name: string; threadId: string }>`
-            SELECT w.path, b.id AS binding, b.slug, b.display_name AS name, t.id AS thread_id FROM workspaces w
+        const [folder] = yield* sql<{ path: string; binding: string; slug: string; name: string; threadId: string }>`
+            SELECT w.path, b.id AS binding, b.slug, b.display_name AS name, t.id AS thread_id FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
             WHERE w.task_id = ${link.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state <> 'cleaned'
-            ORDER BY w.id = (SELECT c.workspace_id FROM repository_changes c WHERE c.pull_request_url = ${seen.url} LIMIT 1) DESC,
+            ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${seen.url} LIMIT 1) DESC,
               b.created_at, b.rowid
             LIMIT 1`
         // Without its folder here, nothing can be merged: the card says why nothing happens.
-        if (workspace === undefined)
+        if (folder === undefined)
           return yield* Effect.as(couldnt(`Its folder isn’t on this computer, so Althar can’t merge ${now.target} into it here.`), false)
         // Into the repository a fork came from, its branch is that remote's, by whatever name the clone has it; otherwise origin's,
         // as `git fetch` names them. A parent among none of the clone's remotes has its branch fetched beside them, never into
         // origin's, which is the fork's.
-        const fork = yield* namedRemotes(workspace.path).pipe(
+        const fork = yield* namedRemotes(folder.path).pipe(
           Effect.map((remotes) => forkOf(remotes)),
           Effect.orElseSucceed(() => null),
         )
@@ -1036,7 +1036,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             : 'origin'
         const ref = remote === null ? `${PARENT_FETCHED}${now.target}` : `${remote}/${now.target}`
         // Where either can't be had, the card says what git said, and the log keeps all of it.
-        const fetched = yield* baseOf(workspace, host, repository, now.target, ref, how.fresh || says).pipe(
+        const fetched = yield* baseOf(folder, host, repository, now.target, ref, how.fresh || says).pipe(
           Effect.map((tip) => ({ tip })),
           Effect.catchTag('GitFailed', (failed) => Effect.succeed({ failed })),
         )
@@ -1045,13 +1045,13 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           return yield* Effect.as(couldnt(couldntFetch(now.target, fetched.failed)), false)
         }
         const target = fetched.tip
-        const read = yield* commitOf(workspace.path, 'HEAD').pipe(Effect.result)
+        const read = yield* commitOf(folder.path, 'HEAD').pipe(Effect.result)
         if (Result.isFailure(read)) {
           yield* Effect.logWarning('Could not read the branch a pull request comes from', Cause.fail(read.failure))
           return yield* Effect.as(couldnt(couldntRead(read.failure)), false)
         }
         const from = read.success
-        const merged = yield* gitOutcome(workspace.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
+        const merged = yield* gitOutcome(folder.path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, from)
         if (merged.code === 0) {
           const was = cleanHere.get(link.id)
           cleanHere.set(link.id, { head: now.headSha, hostSaid: says })
@@ -1078,12 +1078,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             SELECT head_commit AS head FROM repository_changes WHERE pull_request_url = ${seen.url} AND project_id = ${link.projectId} LIMIT 1`
         sweptConflicts.delete(link.id)
         yield* beginRound(
-          { projectId: link.projectId, taskId: link.taskId, threadId: workspace.threadId },
+          { projectId: link.projectId, taskId: link.taskId, threadId: folder.threadId },
           seen.url,
           [
             {
-              repository: workspace.slug,
-              name: workspace.name,
+              repository: folder.slug,
+              name: folder.name,
               branch: now.target,
               ref,
               target,
@@ -1463,8 +1463,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (round.pushedHead !== null) return yield* settleRound(id, { why: stopped })
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
-        // Not brought home, the home's copy isn't the branch as it is: the lead is asked again rather than the round settled.
-        const away = yield* workHome(round, worktrees)
+        // Not brought back, the workspace's copy isn't the branch as it is: the lead is asked again rather than the round settled.
+        const away = yield* workBack(round, worktrees)
         const left = yield* Effect.forEach(conflicts, (conflict) => {
           const worktree = worktrees.get(conflict.repository)
           return worktree === undefined || !existsSync(worktree)
@@ -1472,8 +1472,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             : unresolved(worktree, conflict).pipe(Effect.orElseSucceed(() => 'gone' as const))
         })
         if (left.includes('gone')) return yield* settleRound(id, { why: stopped })
-        // Its lead's work on its worker not home yet, what is here says nothing of how far it got: it waits for that.
-        if (away !== null) return yield* awaitHome(round, conflicts, away)
+        // Its lead's work on its worker not workspace yet, what is here says nothing of how far it got: it waits for that.
+        if (away !== null) return yield* awaitBack(round, conflicts, away)
         if (left.every((one) => one === null)) return yield* settleRound(id)
         const place = yield* placeOf(round.taskId, round.url)
         const waiting: RoundWaiting = {
@@ -1515,7 +1515,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     return {
       askable,
-      lookHomeAgain,
+      lookBackAgain,
       beginRound,
       busyUpTo,
       checked,

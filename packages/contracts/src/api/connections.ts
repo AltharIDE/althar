@@ -73,7 +73,7 @@ export type ConnectPlace = typeof ConnectPlace.Type
 
 export const ConnectionList = Schema.Struct({
   cursor: Cursor,
-  /** Each of a product a newer home connects to and this client doesn't know is left out, here and below. */
+  /** Each of a product a newer workspace connects to and this client doesn't know is left out, here and below. */
   connections: KnownArray('product', [ConnectionSummary]),
   products: KnownArray('product', [ProductOption]),
   /** Where the projects' code is, on the hosted services and on servers already connected. */

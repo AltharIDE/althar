@@ -59,7 +59,7 @@ const owner = () =>
 describe('a worker run’s preview', () => {
   it('opens in a window of its own once the Althar window’s open handler has answered, once however often it’s pressed', async () => {
     made.windows.length = 0
-    // The home is never reached here: the preview's own connection waits.
+    // The workspace is never reached here: the preview's own connection waits.
     const show = workerPreviews(() => new Promise(() => {}))
     const window = owner()
     expect(show(window, 'https://example.com/')).toBe(false)

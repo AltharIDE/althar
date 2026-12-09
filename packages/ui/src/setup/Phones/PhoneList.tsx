@@ -7,10 +7,10 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './PhoneList.module.css'
 
 /*
- * The phones a home has paired, as rows: the name each gave itself pairing,
+ * The phones a workspace has paired, as rows: the name each gave itself pairing,
  * when it paired, and Remove on hover. Removing asks first, then takes the
- * phone off at once: the home no longer accepts its key, and it can't open
- * the home again until it pairs again.
+ * phone off at once: the workspace no longer accepts its key, and it can't open
+ * the workspace again until it pairs again.
  */
 
 export interface PairedPhone {
@@ -23,8 +23,8 @@ export interface PairedPhone {
 }
 
 export interface PhoneListProps {
-  /** The home, as the window names it. */
-  readonly home: string
+  /** The workspace, as the window names it. */
+  readonly workspace: string
   readonly phones: ReadonlyArray<PairedPhone>
   /** Takes a phone off; left out, the rows have no Remove. */
   readonly onRemove?: (id: string) => void
@@ -33,12 +33,12 @@ export interface PhoneListProps {
 
 /** Asks before a phone is taken off. */
 export function RemovePhone({
-  home,
+  workspace,
   phone,
   onClose,
   onRemove,
 }: {
-  home: string
+  workspace: string
   phone: PairedPhone
   onClose: () => void
   onRemove: () => void
@@ -46,7 +46,7 @@ export function RemovePhone({
   return (
     <Dialog
       title={`Remove ${phone.name}?`}
-      description={`It can’t open ${home} again until you pair it again.`}
+      description={`It can’t open ${workspace} again until you pair it again.`}
       onClose={onClose}
       actions={
         <>
@@ -66,7 +66,7 @@ export function RemovePhone({
   )
 }
 
-export function PhoneList({ home, phones, onRemove, dense = false }: PhoneListProps) {
+export function PhoneList({ workspace, phones, onRemove, dense = false }: PhoneListProps) {
   const [asking, setAsking] = useState<PairedPhone | null>(null)
   return (
     <>
@@ -93,7 +93,7 @@ export function PhoneList({ home, phones, onRemove, dense = false }: PhoneListPr
         ))}
       </ul>
       {asking !== null && onRemove !== undefined && (
-        <RemovePhone home={home} phone={asking} onClose={() => setAsking(null)} onRemove={() => onRemove(asking.id)} />
+        <RemovePhone workspace={workspace} phone={asking} onClose={() => setAsking(null)} onRemove={() => onRemove(asking.id)} />
       )}
     </>
   )

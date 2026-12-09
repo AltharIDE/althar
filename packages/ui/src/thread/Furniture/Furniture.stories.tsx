@@ -34,7 +34,7 @@ export const ContextCompactedSummary: Story = {
     </Compacted>
   ),
 }
-/** A task's folder whose link to its repository broke, as after moving to another build with the same profile, repaired by Althar (decisions: workspaces-and-runs, A worktree whose link broke). */
+/** A task's folder whose link to its repository broke, as after moving to another build with the same profile, repaired by Althar (decisions: folders-and-runs, A worktree whose link broke). */
 export const FolderRepaired: Story = {
   args: { icon: 'folder', children: 'Folder link repaired, and its review copy’s', action: undefined, onAction: undefined },
 }

@@ -6,12 +6,12 @@ import type { Queries } from './queries'
 import type { QueriesKit } from './kit'
 
 /**
- * A change from the store's feed, with its place in the log it is on, its project's or the home's own, and the thread
+ * A change from the store's feed, with its place in the log it is on, its project's or the workspace's own, and the thread
  * it belongs to, when it belongs to one.
  */
 export interface ThreadChange {
   readonly cursor: number
-  /** The log: a project's id, or '' for the home's own. */
+  /** The log: a project's id, or '' for the workspace's own. */
   readonly log: string
   readonly sequence: number
   readonly checkpoint: string
@@ -27,9 +27,9 @@ export interface ThreadChange {
   readonly commandId: string | null
 }
 
-/** One of the home's logs as it stands: its last place, the cursor of its first change, and the oldest place it keeps. */
+/** One of the workspace's logs as it stands: its last place, the cursor of its first change, and the oldest place it keeps. */
 export interface LogHead {
-  /** A project's id, or '' for the home's own. */
+  /** A project's id, or '' for the workspace's own. */
   readonly log: string
   /** Its project is archived (1): no client is told to hold it. */
   readonly archived: number
@@ -41,18 +41,18 @@ export interface LogHead {
   readonly oldest: number | null
 }
 
-/** A place in one of the home's logs: the change there, by its cursor and checkpoint. */
+/** A place in one of the workspace's logs: the change there, by its cursor and checkpoint. */
 export interface LogPlace {
   readonly log: string
   readonly sequence: number
   readonly checkpoint: string | null
 }
 
-/** Places in the home's logs as the wire says them: the home's once, and each log by whose it is, its own ('' in the store) by the home's id. */
-export const wirePositions = (homeId: string, places: ReadonlyArray<LogPlace>) => ({
-  homeId,
+/** Places in the workspace's logs as the wire says them: the workspace's once, and each log by whose it is, its own ('' in the store) by the workspace's id. */
+export const wirePositions = (workspaceId: string, places: ReadonlyArray<LogPlace>) => ({
+  workspaceId,
   logs: places.map((place) => ({
-    log: place.log === '' ? homeId : place.log,
+    log: place.log === '' ? workspaceId : place.log,
     sequence: place.sequence,
     checkpoint: place.sequence === 0 ? null : place.checkpoint,
   })),
@@ -80,7 +80,7 @@ export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
         ORDER BY c.cursor`
     })
 
-  // Every log, the home's and each project's, archived or not, each found by its key: as many lookups as there are projects.
+  // Every log, the workspace's and each project's, archived or not, each found by its key: as many lookups as there are projects.
   const logs = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const heads = yield* sql<LogHead>`
@@ -105,7 +105,7 @@ export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
     )
 
   /*
-   * Where each log a client may see stood at a cursor: the home's own and each project's not archived, and each archived
+   * Where each log a client may see stood at a cursor: the workspace's own and each project's not archived, and each archived
    * by a change after the cursor, so a client that listed it hears it go; the last place of each at or before the
    * cursor, walked back from the log's last; none where the log had none then. Whether the cursor's change is there, as
    * a read's position is only as good as its change, which a history that moved since doesn't hold.

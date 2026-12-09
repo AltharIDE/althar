@@ -10,7 +10,7 @@ import { Effect, Layer } from 'effect'
 import { c } from 'tar'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { initializeHome } from '../../src/home/home'
+import { initializeWorkspace } from '../../src/workspace/workspace'
 import { parseOptions } from '../../src/config/options'
 import { configureUpdates } from '../../src/updates/setup'
 import { applyStaged } from '../../src/updates/controller'
@@ -63,7 +63,7 @@ const assembleFixture = async (source: BundleSource, folder: string) => {
   // The release's preflight checks these against the host's own pins.
   for (const name of ['@agentclientprotocol/claude-agent-acp', '@agentclientprotocol/codex-acp'] as const)
     module(name, metadata.dependencies[name])
-  // The release's preflight starts a shell through it, as a home's terminal does: the real one, built for this machine.
+  // The release's preflight starts a shell through it, as a workspace's terminal does: the real one, built for this machine.
   await copyDependencies(bundle, folder, ['node-pty'])
   await keepOwnPty(folder)
   module('@anthropic-ai/claude-agent-sdk', '0.3.322')
@@ -112,7 +112,7 @@ describe.runIf(process.platform === 'linux')('managed host processes', () => {
         root,
       )
       const initialized = await Effect.runPromise(
-        initializeHome(options, {
+        initializeWorkspace(options, {
           agents: Layer.succeed(Agents, Agents.from([])),
           agentConfigs: { homeDir: root, folder: join(root, 'agent-sync') },
         }),
@@ -176,7 +176,7 @@ describe.runIf(process.platform === 'linux')('managed host processes', () => {
                     'state' in value &&
                     value.state === 'ready' &&
                     'homeId' in value &&
-                    value.homeId === initialized.homeId &&
+                    value.homeId === initialized.workspaceId &&
                     'version' in value &&
                     typeof value.version === 'string'
                   ) {
@@ -250,8 +250,8 @@ describe.runIf(process.platform === 'linux')('managed host processes', () => {
           }),
         )
         const installation = await loadInstallation(options.updateRoot)
-        await import('../../src/updates/store').then(({ writeJSON }) =>
-          writeJSON(join(options.updateRoot, 'updates.json'), {
+        await import('../../src/updates/store').then(({ writeConfig }) =>
+          writeConfig(join(options.updateRoot, 'updates.json'), {
             ...installation.config,
             feed: { kind: 'manifest', url: 'https://updates.example/feed' },
           }),
@@ -261,7 +261,7 @@ describe.runIf(process.platform === 'linux')('managed host processes', () => {
         else await applyStaged(options.updateRoot, false, { services })
         expect(current).toBe(next)
         expect(readFileSync(options.keyFile)).toEqual(originalKey)
-        expect((await loadInstallation(options.updateRoot)).config.homeId).toBe(initialized.homeId)
+        expect((await loadInstallation(options.updateRoot)).config.workspaceId).toBe(initialized.workspaceId)
         expect((await readState(options.updateRoot)).transaction).toBeUndefined()
       }
       await services.stop('fixture')

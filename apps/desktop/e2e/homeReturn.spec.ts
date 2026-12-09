@@ -17,7 +17,7 @@ import { holdRuntime, launch, openFirstProject, startTask } from './support'
  * waiting.
  */
 
-/** What the outline of the home being read is called, as `HomePending` says. */
+/** What the outline of the home being read is called, as `WorkspacePending` says. */
 const READING = 'Reading what waits and what runs'
 
 /** From now on, whether the outline of the home being read has shown, at any moment, until it is asked. */

@@ -750,7 +750,7 @@ describe('sessions', () => {
       )
       const notice = (yield* threadItems(created.threadId)).find((item) => item.kind === 'notice')
       assert.strictEqual(notice?.content.failure, 'usage_limit')
-      // The account's, which serves every project: on the home's log, not the task's project's.
+      // The account's, which serves every project: on the workspace's log, not the task's project's.
       const logs = yield* sql<{ projectId: string | null; log: string }>`
         SELECT c.project_id, p.log FROM change_log c JOIN change_log_places p ON p.cursor = c.cursor WHERE c.aggregate_type = 'account_status'`
       assert.deepStrictEqual(logs, [{ projectId: null, log: '' }])

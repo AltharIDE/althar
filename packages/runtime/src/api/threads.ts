@@ -45,7 +45,7 @@ export const threadsHandlers = ({
     // A goal is set by a client: the person's own window, a device enrolled to give their word, or a socket, as it talks to
     // leads (foundations, 1 Dec 2026). It is kept as set by its sender, and a socket's drives the lead as its messages do,
     // never as the person's word: nothing on this computer tells the socket's client from an agent's. A connection of the
-    // home's own sets none.
+    // workspace's own sets none.
     const goalSetter: GoalSetter | undefined = sender.kind === 'internal' ? undefined : sender.kind
     const setThreadGoal = (
       threadId: string,

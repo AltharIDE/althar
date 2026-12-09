@@ -1,7 +1,7 @@
 import type { BoardCall, BoardTask, CardObject, ItemObject, ProjectObject } from '@althar/contracts'
 
 /*
- * Objects in the home's shape, every field the contract asks for, for a fake home and the tests of a client: a task's
+ * Objects in the workspace's shape, every field the contract asks for, for a fake workspace and the tests of a client: a task's
  * card, a project's own, a message in a thread, a project as listed, and a call that waits on the person. What a test
  * doesn't say is what a task just made has.
  */
@@ -42,7 +42,7 @@ export const boardTask = (input: {
   }
 }
 
-/** A task's card, where the home's order stood as it was made: on Home and its board's open cards until it settles. */
+/** A task's card, where the workspace's order stood as it was made: on Home and its board's open cards until it settles. */
 export const taskCard = (input: {
   readonly projectId: string
   readonly at: number
@@ -63,7 +63,7 @@ export const taskCard = (input: {
   }
 }
 
-/** A project's own card, by the project's id: the calls of no task, which the home doesn't put on Home itself. */
+/** A project's own card, by the project's id: the calls of no task, which the workspace doesn't put on Workspace itself. */
 export const ownCard = (projectId: string, at: number, calls: ReadonlyArray<BoardCall> = []): CardObject => ({
   kind: 'card',
   id: projectId,

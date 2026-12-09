@@ -175,7 +175,7 @@ people's agents at once. 0.7 measures a runtime at a team's size.
 ### A log per project
 
 - **Positions are per log.** `FeedPosition` was one cursor per workspace
-  (`packages/contracts/src/homes/identities.ts`). Each project has a log,
+  (`packages/contracts/src/workspaces/identities.ts`). Each project has a log,
   and the workspace one of its own for what has no project; a place in a
   log is its sequence and checkpoint. `SnapshotRequired` is per log too.
 - **Locally, the logs stay in one file.** `change_log` keeps the store's one

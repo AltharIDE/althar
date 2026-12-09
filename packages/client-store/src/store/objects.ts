@@ -1,8 +1,8 @@
 import type { CardObject, FeedObject, ItemObject, ProjectObject } from '@althar/contracts'
 
 /*
- * The objects as the home last said them (docs/plans/sync.md, 1.2): by kind and id, each the newest by where the home's
- * order stood as it was made (`at`), a read's members as new as the read. Gone is an object too: what the home said is
+ * The objects as the workspace last said them (docs/plans/sync.md, 1.2): by kind and id, each the newest by where the workspace's
+ * order stood as it was made (`at`), a read's members as new as the read. Gone is an object too: what the workspace said is
  * gone is kept as gone from then, so an older read that still had it doesn't bring it back, until no read that old can
  * land (`prune`). Each is found by its parent too, a thread's items by the thread and a project's cards by the project,
  * which a read checks what it no longer has against; and each project's coordinator's thread by its project.
@@ -25,7 +25,7 @@ const parentName = (parent: Parent) =>
 const parentOf = (object: KeptObject): Parent =>
   object.kind === 'item' ? { threadId: object.threadId } : object.kind === 'card' ? { projectId: object.projectId } : 'projects'
 
-/** Two values alike, as the home sends them: the same plain data, but for where each was made. */
+/** Two values alike, as the workspace sends them: the same plain data, but for where each was made. */
 const alike = (a: unknown, b: unknown, top = true): boolean => {
   if (a === b) return true
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
@@ -43,7 +43,7 @@ const alike = (a: unknown, b: unknown, top = true): boolean => {
 export type Moved = Set<string>
 
 /**
- * An object kept: as the home made it; where it holds for, as made or the change it came with where that is later; and
+ * An object kept: as the workspace made it; where it holds for, as made or the change it came with where that is later; and
  * where the newest it was said as was made, which an object alike to one kept moves on without taking its place.
  */
 interface Entry {
@@ -76,7 +76,7 @@ export const makeSynced = () => {
     heardAt: (key: string): number | undefined => objects.get(key)?.holds ?? gone.get(key)?.holds,
 
     /**
-     * Where the newest the home said of an object was made: it shows every change up to there (sync/objects.ts). Of one
+     * Where the newest the workspace said of an object was made: it shows every change up to there (sync/objects.ts). Of one
      * said gone, where its going was made; undefined where the store has neither.
      */
     madeAt: (key: string): number | undefined => objects.get(key)?.at ?? gone.get(key)?.at,
@@ -99,7 +99,7 @@ export const makeSynced = () => {
 
     /**
      * Keeps an object where it is no older than what is kept of it, or of its going: of two alike, the later. It holds
-     * for where it was made, or for the change it came with where that is later (`holds`): the home works a card out
+     * for where it was made, or for the change it came with where that is later (`holds`): the workspace works a card out
      * from the changes before the one that says so (sync/objects.ts), as its own `holdsFor` does.
      */
     put(object: FeedObject, moved: Moved, holds = object.at) {
@@ -154,7 +154,7 @@ export const makeSynced = () => {
       moved.add(key)
     },
 
-    /** Lets every object of a kind go: what a home that works it out anew says differently now. */
+    /** Lets every object of a kind go: what a workspace that works it out anew says differently now. */
     letKind(kind: string, moved: Moved) {
       for (const [key, kept] of objects) {
         if (kept.object.kind !== kind) continue
@@ -170,8 +170,8 @@ export const makeSynced = () => {
     },
 
     /**
-     * The home's order may have gone back (another database's): each object kept holds for nothing in it, so whatever
-     * the home says of it next takes its place, and what was said gone is forgotten.
+     * The workspace's order may have gone back (another database's): each object kept holds for nothing in it, so whatever
+     * the workspace says of it next takes its place, and what was said gone is forgotten.
      */
     forgetOrder() {
       for (const [key, kept] of objects) objects.set(key, { object: kept.object, holds: 0, at: 0 })

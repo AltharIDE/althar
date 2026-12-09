@@ -40,9 +40,9 @@ const open = async () => {
   const client = await connect(await receivePort())
   const cache = makeQueryClient()
   // Its store watches from where it first read, the projects, held while the edge is: what is read after is followed. The
-  // feed hears the home's logs only as a store does (data/feed.ts), so the edge has one: it follows no thread, and the
+  // feed hears the workspace's logs only as a store does (data/feed.ts), so the edge has one: it follows no thread, and the
   // project a change comes with keeps the projects it holds current without reading them again.
-  const synced = await startSync(client.home)
+  const synced = await startSync(client.workspace)
   await synced.hold({ of: 'projects' })
   await cache.fetchQuery(edgeRead(client)).catch(() => null)
   const feed = follow(client, cache, synced)

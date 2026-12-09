@@ -7,8 +7,8 @@ import { OpenUnion } from '../versions/open'
  * days of the week at a time, or every hour at a minute. Never more often
  * than once an hour. The runtime works out its slots in the computer's zone of the
  * moment; the window says it in words. Both read the same shape, so the card,
- * the page and the coordinator say it the same way. A home sends and takes
- * only the kinds it knows; a client reads one a newer home has as `unknown`
+ * the page and the coordinator say it the same way. A workspace sends and takes
+ * only the kinds it knows; a client reads one a newer workspace has as `unknown`
  * (`HeardSchedule`), so a kind can be added.
  */
 
@@ -28,9 +28,9 @@ export const Schedule = Schema.Union([
 export type Schedule = typeof Schedule.Type
 
 /**
- * A schedule as a client reads it from its home: one of a kind a newer home
+ * A schedule as a client reads it from its home: one of a kind a newer workspace
  * has and this client doesn't know is `unknown`, which it says in words of its
- * own and never sends back. A home sends a `Schedule`, never `unknown`.
+ * own and never sends back. A workspace sends a `Schedule`, never `unknown`.
  */
 export const HeardSchedule = OpenUnion('every', Schedule.members, 'unknown')
 export type HeardSchedule = typeof HeardSchedule.Type

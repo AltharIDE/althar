@@ -168,15 +168,15 @@ export const inOrder = (
 export const REWATCH = { first: Duration.seconds(1), most: Duration.seconds(30), steady: Duration.seconds(30) }
 
 /**
- * The thread watched from `from`, where it was read in each of the home's logs, told step by step: a change to it as a
- * change, the rest as heard; and as a change too, a log the home can't go on with from where the watch stood
+ * The thread watched from `from`, where it was read in each of the workspace's logs, told step by step: a change to it as a
+ * change, the rest as heard; and as a change too, a log the workspace can't go on with from where the watch stood
  * (`SnapshotRequired`), or one that went on without it, as anything of the thread may have been missed there. A watch
  * that breaks, or ends, is watched again from the last change it heard in each log, so nothing in between is missed,
  * after a pause that doubles while it keeps breaking. It is back once it hears a change, or stays up a while: a watch
  * replays what is being drafted as it starts, which says nothing of whether the changes come. The person is told once
- * that it broke, and once it is back. A watch the home refuses whole, none of its places the home's now (its store
- * replaced, or another home there), is watched again from where each log stands as `afresh` reads it, and the thread read
- * again: at once the first time, and after the pause where the home refuses those too.
+ * that it broke, and once it is back. A watch the workspace refuses whole, none of its places the workspace's now (its store
+ * replaced, or another workspace there), is watched again from where each log stands as `afresh` reads it, and the thread read
+ * again: at once the first time, and after the pause where the workspace refuses those too.
  */
 export const watching = (
   watch: (from: FeedPositions) => Stream.Stream<HeardEvent, unknown>,
@@ -188,9 +188,9 @@ export const watching = (
   pauses: { readonly first: Duration.Duration; readonly most: Duration.Duration; readonly steady: Duration.Duration } = REWATCH,
 ) =>
   Effect.gen(function* () {
-    // Each log's place, the home's own among them.
+    // Each log's place, the workspace's own among them.
     const places = new Map<string, FeedPosition>(from.logs.map((place) => [place.log, place]))
-    let homeId = from.homeId
+    let workspaceId = from.workspaceId
     let pause = pauses.first
     let broken = false
     // Whether the places were read afresh since the watch was last back.
@@ -206,7 +206,7 @@ export const watching = (
     for (;;) {
       const steady = yield* Effect.forkChild(Effect.delay(Effect.sync(back), pauses.steady))
       const exit = yield* Effect.exit(
-        watch({ homeId, logs: [...places.values()] }).pipe(
+        watch({ workspaceId, logs: [...places.values()] }).pipe(
           Stream.filter(isKnownEvent),
           Stream.runForEach((event) =>
             Effect.sync(() => {
@@ -221,7 +221,7 @@ export const watching = (
                 if (held !== undefined && event.sequence <= held.sequence) return
                 places.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
                 // A log that went on without the watch may have said anything of the thread. One it held no place in
-                // begins here: a project made meanwhile, from its start, or an archived one's, which the home only follows.
+                // begins here: a project made meanwhile, from its start, or an archived one's, which the workspace only follows.
                 const skipped = held !== undefined && event.sequence > held.sequence + 1
                 if (event.threadId === threadId || skipped) tell({ _tag: 'Changed' })
               }
@@ -233,7 +233,7 @@ export const watching = (
       if (Exit.isFailure(exit) && refusedAs(Cause.squash(exit.cause), 'SnapshotRequired')) {
         const read = yield* Effect.exit(afresh)
         if (Exit.isSuccess(read)) {
-          homeId = read.value.homeId
+          workspaceId = read.value.workspaceId
           places.clear()
           for (const place of read.value.logs) places.set(place.log, place)
           tell({ _tag: 'Changed' })

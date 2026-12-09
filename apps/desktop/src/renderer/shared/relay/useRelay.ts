@@ -10,8 +10,8 @@ import { useFeature } from '../window/features'
 
 /*
  * Reach this computer from anywhere, as the window shows it (Settings › Your account, the head of Computers, Pair a
- * phone): how the home's relay stands, read again every few seconds while it connects and now and then otherwise, and
- * its switch and a new key, each shown at once and taken back with a line where the home refuses it. A home that runs
+ * phone): how the workspace's relay stands, read again every few seconds while it connects and now and then otherwise, and
+ * its switch and a new key, each shown at once and taken back with a line where the workspace refuses it. A workspace that runs
  * no relay of its own (a host's, or a build with no account) offers none: `view` is null.
  */
 
@@ -21,7 +21,7 @@ export const RELAY = ['relay', 'reach'] as const
 const CONNECTING_EVERY = 1_500
 const RESTING_EVERY = 10_000
 
-/** How the home's relay stands, as the kit's relay parts show it. */
+/** How the workspace's relay stands, as the kit's relay parts show it. */
 export const stageOf = (reach: RelayReach): RelayStage => {
   switch (reach.state) {
     case 'on':
@@ -39,7 +39,7 @@ export const stageOf = (reach: RelayReach): RelayStage => {
   }
 }
 
-/** When a phone missed the home, as a person says it: "today at 8:12", or "on 5 Dec at 8:12". */
+/** When a phone missed the workspace, as a person says it: "today at 8:12", or "on 5 Dec at 8:12". */
 export const missedWhen = (at: number, now: Date = new Date()): string => {
   const then = new Date(at)
   const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -71,7 +71,7 @@ export function useRelay() {
   useEffect(() => {
     void queries.invalidateQueries({ queryKey: RELAY })
   }, [signedIn, queries])
-  // Shown as asked at once; the home's answer, or what it was before, once it comes.
+  // Shown as asked at once; the workspace's answer, or what it was before, once it comes.
   const optimistic = (next: (was: RelayReach) => RelayReach) => {
     setProblem(null)
     void queries.cancelQueries({ queryKey: RELAY })
@@ -106,7 +106,7 @@ export function useRelay() {
         }
   return {
     view,
-    /** What the home refused, said once under what was pressed. */
+    /** What the workspace refused, said once under what was pressed. */
     problem,
     set: (on: boolean) => switching.mutate(on),
     newKey: () => renewing.mutate(),

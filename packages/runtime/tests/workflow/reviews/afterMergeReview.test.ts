@@ -290,8 +290,8 @@ describe('what a small change’s review after its merge brings back', () => {
       // A choice cannot rewrite the completed current change.
       assert.include(String(yield* Effect.flip(mergeReviews.choose(task.taskId, 'none', instance.personId))), 'merged already')
 
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-      const path = workspace?.path ?? assert.fail('no worktree')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+      const path = folder?.path ?? assert.fail('no worktree')
       writeFileSync(join(path, 'follow-up.txt'), 'The next change.\n')
       git(path, 'add', 'follow-up.txt')
       git(path, 'commit', '-q', '-m', 'The next change')
@@ -341,8 +341,8 @@ describe('what a small change’s review after its merge brings back', () => {
         // An older launch knew this merge but had not persisted its no-debt decision. A future choice must reconcile it first.
         yield* sql`DELETE FROM record_events WHERE aggregate_type = 'external_link' AND type = 'external_link.merge_review_not_owed'
         AND aggregate_id IN (SELECT id FROM external_links WHERE task_id = ${task.taskId} AND url = ${task.url})`
-        const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-        const path = workspace?.path ?? assert.fail('no worktree')
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+        const path = folder?.path ?? assert.fail('no worktree')
         writeFileSync(join(path, 'follow-up.txt'), 'A separately reviewed change.\n')
         git(path, 'add', 'follow-up.txt')
         git(path, 'commit', '-q', '-m', 'A separately reviewed change')

@@ -13,7 +13,7 @@ import { thingOf, useHostRepositories } from '../../shared/repositories/hostRepo
 import { productBrand } from '../../shared/words/products'
 import { changesOn, hostnameOf, remoteOf } from '../../shared/repositories/remotes'
 import { serviceBrand, serviceName, serviceOfProduct } from '../connections/ways'
-import { useHomeName } from '../homes/useHomes'
+import { useWorkspaceName } from '../workspaces/useWorkspaces'
 import {
   backOf,
   type Draft,
@@ -128,12 +128,12 @@ const nameOf = (connection: ConnectionSummary, all: ReadonlyArray<ConnectionSumm
 
 export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList | null): SetupModel & SetupActions => {
   const { client, host: system } = useServices()
-  // On another computer's home, a code host or a tracker is connected there from this window, where the home allows it (an
-  // older home doesn't): those it isn't connected to are offered then, and only then.
-  const remoteHome = client.connection !== undefined
-  const connects = !remoteHome || canCall(client, 'ConnectToken')
-  const here = useHomeName()
-  // Put on a host, or given a tracker, only where this window may: an older home doesn't let a window on another computer.
+  // On another computer's workspace, a code host or a tracker is connected there from this window, where the workspace allows it (an
+  // older workspace doesn't): those it isn't connected to are offered then, and only then.
+  const remoteWorkspace = client.connection !== undefined
+  const connects = !remoteWorkspace || canCall(client, 'ConnectToken')
+  const here = useWorkspaceName()
+  // Put on a host, or given a tracker, only where this window may: an older workspace doesn't let a window on another computer.
   const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   const tracks = canCall(client, 'ListContainers') && canCall(client, 'SetProjectTracker')
   const read = reads(client)
@@ -271,7 +271,7 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
           brand: productBrand(connection.product),
           thing: thingOf(serviceOfProduct(connection.product)),
         })),
-        // Put on a host only where the window may publish: a home's window may not, so none is offered to connect for it.
+        // Put on a host only where the window may publish: a workspace's window may not, so none is offered to connect for it.
         away: !publishes
           ? []
           : hosts
@@ -352,7 +352,7 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
       containers: trackerChoice.kind === 'tracker' ? (containers.data?.map((one) => ({ id: one.id, name: one.name })) ?? null) : null,
       container: container?.id ?? null,
       away:
-        trackers.length > 0 || remoteHome
+        trackers.length > 0 || remoteWorkspace
           ? []
           : TRACKER_SERVICES.map((service) => ({ service, name: serviceName(service), brand: serviceBrand(service) })),
     },

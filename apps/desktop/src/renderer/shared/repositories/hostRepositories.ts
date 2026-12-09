@@ -20,7 +20,7 @@ import { ago } from '../words/time'
  * hosts connected, all of them together, and one a URL pasted names, on a
  * host connected where it is one, else cloned with the person's own git
  * sign-in. A new project clones from them, and so does a project adding a
- * repository it doesn't have yet. On another computer's home, this
+ * repository it doesn't have yet. On another computer's workspace, this
  * computer's projects too, each from where its code is, said so.
  */
 
@@ -103,7 +103,7 @@ export const useHostRepositories = (
   const found = useFound()
   const codeHosts = readyHosts(list)
   const listed = useQueries({ queries: codeHosts.map((connection) => ({ ...read.hostRepositories(connection.id), enabled })) })
-  // Asked of a home only where it answers it: an older one lists what it lists, and says nothing of what it leaves out.
+  // Asked of a workspace only where it answers it: an older one lists what it lists, and says nothing of what it leaves out.
   const reaches = canCall(client, 'ReadHostReach')
   const reach = useQueries({
     queries: codeHosts.map((connection) => ({ ...read.hostReach(connection.id), enabled: enabled && reaches })),
@@ -159,13 +159,13 @@ export const useHostRepositories = (
       }),
     ),
   )
-  // On another computer's home, this computer's projects, by where their code is: one the home lists already says so; the
-  // rest are cloned by their address, with the home's own sign-in to that host where it has one.
+  // On another computer's workspace, this computer's projects, by where their code is: one the workspace lists already says so; the
+  // rest are cloned by their address, with the workspace's own sign-in to that host where it has one.
   const projectsHere = useProjectsHere(list)
   const onHere = `On ${device.this}`
-  // Listed through the home's connection to that very server, for its product, by the same path: another server on the same
+  // Listed through the workspace's connection to that very server, for its product, by the same path: another server on the same
   // host, at a base path of its own, may list a repository of the same path that isn't it.
-  const homeHas = (one: ProjectHere) =>
+  const workspaceHas = (one: ProjectHere) =>
     all.findIndex((listed) => {
       const connection = codeHosts.find((connection) => listed.id.startsWith(`${connection.id}:`))
       return (
@@ -175,12 +175,12 @@ export const useHostRepositories = (
       )
     })
   for (const one of projectsHere) {
-    const at = homeHas(one)
+    const at = workspaceHas(one)
     const listed = all[at]
     if (listed !== undefined) all[at] = { ...listed, from: onHere }
   }
   const fromHere = projectsHere
-    .filter((one) => homeHas(one) === -1)
+    .filter((one) => workspaceHas(one) === -1)
     .map((one): HostedRepository => {
       const name = one.path.slice(one.path.lastIndexOf('/') + 1)
       const service = serviceOfProduct(one.product)

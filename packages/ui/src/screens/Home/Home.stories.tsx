@@ -23,12 +23,12 @@ import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine, type NeedLineProps } from '../../home/NeedLine/NeedLine'
-import { OtherHomes } from '../../home/OtherHomes/OtherHomes'
+import { OtherWorkspaces } from '../../home/OtherWorkspaces/OtherWorkspaces'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { States } from '../../storybook/States'
-import { Home, type HomeProject, type HomeProps, type HomeRun } from './Home'
+import { Home, type WorkspaceProject, type HomeProps, type HomeRun } from './Home'
 import s from './Home.stories.module.css'
 
 const meta = {
@@ -291,34 +291,34 @@ export const Quiet: Story = {
   ),
 }
 
-/* What waits in the person's other homes, as the window on this one says it at the top. */
-const openHome = fn()
+/* What waits in the person's other workspaces, as the window on this one says it at the top. */
+const openWorkspace = fn()
 const ELSEWHERE = (
-  <OtherHomes
-    homes={[
+  <OtherWorkspaces
+    workspaces={[
       { id: 'studio', name: 'studio', icon: 'home', yours: 2 },
       { id: 'cloud', name: 'Althar Cloud', icon: 'cloud', yours: 1 },
       { id: 'vps', name: 'vps', icon: 'home', yours: 0 },
     ]}
-    onOpen={openHome}
+    onOpen={openWorkspace}
   />
 )
 
-/** The window on one of several homes: what waits in the others is a line at the top, each a press away; a home where nothing waits isn't named. */
-export const WithOtherHomes: Story = {
+/** The window on one of several workspaces: what waits in the others is a line at the top, each a press away; a home where nothing waits isn't named. */
+export const WithOtherWorkspaces: Story = {
   args: { elsewhere: ELSEWHERE },
   render: (args) => <Day {...args} />,
   play: async ({ canvasElement }) => {
-    const line = within(within(canvasElement).getByRole('navigation', { name: 'In your other homes' }))
+    const line = within(within(canvasElement).getByRole('navigation', { name: 'In your other workspaces' }))
     await expect(line.queryByRole('button', { name: /^vps/ })).toBeNull()
     await userEvent.click(line.getByRole('button', { name: 'studio, 2 things need you there' }))
-    await expect(openHome).toHaveBeenCalledWith('studio')
+    await expect(openWorkspace).toHaveBeenCalledWith('studio')
   },
 }
-export const WithOtherHomesDark: Story = { ...WithOtherHomes, globals: { theme: 'dark' } }
+export const WithOtherWorkspacesDark: Story = { ...WithOtherWorkspaces, globals: { theme: 'dark' } }
 
 /** Nothing waits on this home, and something does in another: the line is over the home at rest. */
-export const AtRestWithOtherHomes: Story = {
+export const AtRestWithOtherWorkspaces: Story = {
   args: {
     needs: [],
     running: RUNNING_QUIET,
@@ -382,7 +382,7 @@ export const SomethingWrong: Story = {
 /* ---- a heavy day: many projects, many tasks in progress ---- */
 
 const INKS = Object.values(ProjectInk)
-const MANY_PROJECTS: HomeProject[] = [
+const MANY_PROJECTS: WorkspaceProject[] = [
   ...PROJECT_LIST,
   ...SEEDS.slice(4).map((seed, i) => ({
     id: seed,
@@ -423,7 +423,7 @@ export const WithoutOpeningAFolder: Story = {
 
 /* ---- at rest: nothing waits on you and nothing is in progress ---- */
 
-const fresh = (id: string, project: typeof KESTREL): HomeProject => ({
+const fresh = (id: string, project: typeof KESTREL): WorkspaceProject => ({
   id,
   project,
   yours: 0,

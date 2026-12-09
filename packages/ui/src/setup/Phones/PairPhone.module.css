@@ -240,7 +240,7 @@
   display: grid;
   gap: 3px;
 }
-/* what went wrong, in the home's words */
+/* what went wrong, in the workspace's words */
 .problem {
   max-width: 46ch;
   font-size: 12.5px;
@@ -255,7 +255,7 @@
   text-align: center;
   color: var(--t-3);
 }
-/* where phones reach the home, last */
+/* where phones reach the workspace, last */
 .reach {
   margin-top: 4px;
   padding-top: 10px;

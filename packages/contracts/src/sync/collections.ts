@@ -10,8 +10,8 @@ import type { FeedObject, ObjectKind } from './objects'
  * project's open cards, oldest first, with its own calls ahead of them; its settled cards, by when each settled; the
  * projects. Home is a filter over every project's cards, and the coordinator's cards are cards by id.
  *
- * One rule says where an object belongs (`collectionsOf`), here, so the home that reads a collection and the client
- * that puts an arriving object in it never disagree: the home reads members by it, and a client moves a card that
+ * One rule says where an object belongs (`collectionsOf`), here, so the workspace that reads a collection and the client
+ * that puts an arriving object in it never disagree: the workspace reads members by it, and a client moves a card that
  * settles from the open cards to the head of the settled ones by it, with no read.
  *
  * Every order is total: a place is the object's own (an item's sequence; a card's time, then its id), and no two
@@ -70,7 +70,7 @@ export const collectionName = (key: CollectionKey): string => {
 /**
  * Where an object belongs, each collection once; none for one that shows nowhere. An item is in its thread's, but for
  * one this client can't show and a message taken back, which take no place on a page. A card is in its project's open
- * or settled cards, as the home says it shows (`settled`), its project's own card (its id the project's) among the
+ * or settled cards, as the workspace says it shows (`settled`), its project's own card (its id the project's) among the
  * open, ahead of every task; an artifact's own chat only while it is open, as its board shows it (ADR-104). A task's card
  * that waits with calls on a task its board doesn't show is in none: Home reads its calls by id. A project is in the
  * projects. What is gone is in none.
@@ -112,7 +112,7 @@ export const comparePlaces = (a: CollectionPlace, b: CollectionPlace): number =>
     const y = b[index] as string | number
     if (x === y) continue
     if (typeof x === 'number' && typeof y === 'number') return x - y
-    // Text before numbers, where a newer home's place mixes them: an order all the same.
+    // Text before numbers, where a newer workspace's place mixes them: an order all the same.
     if (typeof x !== typeof y) return typeof x === 'string' ? -1 : 1
     return x < y ? -1 : 1
   }

@@ -2,9 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { HomeWorker, HomeWorkers } from '@althar/contracts'
+import type { WorkspaceWorker, WorkspaceWorkers } from '@althar/contracts'
 
-import type { WorkerAgent, WorkerCheck, WorkerSignInEvent, WorkersHost } from '../../../../src/homes/workers'
+import type { WorkerAgent, WorkerCheck, WorkerSignInEvent, WorkersHost } from '../../../../src/workspaces/workers'
 import { keys } from '../../../../src/renderer/data/reads'
 import { type Host, ServicesProvider } from '../../../../src/renderer/data/Services'
 import {
@@ -25,10 +25,10 @@ import { servicesFor } from '../../../render'
 
 /*
  * An agent's sign-in on a worker, as Settings › Computers drives it (useWorkers.ts): each step its own sign-in says, the
- * line for one run in a terminal there and its Check, and who is signed in held until a read of the home says so too.
+ * line for one run in a terminal there and its Check, and who is signed in held until a read of the workspace says so too.
  */
 
-const box: HomeWorker = {
+const box: WorkspaceWorker = {
   workerId: `wrk_${'7'.repeat(32)}`,
   name: 'box',
   ssh: 'althar@box:2222',
@@ -70,7 +70,7 @@ const hosted = <A,>(use: () => A, host: Host, client = fakeClient().client) => {
 }
 
 describe('an agent’s sign-in on a worker', () => {
-  it('shows each step its sign-in says, and once signed in holds who is until a read of the home says the same', () => {
+  it('shows each step its sign-in says, and once signed in holds who is until a read of the workspace says the same', () => {
     const { bridge, say } = bridgeOf()
     const { result } = hosted(useWorkerSignIn, fakeHost({ workers: bridge }))
     // Nothing under way: what the bridge says is no one's.
@@ -209,15 +209,15 @@ describe('an agent’s sign-in on a worker', () => {
 })
 
 describe('a worker taken out, or its projects changed', () => {
-  const read: HomeWorkers = { enabled: true, workers: [box, { ...box, workerId: `wrk_${'8'.repeat(32)}`, name: 'other' }] }
+  const read: WorkspaceWorkers = { enabled: true, workers: [box, { ...box, workerId: `wrk_${'8'.repeat(32)}`, name: 'other' }] }
 
-  it('is off the list at once, and back with the home’s words or ours where it refuses', async () => {
+  it('is off the list at once, and back with the workspace’s words or ours where it refuses', async () => {
     const { client } = fakeClient()
     const { result, services } = hosted(useRemoveWorker, fakeHost(), client)
     services.cache.setQueryData(keys.workers, read)
     vi.mocked(client.removeWorker).mockRejectedValueOnce(new Error('It’s running a task.'))
     act(() => result.current.remove(box.workerId))
-    expect(services.cache.getQueryData<HomeWorkers>(keys.workers)?.workers.map(({ name }) => name)).toEqual(['other'])
+    expect(services.cache.getQueryData<WorkspaceWorkers>(keys.workers)?.workers.map(({ name }) => name)).toEqual(['other'])
     await waitFor(() => expect(result.current.failed).toBe('It’s running a task.'))
     vi.mocked(client.removeWorker).mockRejectedValueOnce('gone')
     act(() => result.current.remove(box.workerId))
@@ -229,13 +229,13 @@ describe('a worker taken out, or its projects changed', () => {
     await waitFor(() => expect(result.current.failed).toBeNull())
   })
 
-  it('shows its projects at once, on it alone, and takes them back with why where the home refuses', async () => {
+  it('shows its projects at once, on it alone, and takes them back with why where the workspace refuses', async () => {
     const { client } = fakeClient()
     const { result, services } = hosted(useWorkerProjects, fakeHost(), client)
     services.cache.setQueryData(keys.workers, read)
     vi.mocked(client.setWorkerProjects).mockRejectedValueOnce(new Error('No such project.'))
     act(() => result.current.set(box.workerId, []))
-    const now = services.cache.getQueryData<HomeWorkers>(keys.workers)?.workers
+    const now = services.cache.getQueryData<WorkspaceWorkers>(keys.workers)?.workers
     expect(now?.map(({ projects }) => projects.length)).toEqual([0, 1])
     expect(client.setWorkerProjects).toHaveBeenCalledWith({ workerId: box.workerId, projectIds: [] })
     await waitFor(() => expect(result.current.failed).toBe('No such project.'))
@@ -250,30 +250,30 @@ describe('a worker taken out, or its projects changed', () => {
 
 describe('Check again on a worker’s sandbox problem', () => {
   const fix = "sudo sh -c 'apparmor_parser -r /etc/apparmor.d/althar-worker-bwrap'"
-  const blocked: HomeWorker = {
+  const blocked: WorkspaceWorker = {
     ...box,
     readiness: { sandbox: { starts: false, problem: 'NoUserNamespaces', fix }, tools: [], models: [] },
   }
-  const starts: HomeWorker = { ...blocked, readiness: { sandbox: { starts: true }, tools: [], models: [] } }
+  const starts: WorkspaceWorker = { ...blocked, readiness: { sandbox: { starts: true }, tools: [], models: [] } }
 
-  it('clears the problem as soon as the check says the sandbox starts, and lets go once the home says so too', async () => {
+  it('clears the problem as soon as the check says the sandbox starts, and lets go once the workspace says so too', async () => {
     let answer: (sandbox: WorkerCheck['sandbox'] | null) => void = () => undefined
     const check = vi.fn(() => new Promise<WorkerCheck['sandbox'] | null>((resolve) => (answer = resolve)))
     const { bridge } = bridgeOf(undefined, check)
     const { result } = hosted(useWorkerCheck, fakeHost({ workers: bridge }))
     act(() => result.current.check(blocked))
     expect(check).toHaveBeenCalledWith('althar@box:2222')
-    // At once: the press says it checks, over the problem as the home still has it.
+    // At once: the press says it checks, over the problem as the workspace still has it.
     const view = () => result.current.checks.get(box.workerId)
     expect(view()).toEqual({ kind: 'checking' })
     const under = checkedUnready(unreadyOf(checkedWorker(blocked, view())), view(), 'box')
     expect(under).toMatchObject({ title: 'Its agents’ sandbox can’t start.', command: fix, checking: true })
-    // A read of the home that still says it fails changes nothing while it checks.
+    // A read of the workspace that still says it fails changes nothing while it checks.
     act(() => result.current.confirmed([blocked]))
     expect(view()).toEqual({ kind: 'checking' })
     await act(async () => answer({ starts: true }))
     expect(view()).toEqual({ kind: 'checked', sandbox: { starts: true } })
-    // Its problem is gone at once, though the home hasn't heard yet.
+    // Its problem is gone at once, though the workspace hasn't heard yet.
     expect(unreadyOf(checkedWorker(blocked, view()))).toBeUndefined()
     act(() => result.current.confirmed([blocked]))
     expect(view()).toBeDefined()
@@ -299,13 +299,13 @@ describe('Check again on a worker’s sandbox problem', () => {
       command: 'sudo sh -c new',
       note: checkText.stillFails,
     })
-    // The home agreeing it fails keeps the line; the press again checks again.
+    // The workspace agreeing it fails keeps the line; the press again checks again.
     act(() => result.current.confirmed([blocked]))
     expect(view()?.kind).toBe('checked')
     act(() => result.current.check(blocked))
     await waitFor(() => expect(view()).toEqual({ kind: 'failed' }))
     expect(checkedUnready(unreadyOf(blocked), view(), 'box')?.note).toBe('Couldn’t check box over SSH. Althar’s log says why.')
-    // A release that doesn't say its check: the home's reads stand, with why nothing changed.
+    // A release that doesn't say its check: the workspace's reads stand, with why nothing changed.
     act(() => result.current.check(blocked))
     await waitFor(() => expect(view()).toEqual({ kind: 'unsaid' }))
     const unsaid = checkedUnready(unreadyOf(checkedWorker(blocked, view())), view(), 'box')
@@ -318,7 +318,7 @@ describe('Check again on a worker’s sandbox problem', () => {
 })
 
 describe('Check again on an agent signed in on a worker that couldn’t start', () => {
-  const said = (agents: NonNullable<NonNullable<HomeWorker['readiness']>['agents']>): HomeWorker => ({
+  const said = (agents: NonNullable<NonNullable<WorkspaceWorker['readiness']>['agents']>): WorkspaceWorker => ({
     ...box,
     signedIn: ['claude-code'],
     readiness: { sandbox: { starts: true }, tools: [], models: [], agents },
@@ -327,12 +327,12 @@ describe('Check again on an agent signed in on a worker that couldn’t start', 
   const starts = said([{ providerId: 'claude-code', starts: true }])
   const claude = { id: 'claude-code', name: 'Claude Code', signedIn: true }
   /** Its row as Settings › Computers shows it, with the press as it stands. */
-  const rowOf = (worker: HomeWorker, view: Parameters<typeof checkedAgents>[1]) =>
+  const rowOf = (worker: WorkspaceWorker, view: Parameters<typeof checkedAgents>[1]) =>
     checkedAgents(computerWorkerOf(checkedWorker(worker, view), (id) => id, true).agents, view, 'box').find(
       (agent) => agent.id === 'claude-code',
     )
 
-  it('runs the worker’s whole check, says so at once, and takes it as started until the home says so too', async () => {
+  it('runs the worker’s whole check, says so at once, and takes it as started until the workspace says so too', async () => {
     let answer: (agents: WorkerCheck['agents']) => void = () => undefined
     const agents = vi.fn(() => new Promise<WorkerCheck['agents']>((resolve) => (answer = resolve)))
     const check = vi.fn(async () => null)
@@ -347,7 +347,7 @@ describe('Check again on an agent signed in on a worker that couldn’t start', 
     act(() => result.current.confirmed([failing]))
     expect(view()).toEqual({ kind: 'checking' })
     await act(async () => answer([{ ...claude, started: true }]))
-    // It starts now: the worker takes a task at once, though the home hasn't heard yet.
+    // It starts now: the worker takes a task at once, though the workspace hasn't heard yet.
     expect(rowOf(failing, view())).toMatchObject({ started: true })
     expect(rowOf(failing, view())).not.toHaveProperty('note')
     expect(workerStateOf(checkedWorker(failing, view()))).toBe('free')
@@ -374,10 +374,10 @@ describe('Check again on an agent signed in on a worker that couldn’t start', 
     await waitFor(() => expect(view()?.kind).toBe('agents'))
     expect(rowOf(failing, view())).toMatchObject({ problem: 'OAuth token has expired.', note: checkText.stillFails })
     expect(workerStateOf(checkedWorker(failing, view()))).toBe('unready')
-    // The home agreeing it fails keeps the line, until the next press.
+    // The workspace agreeing it fails keeps the line, until the next press.
     act(() => result.current.confirmed([failing]))
     expect(view()?.kind).toBe('agents')
-    // Signed out there: its row offers its sign-in, held until the home says so too.
+    // Signed out there: its row offers its sign-in, held until the workspace says so too.
     act(() => result.current.check(failing))
     await waitFor(() => expect(view()).toMatchObject({ kind: 'agents', agents: [{ signedIn: false }] }))
     expect(rowOf(failing, view())).toMatchObject({ signedIn: false })
@@ -389,14 +389,14 @@ describe('Check again on an agent signed in on a worker that couldn’t start', 
     act(() => result.current.check(failing))
     await waitFor(() => expect(view()).toEqual({ kind: 'failed' }))
     expect(rowOf(failing, view())?.note).toBe('Couldn’t check box over SSH. Althar’s log says why.')
-    // A release that doesn't say its check: the home's reads stand, with why nothing changed.
+    // A release that doesn't say its check: the workspace's reads stand, with why nothing changed.
     act(() => result.current.check(failing))
     await waitFor(() => expect(view()).toEqual({ kind: 'unsaid' }))
     expect(rowOf(failing, view())).toMatchObject({
       started: false,
       note: 'box’s release doesn’t say what its check found. Update it, then check again.',
     })
-    // Its note goes once the home says it starts after all.
+    // Its note goes once the workspace says it starts after all.
     act(() => result.current.confirmed([starts]))
     expect(view()).toBeUndefined()
   })

@@ -30,7 +30,7 @@ export function ThreadPending() {
 }
 
 /** The home: what waits on the person, as cards, and the projects beside it. */
-export function HomePending() {
+export function WorkspacePending() {
   return (
     <div className={s.window}>
       <output className={s.home} aria-label={pendingText.home}>

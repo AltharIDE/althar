@@ -12,8 +12,8 @@ import {
 } from '@althar/transport-node'
 import { Cause, Effect, Exit, Logger } from 'effect'
 
-import { bridgeHome, sshRuntime, type ConnectionPort } from './bridge'
-import { homeTarget, savedHome } from '../main/homes/store'
+import { bridgeWorkspace, sshRuntime, type ConnectionPort } from './bridge'
+import { workspaceTarget, savedWorkspace } from '../main/workspaces/store'
 
 interface ParentEvent {
   readonly data: unknown
@@ -67,7 +67,7 @@ parent.on('message', ({ data, ports }) => {
       }
       if (data.type === 'inspect' && 'target' in data) {
         const result = await Effect.runPromiseExit(
-          inspectSshHost(homeTarget(data.target), sshRuntime()).pipe(Effect.provide(Logger.layer([]))),
+          inspectSshHost(workspaceTarget(data.target), sshRuntime()).pipe(Effect.provide(Logger.layer([]))),
           {
             signal: stop.signal,
           },
@@ -81,13 +81,13 @@ parent.on('message', ({ data, ports }) => {
         parent.postMessage({ type: 'disconnected', problem })
         process.exit(0)
       }
-      if (!('home' in data)) throw new Error('Missing home')
-      const home = savedHome(data.home)
+      if (!('workspace' in data)) throw new Error('Missing workspace')
+      const workspace = savedWorkspace(data.workspace)
       const port = ports[0]
       if (port === undefined) throw new Error('Missing connection port')
       const result = await Effect.runPromiseExit(
-        bridgeHome(
-          home,
+        bridgeWorkspace(
+          workspace,
           emitterPort(port),
           (identity) => parent.postMessage({ type: 'connected', identity }),
           'key' in data ? Schema.decodeUnknownSync(Key)(data.key) : undefined,
@@ -96,11 +96,13 @@ parent.on('message', ({ data, ports }) => {
       )
       if (Exit.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
         const error = Cause.squash(result.cause)
-        problem = error instanceof TransportError ? error.message : 'The home connection closed. Check the host and reconnect.'
+        problem = error instanceof TransportError ? error.message : 'The workspace connection closed. Check the host and reconnect.'
       }
     } catch (error) {
       problem =
-        error instanceof TransportError ? error.message : 'This saved home connection is invalid. Check its settings and connect again.'
+        error instanceof TransportError
+          ? error.message
+          : 'This saved workspace connection is invalid. Check its settings and connect again.'
     }
     parent.postMessage({ type: 'disconnected', ...(problem === undefined ? {} : { problem }) })
     process.exit(0)

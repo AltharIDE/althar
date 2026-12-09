@@ -317,7 +317,7 @@ describe('a task that ends in a pull request', () => {
       )
       const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${waiting?.taskId ?? ''}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${waiting?.taskId ?? ''}`
       // Main moves on, and the task's branch takes it in without a commit of its own: behind main, not ahead of it.
       writeFileSync(join(working, 'moved.txt'), 'moved\n')
       git(working, 'add', '.')

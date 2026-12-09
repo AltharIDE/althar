@@ -287,8 +287,8 @@ describe("a task's kind", () => {
         files: 0,
       })
       // Its lead writes a file in its worktree: its size is read from git.
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${looking.taskId}`
-      writeFileSync(join(workspace?.path ?? '', 'notes.md'), 'one\ntwo\n')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${looking.taskId}`
+      writeFileSync(join(folder?.path ?? '', 'notes.md'), 'one\ntwo\n')
       // As a lead's edit comes: with its tool call, which is what tells what git says is worth reading again.
       const place = { projectId: project.projectId as ProjectId, threadId: looking.threadId }
       yield* addItem(place, 'tool_call', { title: 'Write notes.md', kind: 'edit', status: 'completed' }, { toolCallId: 'write-notes' })
@@ -425,14 +425,14 @@ describe('settling a task that isn’t a change', () => {
         )
         assert.isNull((yield* row(opened.taskId)).keptAt)
         // Commits of it held for Ship, waiting to be accepted: kept all the same, held still, its Ship there when it opens.
-        const [worktree] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${sketch.taskId} LIMIT 1`
+        const [worktree] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${sketch.taskId} LIMIT 1`
         assert.isDefined(worktree)
-        yield* sql`UPDATE workspaces SET held_at = ${at} WHERE id = ${worktree!.id}`
+        yield* sql`UPDATE folders SET held_at = ${at} WHERE id = ${worktree!.id}`
         assert.isTrue(yield* keep(sketch.taskId))
         assert.deepInclude(yield* row(sketch.taskId), { state: 'open' })
         assert.strictEqual((yield* cardOnce(sketch.taskId, (card) => card.phase === 'kept')).kind, 'change')
         assert.isNotNull((yield* row(sketch.taskId)).keptAt)
-        const [stillHeld] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE id = ${worktree!.id}`
+        const [stillHeld] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE id = ${worktree!.id}`
         assert.strictEqual(stillHeld?.heldAt, at)
         // Kept already: pressed again, nothing more happens.
         assert.isFalse(yield* keep(sketch.taskId))

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, RUNNING, SINCE, TESSERA } from '../../../src/fixtures/home/home'
 import { QUIET_FOLD } from '../../../src/home/ProjectList/ProjectList'
-import { type HomeNeed, type HomeProject, Home } from '../../../src/screens/Home/Home'
+import { type HomeNeed, type WorkspaceProject, Home } from '../../../src/screens/Home/Home'
 
 const need = (key: string, project: typeof KESTREL, words: string): HomeNeed => ({ key, project, line: <p>{words}</p> })
 
@@ -109,7 +109,7 @@ describe('Home', () => {
   })
 
   it('folds the quiet projects away only once there are many', () => {
-    const quiet = (i: number): HomeProject => ({
+    const quiet = (i: number): WorkspaceProject => ({
       id: `q${i}`,
       project: { ...FERROUS, seed: `q${i}`, name: `Quiet ${i}` },
       yours: 0,
@@ -124,14 +124,14 @@ describe('Home', () => {
   })
 })
 
-const fresh = (project: typeof KESTREL, id: string): HomeProject => ({
+const fresh = (project: typeof KESTREL, id: string): WorkspaceProject => ({
   id,
   project,
   yours: 0,
   note: 'No tasks yet',
   fresh: true,
 })
-const worked = (project: typeof KESTREL, id: string): HomeProject => ({ id, project, yours: 0, note: 'Last task Monday' })
+const worked = (project: typeof KESTREL, id: string): WorkspaceProject => ({ id, project, yours: 0, note: 'Last task Monday' })
 
 describe('Home at rest', () => {
   const rest = (props: Partial<Parameters<typeof Home>[0]> = {}) =>

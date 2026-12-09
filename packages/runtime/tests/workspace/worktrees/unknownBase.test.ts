@@ -46,8 +46,8 @@ const forget = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [before] = yield* sql<{ baseCommit: string; baseRef: string }>`
-      SELECT base_commit, base_ref FROM workspaces WHERE task_id = ${taskId} ORDER BY rowid`
-    yield* sql`UPDATE workspaces SET base_commit = NULL WHERE task_id = ${taskId}`
+      SELECT base_commit, base_ref FROM folders WHERE task_id = ${taskId} ORDER BY rowid`
+    yield* sql`UPDATE folders SET base_commit = NULL WHERE task_id = ${taskId}`
     return before ?? assert.fail('no worktree')
   })
 
@@ -87,7 +87,7 @@ describe('a task whose worktree’s starting commit isn’t known', () => {
         yield* forget(created.taskId)
         // A task with a review builds something first: nothing built runs no review.
         if (several) {
-          const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+          const worktrees = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
           for (const worktree of worktrees) {
             writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
             git(worktree.path, 'add', '.')
@@ -149,7 +149,7 @@ const reviewed = (
       draft: true,
     })
     const [worktree] = yield* sql<{ id: string; path: string; baseCommit: string; baseRef: string }>`
-      SELECT id, path, base_commit, base_ref FROM workspaces WHERE task_id = ${created.taskId}`
+      SELECT id, path, base_commit, base_ref FROM folders WHERE task_id = ${created.taskId}`
     if (worktree === undefined) return assert.fail('no worktree')
     yield* arrange({ root, worktree })
     const planId = yield* plans.propose({
@@ -220,7 +220,7 @@ describe('a review reads only the task’s own change, as its pull request does'
           const squash = commit(root, 'lower.txt', 'Lower change (#7)')
           assert.notStrictEqual(squash, lower)
           move(root, worktree.baseRef, squash)
-          yield* sql`UPDATE workspaces SET base_ref = 'lower', base_commit = ${lower}, toward = NULL WHERE id = ${worktree.id}`
+          yield* sql`UPDATE folders SET base_ref = 'lower', base_commit = ${lower}, toward = NULL WHERE id = ${worktree.id}`
         }),
       )
       // Where the branch meets main, so the lower change, which the pull request into main shows, is read too.
@@ -242,7 +242,7 @@ describe('a review reads only the task’s own change, as its pull request does'
           newer = commit(root, 'theirs.txt', 'Newer on the host')
           git(worktree.path, 'reset', '-q', '--hard', newer)
           commit(worktree.path, 'retry.txt', 'Retry')
-          yield* sql`UPDATE workspaces SET base_commit = ${newer} WHERE id = ${worktree.id}`
+          yield* sql`UPDATE folders SET base_commit = ${newer} WHERE id = ${worktree.id}`
         }),
       )
       assert.include(brief, `See the change with \`git diff ${newer}\` there`)

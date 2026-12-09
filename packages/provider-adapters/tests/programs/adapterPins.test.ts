@@ -28,14 +28,14 @@ interface Manifest {
 
 const read = (path: string): Manifest => JSON.parse(readFileSync(path, 'utf8')) as Manifest
 
-const workspaces = ['apps', 'packages'].flatMap((group) =>
+const folders = ['apps', 'packages'].flatMap((group) =>
   readdirSync(join(root, group))
     .map((name) => join(root, group, name, 'package.json'))
     .filter((path) => existsSync(path)),
 )
 
 const pins = (adapter: string) =>
-  workspaces.flatMap((path) => {
+  folders.flatMap((path) => {
     const manifest = read(path)
     const version = manifest.dependencies?.[adapter] ?? manifest.devDependencies?.[adapter]
     return version === undefined ? [] : [{ name: manifest.name ?? path, version }]

@@ -75,7 +75,7 @@ RUNTIME = {
         "yield* change('issue_drafts', draftId, { title, updatedAt: at })",
     ]),
     # Two that write a ledger row's state, by a table given and by name; a lease renewed, and another table, don't count.
-    'packages/runtime/src/api/workerHome/store.ts': "\n".join([
+    'packages/runtime/src/api/workerWorkspace/store.ts': "\n".join([
         "const offer = db.prepare(`UPDATE ${table} SET state = 'offered', lease_until = ? WHERE worker_id = ?`)",
         "const renew = db.prepare(`UPDATE ${table} SET lease_until = ? WHERE id = ? AND state = 'claimed'`)",
         "const finish = db.prepare(`UPDATE agent_worker_run SET state = ?, exit_code = ? WHERE id = ?`)",
@@ -257,14 +257,14 @@ class Counts(unittest.TestCase):
                 "const said = 'TurnInProgress'",
             ]),
             # Two made with none, a code only in words among them; one given its code, one made of one, and a comment's, don't count.
-            'packages/runtime/src/api/home.ts': "\n".join([
+            'packages/runtime/src/api/workspace.ts': "\n".join([
                 "return yield* new ApiError({ reason: 'Invalid', message: 'Say which (one).' })",
                 "Effect.fail(new ApiError(code === undefined ? said : { ...said, code }))",
                 "// A comment of a new ApiError( made otherwise.",
                 "return yield* codedError({ _tag: 'Forbidden', why: 'admin' })",
                 "const told = new ApiError({ reason: 'Other', message: 'Its code is wrong.' })",
             ]),
-            # The desktop's own part of the home sends its errors too.
+            # The desktop's own part of the workspace sends its errors too.
             'apps/desktop/src/runtime/phones.ts': "const failed = (message: string) => new ApiError({ reason: 'PhonesCantReach', message })",
             'apps/desktop/src/renderer/client.ts': "throw new ApiError({ reason: 'Unchanged', message: 'The window’s own.' })",
         }
@@ -287,7 +287,7 @@ class Counts(unittest.TestCase):
             'apps/cli/src/attachment/attachment.test.ts': "if (failure.reason === 'SnapshotRequired') again()",
             # Five more: among a list, a reason taken out of the error, by another name, against a template or a constant,
             # and what a client says of it, searched.
-            'apps/desktop/src/main/homes/pictures.ts': "\n".join([
+            'apps/desktop/src/main/workspaces/pictures.ts': "\n".join([
                 "if (['NotFound', 'Gone'].includes(failure.reason)) return null",
                 "const { reason } = error",
                 "if (reason === 'NotFound') return null",

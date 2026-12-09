@@ -20,7 +20,7 @@ import { Terminals } from '../../workspace/launches/terminals'
  * Counts, ids, versions and states, and names only for the host to hide:
  * never what anyone wrote, and never who an agent is signed in as. And the
  * person's own MCP servers and skills here, which the desktop's main process
- * adds to a home a window is on without handing the window their settings.
+ * adds to a workspace a window is on without handing the window their settings.
  */
 
 /**
@@ -168,7 +168,7 @@ export const reportFacts = (threadId: string | null) =>
 
 /**
  * The person's own servers here, each once by its name as the first of their agents keeps it, in the shape a server is
- * added in: what a window on another computer's home offers to add there, so a task on it has what one here has. One
+ * added in: what a window on another computer's workspace offers to add there, so a task on it has what one here has. One
  * the person turned off isn't offered, nor one over SSE, which a server is never added as.
  */
 export const ownServers = Effect.gen(function* () {
@@ -192,7 +192,7 @@ export interface OwnSkill {
 
 /**
  * The skills the person added here from GitHub and keeps on, each by its name, where it came from, the commit they
- * approved and the hash of its files then: what a window on another computer's home offers to add there, as it was. None where this runtime keeps
+ * approved and the hash of its files then: what a window on another computer's workspace offers to add there, as it was. None where this runtime keeps
  * no store or can't read it; one whose files can't be read isn't offered.
  */
 export const ownSkills = Effect.gen(function* () {

@@ -57,7 +57,7 @@ const handling = (given: Partial<ApiHandlers>): ApiHandlers =>
       typeof tag === 'string' && Api.requests.has(tag) && !(tag in target) ? () => Effect.die('unused') : Reflect.get(target, tag),
   }) as ApiHandlers
 
-/** The window's client of a stand-in runtime with the calls given: this computer's own, or with `identity`, a home's. */
+/** The window's client of a stand-in runtime with the calls given: this computer's own, or with `identity`, a workspace's. */
 const standIn = async (given: Partial<ApiHandlers>, identity?: ClientIdentity) => {
   const channel = new MessageChannel()
   await serving(
@@ -102,12 +102,12 @@ const connected = async () => {
 }
 
 /**
- * Hears a client's home's logs from where they stood (`home.watchFrom`, as the window's store does) and what happens
+ * Hears a client's workspace's logs from where they stood (`workspace.watchFrom`, as the window's store does) and what happens
  * now (`watchLive`), until the returned function is called.
  */
 const hearing = (client: Client, positions: FeedPositions, listener: (event: WatchEvent) => void) => {
   const logs = Effect.runFork(
-    Stream.runForEach(client.home.watchFrom(positions, { kinds: [] }), (event) =>
+    Stream.runForEach(client.workspace.watchFrom(positions, { kinds: [] }), (event) =>
       Effect.sync(() => isKnownEvent(event) && listener(event)),
     ),
   )
@@ -130,7 +130,7 @@ describe('the client', () => {
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
-    const unwatch = hearing(client, listed.positions ?? { homeId: '', logs: [] }, (event) => events.push(event))
+    const unwatch = hearing(client, listed.positions ?? { workspaceId: '', logs: [] }, (event) => events.push(event))
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
     expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
@@ -358,9 +358,9 @@ describe('the client', () => {
     await client.close()
   })
 
-  it('refuses on a home a call made from the contract that its connection may not make, before it goes', async () => {
+  it('refuses on a workspace a call made from the contract that its connection may not make, before it goes', async () => {
     const identity: ClientIdentity = {
-      homeId: `home_${'1'.repeat(32)}`,
+      workspaceId: `home_${'1'.repeat(32)}`,
       actorId: `act_${'2'.repeat(32)}`,
       deviceId: `dev_${'3'.repeat(32)}`,
       role: 'socket',
@@ -370,7 +370,7 @@ describe('the client', () => {
       hostDeviceId: identity.deviceId,
       apiVersion: API_VERSION,
       appVersion: 'fixture',
-      positions: { homeId: identity.homeId, logs: [{ log: identity.homeId, sequence: 0, checkpoint: null }] },
+      positions: { workspaceId: identity.workspaceId, logs: [{ log: identity.workspaceId, sequence: 0, checkpoint: null }] },
     }
     const machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
     const heard: Array<string> = []
@@ -391,14 +391,14 @@ describe('the client', () => {
         },
         identity,
       )
-    // What this app's contract lets a socket make, where the home doesn't say.
+    // What this app's contract lets a socket make, where the workspace doesn't say.
     const home = await answering(info)
-    await expect(home.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'ListEditors' })
+    await expect(home.listEditors()).rejects.toMatchObject({ reason: 'WorkspaceKeeps', detail: 'ListEditors' })
     expect((await home.getMachine()).cores).toBe(8)
     await home.close()
-    // What the home says, where it does: one this app's contract lets a socket make that it doesn't list, it is too old for.
+    // What the workspace says, where it does: one this app's contract lets a socket make that it doesn't list, it is too old for.
     const saying = await answering({ ...info, calls: ['ListEditors'] })
-    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeLacks', detail: 'GetMachine' })
+    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'WorkspaceLacks', detail: 'GetMachine' })
     expect(await saying.listEditors()).toEqual([])
     await saying.close()
     expect(heard).toEqual(['GetMachine', 'ListEditors'])
@@ -689,11 +689,11 @@ describe('messages', () => {
     )
   })
 
-  it('says a code in the window’s own words, whatever its home said, and one it has none for as the home said it', () => {
-    // A home of another release said it its own way: the window says what this release says of the code.
+  it('says a code in the window’s own words, whatever its home said, and one it has none for as the workspace said it', () => {
+    // A workspace of another release said it its own way: the window says what this release says of the code.
     const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
     expect(messageOf(merged)).toBe('The task is merged.')
-    // A code a newer home added, or a fact of one this window doesn't know: the home's words.
+    // A code a newer workspace added, or a fact of one this window doesn't know: the workspace's words.
     expect(messageOf(new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } }))).toBe(
       'That poll is closed.',
     )
@@ -704,16 +704,16 @@ describe('messages', () => {
     expect(messageOf(new ApiError({ reason: 'Other', message: '' }))).toBe('Althar couldn’t do that.')
     // Refused here before it went: its code, and the words it had before codes.
     expect(refusedHere('ListEditors')).toMatchObject({
-      reason: 'HomeKeeps',
+      reason: 'WorkspaceKeeps',
       detail: 'ListEditors',
-      message: 'This home doesn’t take that from a window on another computer yet.',
-      code: { _tag: 'HomeKeeps', call: 'ListEditors' },
+      message: 'This workspace doesn’t take that from a window on another computer yet.',
+      code: { _tag: 'WorkspaceKeeps', call: 'ListEditors' },
     })
-    // One only the person's own clients make, which no home takes from a window on another computer: where it's made.
+    // One only the person's own clients make, which no workspace takes from a window on another computer: where it's made.
     expect(refusedHere('GetPhoneAccess')).toMatchObject({
       reason: 'Forbidden',
       detail: 'GetPhoneAccess',
-      message: 'Pair and remove devices from a window over SSH, or on the home itself.',
+      message: 'Pair and remove devices from a window over SSH, or on the workspace itself.',
       code: { _tag: 'Forbidden', why: 'admin' },
     })
   })

@@ -7,10 +7,10 @@ import { ApiError, type AgentTools, type SetupPart, type ToolRow } from '@althar
 
 import type { Section } from '../../../../../src/renderer/features/settings/setting/sections'
 import { addedTo, missingOn } from '../../../../../src/renderer/features/settings/agents/FromThisComputer'
-import type { HomesHost } from '../../../../../src/homes/homes'
+import type { WorkspacesHost } from '../../../../../src/workspaces/workspaces'
 import { SettingsPage } from '../../../../../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../../../../../src/renderer/features/start/useStart'
-import { agentTools, fakeClient, fakeHost, installedSkill, onLinuxHome, remoteConnection, skillCard } from '../../../../fixtures'
+import { agentTools, fakeClient, fakeHost, installedSkill, onLinuxWorkspace, remoteConnection, skillCard } from '../../../../fixtures'
 import { withServices } from '../../../../render'
 
 /*
@@ -117,7 +117,7 @@ describe('Settings › MCP servers', () => {
     await waitFor(() => expect(document.activeElement).toBe(main().getByRole('button', { name: /^linear/ })))
   })
 
-  it('offers a server’s sign-in on this computer, and none on another computer’s home, where it would open a browser there', async () => {
+  it('offers a server’s sign-in on this computer, and none on another computer’s workspace, where it would open a browser there', async () => {
     const signedOut = (connection: ReturnType<typeof remoteConnection> | undefined) =>
       fakeClient({
         ...(connection === undefined ? {} : { connection }),
@@ -153,8 +153,8 @@ describe('Settings › MCP servers', () => {
     expect(main().queryByRole('button', { name: /^Sign in/ })).toBeNull()
   })
 
-  it('on a home, names this computer’s servers its agents don’t have, and has main add them there once the person says so', async () => {
-    const studio = onLinuxHome()
+  it('on a workspace, names this computer’s servers its agents don’t have, and has main add them there once the person says so', async () => {
+    const studio = onLinuxWorkspace()
     let there = [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })]
     const { client } = fakeClient({ connection: studio.connection, getAgentTools: vi.fn(async () => tools({ servers: there })) })
     // What main says of this computer's servers: names and the variables they read, never what their settings write out.
@@ -163,20 +163,20 @@ describe('Settings › MCP servers', () => {
       { name: 'github', reads: ['GITHUB_TOKEN'] },
       { name: 'sentry', reads: [] },
     ]
-    // Main asks the person, then adds: the first time they say no; the second, the home takes them while the test looks.
+    // Main asks the person, then adds: the first time they say no; the second, the workspace takes them while the test looks.
     let taken = () => {}
     const held = new Promise<void>((resolve) => (taken = resolve))
     const addThisComputerServers = vi
-      .fn<NonNullable<HomesHost['addThisComputerServers']>>()
+      .fn<NonNullable<WorkspacesHost['addThisComputerServers']>>()
       .mockResolvedValueOnce({ cancelled: true, failed: [] })
       .mockImplementationOnce(async (names) => {
         await held
         there = [...there, ...names.map((name) => row(name))]
         return { failed: [] }
       })
-    const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => servers), addThisComputerServers }
-    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
-    // Those the home has aren't named; those it hasn't are, with the variable the home needs set too.
+    const workspaces = { ...studio.workspaces, thisComputerServers: vi.fn(async () => servers), addThisComputerServers }
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), workspaces })
+    // Those the workspace has aren't named; those it hasn't are, with the variable the workspace needs set too.
     const line = await main().findByRole('note', { name: '2 MCP servers on this Mac aren’t on studio' })
     expect(
       within(line)
@@ -188,7 +188,7 @@ describe('Settings › MCP servers', () => {
     // Said no: offered again, nothing said wrong.
     expect(await within(main().getByRole('note')).findByRole('button', { name: 'Add to studio' })).toBeTruthy()
     await userEvent.click(within(main().getByRole('note')).getByRole('button', { name: 'Add to studio' }))
-    // Said at once, while main adds them into the agents signed in on the home, by name alone.
+    // Said at once, while main adds them into the agents signed in on the workspace, by name alone.
     expect(main().getByRole('note').textContent).toContain('Adding to studio…')
     expect(
       within(main().getByRole('note'))
@@ -204,14 +204,18 @@ describe('Settings › MCP servers', () => {
     expect(await main().findByRole('button', { name: /^sentry/ })).toBeTruthy()
   })
 
-  it('says in words what the home didn’t take, and offers it again', async () => {
-    const studio = onLinuxHome()
+  it('says in words what the workspace didn’t take, and offers it again', async () => {
+    const studio = onLinuxWorkspace()
     const { client } = fakeClient({ connection: studio.connection, getAgentTools: vi.fn(async () => tools({ servers: [] })) })
     const addThisComputerServers = vi.fn(async () => ({
       failed: ['Claude Code wasn’t changed: its `claude` command isn’t on this computer.'],
     }))
-    const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => [{ name: 'github', reads: [] }]), addThisComputerServers }
-    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
+    const workspaces = {
+      ...studio.workspaces,
+      thisComputerServers: vi.fn(async () => [{ name: 'github', reads: [] }]),
+      addThisComputerServers,
+    }
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), workspaces })
     await userEvent.click(within(await main().findByRole('note')).getByRole('button', { name: 'Add to studio' }))
     expect(await within(main().getByRole('note')).findByText(/its `claude` command isn’t on this computer/)).toBeTruthy()
     expect(within(main().getByRole('note')).getByRole('button', { name: 'Add to studio' })).toBeTruthy()
@@ -232,7 +236,10 @@ describe('Settings › MCP servers', () => {
   it('names none of this computer’s servers in its own window', async () => {
     const thisComputerServers = vi.fn(async () => [{ name: 'github', reads: [] }])
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ servers: [row('linear')] })) })
-    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes: { ...onLinuxHome().homes, thisComputerServers } })
+    withServices(<Settings at="mcp-servers" />, client, {
+      ...fakeHost(),
+      workspaces: { ...onLinuxWorkspace().workspaces, thisComputerServers },
+    })
     await main().findByRole('button', { name: /^linear/ })
     expect(main().queryByRole('note')).toBeNull()
     expect(thisComputerServers).not.toHaveBeenCalled()
@@ -361,8 +368,8 @@ describe('Settings › MCP servers', () => {
 })
 
 describe('Settings › Skills', () => {
-  it('on a home, adds the skills added here from GitHub at the commit approved here, and says which GitHub has changed', async () => {
-    const studio = onLinuxHome()
+  it('on a workspace, adds the skills added here from GitHub at the commit approved here, and says which GitHub has changed', async () => {
+    const studio = onLinuxWorkspace()
     const approved = 'a'.repeat(40)
     const { client } = fakeClient({
       connection: studio.connection,
@@ -383,7 +390,7 @@ describe('Settings › Skills', () => {
     ]
     withServices(<Settings at="skills" />, client, {
       ...fakeHost(),
-      homes: { ...studio.homes, thisComputerSkills: vi.fn(async () => own) },
+      workspaces: { ...studio.workspaces, thisComputerSkills: vi.fn(async () => own) },
     })
     const line = await main().findByRole('note', { name: '2 skills on this Mac aren’t on studio' })
     expect(
@@ -392,7 +399,7 @@ describe('Settings › Skills', () => {
         .map((item) => item.textContent),
     ).toEqual(['release-notes', 'rewritten'])
     await userEvent.click(within(line).getByRole('button', { name: 'Add to studio' }))
-    // Each staged on the home at the commit approved here; only the one whose files are those approved here is approved there.
+    // Each staged on the workspace at the commit approved here; only the one whose files are those approved here is approved there.
     await waitFor(() => expect(main().getByRole('note').textContent).toContain('rewritten isn’t on GitHub as you approved it here'))
     expect(client.stageSkill).toHaveBeenCalledWith({ repo: 'acme/agent-skills', ref: approved, subpath: 'skills/release-notes' })
     expect(client.approveSkill).toHaveBeenCalledOnce()
@@ -616,14 +623,14 @@ describe('the person’s own setup', () => {
     expect(client.checkSetup).toHaveBeenCalledTimes(1)
   })
 
-  it('reads none of it on a home from before the agents’ tools, which would refuse the read', async () => {
-    const studio = onLinuxHome()
+  it('reads none of it on a workspace from before the agents’ tools, which would refuse the read', async () => {
+    const studio = onLinuxWorkspace()
     const older = studio.connection.calls.filter((call) => call !== 'GetAgentTools' && call !== 'CheckSetup')
     const { client } = fakeClient({
       connection: { ...studio.connection, calls: older },
       getAgentTools: vi.fn(async () => tools({ setup: [part()] })),
     })
-    withServices(<Settings at="agents" />, client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="agents" />, client, fakeHost({ workspaces: studio.workspaces }))
     await userEvent.click(await main().findByRole('tab', { name: /^Claude Code/ }))
     await waitFor(() => expect(client.status).toHaveBeenCalled())
     expect(main().queryByRole('region', { name: 'Didn’t load as written' })).toBeNull()
@@ -631,7 +638,7 @@ describe('the person’s own setup', () => {
     expect(client.checkSetup).not.toHaveBeenCalled()
   })
 
-  it('shows nothing while all of it loads, nor where an older home says nothing of it', async () => {
+  it('shows nothing while all of it loads, nor where an older workspace says nothing of it', async () => {
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools()) })
     withServices(<Settings at="agents" />, client)
     await waitFor(() => expect(client.getAgentTools).toHaveBeenCalled())

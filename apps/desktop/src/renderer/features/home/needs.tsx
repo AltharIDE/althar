@@ -25,7 +25,7 @@ import {
   readyWordOf,
   shipText,
   standingText,
-  waitsToComeHome,
+  waitsToComeBack,
 } from '../../shared/tasks/standing'
 import { text as stuckText } from '../task/calls/StuckCall'
 import type { ActionFailure } from '../board/useWorkActions'
@@ -191,7 +191,7 @@ export const nextOf = (task: HomeTask): Next | null =>
   task.afterMerge?.state === 'found'
     ? { kind: 'fix_after_merge', words: task.afterMerge.words }
     : // Neither Ship nor Merge until its lead's last work comes home from its worker, which its brief says.
-      waitsToComeHome(task)
+      waitsToComeBack(task)
       ? null
       : task.held !== undefined && task.kind !== 'review'
         ? { kind: 'ship', commits: task.held.commits }
@@ -319,7 +319,7 @@ export const needsOf = ({
     const next = nextOf(task)
     // Its conflict not asked of its lead (the person turned that off, say): why, beside the button, never the button alone.
     const brief =
-      task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? (waitsToComeHome(task) ? task.notHome : null) ?? briefOf(task)
+      task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? (waitsToComeBack(task) ? task.notInWorkspace : null) ?? briefOf(task)
     const word = readyWordOf(task)
     return [
       {

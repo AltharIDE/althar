@@ -12,7 +12,7 @@ import { ArtifactsGroup } from './ArtifactsGroup'
 import { Repositories } from '../repositories/Repositories'
 import { useRepositories } from '../repositories/useRepositories'
 import s from './ProjectSettings.module.css'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { HEADING } from './sections'
 import { type Standing, standingOf } from './standing'
 import { useProjectTracker } from './useProjectTracker'
@@ -114,7 +114,7 @@ function TrackerRow({
   )
 }
 
-/** Where a window on another computer's home can't show a part of this section: what isn't shown, and what still holds. */
+/** Where a window on another computer's workspace can't show a part of this section: what isn't shown, and what still holds. */
 const unshownText = {
   repositories: { icon: 'branch', title: (home: string) => `This project’s repositories stay on ${home} for now`, line: farText('them') },
   trackers: {
@@ -149,10 +149,10 @@ export function CodeSection({
   return (
     <>
       <ForkOffer offer={offer} />
-      <HomeHolds changes={['SetRepository', 'AddRepositories', 'LeaveOutRepository']} unshown={unshownText.repositories}>
+      <WorkspaceHolds changes={['SetRepository', 'AddRepositories', 'LeaveOutRepository']} unshown={unshownText.repositories}>
         <Repositories model={repositories} connections={list} onConnect={onConnect} />
-      </HomeHolds>
-      <HomeHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
+      </WorkspaceHolds>
+      <WorkspaceHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
         <SettingGroup
           title={text.trackers}
           headingLevel={HEADING.part}
@@ -203,7 +203,7 @@ export function CodeSection({
           <LinkButton onClick={onManage}>{text.manage}</LinkButton>
         </p>
         <ArtifactsGroup projectId={projectId} />
-      </HomeHolds>
+      </WorkspaceHolds>
     </>
   )
 }

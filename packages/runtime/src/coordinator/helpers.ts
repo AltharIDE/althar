@@ -193,22 +193,22 @@ export class Helpers extends Context.Service<
             if ((life?.n ?? 0) >= HELPERS_IN_A_LIFE)
               return `This task has had ${HELPERS_IN_A_LIFE} helpers, its most: do the rest yourself, or tell the person.`
             // The change it is handed: the one named, else the task's first.
-            const [workspace] = yield* sql<{ id: string; projectId: ProjectId; name: string | null; path: string }>`
-              SELECT id, project_id, name, path FROM workspaces
+            const [folder] = yield* sql<{ id: string; projectId: ProjectId; name: string | null; path: string }>`
+              SELECT id, project_id, name, path FROM folders
               WHERE task_id = ${input.taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'
                 AND reviewing IS NULL AND (${input.change ?? null} IS NULL AND name IS NULL OR lower(name) = lower(${input.change ?? ''}))
               ORDER BY created_at LIMIT 1`
-            if (workspace === undefined)
+            if (folder === undefined)
               return input.change == null
                 ? 'This task has no worktree to hand a helper: take one with add_part first.'
                 : `This task has no change "${input.change}" here: start_change starts one.`
-            const changeWords = workspace.name === null ? 'the task’s change' : `“${workspace.name}”`
+            const changeWords = folder.name === null ? 'the task’s change' : `“${folder.name}”`
             const copied = input.inCopy === true || input.writes === true
             // The only one writing there until it reports; one in a copy of its own writes beside it.
             const [busy] = copied
               ? []
               : yield* sql<{ name: string }>`
-                  SELECT name FROM helpers WHERE workspace_id = ${workspace.id} AND state = 'working' AND copy_path IS NULL LIMIT 1`
+                  SELECT name FROM helpers WHERE folder_id = ${folder.id} AND state = 'working' AND copy_path IS NULL LIMIT 1`
             if (busy !== undefined)
               return `Helper "${busy.name}" works on ${changeWords} already: hand this one another change, or wait for it.`
             const [run] = yield* sql<{ executionId: string }>`
@@ -223,12 +223,12 @@ export class Helpers extends Context.Service<
               if (workerId !== null) {
                 const checkpoint = workerPlatform?.checkpointWorktree
                 if (checkpoint === undefined) return 'This worker cannot make a separate helper checkout yet.'
-                const saved = yield* Effect.exit(checkpoint({ workerId, projectId: workspace.projectId, worktree: workspace.path }))
+                const saved = yield* Effect.exit(checkpoint({ workerId, projectId: folder.projectId, worktree: folder.path }))
                 if (saved._tag === 'Failure')
                   return `Althar couldn't save ${changeWords} from the worker before copying it. Try again once the worker has reconnected.`
               }
             }
-            const made = copied ? yield* Effect.exit(copyFor(workspace.path, id)) : undefined
+            const made = copied ? yield* Effect.exit(copyFor(folder.path, id)) : undefined
             if (made !== undefined && made._tag === 'Failure')
               return `Althar couldn't make a copy of ${changeWords} for the helper. Try again, or hand it the change itself.`
             const copy = made?._tag === 'Success' ? made.value : undefined
@@ -237,7 +237,7 @@ export class Helpers extends Context.Service<
               Effect.gen(function* () {
                 yield* sql`INSERT INTO threads ${sql.insert({
                   id: threadId,
-                  projectId: workspace.projectId,
+                  projectId: folder.projectId,
                   kind: 'step',
                   taskId: input.taskId,
                   executionId: run.executionId,
@@ -247,9 +247,9 @@ export class Helpers extends Context.Service<
                 yield* sql`INSERT INTO helpers ${sql.insert({
                   id,
                   taskId: input.taskId,
-                  projectId: workspace.projectId,
+                  projectId: folder.projectId,
                   threadId,
-                  workspaceId: workspace.id,
+                  folderId: folder.id,
                   name,
                   brief,
                   agentId: input.agentId,
@@ -262,7 +262,7 @@ export class Helpers extends Context.Service<
             )
             const lead = yield* leadThreadOf(input.taskId)
             if (lead !== undefined)
-              yield* addItem({ projectId: workspace.projectId, threadId: lead }, 'notice', {
+              yield* addItem({ projectId: folder.projectId, threadId: lead }, 'notice', {
                 source: 'runtime',
                 severity: 'info',
                 title: `Helper · ${name}, ${copy === undefined ? 'on' : 'in a copy of'} ${changeWords} (${input.modelName}).`,
@@ -316,7 +316,7 @@ export class Helpers extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [lead] = yield* sql<{ id: string; path: string | null }>`
-            SELECT t.id, (SELECT w.path FROM workspaces w WHERE w.task_id = t.task_id AND w.access = 'write' AND w.state = 'ready'
+            SELECT t.id, (SELECT w.path FROM folders w WHERE w.task_id = t.task_id AND w.access = 'write' AND w.state = 'ready'
               ORDER BY w.created_at LIMIT 1) AS path
             FROM threads t WHERE t.task_id = ${taskId} AND t.kind = 'task'`
           return lead
@@ -401,7 +401,7 @@ export class Helpers extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<{ copyPath: string | null; worktree: string | null }>`
-            SELECT h.copy_path, w.path AS worktree FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id WHERE h.id = ${id}`
+            SELECT h.copy_path, w.path AS worktree FROM helpers h LEFT JOIN folders w ON w.id = h.folder_id WHERE h.id = ${id}`
           if (row?.copyPath == null) return
           const path = row.copyPath
           yield* git(row.worktree ?? path, 'worktree', 'remove', '--force', path).pipe(Effect.ignore)
@@ -720,8 +720,8 @@ export class Helpers extends Context.Service<
         // A writing helper's kept commit goes once its task settles: nothing is left to bring it into (ADR-087, task 6).
         const kept = yield* sql<{ id: string; keptRef: string; path: string | null }>`
           SELECT h.id, h.kept_ref, coalesce(
-              (SELECT l.path FROM workspaces w JOIN repository_locations l ON l.binding_id = w.binding_id WHERE w.id = h.workspace_id LIMIT 1),
-              (SELECT w.path FROM workspaces w WHERE w.id = h.workspace_id)) AS path
+              (SELECT l.path FROM folders w JOIN repository_locations l ON l.binding_id = w.binding_id WHERE w.id = h.folder_id LIMIT 1),
+              (SELECT w.path FROM folders w WHERE w.id = h.folder_id)) AS path
           FROM helpers h JOIN tasks k ON k.id = h.task_id WHERE h.kept_ref IS NOT NULL AND k.settled_at IS NOT NULL`
         for (const one of kept) {
           if (one.path !== null) yield* git(one.path, 'update-ref', '-d', one.keptRef).pipe(Effect.ignore)
@@ -868,7 +868,7 @@ export class Helpers extends Context.Service<
                 model: string | null
                 state: string
                 projectId: ProjectId
-                workspaceId: string | null
+                folderId: string | null
                 copyPath: string | null
                 asks: number
                 askedAt: string | null
@@ -876,7 +876,7 @@ export class Helpers extends Context.Service<
                 unanswered: string | null
                 letGoAt: string | null
               }>`
-                SELECT id, name, thread_id, agent_id, model, state, project_id, workspace_id, copy_path, asks, asked_at, ended_at,
+                SELECT id, name, thread_id, agent_id, model, state, project_id, folder_id, copy_path, asks, asked_at, ended_at,
                   unanswered, let_go_at
                 FROM helpers WHERE task_id = ${input.taskId} AND (id = ${input.helper} OR lower(name) = lower(${input.helper.trim()}))
                 ORDER BY state = 'done' AND let_go_at IS NULL DESC, started_at DESC, rowid DESC LIMIT 1`
@@ -889,17 +889,17 @@ export class Helpers extends Context.Service<
               const atWork = yield* working(input.taskId)
               if (atWork.length >= HELPERS_AT_WORK_OR_WAITING) return atTheMost(atWork)
               // Where it worked: its copy, as it left it, or its change's worktree, the only one writing there until it reports.
-              const [workspace] = yield* sql<{ name: string | null; ready: number }>`
-                SELECT name, (device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready') AS ready FROM workspaces
-                WHERE task_id = ${input.taskId} AND (${helper.workspaceId} IS NULL OR id = ${helper.workspaceId})
+              const [folder] = yield* sql<{ name: string | null; ready: number }>`
+                SELECT name, (device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready') AS ready FROM folders
+                WHERE task_id = ${input.taskId} AND (${helper.folderId} IS NULL OR id = ${helper.folderId})
                 ORDER BY ready DESC, created_at LIMIT 1`
-              const changeWords = workspace?.name == null ? 'the task’s change' : `“${workspace.name}”`
-              if (helper.copyPath === null ? workspace?.ready !== 1 : !existsSync(helper.copyPath))
+              const changeWords = folder?.name == null ? 'the task’s change' : `“${folder.name}”`
+              if (helper.copyPath === null ? folder?.ready !== 1 : !existsSync(helper.copyPath))
                 return `${helper.copyPath === null ? `The worktree of ${changeWords}, where helper ${name} worked,` : `Helper ${name}'s copy of ${changeWords}`} is gone, so it can't be asked more: ${START_ANOTHER}.`
               const [busy] =
                 helper.copyPath === null
                   ? yield* sql<{ name: string }>`
-                      SELECT name FROM helpers WHERE workspace_id = ${helper.workspaceId} AND state = 'working' AND copy_path IS NULL LIMIT 1`
+                      SELECT name FROM helpers WHERE folder_id = ${helper.folderId} AND state = 'working' AND copy_path IS NULL LIMIT 1`
                   : []
               if (busy !== undefined)
                 return `Helper "${busy.name}" works on ${changeWords} now, the only one writing there: ask ${name} once it has reported.`

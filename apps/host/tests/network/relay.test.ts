@@ -10,7 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 
 import { runCommand } from '../../src/commands/commands'
-import { initializeHome, serveHome, type HomeReady } from '../../src/home/home'
+import { initializeWorkspace, serveWorkspace, type WorkspaceReady } from '../../src/workspace/workspace'
 import { configureNetwork, readNetworkConfiguration } from '../../src/network/network'
 import { parseOptions } from '../../src/config/options'
 import { relayFiles } from '../../src/network/relay'
@@ -173,7 +173,7 @@ describe('phones in through Althar’s relay, on the host', () => {
       })
       privately(files.pass, JSON.stringify(ended))
       assert.include((yield* Effect.flip(relayFiles(options, configured, Date.now()))).message, 'has ended')
-      // A running home waits for the renewal of one that ended; only configuring it refuses it.
+      // A running workspace waits for the renewal of one that ended; only configuring it refuses it.
       yield* relayFiles(options, configured)
       const leaf = privately(join(secrets, 'leaf.pem'), selfSignedCertificate('A leaf', ['home.test'], Date.now()).certificate)
       assert.include(
@@ -183,7 +183,7 @@ describe('phones in through Althar’s relay, on the host', () => {
     }),
   )
 
-  it.live('saves the relay with the network configuration, and a running home lets phones in by its relay names', () =>
+  it.live('saves the relay with the network configuration, and a running workspace lets phones in by its relay names', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { root, options: given, files, key } = fixture()
@@ -194,15 +194,18 @@ describe('phones in through Althar’s relay, on the host', () => {
           agents: Layer.succeed(Agents, Agents.from([])),
           agentConfigs: { homeDir: root, folder: join(root, 'agent-sync') },
         }
-        const initialized = yield* initializeHome(options, dependencies)
-        // First a pass for another home: the home won't start with it.
+        const initialized = yield* initializeWorkspace(options, dependencies)
+        // First a pass for another workspace: the workspace won't start with it.
         yield* configureNetwork(options)
         assert.strictEqual((yield* readNetworkConfiguration(options.profile))?.relay, options.network.relay)
-        assert.include((yield* Effect.flip(serveHome(options, () => Effect.void, dependencies))).message, 'another home')
-        privately(files.pass, JSON.stringify(signedPass(signer, { home: initialized.homeId, key: key.publicKey, regions: ['eu', 'na'] })))
-        const ready = yield* Deferred.make<HomeReady, unknown>()
+        assert.include((yield* Effect.flip(serveWorkspace(options, () => Effect.void, dependencies))).message, 'another workspace')
+        privately(
+          files.pass,
+          JSON.stringify(signedPass(signer, { home: initialized.workspaceId, key: key.publicKey, regions: ['eu', 'na'] })),
+        )
+        const ready = yield* Deferred.make<WorkspaceReady, unknown>()
         const host = yield* Effect.forkScoped(
-          serveHome(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
+          serveWorkspace(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
             Effect.catchCause((cause) => Effect.andThen(Deferred.failCause(ready, cause), Effect.failCause(cause))),
           ),
         )
@@ -214,8 +217,8 @@ describe('phones in through Althar’s relay, on the host', () => {
         )
         const { code } = Schema.decodeUnknownSync(Schema.Struct({ code: Schema.String }))(JSON.parse(output.at(-1) ?? ''))
         assert.deepStrictEqual(decodePairingCode(code).relays, [
-          relayHomeName(initialized.homeId, 'eu', 'relay.test'),
-          relayHomeName(initialized.homeId, 'na', 'relay.test'),
+          relayHomeName(initialized.workspaceId, 'eu', 'relay.test'),
+          relayHomeName(initialized.workspaceId, 'na', 'relay.test'),
         ])
         yield* Fiber.interrupt(host)
       }),

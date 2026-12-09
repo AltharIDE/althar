@@ -18,7 +18,7 @@
     "./computerBridge": "./src/kit/bridges/computerBridge.ts",
     "./pullRequestReview": "./src/workflow/changes/pullRequestReview.ts",
     "./privateFiles": "./src/kit/files/privateFiles.ts",
-    "./workerHome": "./src/api/workerHome/index.ts",
+    "./workerWorkspace": "./src/api/workerWorkspace/index.ts",
     "./installs": "./src/agents/installs/installs.ts",
     "./windowActions": "./src/api/clients/windowActions.ts",
     "./repositories": "./src/workspace/projects/repositoriesFound.ts"

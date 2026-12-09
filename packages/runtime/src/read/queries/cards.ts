@@ -78,7 +78,7 @@ export const cardReads = (kit: QueriesKit) => {
       const [links] = settling
         ? yield* (yield* SqlClient.SqlClient)<{ seen: string | null; paths: string | null }>`
             SELECT (SELECT max(updated_at) FROM external_links WHERE task_id = ${row.id} AND kind = 'change') AS seen,
-              (SELECT group_concat(path, char(10)) FROM workspaces
+              (SELECT group_concat(path, char(10)) FROM folders
                 WHERE task_id = ${row.id} AND device_id = ${instance.deviceId} AND state = 'ready') AS paths`
         : []
       const seen = `${links?.seen ?? ''} ${(yield* Effect.forEach((links?.paths ?? '').split('\n'), committedAt)).join(' ')}`
@@ -133,7 +133,7 @@ export const cardReads = (kit: QueriesKit) => {
     })
 
   /*
-   * Each task's card, as it was last worked out, kept until its task moves: a board, the home and the coordinator's
+   * Each task's card, as it was last worked out, kept until its task moves: a board, the workspace and the coordinator's
    * thread read every card on each change, and most are as they were. It is kept with where the feed stood as it was
    * worked out, so a change of its task, of its project's of no task, or of no project, after that works it out again;
    * with when, as it is worked out again `KEPT_FOR` after at the latest; with what it stands on besides the store (git,
@@ -360,7 +360,7 @@ export const cardReads = (kit: QueriesKit) => {
    * The tasks the home shows, across every project, as their cards on
    * the board say them: open ones, and the merged ones a board still
    * shows, which can be ready again; each the home shows (`onHome`). What
-   * the home, the edge, the Dock's badge and the notifications count is
+   * the workspace, the edge, the Dock's badge and the notifications count is
    * read from these, so none can say a task waits where its card doesn't.
    */
   const homeTasks = (cached = false) =>

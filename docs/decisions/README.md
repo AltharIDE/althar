@@ -13,7 +13,7 @@ matters, and says plainly what is decided but not built yet.
 | [The person's setup](the-persons-setup.md) | The person's MCP servers, skills and sign-in in every role; Althar ships no skills |
 | [Tasks](tasks.md) | What a task is, its kinds and card, questions, rounds and shipping again, Needs you, the small-change lane, plan settings, what agents hand back |
 | [Scheduling](scheduling.md) | Agents at once, what goes first, Running and Up next, lost connections, Althar's share of the load, automations |
-| [Workspaces and runs](workspaces-and-runs.md) | Worktree or Local, the branch a task works toward, setup, cleaning folders away, Run, running any branch or pull request, what agents leave running, bringing in other tools' work |
+| [Folders and runs](folders-and-runs.md) | Worktree or Local, the branch a task works toward, setup, cleaning folders away, Run, running any branch or pull request, what agents leave running, bringing in other tools' work |
 | [Code hosts and trackers](code-hosts.md) | Connectors, connecting, pushing, attached pull requests, forks, conflicts and checks, acting on the host, merging, releases, trackers |
 | [Reviews](reviews.md) | Who reviews and how, review after merge, others' pull requests, the seal, screenshots and Outputs |
 | [The desktop app](desktop-app.md) | How the window reads, threads in rounds, what opens beside a conversation, dictation, themes, the window's frame, motion, the welcome |
@@ -60,8 +60,8 @@ history under `docs/decisions/proposed/`. One of the old ADRs, ADR-103, is
 still a proposal in [`proposed/`](proposed/).
 
 "A task is a conversation plus parts", decided on 8 November and built in
-#739, folded into [tasks](tasks.md), [workspaces and
-runs](workspaces-and-runs.md), [reviews](reviews.md), [code
+#739, folded into [tasks](tasks.md), [folders and
+runs](folders-and-runs.md), [reviews](reviews.md), [code
 hosts](code-hosts.md), [agents](agents.md), [what agents may
 do](what-agents-may-do.md) and [the desktop app](desktop-app.md); what it
 decided was built there too.
@@ -78,7 +78,7 @@ one.
 | 003 | Electron shell, with the runtime in a utility process | [foundations § The shell and the runtime](foundations.md#the-shell-and-the-runtime) |
 | 004 | The coordinator is an agent session with Althar's tools | [coordinator § Always on](coordinator.md#always-on) |
 | 005 | Althar briefs every agent, and a switch hands over everything | [agents § Briefs, and switching agent or model](agents.md#briefs-and-switching-agent-or-model) |
-| 006 | A git worktree per task | [workspaces-and-runs § Worktree](workspaces-and-runs.md#worktree) |
+| 006 | A git worktree per task | [folders-and-runs § Worktree](folders-and-runs.md#worktree) |
 | 007 | Every permission request reaches Althar | [what-agents-may-do § How a request reaches Althar](what-agents-may-do.md#how-a-request-reaches-althar) |
 | 008 | Shortcuts in behaviour, never in recorded facts | [foundations § Recorded facts are complete; behaviour may start simple](foundations.md#recorded-facts-are-complete-behaviour-may-start-simple) |
 | 009 | Effect on the runtime side | [foundations § Effect on the runtime side](foundations.md#effect-on-the-runtime-side) |
@@ -94,8 +94,8 @@ one.
 | 019 | The coordinator judges permission requests in fresh read-only sessions | [what-agents-may-do § Ask about more, and the coordinator decides](what-agents-may-do.md#ask-about-more-and-the-coordinator-decides) |
 | 020 | What agents hand back is kept in the artifact store, by digest | [tasks § What agents hand back](tasks.md#what-agents-hand-back) |
 | 021 | A question waits on the person, and outlives the agent that asked | [tasks § Questions to the person](tasks.md#questions-to-the-person) |
-| 022 | What an agent leaves running is shown over the composer, and stops with its session | [workspaces-and-runs § What agents leave running](workspaces-and-runs.md#what-agents-leave-running) |
-| 023 | Althar runs the project itself, with no agent | [workspaces-and-runs § Running the project](workspaces-and-runs.md#running-the-project) |
+| 022 | What an agent leaves running is shown over the composer, and stops with its session | [folders-and-runs § What agents leave running](folders-and-runs.md#what-agents-leave-running) |
+| 023 | Althar runs the project itself, with no agent | [folders-and-runs § Running the project](folders-and-runs.md#running-the-project) |
 | 024 | Signed releases on GitHub, and an app that updates itself | [packaging § Releases](packaging.md#releases) |
 | 025 | A new project is made in a tab of its own, under the id the window gave it | [desktop-app § A new project](desktop-app.md#a-new-project) |
 | 026 | Connecting walks the person in, and says what the connection can do | [code-hosts § Connecting](code-hosts.md#connecting) |
@@ -116,7 +116,7 @@ one.
 | 041 | What failed is said in full: a check run again once, its whole log on request, and the checks Althar can't see | [code-hosts § Checks: Althar sees them through](code-hosts.md#checks-althar-sees-them-through) |
 | 042 | A task's thread reads in rounds: an ask, then what its lead says first, its work in a line, and what it says last | [desktop-app § A thread reads in rounds](desktop-app.md#a-thread-reads-in-rounds) |
 | 043 | Allow everything is one switch, for a project or a task, apart from what the rest gets | [what-agents-may-do § What asks](what-agents-may-do.md#what-asks), [what-agents-may-do § Ask about more, and the coordinator decides](what-agents-may-do.md#ask-about-more-and-the-coordinator-decides) |
-| 044 | A project runs many things, from a list with a default | [workspaces-and-runs § What a project runs](workspaces-and-runs.md#what-a-project-runs) |
+| 044 | A project runs many things, from a list with a default | [folders-and-runs § What a project runs](folders-and-runs.md#what-a-project-runs) |
 | 045 | Problems are reported from the app, masked, through a Worker that makes Linear issues | [packaging § Problem reports](packaging.md#problem-reports) |
 | 046 | Errors and crashes go to PostHog's error tracking from the main process, masked, behind a switch of their own; native minidumps stay on the computer | [packaging § Crash reports](packaging.md#crash-reports) |
 | 047 | Failures are kept to what they belong to, and what Althar didn't expect is reported where it is kept | [foundations § Failures stay with what they belong to](foundations.md#failures-stay-with-what-they-belong-to) |
@@ -128,7 +128,7 @@ one.
 | 053 | The code an agent names opens beside the conversation, read where the agent works, and never edited | [desktop-app § Code beside the conversation](desktop-app.md#code-beside-the-conversation) |
 | 054 | A task's steps are a graph of its own face, in a lane for each agent, read from the runtime's runs | [desktop-app § The step graph](desktop-app.md#the-step-graph) |
 | 055 | Althar is light, dark, or as the system is: one warm dark set of tokens, followed from nativeTheme | [desktop-app § Light and dark](desktop-app.md#light-and-dark) |
-| 056 | A finished task's folder goes after a wait that suits how it ended, and comes back when the task needs it | [workspaces-and-runs § Finished tasks' folders](workspaces-and-runs.md#finished-tasks-folders) |
+| 056 | A finished task's folder goes after a wait that suits how it ended, and comes back when the task needs it | [folders-and-runs § Finished tasks' folders](folders-and-runs.md#finished-tasks-folders) |
 | 057 | A lead installs, runs the project, takes screenshots and runs checks again through Althar's tools, outside its sandbox; the coordinator takes screenshots too | [what-agents-may-do § Althar's tools outside the sandbox](what-agents-may-do.md#althars-tools-outside-the-sandbox) |
 | 058 | The coordinator is a trusted reader, in copies of its own, held by a sandbox where it has one | [coordinator § Its copies of the repositories](coordinator.md#its-copies-of-the-repositories) |
 | 059 | A tracker's workspaces are connected side by side, and a project may be bound to one | [code-hosts § Trackers](code-hosts.md#trackers) |
@@ -138,9 +138,9 @@ one.
 | 063 | Althar's part of the load is everything its work started, however it runs, and Althar itself | [scheduling § Althar's share of the load](scheduling.md#althars-share-of-the-load) |
 | 064 | A file or folder sent with a message is copied into the thread's folder, which git ignores, and linked for the agent to open | [desktop-app § Files sent with a message](desktop-app.md#files-sent-with-a-message) |
 | 065 | Running is what an agent works on now, and Up next is everything that waits, in the order it goes on | [scheduling § Running and Up next](scheduling.md#running-and-up-next) |
-| 066 | Althar runs any branch or pull request in a copy of its own, fetched with its sign-in, and fetches for leads, which carry none | [workspaces-and-runs § Running a branch or a pull request](workspaces-and-runs.md#running-a-branch-or-a-pull-request) |
+| 066 | Althar runs any branch or pull request in a copy of its own, fetched with its sign-in, and fetches for leads, which carry none | [folders-and-runs § Running a branch or a pull request](folders-and-runs.md#running-a-branch-or-a-pull-request) |
 | 067 | Allow everything asks only before what can't be undone from the task | [what-agents-may-do § What asks](what-agents-may-do.md#what-asks) |
-| 068 | A settled task stops everything it left running, however it settled, and what Althar lost track of is found by its mark | [workspaces-and-runs § Settling stops everything](workspaces-and-runs.md#settling-stops-everything) |
+| 068 | A settled task stops everything it left running, however it settled, and what Althar lost track of is found by its mark | [folders-and-runs § Settling stops everything](folders-and-runs.md#settling-stops-everything) |
 | 069 | Motion is one system, named by what happens, in CSS and the browser's own animations | [desktop-app § Motion](desktop-app.md#motion) |
 | 070 | Failing checks go to the lead, whoever has looked, and it tells a failure of its own from one broken on main | [code-hosts § Checks: Althar sees them through](code-hosts.md#checks-althar-sees-them-through) |
 | 071 | The sandbox is the boundary: what it holds runs unread, what crosses meets the rules, and git stops what can't be undone | [what-agents-may-do § The sandbox is the boundary](what-agents-may-do.md#the-sandbox-is-the-boundary), [what-agents-may-do § Git's guard](what-agents-may-do.md#gits-guard) |
@@ -152,7 +152,7 @@ one.
 | 077 | A task's screenshots go in one comment on its pull request, written anew as they change, by hand or by a project rule | [reviews § Screenshots on the pull request](reviews.md#screenshots-on-the-pull-request) |
 | 078 | Project leads and their own reviewers can read the web, with a default-on project switch and outside reviews kept offline | [what-agents-may-do § The web](what-agents-may-do.md#the-web) |
 | 079 | Outputs show the change as built: the lead marks options, a later round replaces earlier views, and a posted comment follows | [reviews § Outputs show the change as built](reviews.md#outputs-show-the-change-as-built) |
-| 080 | A task folder's setup is recorded by a lead and replayed by Althar, and a lead's sandbox writes to its tools' caches | [workspaces-and-runs § Setting up a task's folder](workspaces-and-runs.md#setting-up-a-tasks-folder) |
+| 080 | A task folder's setup is recorded by a lead and replayed by Althar, and a lead's sandbox writes to its tools' caches | [folders-and-runs § Setting up a task's folder](folders-and-runs.md#setting-up-a-tasks-folder) |
 | 081 | The coordinator, and a task's lead, do on the code host what the person's account can, short of four limits: what can't be undone waits for their word, a short never list stays theirs, a change to the code is a task, and nothing approves its own work; the coordinator runs merging and releases, and hears every pull request and main | [code-hosts § Acting on the host](code-hosts.md#acting-on-the-host), [code-hosts § Not built yet](code-hosts.md#not-built-yet) |
 | 082 | A feature built for one code host, tracker or agent ships for every one that can have it, with Althar standing in or saying why | [foundations § A feature ships for every service that can have it](foundations.md#a-feature-ships-for-every-service-that-can-have-it) |
 | 083 | A welcome on first launch: a short tour, then setup in steps, and a new project asks for its code host and a tracker | [desktop-app § The welcome](desktop-app.md#the-welcome) |
@@ -162,13 +162,13 @@ one.
 | 087 | A lead starts helpers on any agent, each in a copy of its own or on a change it hands them, and hears each one's result as a new turn | [tasks § Helpers](tasks.md#helpers) |
 | 088 | The plan countdown, review rounds and new-project defaults are settings, read where they apply and seeding a project's first rules | [tasks § Plan and review settings](tasks.md#plan-and-review-settings) |
 | 089 | The asks and refusals left once the sandbox is the boundary are what can't be undone: a crossing goes unread, a line is read from the shell's folder, and tearing down or publishing asks | [what-agents-may-do § Git's guard](what-agents-may-do.md#gits-guard) |
-| 090 | Run opens its list, and runs where it is picked | [workspaces-and-runs § Run and where it runs](workspaces-and-runs.md#run-and-where-it-runs) |
-| 091 | A task works Local, in the person's own checkout, one task at a time, or in a worktree of its own: a project default the coordinator overrides per task; Althar asks before switching a checkout and never stashes or resets it | [workspaces-and-runs § Local](workspaces-and-runs.md#local) |
+| 090 | Run opens its list, and runs where it is picked | [folders-and-runs § Run and where it runs](folders-and-runs.md#run-and-where-it-runs) |
+| 091 | A task works Local, in the person's own checkout, one task at a time, or in a worktree of its own: a project default the coordinator overrides per task; Althar asks before switching a checkout and never stashes or resets it | [folders-and-runs § Local](folders-and-runs.md#local) |
 | 092 | Conflicts and failed checks send a task back to work, one ask for both, on unless the person turned it off or stopped it; waiting on the person always says why | [code-hosts § Conflicts](code-hosts.md#conflicts) |
-| 093 | A task works toward a branch, the project's Work toward or its own from its plan card: it starts there, its pull request goes there, and keeping it current, conflicts, checks, diffs and the push guard go by it; release branches are made and brought back on the person's word | [workspaces-and-runs § The branch a task works toward](workspaces-and-runs.md#the-branch-a-task-works-toward) |
+| 093 | A task works toward a branch, the project's Work toward or its own from its plan card: it starts there, its pull request goes there, and keeping it current, conflicts, checks, diffs and the push guard go by it; release branches are made and brought back on the person's word | [folders-and-runs § The branch a task works toward](folders-and-runs.md#the-branch-a-task-works-toward) |
 | 094 | Skills are one store on the computer, of what the person added, given to each lead for its session (the curated catalog was dropped 8 Nov 2026) | [the-persons-setup § Skills](the-persons-setup.md#skills) |
 | 095 | Skill and OpenSpec files stay off the repository unless the project says so, and a push is held back for them | [the-persons-setup § Skill and OpenSpec files in a change](the-persons-setup.md#skill-and-openspec-files-in-a-change) |
-| 096 | Runs show in the pill over the composer again, in a task's and the coordinator's, in the row the lead's processes have; ADR-090's removal of it is reversed | [workspaces-and-runs § Where runs show](workspaces-and-runs.md#where-runs-show) |
+| 096 | Runs show in the pill over the composer again, in a task's and the coordinator's, in the row the lead's processes have; ADR-090's removal of it is reversed | [folders-and-runs § Where runs show](folders-and-runs.md#where-runs-show) |
 | 097 | Agents work as the person's own: everything is allowed by default, their MCP servers, skills and sign-in in every role, and only what can't be undone asks; leads and the coordinator share one pool, the coordinator is always on with no way to turn it off, and tasks can also start without it | [what-agents-may-do § What asks](what-agents-may-do.md#what-asks), [the-persons-setup § In every role](the-persons-setup.md#in-every-role) |
 | 098 | The window is dressed for the desktop it sits on, decided by Althar: on Linux one bar everywhere but a tiling compositor, Althar's strip with the window's buttons drawn in the desktop's manner, side and order (GNOME, KDE, Xfce, Cinnamon and the rest), none on a tiling compositor, and the window manager's frame only where an X11 one can't move a frameless window or its title bar double-click was set to other than maximize; only gdbus, xprop and gsettings are run to tell | [desktop-app § The window on each desktop](desktop-app.md#the-window-on-each-desktop) |
 | 099 | A turn at work is "Working for 8s", what the agent said on the way and one line for what it does now, replaced in place; it folds under "Worked for 19s ›" as it answers, its thinking only in the trail; streamed text comes at an even pace, its newest words fading in; in a task's thread a review is one line, the lead's latest handoff open under it | [desktop-app § A turn at work](desktop-app.md#a-turn-at-work) |

@@ -56,7 +56,7 @@ export const AgentModels = Schema.Struct({
   blocked: Schema.Array(Schema.String),
   /**
    * The person turned the agent off as a whole: no plan, fallback, hand-on, review or aside goes to it, and no picker offers
-   * its models, `blocked` aside. Left out by an older home, where no agent can be.
+   * its models, `blocked` aside. Left out by an older workspace, where no agent can be.
    */
   off: Schema.optional(Schema.Boolean),
   /** Being asked now, for an agent not seen before: read again shortly. */

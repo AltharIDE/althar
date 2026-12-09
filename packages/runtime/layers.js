@@ -15,7 +15,7 @@ export const layers = {
   file: 'packages/runtime/layers.js',
   layers: [
     {
-      /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, the composition root, and the Host port hosts start it by. */
+      /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the workspace, the composition root, and the Host port hosts start it by. */
       name: 'api',
       modules: [
         'index.ts',
@@ -25,7 +25,7 @@ export const layers = {
       ],
     },
     {
-      /* What screens show, read from the store: Queries, each screen's reads a module of read/queries/, with the one watcher that writes the board's cards there as they change (read/queries/cardWatcher.ts); the home's and the board's cards, the finder, the feed's history filled in, the meter, what usage data says, and what a host reads for itself. */
+      /* What screens show, read from the store: Queries, each screen's reads a module of read/queries/, with the one watcher that writes the board's cards there as they change (read/queries/cardWatcher.ts); the workspace's and the board's cards, the finder, the feed's history filled in, the meter, what usage data says, and what a host reads for itself. */
       name: 'read',
       modules: [
         'read/**',

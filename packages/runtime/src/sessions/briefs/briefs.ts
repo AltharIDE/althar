@@ -116,11 +116,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const review = yield* reviewOf(taskId)
       if (review === null) return { review: null, trust: null }
       const [own] = yield* sql<{ n: number }>`
-            SELECT count(*) AS n FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
+            SELECT count(*) AS n FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
               AND state = 'ready'`
       if ((own?.n ?? 0) > 0) return { review: null, trust: null }
       const [trusted] = yield* sql<{ trust: 'safe' | 'full' | null }>`
-            SELECT trust FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read'
+            SELECT trust FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read'
             ORDER BY created_at LIMIT 1`
       return { review, trust: trusted?.trust ?? null }
     })
@@ -334,7 +334,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
             SELECT b.display_name AS name, b.role, l.path FROM repository_bindings b
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE b.project_id = ${thread.projectId} AND b.detached_at IS NULL
-              AND b.id NOT IN (SELECT w.binding_id FROM workspaces w WHERE w.task_id = ${thread.taskId})
+              AND b.id NOT IN (SELECT w.binding_id FROM folders w WHERE w.task_id = ${thread.taskId})
             ORDER BY b.created_at, b.rowid`
       const [plan] = yield* sql<{ content: string }>`
             SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'plan' ORDER BY sequence DESC LIMIT 1`
@@ -379,7 +379,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
                   (SELECT json_extract(l.snapshot, '$.headSha') FROM external_links l
                     WHERE l.task_id = ${thread.taskId} AND l.kind = 'change' AND l.url = c.pull_request_url),
                   c.head_commit) AS at
-                FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+                FROM repository_changes c JOIN folders w ON w.id = c.folder_id
                 WHERE w.task_id = ${thread.taskId} AND w.path = ${repository.worktree} AND c.pull_request_url IS NOT NULL
                 ORDER BY c.updated_at DESC LIMIT 1`
           const named = several ? `${repository.name}'s branch ${repository.branch}` : `the branch ${repository.branch}`
@@ -468,9 +468,9 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         ...(yield* Effect.map(
           sql<{ id: string; name: string; state: string; change: string | null; copy: number; asks: number; scratch: string | null }>`
                 SELECT h.id, h.name, h.state, w.name AS change, h.copy_path IS NOT NULL AS copy, h.asks,
-                  (SELECT l.path FROM workspaces l WHERE l.task_id = h.task_id AND l.access = 'write' AND l.state = 'ready'
+                  (SELECT l.path FROM folders l WHERE l.task_id = h.task_id AND l.access = 'write' AND l.state = 'ready'
                     ORDER BY l.created_at LIMIT 1) AS scratch
-                FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
+                FROM helpers h LEFT JOIN folders w ON w.id = h.folder_id
                 WHERE h.task_id = ${thread.taskId} AND (h.state = 'working' OR h.state = 'done' AND h.let_go_at IS NULL)
                 ORDER BY h.started_at`,
           (helpers) => {

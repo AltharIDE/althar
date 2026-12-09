@@ -23,13 +23,13 @@ import { fakeAgents, fakeConnectors, ROOMY, settle } from './support'
  * read of the same gives, made into an object the same way. A feed test hears the watch's objects (`heardObjects`),
  * lets what it started settle and the watch hear all of it, then asks `unlikeReads` once of the newest of each: none,
  * as every change that moved one after sent it again. What the read is made into is worked out from the reads and the
- * home alone, never from the object it is compared with, so an object that says what is no longer so is told apart.
+ * workspace alone, never from the object it is compared with, so an object that says what is no longer so is told apart.
  */
 
 type Client = RpcClient.FromGroup<typeof Api, RpcClientError.RpcClientError>
 
-/** What a card says that no read gives a client: when the home's clock moves it, and the computer the home is on. */
-export interface Home {
+/** What a card says that no read gives a client: when the workspace's clock moves it, and the computer the workspace is on. */
+export interface Workspace {
   readonly turnsAt: (taskId: string) => Effect.Effect<number | null>
   /** `hostDeviceId`, as `GetConnectionInfo` says it. */
   readonly deviceId: string
@@ -62,8 +62,8 @@ const itemRead = (client: Client, threads: ReadonlyArray<string>, id: string, at
     return { kind: 'gone', of: 'item', id, at } satisfies FeedObject
   })
 
-/** A card as its board reads it now, in whichever project shows it, made as the home makes it: gone where none does. */
-const cardRead = (client: Client, home: Home, id: string, at: number) =>
+/** A card as its board reads it now, in whichever project shows it, made as the workspace makes it: gone where none does. */
+const cardRead = (client: Client, workspace: Workspace, id: string, at: number) =>
   Effect.gen(function* () {
     for (const { id: projectId } of (yield* client.ListProjects()).projects) {
       const own = id === projectId
@@ -77,8 +77,8 @@ const cardRead = (client: Client, home: Home, id: string, at: number) =>
           at,
           task,
           calls,
-          turnsAt: own ? null : yield* home.turnsAt(id),
-          deviceId: home.deviceId,
+          turnsAt: own ? null : yield* workspace.turnsAt(id),
+          deviceId: workspace.deviceId,
           own,
         })
     }
@@ -109,16 +109,16 @@ const canonical = (value: unknown): string =>
  * The newest of each object heard that a read now gives otherwise, each with what the read gave: none, where every one
  * equals its read. Asked once, after what moved them settled and the watch heard all of it.
  */
-export const unlikeReads = (client: Client, home: Home, heard: ReadonlyArray<FeedObject>) =>
+export const unlikeReads = (client: Client, workspace: Workspace, heard: ReadonlyArray<FeedObject>) =>
   Effect.gen(function* () {
     const unlike: Array<{ readonly sent: FeedObject; readonly read: FeedObject }> = []
     for (const sent of newestObjects(heard)) {
       const kind = sent.kind === 'gone' ? sent.of : sent.kind
       const read =
         kind === 'item'
-          ? yield* itemRead(client, home.threads, sent.id, sent.at)
+          ? yield* itemRead(client, workspace.threads, sent.id, sent.at)
           : kind === 'card'
-            ? yield* cardRead(client, home, sent.id, sent.at)
+            ? yield* cardRead(client, workspace, sent.id, sent.at)
             : yield* projectRead(client, sent.id, sent.at)
       if (canonical(read) !== canonical(sent)) unlike.push({ sent, read })
     }
@@ -162,17 +162,17 @@ export const connecting = (more: Layer.Layer<never> = Layer.empty) =>
     // What the runtime started let finish, by its own registry; and when its clock moves a card, which no read says.
     const settled = settle().pipe(Effect.provideService(Background, Context.get(context, Background)))
     const info = yield* client.GetConnectionInfo({})
-    const home = (threads: ReadonlyArray<string>) => ({
+    const workspace = (threads: ReadonlyArray<string>) => ({
       turnsAt: (taskId: string) => Context.get(context, Queries).turnsAt(taskId),
       deviceId: info.hostDeviceId,
       threads,
     })
-    return { client, grant, settled, home }
+    return { client, grant, settled, workspace }
   })
 
 export const connected = connecting()
 
-/** What a watch gives: its events, and one a newer home sends that this client doesn't know. */
+/** What a watch gives: its events, and one a newer workspace sends that this client doesn't know. */
 export type Heard = WatchEvent | { readonly _tag: 'Unknown' }
 
 /**

@@ -98,7 +98,7 @@
   background: var(--sunk);
   color: var(--t-2);
 }
-.pictureHome {
+.pictureWorkspace {
   background: var(--ink-fill);
   color: var(--on-ink);
 }
@@ -484,7 +484,7 @@
   }
 }
 
-/* ---- Add a worker, as easily as connecting a home: an address or a code, then its steps as they go ---- */
+/* ---- Add a worker, as easily as connecting a workspace: an address or a code, then its steps as they go ---- */
 
 .adding {
   display: flex;
@@ -773,7 +773,7 @@
 }
 
 /*
- * The workers' update: a strip flat on the sheet, as a home's update sits in its Settings (HomeWelcome's strip), at the
+ * The workers' update: a strip flat on the sheet, as a workspace's update sits in its Settings (WorkspaceWelcome's strip), at the
  * head of Workers and over a worker opened out; the command to run by hand folded under it.
  */
 .workers {
@@ -913,7 +913,7 @@
   color: var(--t-3);
 }
 
-/* ---- A worker that can't reach its home: the update strip's look, with the fix under its head ---- */
+/* ---- A worker that can't reach its workspace: the update strip's look, with the fix under its head ---- */
 .reach {
   display: grid;
   border-radius: 12px;

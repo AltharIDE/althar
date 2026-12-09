@@ -544,7 +544,7 @@ export class Permissions extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const judgment = yield* judge.judge({ ...requestContext, request, rules: ruled.project, workspace: ruled.context })
+          const judgment = yield* judge.judge({ ...requestContext, request, rules: ruled.project, folder: ruled.context })
           // A destination such as HEAD can change while the coordinator thinks. Git stays outside the transaction.
           const branchNow = request.kind === 'execute' || request.kind === 'other' ? yield* currentBranch(ruled.rules.worktree) : undefined
           // Re-read the rules and commit the answer together: a concurrent edit cannot slip past this check.

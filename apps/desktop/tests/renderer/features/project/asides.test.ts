@@ -226,7 +226,7 @@ describe('moves on asides', () => {
     expect(view.result.current.pills.map((pill) => pill.id)).toEqual(['a2'])
   })
 
-  it('keeps one cleared whose card the home worked out as it settled, its lead not yet stopped, until it reads settled', async () => {
+  it('keeps one cleared whose card the workspace worked out as it settled, its lead not yet stopped, until it reads settled', async () => {
     const retry = boardTask({ taskId: 'a2', title: 'Retry', state: 'open', phase: 'running' })
     const view = await screenOf(boardOf([retry]))
     act(() => view.result.current.asides.clear(['a2']))
@@ -305,7 +305,7 @@ describe('moves on asides', () => {
     expect(view.result.current.board?.tasks.find((task) => task.taskId === 'a1')).not.toHaveProperty('scratch')
   })
 
-  it('brings one made a task back with why where its answer was lost and the home never made it', async () => {
+  it('brings one made a task back with why where its answer was lost and the workspace never made it', async () => {
     const onTaskRefused = vi.fn()
     const view = await screenOf(
       boardOf([said]),
@@ -318,11 +318,11 @@ describe('moves on asides', () => {
     )
     act(() => view.result.current.asides.pick('a1'))
     act(() => view.result.current.asides.makeTask('a1'))
-    // Lost on the way: held, for all the window knows it went, until the home says.
+    // Lost on the way: held, for all the window knows it went, until the workspace says.
     await view.settle()
     expect(view.result.current.pills).toEqual([])
     expect(view.result.current.moves.failed).toBeNull()
-    // The home never made it: its card, said as the change the store read again, is still on Scratch.
+    // The workspace never made it: its card, said as the change the store read again, is still on Scratch.
     await view.read(boardOf([said]), view.commandOf('shelveTask'))
     await waitFor(() =>
       expect(view.result.current.moves.failed).toBe(`Couldn’t make “Hi” a task. ${messageOf(new Error('The connection closed.'))}`),

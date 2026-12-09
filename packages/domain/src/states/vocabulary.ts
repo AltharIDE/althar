@@ -44,25 +44,25 @@ export type RunState = typeof RunState.Type
 export const RunAttemptState = Schema.Literals(['active', 'succeeded', 'failed', 'cancelled', 'interrupted'])
 export type RunAttemptState = typeof RunAttemptState.Type
 
-export const WorkspaceState = Schema.Literals(['preparing', 'ready', 'published', 'cleaned', 'failed', 'away'])
-export type WorkspaceState = typeof WorkspaceState.Type
+export const FolderState = Schema.Literals(['preparing', 'ready', 'published', 'cleaned', 'failed', 'away'])
+export type FolderState = typeof FolderState.Type
 
 /**
  * Where a task works (ADR-091): a worktree of its own, or its repository's own checkout on this device, where the person works,
- * held by one task at a time. Local on screen. A project's default for new tasks, a plan's choice, and each workspace's kind.
+ * held by one task at a time. Local on screen. A project's default for new tasks, a plan's choice, and each folder's kind.
  */
 export const WorksIn = Schema.Literals(['worktree', 'checkout'])
 export type WorksIn = typeof WorksIn.Type
 
 /**
- * What a workspace is (a task is a conversation plus parts, "The workspace moves up"): a worktree, its own branch, kept; the
+ * What a folder is (a task is a conversation plus parts, "The folder moves up"): a worktree, its own branch, kept; the
  * person's checkout (Local); or a copy, a checkout detached at a commit that keeps nothing.
  */
-export const WorkspaceKind = Schema.Literals(['worktree', 'checkout', 'copy'])
-export type WorkspaceKind = typeof WorkspaceKind.Type
+export const FolderKind = Schema.Literals(['worktree', 'checkout', 'copy'])
+export type FolderKind = typeof FolderKind.Type
 
 /**
- * Another tool, whose work a project brings in (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"): one
+ * Another tool, whose work a project brings in (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"): one
  * that makes worktrees and keeps a setup for them, an agent whose conversations are on this computer, or `hand`, a
  * worktree nobody's tool claims, made by the person.
  */
@@ -212,7 +212,7 @@ export type FindingSeverity = typeof FindingSeverity.Type
 export const FindingState = Schema.Literals(['open', 'fixed', 'set_aside', 'dismissed'])
 export type FindingState = typeof FindingState.Type
 
-/** Why Althar recorded what code a workspace held. */
+/** Why Althar recorded what code a folder held. */
 export const SnapshotReason = Schema.Literals(['node_started', 'node_ended', 'switch', 'interrupt'])
 export type SnapshotReason = typeof SnapshotReason.Type
 
@@ -375,7 +375,7 @@ export const AggregateType = Schema.Literals([
   'task_plan',
   'run',
   'run_attempt',
-  'workspace',
+  'folder',
   'workflow_execution',
   'node',
   'node_attempt',
@@ -412,7 +412,7 @@ export const AggregateType = Schema.Literals([
   'model_preference',
   /** A preset: a built-in one tuned or reset, or one of the person's own saved, edited or removed (0122). */
   'preset',
-  /** A device paired with the home, or revoked (0122). */
+  /** A device paired with the workspace, or revoked (0122). */
   'client_device',
 ])
 export type AggregateType = typeof AggregateType.Type

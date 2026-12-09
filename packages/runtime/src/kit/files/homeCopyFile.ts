@@ -23,7 +23,7 @@ const same = (a: ReadonlyArray<{ dev: number; ino: number }>, b: ReadonlyArray<{
   a.length === b.length && a.every((one, at) => one.dev === b[at]?.dev && one.ino === b[at]?.ino)
 
 /**
- * A file of a worker task's, read from the home's copy of its folder, as the worker reads one from its own: the same paths,
+ * A file of a worker task's, read from the workspace's copy of its folder, as the worker reads one from its own: the same paths,
  * beneath the folder, through no link on the way (so none reaches its .git), one regular file with no other name, read
  * no further than the limit. Its path is walked before and after it is opened, and must be the same file both times, so
  * a rename or a link put in its way meanwhile reads nothing. Null where there is no such file to read.

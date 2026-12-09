@@ -23,7 +23,10 @@ export const NEXT_VERSION = releaseInfo().version.replace(/\d+$/, (patch) => Str
 // An API version the host's own release doesn't serve, so a release that serves it is incompatible.
 export const OTHER_API_VERSION = releaseInfo().apiVersion + 1
 export const NOW = Date.parse('2026-11-15T12:00:00Z')
-export const HOME_ID = `home_${'1'.repeat(32)}`
+export const WORKSPACE_ID = `home_${'1'.repeat(32)}`
+/** Writes updates.json as every release keeps it, valid or not: the workspace's id under the key it was written with, `homeId`. */
+export const writeUpdates = <C extends { readonly workspaceId?: string }>(root: string, { workspaceId, ...config }: C) =>
+  writeJSON(join(root, 'updates.json'), { ...config, homeId: workspaceId })
 export const fixtureFiles = (folder: string, text = 'fixture') => {
   mkdirSync(join(folder, 'node/bin'), { recursive: true, mode: 0o700 })
   mkdirSync(join(folder, 'dist'), { recursive: true, mode: 0o700 })
@@ -44,7 +47,7 @@ export const updateFixture = async (changes: Partial<ReleaseInfo> = {}) => {
   const database = join(profile, 'althar.sqlite')
   const db = new DatabaseSync(database)
   db.exec(
-    `CREATE TABLE runtime_homes(singleton INTEGER PRIMARY KEY, id TEXT NOT NULL); INSERT INTO runtime_homes VALUES(1,'${HOME_ID}'); CREATE TABLE notes(value TEXT); INSERT INTO notes VALUES('before update')`,
+    `CREATE TABLE runtime_workspaces(singleton INTEGER PRIMARY KEY, id TEXT NOT NULL); INSERT INTO runtime_workspaces VALUES(1,'${WORKSPACE_ID}'); CREATE TABLE notes(value TEXT); INSERT INTO notes VALUES('before update')`,
   )
   db.close()
   const oldInfo = releaseInfo()
@@ -85,7 +88,7 @@ export const updateFixture = async (changes: Partial<ReleaseInfo> = {}) => {
     format: 1 as const,
     profile,
     worktrees,
-    homeId: HOME_ID,
+    workspaceId: WORKSPACE_ID,
     serviceName: 'fixture-home',
     keys: [publicKey],
     bootstrap: oldId,
@@ -95,7 +98,7 @@ export const updateFixture = async (changes: Partial<ReleaseInfo> = {}) => {
   await storeBootstrap(root, oldId, oldInfo)
   fixtureFiles(join(root, 'releases', nextId), 'next code')
   await storeSigned(root, { id: nextId, envelope, manifest })
-  await writeJSON(join(root, 'updates.json'), config)
+  await writeUpdates(root, config)
   await saveState(root, { format: 1, current: oldId, active: oldId, staged: nextId, seen: nextId, sequence: 2 })
   await pointRelease(root, 'current', oldId)
   await pointRelease(root, 'active', oldId)
@@ -133,7 +136,7 @@ export const updateFixture = async (changes: Partial<ReleaseInfo> = {}) => {
       if (state.active === nextId) {
         if (postStartWrite) append('after candidate started')
         if (startupFailure) throw new Error('startup failed')
-        await commitReadyRelease(root, HOME_ID, nextInfo)
+        await commitReadyRelease(root, WORKSPACE_ID, nextInfo)
       }
     },
     kick: async () => {
@@ -147,9 +150,9 @@ export const updateFixture = async (changes: Partial<ReleaseInfo> = {}) => {
         append('partial migration')
         throw new Error('migration failed')
       }
-      return JSON.stringify({ homeId: HOME_ID })
+      return JSON.stringify({ homeId: WORKSPACE_ID })
     }
-    if (args.includes('status')) return JSON.stringify({ state: 'ready', homeId: HOME_ID, version: nextInfo.version })
+    if (args.includes('status')) return JSON.stringify({ state: 'ready', homeId: WORKSPACE_ID, version: nextInfo.version })
     throw new Error('Unexpected fixture command')
   }
   const dependencies = { services, execute, now: () => NOW, fetch: async () => new Response(envelope) }

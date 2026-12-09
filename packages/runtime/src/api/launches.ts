@@ -81,7 +81,7 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
         if ((yield* taskWorker(taskId)) !== null) return null
         yield* openingFolder(taskId)
         const worktrees = yield* sql<{ path: string }>`
-              SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} ORDER BY created_at, rowid`
+              SELECT path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} ORDER BY created_at, rowid`
         const [first] = worktrees
         if (first === undefined) return yield* new NotFound({ kind: 'task worktree', id: taskId })
         const folder = yield* Effect.sync(() => realOf(worktrees.length > 1 ? dirname(first.path) : first.path))
@@ -182,7 +182,7 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
             ...(input.launchId === undefined ? {} : { launchId: input.launchId }),
           }),
         ),
-      // A terminal is the person's own shell, on the computer whose window or paired window opens it: a home runs it where its files are.
+      // A terminal is the person's own shell, on the computer whose window or paired window opens it: a workspace runs it where its files are.
       ListTerminals: ({ projectId }) => api(terminals.ofProject(projectId)),
       ListLaunches: ({ projectId }) => api(launches.ofProject(projectId)),
       AttachTerminal: ({ id }) =>

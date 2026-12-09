@@ -5,7 +5,7 @@ import {
   type AutomationSnapshot,
   type CanvasDetail,
   type CoordinatorSnapshot,
-  HomeId,
+  WorkspaceId,
   type Place,
   type ThreadSnapshot,
   touches,
@@ -19,7 +19,7 @@ import { keys } from './reads'
 import type { Synced } from './synced'
 
 /*
- * What the window reads beside its store, kept current with the home. The store (data/synced.ts) keeps what a board,
+ * What the window reads beside its store, kept current with the workspace. The store (data/synced.ts) keeps what a board,
  * Home and a thread show, and catches it up itself; the feed hears the same changes as the store does, as it hears
  * them, and what happens now on its own lane (`watchLive`), and ends the other reads a change touches, by the
  * contract's one rule of what a change touches (`touches`), so the cache never shows what the runtime has moved past:
@@ -33,7 +33,7 @@ import type { Synced } from './synced'
  * - a thread's head (a task's, or a project's coordinator) is only marked out of date. The screen showing it reads its
  *   head again as it hears the same change; its items are the store's. One that isn't showing is read again when it is
  *   next opened; one its project was renamed under, or its rules changed, at once where it shows;
- * - a log the home can't go on with from where the window stood in it (a project's, or the home's own) is read again on
+ * - a log the workspace can't go on with from where the window stood in it (a project's, or the workspace's own) is read again on
  *   its own, the others going on: what its changes move, a project's screens and its threads' heads whole, as if each had
  *   changed (`restartReads`).
  *
@@ -60,7 +60,7 @@ export interface Feed {
   readonly listen: (listener: (event: WatchEvent) => void) => () => void
   /**
    * Calls `listener` each time the watch of what happens now starts listening, as it does again after it broke, and as
-   * the home refuses the logs' watch whole, until the returned function is called: what streams only to those
+   * the workspace refuses the logs' watch whole, until the returned function is called: what streams only to those
    * listening, such as a command's output, may have been missed.
    */
   readonly rewatched: (listener: () => void) => () => void
@@ -70,7 +70,7 @@ export interface Feed {
   readonly now: () => number
   /**
    * Whether anything was said since `since` (from `now`) of a thread, or of its project as each of its threads holds it:
-   * what a screen that stopped listening then may have missed. Anything, where the watch broke or the home refused it
+   * what a screen that stopped listening then may have missed. Anything, where the watch broke or the workspace refused it
    * whole meanwhile, or of a project whose log was read again, as what came between is unknown.
    */
   readonly missed: (since: number, of: { readonly threadId: string; readonly projectId: string }) => boolean
@@ -198,8 +198,8 @@ const threadReads = (cache: QueryClient, places: ReadonlyArray<Place>): Readonly
     }
   })
 
-/** The reads of no project a change on the home's own log moves, and those of every project a connection does. */
-const HOME_LOG = new Set([
+/** The reads of no project a change on the workspace's own log moves, and those of every project a connection does. */
+const WORKSPACE_LOG = new Set([
   'home',
   'projects',
   'connections',
@@ -212,23 +212,23 @@ const HOME_LOG = new Set([
   'projectTracker',
 ])
 
-/** The reads of a project or (null) of none: on the home's log, those of none. */
+/** The reads of a project or (null) of none: on the workspace's log, those of none. */
 const EITHER = new Set(['settingChanges', 'instructions', 'agentTools', 'search'])
 
 /**
  * The reads a log the window is to read again may have moved (`SnapshotRequired`), and none of the other logs'. A
  * project's: its own, by their keys and by what they hold (its threads, automations and canvases), with the home and
- * the projects, which show its cards. The home's own: what changes of no project move, the home, the projects, the
+ * the projects, which show its cards. The workspace's own: what changes of no project move, the home, the projects, the
  * connections and where each project's code and tracker are, the settings, the skills and the agents. What the store
  * holds of it, the store reads again itself.
  */
 const restartReads = (cache: QueryClient, log: string): ReadonlyArray<QueryKey> => {
-  const home = Schema.is(HomeId)(log)
+  const workspaceLog = Schema.is(WorkspaceId)(log)
   return cache
     .getQueryCache()
     .getAll()
     .filter(({ queryKey: [name, of], state }) => {
-      if (home) return HOME_LOG.has(String(name)) || (EITHER.has(String(name)) && of === null)
+      if (workspaceLog) return WORKSPACE_LOG.has(String(name)) || (EITHER.has(String(name)) && of === null)
       if (name === 'home' || name === 'projects' || of === log) return true
       if (name === 'thread') return (state.data as ThreadSnapshot | undefined)?.project.id === log
       if (name === 'automation') return (state.data as AutomationSnapshot | undefined)?.automation.projectId === log
@@ -240,7 +240,7 @@ const restartReads = (cache: QueryClient, log: string): ReadonlyArray<QueryKey> 
 const isThread = (key: QueryKey) => key[0] === 'thread' || key[0] === 'coordinator'
 
 /**
- * Follows what the store hears of the home's logs, and what happens now, keeping `cache` up to date, until `stop`: from
+ * Follows what the store hears of the workspace's logs, and what happens now, keeping `cache` up to date, until `stop`: from
  * where the store stands, so nothing after what it holds is missed.
  */
 export const follow = (
@@ -281,7 +281,7 @@ export const follow = (
    * of each thread, anything on it, and of each project, what each of its threads holds of it: its name, its rules, what
    * Althar runs of it, or its log read again. A screen kept hidden hears nothing, and shown again reads itself again only
    * where something of its own came meanwhile. Forgotten whole, past a size no window reaches, as the watch breaks, where
-   * what streams only to those listening may have gone by, and as the home refuses it whole: every screen shown again
+   * what streams only to those listening may have gone by, and as the workspace refuses it whole: every screen shown again
    * then reads itself again.
    */
   let said = 0
@@ -391,7 +391,7 @@ export const follow = (
   // The logs, as the store hears them, from where it stands.
   const unhear = synced.heard(heard)
   const unrefused = synced.refused(() => {
-    // The home refused the watch whole, and the store goes on from a fresh read: every old read goes. Cancel in-flight
+    // The workspace refused the watch whole, and the store goes on from a fresh read: every old read goes. Cancel in-flight
     // reads before resetting so none can land afterwards.
     void cache.cancelQueries().then(() => cache.resetQueries())
     touched.clear()

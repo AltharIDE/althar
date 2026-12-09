@@ -1,4 +1,4 @@
-import { type Edit, GATHER, homeOf, LET_GO, makeSync, type Sync, WAITS } from '@althar/client-store'
+import { type Edit, GATHER, workspaceOf, LET_GO, makeSync, type Sync, WAITS } from '@althar/client-store'
 import { seeded } from '@althar/client-store/testing'
 import { type CollectionKey, collectionName, comparePlaces, type FeedObject, placeIn } from '@althar/contracts'
 import { until } from '@althar/testing/effect'
@@ -64,7 +64,7 @@ describe('the client store against the runtime', () => {
           // The store's clock, which the test moves.
           const clock = yield* Layer.build(TestClock.layer())
           const onClock = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideContext(effect, clock)
-          const sync = yield* onClock(makeSync(homeOf(client)))
+          const sync = yield* onClock(makeSync(workspaceOf(client)))
           const moment = onClock(TestClock.adjust(GATHER))
           const tasks: Array<{ readonly id: string; readonly threadId: string }> = []
           const keys = (): ReadonlyArray<CollectionKey> => [

@@ -12,7 +12,7 @@ import { launch, openFirstProject, still } from './support'
 
 /*
  * Pairing a phone with This Mac in the built app, as a phone does it over the
- * network: Pair a phone… from the homes menu, Let phones in, and the code it
+ * network: Pair a phone… from the workspaces menu, Let phones in, and the code it
  * shows, read back from its link (as a phone's camera hands it to the app),
  * pairs a device over HTTPS with This Mac's own certificate. The dialog hears
  * it, lists it, and Remove takes it off. Each step is shot into
@@ -34,7 +34,7 @@ const shoot = async (page: Page, name: string) => {
   await page.screenshot({ path: `test-results/phones/${name}.png`, scale: 'css' })
 }
 
-test('pairs a phone with This Mac from the homes menu, over HTTPS, and takes it off', async () => {
+test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and takes it off', async () => {
   mkdirSync('test-results/phones', { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const port = await freePort()
@@ -80,7 +80,7 @@ test('pairs a phone with This Mac from the homes menu, over HTTPS, and takes it 
 
     // Again, from Settings' own Pair a phone…: a new code at once, the phone listed under it, and Remove takes it off.
     await phones.getByRole('button', { name: 'Pair a phone…' }).click()
-    // Settings names the home by the device it's on: This Mac, or This computer on Linux and Windows.
+    // Settings names the workspace by the device it's on: This Mac, or This computer on Linux and Windows.
     dialog = page.getByRole('dialog', { name: /^Pair a phone with This (Mac|computer)$/ })
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
     await expect(dialog.getByText('Paired with a code')).toBeVisible()

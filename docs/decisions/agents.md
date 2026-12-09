@@ -19,7 +19,7 @@ How sessions, processes and sign-in work is in [architecture 03](../architecture
 
 An agent joins where Althar sees every command before it runs and can stop it. That is what keeps the irreversible list asking and the person's Never rules holding ([what-agents-may-do.md](what-agents-may-do.md)). In practice that means:
 
-1. **It asks before it runs a command.** A mode or a session's `_meta` that Althar sets and checks keeps it asking. Edits inside the workspace may go unasked, as Codex's do in its sandbox.
+1. **It asks before it runs a command.** A mode or a session's `_meta` that Althar sets and checks keeps it asking. Edits inside the folder may go unasked, as Codex's do in its sandbox.
 2. **It has a reading mode,** for a review: a mode keeps Althar's tools and takes the agent's edits away, or its edits ask, so the rules refuse them. One whose sandbox runs commands without asking, as Codex's does, still leads reviews: what it runs stays in its OS sandbox ([reviews.md](reviews.md)).
 3. **It was read at the version the ACP registry lists,** with permission options of known kinds.
 4. **Its vendor lets a third-party app use its sign-in,** or publishes it for any ACP client. Where the two disagree, the person is told before they sign in.
@@ -32,7 +32,7 @@ Settings also offers [external ACP connections](../plans/acp-catalog.md): regist
 - **What holds an agent is data in its registry entry,** not code of its own. For example:
   - `options.held` keeps an option at a value for the session's life, such as Copilot's `allow_all` or Junie's `brave_mode`.
   - `modes` may be null for an agent that asks by `_meta` (Grok).
-  - `home.accounts: 'one'` keeps an agent whose sign-in every folder shares to its usual account.
+  - `workspace.accounts: 'one'` keeps an agent whose sign-in every folder shares to its usual account.
   - `permissions.questions` marks tool calls on which a permission request is the model asking the person.
   - `cli.download` pins a download from its maker.
   - `ownHelpers` says how its launch switches off its own helpers that would work in the background, and what it keeps within a turn, or why they stay on ([tasks § Helpers](tasks.md#helpers)).
@@ -95,12 +95,12 @@ The separate GitHub Copilot CLI connection also offers an enterprise-address cho
 
 ## Accounts
 
-An **account** is one sign-in of an agent, in its own folder: its **home**. The agent's usual folder is its first account, so someone with one sign-in sees no change. Each session starts with its account's home in the agent's environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME` for OpenCode), and records which account it ran on. Many people have a work and a personal plan, or a plan per client, and this lets several run at once without swapping one sign-in.
+An **account** is one sign-in of an agent, in its own folder: its **workspace**. The agent's usual folder is its first account, so someone with one sign-in sees no change. Each session starts with its account's home in the agent's environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME` for OpenCode), and records which account it ran on. Many people have a work and a personal plan, or a plan per client, and this lets several run at once without swapping one sign-in.
 
-- **Adding an account** makes a home and runs the agent's own sign-in in it. Where the agent lets it, Althar runs the login and shows its steps in the window. Elsewhere, and always as a choice, it opens in a terminal. Either way the agent keeps the credential: a pasted code only passes through Althar, and Althar never reads the agent's credential store, with the one exception for usage reads ([below](#reading-plan-usage)).
+- **Adding an account** makes a workspace and runs the agent's own sign-in in it. Where the agent lets it, Althar runs the login and shows its steps in the window. Elsewhere, and always as a choice, it opens in a terminal. Either way the agent keeps the credential: a pasted code only passes through Althar, and Althar never reads the agent's credential store, with the one exception for usage reads ([below](#reading-plan-usage)).
 - **What isn't the account's own is linked into its home** as each session starts: the person's settings, instructions and skills, and for OpenCode the rest of the data folder every program uses. That way every account works the same.
-- **A home stays where it was made**, because Claude Code ties its Keychain item to the folder's path.
-- **Removing an account** Althar made signs it out with the agent's own tool and deletes the folder. A home another tool made is adopted as it is, and left alone when removed.
+- **A workspace stays where it was made**, because Claude Code ties its Keychain item to the folder's path.
+- **Removing an account** Althar made signs it out with the agent's own tool and deletes the folder. A workspace another tool made is adopted as it is, and left alone when removed.
 - **Switchers that swap one live sign-in** are the person's to run. Whatever they made active is the first account, and the sign-in check records a swap. Switchers that rotate inside the agent or in front of it work unchanged, as one account.
 - **Every account the person adds can run work. A project may narrow that** to some accounts per agent, such as a client's repository to the client's plan.
 - **Automatic account switching starts with least depleted first.** The project's account rules can choose another strategy or stay on the first account explicitly. With it on, work moves to the same agent's next allowed account when one runs out, on the same model, in a new session from a brief. Then, or without rotation, it moves to the next agent. Failing over between someone's personal plans is something providers' terms tend to restrict, so Althar doesn't do it unasked.
@@ -112,7 +112,7 @@ An **account** is one sign-in of an agent, in its own folder: its **home**. The 
 Every session starts from a brief Althar assembles and records. That covers the lead, every step, the coordinator's rebuilt session, retries and switches. Knowledge enters a session through the brief, and Althar never edits a repository's own instruction files (`CLAUDE.md`, `AGENTS.md`).
 
 - **Changing model within an agent keeps the session,** through ACP's model option.
-- **Changing agent starts a new session** on the new agent, in the same workspace, as a new attempt of the same step. A task's lead and team can be changed at any time ([tasks.md](tasks.md)).
+- **Changing agent starts a new session** on the new agent, in the same folder, as a new attempt of the same step. A task's lead and team can be changed at any time ([tasks.md](tasks.md)).
 - **The new agent takes over everything.** The whole record goes into its first prompt as far as it fits, and the rest is readable through Althar's tools. No model call is needed to switch. A generated handoff summary is a candidate for later tuning.
 
 ## How models are picked

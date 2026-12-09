@@ -19,7 +19,7 @@ import {
   streamed,
   usageAccount,
 } from '../../fixtures'
-import { ofTheLogs } from '../../storeHome'
+import { ofTheLogs } from '../../storeWorkspace'
 
 /*
  * The window's cache beside its store: what a change the store hears ends, read again gathered or only marked, a read
@@ -32,10 +32,10 @@ afterEach(() => void vi.useRealTimers())
 
 const settle = () => vi.advanceTimersByTimeAsync(GATHER + 10)
 
-/** The home's id, which names its own log. */
+/** The workspace's id, which names its own log. */
 const HOME = `home_${'1'.repeat(32)}`
 
-/** A log the home can't go on with from where the window stood in it, to be read again from its ninth change. */
+/** A log the workspace can't go on with from where the window stood in it, to be read again from its ninth change. */
 const restart = (log: string): WatchEvent => ({
   _tag: 'SnapshotRequired',
   log,
@@ -43,7 +43,7 @@ const restart = (log: string): WatchEvent => ({
   position: { log, sequence: 9, checkpoint: '9'.repeat(32) },
 })
 
-/** The store as the feed hears it: the changes of the logs a test emits, and the home refusing its watch whole. */
+/** The store as the feed hears it: the changes of the logs a test emits, and the workspace refusing its watch whole. */
 const storeHearing = () => {
   const heard = new Set<(event: WatchEvent) => void>()
   const refusals = new Set<() => void>()
@@ -258,7 +258,7 @@ describe('the window’s watch', () => {
     await settle()
     const calls = () => [vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]
     const before = calls()
-    // The project's change, on the project's log: the home's holds none of a project's.
+    // The project's change, on the project's log: the workspace's holds none of a project's.
     emit(changed('project', 'p1', null, 'p1'))
     await settle()
     expect(calls()).toEqual(before.map((count) => count + 1))
@@ -443,7 +443,7 @@ describe('the window’s watch', () => {
     expect(cache.getQueryState(keys.thread('th1'))?.isInvalidated).toBe(false)
   })
 
-  it('reads again only what a log the home can’t go on with moves, a project’s or the home’s own, the rest as they were', async () => {
+  it('reads again only what a log the workspace can’t go on with moves, a project’s or the workspace’s own, the rest as they were', async () => {
     const { client, cache, emit, read } = opened()
     await Promise.all([
       cache.fetchQuery(read.projects()),
@@ -472,7 +472,7 @@ describe('the window’s watch', () => {
     expect(cache.getQueryState(keys.coordinator('p1'))?.isInvalidated).toBe(true)
     expect([vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]).toEqual([2, 2])
     expect(client.listConnections).toHaveBeenCalledTimes(1)
-    // The home's own: the projects, the home and the connections, and no project's rules or thread.
+    // The workspace's own: the projects, the home and the connections, and no project's rules or thread.
     emit(restart(HOME))
     await settle()
     expect([vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]).toEqual([3, 3])
@@ -598,14 +598,14 @@ describe('the window’s watch', () => {
     expect(feed.missed(before, of)).toBe(false)
   })
 
-  it('says a screen missed anything once the watch broke, the home refused it whole or its project’s log was read again', () => {
+  it('says a screen missed anything once the watch broke, the workspace refused it whole or its project’s log was read again', () => {
     const { feed, rewatch, emit, refuse } = opened()
     const of = { threadId: 'th1', projectId: 'p1' }
     const hid = feed.now()
     rewatch()
     expect(feed.missed(hid, of)).toBe(true)
     expect(feed.missed(feed.now(), of)).toBe(false)
-    // Another project's log, or the home's own, read again is not its own.
+    // Another project's log, or the workspace's own, read again is not its own.
     const shown = feed.now()
     emit(restart('p2'))
     emit(restart(HOME))
@@ -647,7 +647,7 @@ describe('the window’s watch', () => {
     expect([listeners.size, hearing.size]).toEqual([0, 0])
   })
 
-  it('reads everything again, and says each screen missed something, as the home refuses the watch whole', async () => {
+  it('reads everything again, and says each screen missed something, as the workspace refuses the watch whole', async () => {
     const { client, cache, feed, read, refuse } = opened()
     await cache.fetchQuery(read.projects())
     const again = vi.fn()
@@ -676,7 +676,7 @@ describe('the window’s reads', () => {
     expect(sequences(continued(was, undone))).toEqual([1, 2])
   })
 
-  it('reads the home from where it was pinned, for each window', async () => {
+  it('reads the workspace from where it was pinned, for each window', async () => {
     const { client, cache, read } = opened()
     await cache.fetchQuery(read.home())
     expect(client.getHome).toHaveBeenLastCalledWith({ cached: true })

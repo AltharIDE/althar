@@ -182,7 +182,7 @@ agent starts.
 | `actors` | 23 joins in 16 modules: `sessions/sessions.ts`, `sessions/turns/turns.ts`, `workflow/busy/busy.ts`, `workflow/runs/{runs,capacity,recovery,lostLead,runShipping}.ts`, `workflow/changes/listening.ts`, `workflow/tasks/stopSaid.ts`, `workspace/launches/launches.ts`, `workspace/tasks/kinds.ts`, `connections/errands/errands.ts`, `store/threads/{notes,searchRows}.ts`, `read/queries/thread.ts` | R | Each tells the person's words from an agent's by `actors.kind` | Every turn, every message sent, every look for a place |
 | `devices` | `store/instance/instance.ts` | R, W | `Instance.layer` | Once at start; written on first launch |
 | `devices` | [api/clients/identities.ts](../../packages/runtime/src/api/clients/identities.ts) `register`, `findOn`, `list` | R, W | `RegisterClientDevice`, pairing (`devicePairings.ts`), `ListClientDevices`, and `check` (below) | On pairing; on each call from a paired device |
-| `devices` | [api/home.ts](../../packages/runtime/src/api/home.ts) `LeftHome` | W (`home_looked_at`) | `LeftHome` | Each time the person leaves Home |
+| `devices` | [api/workspace.ts](../../packages/runtime/src/api/workspace.ts) `LeftHome` | W (`home_looked_at`) | `LeftHome` | Each time the person leaves Home |
 | `devices` | [read/queries/home.ts](../../packages/runtime/src/read/queries/home.ts) `home` | R | `GetHome` | Each Home read |
 | `devices` | [read/queries/kit.ts](../../packages/runtime/src/read/queries/kit.ts) thread items' `answered_from` | R | `GetThreadItems` | Each thread read |
 | `devices` | [agents/tools/agentTools.ts](../../packages/runtime/src/agents/tools/agentTools.ts) `repositoryRoots` | R (the first device) | Tools and skills found in a project's repositories | Per session start |
@@ -368,7 +368,7 @@ live lane where it changes too often to keep.
 | A Copilot account's host | `accounts.ts` `login` (`copilot.cli.host:<account>`) | `SignInAccount` with a host | `agent_account` on the workspace's log |
 | A sign-in's ending dismissed | `planUsage.ts` `dismiss` (`sign_in_ending:<account>`) | `DismissSignInEnding` | With usage, below |
 | Agents' usage readings and weeks | `planUsage.ts` `keepUsage` | `PlanUsage.read`, every 5 minutes; `GetPlanUsage` | Today only on the live lane (`PlanUsage`). By the decision above, a kind for usage on the workspace's log, written when a reading the person sees changes |
-| When this device last left Home | [api/home.ts](../../packages/runtime/src/api/home.ts) `LeftHome` | `LeftHome` | Nothing: a field of the device, read with its own id ([What screens show](../plans/shape.md#what-screens-show)) |
+| When this device last left Home | [api/workspace.ts](../../packages/runtime/src/api/workspace.ts) `LeftHome` | `LeftHome` | Nothing: a field of the device, read with its own id ([What screens show](../plans/shape.md#what-screens-show)) |
 | A token's new expiry | `connections.ts` renewal | A token renewed | Nothing: no one shows it |
 | Commands' receipts, launches, the finder's queue, credited commits | `apiCommands.ts`, `instance.ts`, `finderIndex.ts`, `credit.ts` | | Nothing: the runtime's own |
 
@@ -414,7 +414,7 @@ Not tables, but spanning projects all the same, for 3.1 to place:
   code hosts' tokens, the Althar Cloud session and this computer's device key
   ([cloudAccount.ts](../../packages/runtime/src/connections/cloudAccount.ts)). The person's.
 - **The worker ledger**, a SQLite file of its own with 14 tables
-  ([api/workerHome/store.ts](../../packages/runtime/src/api/workerHome/store.ts)):
+  ([api/workerWorkspace/store.ts](../../packages/runtime/src/api/workerWorkspace/store.ts)):
   enrolled workers, the projects each may work on, and their runs. The
   workspace's; its rows already name their project where they have one.
 - **Agents' own folders and Althar's skill store** on disk: the person's, on

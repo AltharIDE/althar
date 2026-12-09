@@ -2,7 +2,7 @@
   "name": "@althar/client-store",
   "version": "0.0.0",
   "private": true,
-  "description": "What a client keeps of its home: the objects the feed sends, by kind and id; the collections screens show, each knowing how much of itself it holds; the presses held until what they caused arrives; and where it stands in each of the home's logs.",
+  "description": "What a client keeps of its workspace: the objects the feed sends, by kind and id; the collections screens show, each knowing how much of itself it holds; the presses held until what they caused arrives; and where it stands in each of the workspace's logs.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

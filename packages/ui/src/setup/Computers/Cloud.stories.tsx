@@ -6,7 +6,7 @@ import { CLOUD_AT_LIMIT, CLOUD_USE } from '../../fixtures/setup/computers'
 import { CloudPage } from './Cloud'
 
 /*
- * Althar Cloud's own page of Settings, for when a home has it: nothing in
+ * Althar Cloud's own page of Settings, for when a workspace has it: nothing in
  * the app does yet. Computers keeps a line for it (Setup/Computers, With
  * Althar Cloud) that opens it here.
  */

@@ -11,7 +11,7 @@ import { author, repository } from '../tests/repository'
 import { chooseFolder, launch, openMadeProject, shown, still, toFirstProject } from './support'
 
 /*
- * Moving to Althar from other tools (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"), in the
+ * Moving to Althar from other tools (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"), in the
  * built app: a repository Conductor and Orca made worktrees of, with Conductor's setup, and Claude Code's conversations
  * in it and in Conductor's worktree. The welcome's step after the project's shows a tile a tool, nothing taken; one
  * opens to pick inside; what is taken comes in as the welcome goes on: Conductor's worktree a task held Up next, in its
@@ -88,14 +88,14 @@ test('other tools’ worktrees, setup and conversations come in on the welcome, 
   git(repo, 'commit', '-q', '-m', 'Conductor’s setup')
   git(repo, 'push', '-q', 'origin', 'main')
   // Conductor's worktree, with a commit not pushed and a file not committed; Orca's, with one edit.
-  const lima = join(home, 'conductor', 'workspaces', 'kestrel', 'lima')
+  const lima = join(home, 'conductor', 'folders', 'kestrel', 'lima')
   mkdirSync(dirname(lima), { recursive: true })
   git(repo, 'worktree', 'add', '-q', '-b', 'feature/checkout-retry', lima)
   write(join(lima, 'retry.ts'), 'export const retry = 3\n')
   git(lima, 'add', '.')
   git(lima, 'commit', '-q', '-m', 'Retry the checkout')
   write(join(lima, 'notes.md'), 'not yet\n')
-  const orca = join(home, 'orca', 'workspaces', 'kestrel', 'fix-flaky-login')
+  const orca = join(home, 'orca', 'folders', 'kestrel', 'fix-flaky-login')
   mkdirSync(dirname(orca), { recursive: true })
   git(repo, 'worktree', 'add', '-q', '-b', 'fix/flaky-login', orca)
   write(join(orca, 'README.md'), '# kestrel, edited\n')

@@ -6,7 +6,7 @@ import { parse as parseJsonc } from 'jsonc-parser'
 
 /*
  * The setup other tools keep for a repository's new worktrees, read from
- * the person's checkout (docs/decisions/workspaces-and-runs.md, "Bringing in
+ * the person's checkout (docs/decisions/folders-and-runs.md, "Bringing in
  * other tools' work"), as each tool's own code reads it:
  *
  * - Conductor: `conductor.json`'s `scripts.setup`, or `.conductor/settings.toml`'s

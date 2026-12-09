@@ -206,7 +206,7 @@ describe('the halftone mark', () => {
   })
 })
 
-describe('the home at rest', () => {
+describe('the workspace at rest', () => {
   it('names itself by its title, and leaves when told', () => {
     const onLeft = vi.fn()
     const { getByRole, rerender } = render(<HomeRest title="All quiet" note="Nothing needs you." onLeft={onLeft} />)

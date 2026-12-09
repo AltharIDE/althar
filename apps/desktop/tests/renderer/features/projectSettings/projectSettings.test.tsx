@@ -759,7 +759,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(sheet('Notes').getAllByRole('listitem')).toHaveLength(1))
   })
 
-  it('offers Remove on another computer’s home as on this one, and none on a home too old to take it from here', async () => {
+  it('offers Remove on another computer’s workspace as on this one, and none on a workspace too old to take it from here', async () => {
     windowAt('/projects/p1', { connection: remoteConnection() })
     await waitFor(() => expect(tabNamed('kestrel')).toBeTruthy())
     expect((await openSettings()).getByRole('button', { name: 'Remove from Althar…' })).toBeTruthy()

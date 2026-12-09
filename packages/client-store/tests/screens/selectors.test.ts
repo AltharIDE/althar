@@ -130,7 +130,7 @@ describe('what a screen reads of the store', () => {
     }
     store.read([other], answer(12, [range([own(OTHER, 11), card('task_00', 11, { projectId: OTHER }), asking, away], { log: OTHER })]), 0)
     const read = home()(store.getSnapshot())
-    // Settled cards aren't on Home, nor one the home says isn't.
+    // Settled cards aren't on Home, nor one the workspace says isn't.
     assert.deepStrictEqual(ids(read.cards), ['task_00', 'task_01', 'task_02', 'task_05'])
     // The projects' own cards' calls, which aren't on Home themselves, and each task's on it.
     assert.deepStrictEqual(

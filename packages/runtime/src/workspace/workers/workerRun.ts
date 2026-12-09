@@ -39,10 +39,10 @@ export const workerRunRefusal = (input: {
     if (enrolled?.busy !== true && listed?.busy !== true) return undefined
     const sql = yield* SqlClient.SqlClient
     const [holder] =
-      enrolled?.workspaceId === undefined
+      enrolled?.folderId === undefined
         ? []
         : yield* sql<{ taskId: string; title: string }>`
-            SELECT t.id AS task_id, t.title FROM workspaces w JOIN tasks t ON t.id = w.task_id WHERE w.id = ${enrolled.workspaceId}`
+            SELECT t.id AS task_id, t.title FROM folders w JOIN tasks t ON t.id = w.task_id WHERE w.id = ${enrolled.folderId}`
     if (holder?.taskId === input.taskId) return `${name} is still stopping this task’s last run there. Run it again in a moment.`
     // Its release runs one task at a time: a newer one runs them side by side.
     return holder === undefined
@@ -72,7 +72,7 @@ export const workerRunOpening = (input: {
     if (worker === undefined) return yield* failed(`${name} isn’t connected. Start it again, or run this once it’s back.`)
     const repositories = yield* sql<TaskRepository>`
       SELECT b.display_name AS name, w.path AS worktree, b.folder AS within
-      FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+      FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.task_id = ${taskId} AND w.device_id = ${input.deviceId} AND w.state = 'ready' AND w.access = 'write'
       ORDER BY b.created_at, b.rowid`.pipe(Effect.orDie)
     const [first] = repositories
@@ -101,7 +101,7 @@ export const workerRunOpening = (input: {
       worker: name,
     }).pipe(Effect.mapError(failed))
     return {
-      workspaceId: opening.workspaceId,
+      folderId: opening.folderId,
       worktree: first.worktree,
       providerId,
       toolPort: input.toolPort,

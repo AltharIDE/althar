@@ -24,13 +24,13 @@ import { caughtUp, type Edit, editKey, type Holding, type Press, type Said, show
 import { type CollectionView, EMPTY, type Snapshot } from './snapshot'
 
 /*
- * The client's store (docs/plans/sync.md, "One store for every client"): the objects as the home said them, by kind
+ * The client's store (docs/plans/sync.md, "One store for every client"): the objects as the workspace said them, by kind
  * and id; the collections screens hold, each knowing how much of itself it holds and as of where; the presses held; and
- * where it stands in each of the home's logs. A screen reads it at one moment (`getSnapshot`) and hears when it moves
+ * where it stands in each of the workspace's logs. A screen reads it at one moment (`getSnapshot`) and hears when it moves
  * (`subscribe`), as React's `useSyncExternalStore` reads a store.
  *
- * Everything the home says goes in whole, in one update: a batch of the feed (`heard`), with its objects, the changes
- * it couldn't send objects for marking what they touched out of date, a log the home can't go on with truncating its
+ * Everything the workspace says goes in whole, in one update: a batch of the feed (`heard`), with its objects, the changes
+ * it couldn't send objects for marking what they touched out of date, a log the workspace can't go on with truncating its
  * collections, and each press whose cause arrived letting go in the same update; a read of collections (`read`), each
  * part read taking the place of what was held there. Nothing here waits or reads a clock: what drives it
  * (sync/driver.ts) says the time where it matters.
@@ -41,10 +41,10 @@ import { type CollectionView, EMPTY, type Snapshot } from './snapshot'
  * sync that confirms it is on its way, so both show together. The code here is this store's own.
  */
 
-/** The number each kind of object is worked out by, as the home said it (`ConnectionInfo.projections`). */
+/** The number each kind of object is worked out by, as the workspace said it (`ConnectionInfo.projections`). */
 export type Projections = Readonly<Record<string, number>>
 
-/** What a collection needs from the home: its newest part, an older page, or what moved in it since it was current. */
+/** What a collection needs from the workspace: its newest part, an older page, or what moved in it since it was current. */
 export type Need =
   | { readonly key: CollectionKey; readonly want: 'newest' }
   | { readonly key: CollectionKey; readonly want: 'older'; readonly before: CollectionPlace }
@@ -121,8 +121,8 @@ export const makeStore = () => {
   /** How many presses held change each object, by key. */
   const pressed = new Map<string, number>()
   const positions = new Map<string, Omit<FeedPosition, 'log'>>()
-  let homeId: string | null = null
-  /** The newest change the feed brought, or a read said the home stood at as the store took its place from it. */
+  let workspaceId: string | null = null
+  /** The newest change the feed brought, or a read said the workspace stood at as the store took its place from it. */
   let cursor = 0
   /** The threads whose items the watch the store hears from sends: the rest are marked out of date as they change. */
   let watched: ReadonlySet<string> = new Set()
@@ -138,7 +138,7 @@ export const makeStore = () => {
   const inFlight = new Map<number, number>()
   /** How far what was said gone is forgotten: no read that lands can be older. */
   let pruned = 0
-  /** The collections the home has none of, by name: a change that touches one has it read again. */
+  /** The collections the workspace has none of, by name: a change that touches one has it read again. */
   const missing = new Set<string>()
 
   // What changed since it was last kept: all of it, until it is kept once or put back from what was.
@@ -174,8 +174,9 @@ export const makeStore = () => {
     return one
   }
 
-  /** The log whose changes move a collection: a thread's project's, or the home's for a thread of none. */
-  const logOf = (one: Held) => (one.key.of === 'items' ? (one.log ?? homeId) : one.key.of === 'projects' ? homeId : one.key.projectId)
+  /** The log whose changes move a collection: a thread's project's, or the workspace's for a thread of none. */
+  const logOf = (one: Held) =>
+    one.key.of === 'items' ? (one.log ?? workspaceId) : one.key.of === 'projects' ? workspaceId : one.key.projectId
 
   /** Out of date from a change it missed, where it held what was before it. */
   const outOfDate = (one: Held, at: number) => {
@@ -222,7 +223,7 @@ export const makeStore = () => {
 
   /**
    * What a collection needs: its newest part where none is read, or its log restarted; what it missed, where it is out of
-   * date or a press waits to see it read again; else nothing, nor for one the home has none of.
+   * date or a press waits to see it read again; else nothing, nor for one the workspace has none of.
    */
   const needsOf = (one: Held): Need | undefined => {
     const { key } = one
@@ -265,7 +266,7 @@ export const makeStore = () => {
       return one === undefined || one.from === undefined || one.staleFrom === null || one.staleFrom > at
     })
 
-  /** Whether the home's own of what a press made is here, as new as the change at `at` that named the press (presses.ts). */
+  /** Whether the workspace's own of what a press made is here, as new as the change at `at` that named the press (presses.ts). */
   const madeHere = (edit: Edit, holding: Holding, at: number) => {
     const made = edit.to(undefined)
     if (made === null) return true
@@ -276,7 +277,7 @@ export const makeStore = () => {
     }
     if (edit.made === undefined || edit.made === true) return currentThrough(names, at)
     const { madeAs } = edit.made
-    // Shown nowhere yet: nothing shows it in the home's own place either.
+    // Shown nowhere yet: nothing shows it in the workspace's own place either.
     if (names.every((name) => held.get(name)?.from === undefined)) return true
     return collectionsOf(made).some(({ key }) =>
       [...synced.under(parentFor(key))].some((one) => {
@@ -328,7 +329,7 @@ export const makeStore = () => {
       // The one where the store stands, heard again from a watch begun there: passed over.
       if (event.sequence === position.sequence && event.checkpoint === position.checkpoint) return
       // Any but the one after: the log went on without the store, or back under it, or is another history at the same
-      // place. Its collections are read again from that change, as where the home says it can't go on with the log.
+      // place. Its collections are read again from that change, as where the workspace says it can't go on with the log.
       if (event.sequence !== position.sequence + 1)
         return restart({
           _tag: 'SnapshotRequired',
@@ -348,7 +349,7 @@ export const makeStore = () => {
         if (holding.standing.at !== 'named') holding.standing = { at: 'named', cursor: event.cursor, since: now }
       }
     }
-    // What it touched that no object it came with says: all of it where it came with none (the home couldn't tell, or
+    // What it touched that no object it came with says: all of it where it came with none (the workspace couldn't tell, or
     // sent none of what was asked); with objects, only a thread's items the watch doesn't follow, worked out only where
     // it may touch one.
     const sent = event.objects !== undefined
@@ -365,7 +366,7 @@ export const makeStore = () => {
       const one = held.get(name)
       if (one !== undefined) outOfDate(one, event.cursor)
     }
-    // One the home had none of may be there now.
+    // One the workspace had none of may be there now.
     if (missing.size > 0)
       for (const key of touched) {
         const one = held.get(collectionName(key))
@@ -374,7 +375,7 @@ export const makeStore = () => {
   }
 
   /**
-   * A log the home can't go on with from where the store stood: each collection it moves shows what it held, out of date,
+   * A log the workspace can't go on with from where the store stood: each collection it moves shows what it held, out of date,
    * until its newest part is read again, which takes the place of all of it. One from another database may be of an
    * order gone back: every collection is read again, and what the store remembers by the order goes.
    */
@@ -479,8 +480,8 @@ export const makeStore = () => {
   }
 
   /**
-   * The home has no such thread or project: what was held of it goes, and it shows as not read, asked again only once a
-   * screen holds it anew or a change touches it. Never as empty: an empty one is one the home has.
+   * The workspace has no such thread or project: what was held of it goes, and it shows as not read, asked again only once a
+   * screen holds it anew or a change touches it. Never as empty: an empty one is one the workspace has.
    */
   const notFound = (ask: CollectionAsk, at: number, mark: number) => {
     const one = held.get(collectionName(ask.key))
@@ -634,9 +635,9 @@ export const makeStore = () => {
   }
 
   const positionsNow = (): FeedPositions | null =>
-    homeId === null
+    workspaceId === null
       ? null
-      : { homeId, logs: [...positions].map(([log, place]) => ({ log, sequence: place.sequence, checkpoint: place.checkpoint })) }
+      : { workspaceId, logs: [...positions].map(([log, place]) => ({ log, sequence: place.sequence, checkpoint: place.checkpoint })) }
 
   /** A collection as kept between runs; none for one that must be read again whatever it held. */
   const keptOf = (one: Held): KeptCollection | undefined =>
@@ -678,7 +679,7 @@ export const makeStore = () => {
 
     /**
      * Where the store stands as a read is asked, which it is given back with the answer: a read asked before a log
-     * restarted can't stand for what the log missed, wherever the home's order stood as it was read. Until it lands or
+     * restarted can't stand for what the log missed, wherever the workspace's order stood as it was read. Until it lands or
      * fails, nothing said gone since the feed stood here is forgotten: it may land that old.
      */
     mark: () => {
@@ -689,7 +690,7 @@ export const makeStore = () => {
 
     /**
      * Collections read, whole, as asked (`sent`, its mark; a mark of its own where none is given): each part takes the
-     * place of what was held there. One the home has none of shows as not read; one answered in a way this client
+     * place of what was held there. One the workspace has none of shows as not read; one answered in a way this client
      * doesn't know, as failed.
      */
     read(asks: ReadonlyArray<CollectionAsk>, answer: CollectionsRead, now: number, sent?: number) {
@@ -698,8 +699,8 @@ export const makeStore = () => {
       // The first read says where the watch starts, and the store stands there: a read that lands older is behind it,
       // and out of date from just after where it was made. A later one says nothing of it: a log begun since comes on the
       // feed from its start, and one the store holds no place in is read again (`unheld`).
-      if (homeId === null) {
-        homeId = answer.positions.homeId
+      if (workspaceId === null) {
+        workspaceId = answer.positions.workspaceId
         for (const position of answer.positions.logs)
           positions.set(position.log, { sequence: position.sequence, checkpoint: position.checkpoint })
         cursor = Math.max(cursor, answer.cursor)
@@ -736,7 +737,7 @@ export const makeStore = () => {
     },
     watched: (): ReadonlySet<string> => watched,
 
-    /** Shows a press at once, over what the home last said, until what it caused arrives. */
+    /** Shows a press at once, over what the workspace last said, until what it caused arrives. */
     press(press: Press, now: number) {
       if (holdings.has(press.commandId)) return
       holdings.set(press.commandId, { press, standing: { at: 'sent', since: now }, caused: new Set() })
@@ -749,7 +750,7 @@ export const makeStore = () => {
       commit()
     },
 
-    /** The home took a press: it waits for what it caused or, named by nothing, for its time. */
+    /** The workspace took a press: it waits for what it caused or, named by nothing, for its time. */
     answered(commandId: string, now: number) {
       const holding = holdings.get(commandId)
       if (holding?.standing.at === 'sent') holding.standing = { at: 'answered', since: now }
@@ -757,13 +758,13 @@ export const makeStore = () => {
       commit()
     },
 
-    /** The home refused a press, by a code: what it showed is taken back at once. */
+    /** The workspace refused a press, by a code: what it showed is taken back at once. */
     refused(commandId: string) {
       takeBack(commandId)
       commit()
     },
 
-    /** A press lost on the way, whether the home has it unknown: it stays, until it is named or its time is out. */
+    /** A press lost on the way, whether the workspace has it unknown: it stays, until it is named or its time is out. */
     lost(commandId: string, now: number) {
       const holding = holdings.get(commandId)
       if (holding?.standing.at === 'sent') holding.standing = { at: 'lost', since: now }
@@ -795,7 +796,7 @@ export const makeStore = () => {
       })
     },
 
-    /** A screen holds a collection, which is shown from then, read or not; one the home had none of is asked again. */
+    /** A screen holds a collection, which is shown from then, read or not; one the workspace had none of is asked again. */
     hold(key: CollectionKey) {
       const one = collection(key)
       one.holders += 1
@@ -833,7 +834,7 @@ export const makeStore = () => {
       commit()
     },
 
-    /** What a collection needs from the home to be current: nothing, where it is, or the home has none of it. */
+    /** What a collection needs from the workspace to be current: nothing, where it is, or the workspace has none of it. */
     needs(key: CollectionKey): Need | undefined {
       const one = held.get(collectionName(key))
       return one === undefined ? { key, want: 'newest' } : needsOf(one)
@@ -855,11 +856,11 @@ export const makeStore = () => {
     holders: (key: CollectionKey): number => held.get(collectionName(key))?.holders ?? 0,
 
     /**
-     * The home refused where the store stands whole, its places another home's or another database's: it starts over,
+     * The workspace refused where the store stands whole, its places another workspace's or another database's: it starts over,
      * every collection showing what it held until it is read again, and the watch goes on from where those reads stand.
      */
     startOver() {
-      homeId = null
+      workspaceId = null
       positions.clear()
       unkeptStanding = true
       truncate(undefined)
@@ -875,13 +876,13 @@ export const makeStore = () => {
         .toSorted((a, b) => a.usedAt - b.usedAt)
         .map((one) => one.key),
 
-    /** Where the store stands in each of the home's logs; none before anything was read. */
+    /** Where the store stands in each of the workspace's logs; none before anything was read. */
     positions: positionsNow,
     cursor: () => cursor,
     /** How many objects it keeps as gone, for a read that may land older: what a test holds to forgetting them. */
     keptGone: () => synced.goneCount(),
 
-    /** The numbers each kind is worked out by, as the home says them: a kind whose number moved is let go, and read afresh. */
+    /** The numbers each kind is worked out by, as the workspace says them: a kind whose number moved is let go, and read afresh. */
     projections(said: Projections) {
       for (const kind of OBJECT_KINDS) {
         const was = projections[kind]
@@ -945,7 +946,7 @@ export const makeStore = () => {
 
     /** What was kept, put back before anything is heard: what changed since, the feed says from where it stood. */
     restore(state: KeptState) {
-      homeId = state.positions?.homeId ?? null
+      workspaceId = state.positions?.workspaceId ?? null
       for (const position of state.positions?.logs ?? [])
         positions.set(position.log, { sequence: position.sequence, checkpoint: position.checkpoint })
       cursor = state.cursor

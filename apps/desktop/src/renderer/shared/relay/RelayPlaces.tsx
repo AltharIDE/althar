@@ -4,7 +4,7 @@ import { SignInCode } from '@althar/ui/screens'
 import { RelayBand, RelayCard, RelayOffer } from '@althar/ui/setup'
 
 import { type CloudSignInModel, useCloudSignIn } from '../account/useCloudSignIn'
-import { useWindowHome } from '../../features/homes/windowHome'
+import { useWindowWorkspace } from '../../features/workspaces/windowWorkspace'
 import { usePairedPhones } from '../../features/phones/usePairing'
 import { useRelay } from './useRelay'
 import { useFeature } from '../window/features'
@@ -13,7 +13,7 @@ import { useFeature } from '../window/features'
  * Reach this computer from anywhere, where the window offers it (direction B, the wire): its setting on Settings › Your
  * account, the band at the head of Computers, and the line at the foot of Pair a phone and Add a worker. Each signs in
  * in place, its code under it as Your account draws one, and turns the relay on there and then. Only in this computer's
- * own window: another home's relay isn't this computer's sign-in to turn on, and a home that runs none offers none.
+ * own window: another workspace's relay isn't this computer's sign-in to turn on, and a workspace that runs none offers none.
  */
 
 const HERE = { name: device.This }
@@ -41,7 +41,7 @@ export function RelayOfferHere({ at }: { at: 'phone' | 'worker' }) {
 /** The relay as this window offers it: none where its home isn't this computer's own. */
 const useRelayHere = () => {
   const relay = useRelay()
-  const standalone = useWindowHome().standalone
+  const standalone = useWindowWorkspace().standalone
   return standalone ? { ...relay, view: null } : relay
 }
 
@@ -62,7 +62,7 @@ const codeOf = (signIn: CloudSignInModel) => {
   )
 }
 
-/** What the home refused of a press, said once under it. */
+/** What the workspace refused of a press, said once under it. */
 const Refused = ({ problem }: { problem: string | null }) =>
   problem === null ? null : (
     <Problem as="div" size="small">

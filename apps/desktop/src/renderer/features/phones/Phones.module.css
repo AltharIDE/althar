@@ -1,4 +1,4 @@
-/* The phones a home has paired, under the code. */
+/* The phones a workspace has paired, under the code. */
 .paired {
   display: grid;
   gap: 6px;

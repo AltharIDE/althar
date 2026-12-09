@@ -16,7 +16,7 @@ import { serviceOfProduct } from '../connections/ways'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
-import { useHomeName } from '../homes/useHomes'
+import { useWorkspaceName } from '../workspaces/useWorkspaces'
 import { HEADING } from '../projectSettings/sections'
 import { CloneInto } from './CloneInto'
 import s from './Repositories.module.css'
@@ -31,7 +31,7 @@ import type { RepositoriesModel } from './useRepositories'
  * section connects a tracker.
  */
 
-/** Where a clone is, said of the home a window on another computer is on: on runner-1, not this Mac. */
+/** Where a clone is, said of the workspace a window on another computer is on: on runner-1, not this Mac. */
 const placedOn = (home: string) => ({
   here: `On ${home}`,
   elsewhere: `Not on ${home}`,
@@ -142,8 +142,8 @@ export function Repositories({
   onConnect: (opening: Opening) => void
 }) {
   const { client } = useServices()
-  const where = useHomeName()
-  // Put on a host only where this window may: an older home doesn't let a window on another computer.
+  const where = useWorkspaceName()
+  // Put on a host only where this window may: an older workspace doesn't let a window on another computer.
   const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   // A repository only on this computer being put on a host: which, and through which connection.
   const [putting, setPutting] = useState<{ readonly repository: string; readonly connection: string } | null>(null)
@@ -184,7 +184,7 @@ export function Repositories({
         : { putOnHost: putOnHostIn(model.projectId, repositories, connections, putting, setPutting, onConnect) })}
       {...(model.error === null && toward.failed === null ? {} : { error: model.error ?? toward.failed?.message })}
       headingLevel={HEADING.part}
-      // Where each clone is: this computer, or the home the window is on, by its name.
+      // Where each clone is: this computer, or the workspace the window is on, by its name.
       mapText={{ ...text.map, ...(where.remote ? placedOn(where.name) : {}) }}
     />
   )

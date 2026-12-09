@@ -1,6 +1,6 @@
 import { Effect, Exit, Scope } from 'effect'
 
-import { type HeardEvent, type HeardLiveLaneEvent, PRESENCE_LASTS } from '../api/home'
+import { type HeardEvent, type HeardLiveLaneEvent, PRESENCE_LASTS } from '../api/workspace'
 import type { ItemObject } from '../sync/objects'
 import { refusedAs } from '../versions/refusals'
 import { changesIn, ensure, hearing, same } from './hearing'

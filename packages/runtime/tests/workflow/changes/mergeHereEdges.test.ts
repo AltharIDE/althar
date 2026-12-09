@@ -48,7 +48,7 @@ const plainTask = Effect.gen(function* () {
   })
   const sql = yield* SqlClient.SqlClient
   const [worktree] = yield* sql<{ slug: string; path: string }>`
-    SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+    SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
   return { root, projectId: project.projectId as ProjectId, task, slug: worktree?.slug ?? '', worktree: worktree?.path ?? '' }
 })
 

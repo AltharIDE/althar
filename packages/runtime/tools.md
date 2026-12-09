@@ -435,7 +435,7 @@ Adds an issue a task comes from, beside those it came from already, on any track
 
 ### add_part
 
-Adds a part to a task when it needs one, with why (a task is a conversation plus parts): workspace, a worktree with its branch for a chat or quick task that has to write (it takes its branch where it stands), or, with name, another change beside its first; checked_by, a review of its own work before it ships, as change_part puts it on; reviewing, a review of a related pull request (pull_request); output, a pull request it follows as a change of its own (pull_request). It acts at once; a change you make on your way folds into your work, and only one someone else made gets a line of its own.
+Adds a part to a task when it needs one, with why (a task is a conversation plus parts): folder, a worktree with its branch for a chat or quick task that has to write (it takes its branch where it stands), or, with name, another change beside its first; checked_by, a review of its own work before it ships, as change_part puts it on; reviewing, a review of a related pull request (pull_request); output, a pull request it follows as a change of its own (pull_request). It acts at once; a change you make on your way folds into your work, and only one someone else made gets a line of its own.
 
 ```json
 {
@@ -452,7 +452,7 @@ Adds a part to a task when it needs one, with why (a task is a conversation plus
     "part": {
       "type": "string",
       "enum": [
-        "workspace",
+        "folder",
         "checked_by",
         "reviewing",
         "output"
@@ -1695,7 +1695,7 @@ Changes who leads or reviews a task, as its Change the team dialog does, at any 
 
 ### change_part
 
-Changes one of a task’s parts, with why, any task’s, your own included, either way and at any time, on the person’s word, in plain words or by voice (a task is a conversation plus parts): act at once, and say what you did in a line; never ask them again. preset gives it another preset’s parts all at once, by name as list_presets names it: a prototype the person wants built becomes a Change (a reviewer added, the project’s pull request ending, and a worktree with its branch where it had none), a change steps back into a Prototype (no review, so none runs and its card drops the step; ending with its branch, so nothing more goes up; an open pull request staying as it is, for the same task to carry on in once it is a Change again) or a Chat (no review, nothing going up, on Scratch), a chat becomes a Change; its lead stays (change_lead changes it). When the person names a reviewer or effort while choosing a preset, pass review in this same call so no other reviewer is selected first. checked_by puts a review of its own work on before it ships, by review’s model or, left out, the one its plan had or the project’s rules pick, or changes its reviewer; null takes it off, one under way stopping. ending: here (nothing goes up until it ships), branch (its branch pushed, no pull request; while one is open it stays as it is and nothing more goes to it, its work waiting on the branch here), draft or ready (a pull request: an open one carries on, and an open draft is marked ready). Never start a new task to change a task’s shape: change its parts here. Where the ending is a pull request and its work isn’t up, Ship runs its review and opens it: ship ships it now, as ship_task does, where the person asked for it to go up. workspace moves it between a worktree and Local (to: worktree or checkout; it waits for the lead’s turn to end, and asks the person before taking their checkout off a branch of their own), where it runs, at any stage (runs_on: the home, or a worker by its name or id): a plan counting down or held is placed there as its card’s Runs on places it, a held one staying held, or any free worker (any); one under way moves between the home and its workers or between workers, its work coming along (model, where the lead’s isn’t offered there, one that is), or points it at another branch to work toward (toward, null for the default); shelf puts it on Scratch or on the board. Running an outside author’s code is the person’s word alone: suggest Run it to them. Whenever a task’s scope or shape changes, check whether its title still says what it does now, including a prototype becoming a real change or a change becoming a prototype or chat. If the title is out of date, call rename_task with its id or slug and a concise title for the work now, without asking the person again. An open pull request Althar opened for it follows the new title by the project’s naming. Keep a title that still fits.
+Changes one of a task’s parts, with why, any task’s, your own included, either way and at any time, on the person’s word, in plain words or by voice (a task is a conversation plus parts): act at once, and say what you did in a line; never ask them again. preset gives it another preset’s parts all at once, by name as list_presets names it: a prototype the person wants built becomes a Change (a reviewer added, the project’s pull request ending, and a worktree with its branch where it had none), a change steps back into a Prototype (no review, so none runs and its card drops the step; ending with its branch, so nothing more goes up; an open pull request staying as it is, for the same task to carry on in once it is a Change again) or a Chat (no review, nothing going up, on Scratch), a chat becomes a Change; its lead stays (change_lead changes it). When the person names a reviewer or effort while choosing a preset, pass review in this same call so no other reviewer is selected first. checked_by puts a review of its own work on before it ships, by review’s model or, left out, the one its plan had or the project’s rules pick, or changes its reviewer; null takes it off, one under way stopping. ending: here (nothing goes up until it ships), branch (its branch pushed, no pull request; while one is open it stays as it is and nothing more goes to it, its work waiting on the branch here), draft or ready (a pull request: an open one carries on, and an open draft is marked ready). Never start a new task to change a task’s shape: change its parts here. Where the ending is a pull request and its work isn’t up, Ship runs its review and opens it: ship ships it now, as ship_task does, where the person asked for it to go up. folder moves it between a worktree and Local (to: worktree or checkout; it waits for the lead’s turn to end, and asks the person before taking their checkout off a branch of their own), where it runs, at any stage (runs_on: the workspace itself, or one of its workers by its name or id): a plan counting down or held is placed there as its card’s Runs on places it, a held one staying held, or any free worker (any); one under way moves between the workspace and its workers or between workers, its work coming along (model, where the lead’s isn’t offered there, one that is), or points it at another branch to work toward (toward, null for the default); shelf puts it on Scratch or on the board. Running an outside author’s code is the person’s word alone: suggest Run it to them. Whenever a task’s scope or shape changes, check whether its title still says what it does now, including a prototype becoming a real change or a change becoming a prototype or chat. If the title is out of date, call rename_task with its id or slug and a concise title for the work now, without asking the person again. An open pull request Althar opened for it follows the new title by the project’s naming. Keep a title that still fits.
 
 ```json
 {
@@ -1715,7 +1715,7 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
         "preset",
         "checked_by",
         "ending",
-        "workspace",
+        "folder",
         "shelf"
       ]
     },
@@ -1768,7 +1768,7 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
     },
     "runs_on": {
       "type": "string",
-      "description": "For workspace: the home, one of its workers by name or id, or, before it starts, any free worker (any)."
+      "description": "With the folder part, where it runs: the workspace itself, one of its workers by name or id, or, before it starts, any free worker (any)."
     },
     "model": {
       "type": "string",
@@ -1776,7 +1776,7 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
     },
     "from_last_turn": {
       "type": "boolean",
-      "description": "With runs_on, on the person’s word: move from what its last turn brought home, where the worker it runs on can’t bring the rest."
+      "description": "With runs_on, on the person’s word: move from what its last turn brought back, where the worker it runs on can’t bring the rest."
     },
     "toward": {
       "anyOf": [
@@ -2847,7 +2847,7 @@ Drafts a task for a change: its title, saying what should change in a few words 
     },
     "runs_on": {
       "type": "string",
-      "description": "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+      "description": "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
     }
   },
   "required": [
@@ -4825,7 +4825,7 @@ Proposes a drafted task's plan: the model that implements it (its lead), with wh
     },
     "runs_on": {
       "type": "string",
-      "description": "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+      "description": "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
     },
     "waits_for": {
       "type": "array",
@@ -5698,7 +5698,7 @@ Records how your repository's folder gets ready to work in, for Althar to do the
 
 ### remove_part
 
-Removes one of a task’s parts, with why; it loses nothing: workspace, a change’s folder (name), what it hadn’t committed committed first and its branch staying (Drop it), or the task’s only worktree, which moves down to a copy; checked_by, its review (one under way stops, findings filed stay, and nothing reads it after the merge either; skip_review skips only this round); ending, its pull request, back to its branch (an open one closed, its branch staying); reviewing, a pull request it reviews (pull_request), refused while its draft was never posted, for the person to post or discard; output, a pull request it follows (pull_request), left open on its host. Its folder goes once it’s settled, its branch staying.
+Removes one of a task’s parts, with why; it loses nothing: folder, a change’s folder (name), what it hadn’t committed committed first and its branch staying (Drop it), or the task’s only worktree, which moves down to a copy; checked_by, its review (one under way stops, findings filed stay, and nothing reads it after the merge either; skip_review skips only this round); ending, its pull request, back to its branch (an open one closed, its branch staying); reviewing, a pull request it reviews (pull_request), refused while its draft was never posted, for the person to post or discard; output, a pull request it follows (pull_request), left open on its host. Its folder goes once it’s settled, its branch staying.
 
 ```json
 {
@@ -5715,7 +5715,7 @@ Removes one of a task’s parts, with why; it loses nothing: workspace, a change
     "part": {
       "type": "string",
       "enum": [
-        "workspace",
+        "folder",
         "checked_by",
         "ending",
         "reviewing",
@@ -5724,7 +5724,7 @@ Removes one of a task’s parts, with why; it loses nothing: workspace, a change
     },
     "name": {
       "type": "string",
-      "description": "For workspace: the change whose folder goes; the task’s only worktree without one."
+      "description": "For folder: the change whose folder goes; the task’s only worktree without one."
     },
     "pull_request": {
       "type": "string"
@@ -6935,7 +6935,7 @@ Starts something small at once, without a plan: trying something out, checking h
     },
     "runs_on": {
       "type": "string",
-      "description": "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+      "description": "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
     }
   },
   "required": [

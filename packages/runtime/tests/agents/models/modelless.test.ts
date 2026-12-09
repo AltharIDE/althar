@@ -154,7 +154,7 @@ describe('an agent that offers no choice of model', () => {
       const { project, task: created } = yield* task('Run the checkout tests')
       yield* policies.set(project.projectId, { permissions: 'coordinator', allowEverything: false, alwaysAsk: [] }, instance.personId)
       yield* sessions.start({ threadId: project.coordinatorThreadId, agentId: 'opencode' })
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       const projectId = Schema.decodeUnknownSync(Ids.project.schema)(project.projectId)
       const judged = yield* (yield* PermissionJudge).judge({
         projectId,
@@ -173,7 +173,7 @@ describe('an agent that offers no choice of model', () => {
           ],
         },
         rules: ruleSetOf((yield* policies.current(projectId)).rules),
-        workspace: { worktree: workspace?.path ?? '', defaultBranch: 'main' },
+        folder: { worktree: folder?.path ?? '', defaultBranch: 'main' },
       })
       assert.deepStrictEqual([judged.decision, judged.agentId, judged.model], ['allow', 'opencode', null])
     }).pipe(Effect.provide(withQueries())),

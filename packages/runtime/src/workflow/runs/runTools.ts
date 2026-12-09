@@ -296,7 +296,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           if (ahead === 0) continue
           const [open] = yield* sql<{ n: number }>`
               SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url
-              WHERE c.workspace_id = ${worktree.id} AND l.state = 'open'`
+              WHERE c.folder_id = ${worktree.id} AND l.state = 'open'`
           if ((open?.n ?? 0) > 0) continue
           const [before] = yield* sql<{ n: number }>`
               SELECT count(*) AS n FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
@@ -632,9 +632,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         if ((end === 'draft' || end === 'ready') && !quiet && !answered) {
           // A round's work after its task's pull request merged or closed goes in a new one, described from what came since.
           const after = round === undefined ? [] : yield* changes.unshipped(current.taskId).pipe(Effect.orElseSucceed(() => []))
-          const since = Object.fromEntries(
-            after.flatMap((one) => (one.openedAt === null ? [] : [[one.workspaceId, one.openedAt] as const])),
-          )
+          const since = Object.fromEntries(after.flatMap((one) => (one.openedAt === null ? [] : [[one.folderId, one.openedAt] as const])))
           const undescribed = yield* undescribedOf(access.threadId, worktrees, kept, since)
           if (undescribed.length > 0) {
             givenBefore.delete(access.threadId)

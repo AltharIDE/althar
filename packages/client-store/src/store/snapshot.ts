@@ -25,7 +25,7 @@ export interface CollectionView<A = CardObject | ItemObject | ProjectObject> {
    * in a moment, and shows what it held meanwhile, or its outline, never as empty.
    */
   readonly failed: boolean
-  /** The home has no such thread or project: not read, and asked again only once held anew or touched by a change. */
+  /** The workspace has no such thread or project: not read, and asked again only once held anew or touched by a change. */
   readonly missing: boolean
   /** Its version as read, for a collection its record rewrites. */
   readonly version: number | null

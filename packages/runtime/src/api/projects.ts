@@ -13,7 +13,7 @@ import { publishRepository } from '../workflow/changes/publish'
 import { refreshRemotes } from '../connections/codeHosts/recordedRemotes'
 import { Connections } from '../connections/connections'
 import { Folders } from '../workspace/projects/folders'
-import { homeFolders } from './clients/homeFolders'
+import { workspaceFolders } from './clients/workspaceFolders'
 import { vocabulary } from '../workspace/projects/vocabulary'
 import { conventionsOnBase } from '../policy/conventions'
 import { Instance } from '../store/instance/instance'
@@ -125,7 +125,7 @@ export const projectsHandlers = ({ actorId, api, positioned, envelope, personHom
           .pipe(Effect.mapError(() => new CloneRefused({ reason: 'not_found', remote, host: ref.host })))
         return { remote, host: ref.host, folder: cloneFolderOf(ref.path), target: yield* found.host.pushTarget(repository) }
       })
-    const onHome = homeFolders((path, kind) => folders.allow(path, kind), personHome)
+    const onHome = workspaceFolders((path, kind) => folders.allow(path, kind), personHome)
     const connections = yield* Connections
     const pullRequests = yield* Changes
     const screenshots = yield* PullRequestScreenshots
@@ -340,7 +340,7 @@ export const projectsHandlers = ({ actorId, api, positioned, envelope, personHom
             return { ...reading, repositories: [...reading.repositories] }
           }),
         ),
-      FindHomeFolders: () => api(onHome),
+      FindWorkspaceFolders: () => api(onHome),
       PlaceRepository: ({ grant, name }) => api(Effect.flatMap(folders.place(grant), (parent) => placeRepository(parent, name))),
       MakeRepository: ({ grant, name }) =>
         api(

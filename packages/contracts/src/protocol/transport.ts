@@ -201,7 +201,7 @@ export const serverProtocol = (port: PortLike): Layer.Layer<RpcServer.Protocol> 
 export const untraced = { disableTracing: true } as const
 
 /**
- * An API client that refuses a call before it goes where `refused` says why: one its home doesn't have (`homeLacks`),
+ * An API client that refuses a call before it goes where `refused` says why: one its home doesn't have (`workspaceLacks`),
  * or doesn't take from this connection. The call fails with the refusal, a stream with it as it starts; every other
  * call goes as it would.
  */

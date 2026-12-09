@@ -21,10 +21,10 @@ import { fakeConnectors, hosted, repository, runtime, until } from '../../suppor
 
 /*
  * A task whose lead worked on a worker, with its last work still there: the
- * worker isn't connected, so it hasn't come home. Nothing of the home's copy
+ * worker isn't connected, so it hasn't come back. Nothing of the workspace's copy
  * behind it ships, merges or is pushed, nor does its folder go once it is
  * finished, until it has; its card says why, and reads not ready to accept.
- * Once it has come home, each goes as it would.
+ * Once it has come back, each goes as it would.
  */
 
 const workerId = 'wrk_' + '7'.repeat(32)
@@ -42,12 +42,12 @@ const hermes: ProjectWorker = {
   },
 }
 
-/** What the home is told of a task's work its worker kept while it wasn't connected: why its last changes aren't here. */
-const KEPT = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+/** What the workspace is told of a task's work its worker kept while it wasn't connected: why its last changes aren't here. */
+const KEPT = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back. Ship and Merge wait for it.'
 
 /**
- * A worker that keeps the task's last work while it isn't connected, as the home's record of it says, and sends it
- * home once it is (`back`): until then, a checkpoint asked of it fails.
+ * A worker that keeps the task's last work while it isn't connected, as the workspace's record of it says, and sends it
+ * workspace once it is (`back`): until then, a checkpoint asked of it fails.
  */
 const keeping = () => {
   let connected = false
@@ -116,28 +116,28 @@ const ship = (taskId: string) =>
   })
 
 describe('a task whose last work is still on its worker', () => {
-  it.live('holds Ship, its card saying why and not ready to accept, and ships once the work has come home', () => {
+  it.live('holds Ship, its card saying why and not ready to accept, and ships once the work has come back', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)
     const worker = keeping()
     return Effect.gen(function* () {
       const { projectId, taskId, threadId } = yield* opened(working, '')
       yield* placed(taskId, threadId)
-      // What the lead committed since its pull request opened came home with an earlier sync, and waits to go up.
+      // What the lead committed since its pull request opened came back with an earlier sync, and waits to go up.
       const { path } = yield* worktreeOf(taskId)
       const pushed = git(bare, 'rev-parse', taskBranch(bare) ?? '')
       writeFileSync(join(path, 'retry.txt'), 'twice\n')
       git(path, 'add', '-A')
       git(path, 'commit', '-q', '-m', 'Retry twice')
       const [held] = yield* cards(projectId)
-      assert.strictEqual(held?.notHome, KEPT)
+      assert.strictEqual(held?.notInWorkspace, KEPT)
       assert.strictEqual(readyWordOf(held!), readyText.blocked)
-      assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotHome', 'kept', 'hermes-box'])
-      // Nothing of the home's copy went up.
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotInWorkspace', 'kept', 'hermes-box'])
+      // Nothing of the workspace's copy went up.
       assert.strictEqual(git(bare, 'rev-parse', taskBranch(bare) ?? ''), pushed)
       worker.back()
       const [home] = yield* cards(projectId)
-      assert.isUndefined(home?.notHome)
+      assert.isUndefined(home?.notInWorkspace)
       assert.notStrictEqual(readyWordOf(home!), readyText.blocked)
       yield* ship(taskId)
       yield* until(
@@ -147,7 +147,7 @@ describe('a task whose last work is still on its worker', () => {
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 
-  it.live('holds the merge of its pull request, and merges once the work has come home', () => {
+  it.live('holds the merge of its pull request, and merges once the work has come back', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)
     const worker = keeping()
@@ -158,7 +158,7 @@ describe('a task whose last work is still on its worker', () => {
       const url = card?.change?.url ?? ''
       const head = git(bare, 'rev-parse', taskBranch(bare) ?? '')
       const changes = yield* Changes
-      assert.deepStrictEqual(tagOf(yield* Effect.flip(changes.merge(taskId, head, url))), ['NotHome', 'kept', 'hermes-box'])
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(changes.merge(taskId, head, url))), ['NotInWorkspace', 'kept', 'hermes-box'])
       assert.strictEqual((yield* cards(projectId))[0]?.change?.state, 'open')
       worker.back()
       yield* changes.merge(taskId, head, url)
@@ -166,7 +166,7 @@ describe('a task whose last work is still on its worker', () => {
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 
-  it.live('holds its merge here, and merges once the work has come home', () => {
+  it.live('holds its merge here, and merges once the work has come back', () => {
     const working = repository()
     const worker = keeping()
     return Effect.gen(function* () {
@@ -175,7 +175,7 @@ describe('a task whose last work is still on its worker', () => {
       const taskId = ready?.taskId ?? ''
       yield* placed(taskId, ready?.threadId ?? '')
       const main = git(working, 'rev-parse', 'main')
-      assert.deepStrictEqual(tagOf(yield* Effect.flip(mergeHere(taskId))), ['NotHome', 'kept', 'hermes-box'])
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(mergeHere(taskId))), ['NotInWorkspace', 'kept', 'hermes-box'])
       assert.strictEqual(git(working, 'rev-parse', 'main'), main)
       worker.back()
       yield* mergeHere(taskId)
@@ -184,7 +184,7 @@ describe('a task whose last work is still on its worker', () => {
     }).pipe(Effect.provide(onRuntime(worker.platform)))
   })
 
-  it.live('keeps its folder once it is finished, by itself and by hand, and lets it go once the work has come home', () => {
+  it.live('keeps its folder once it is finished, by itself and by hand, and lets it go once the work has come back', () => {
     const worker = keeping()
     return Effect.gen(function* () {
       const projects = yield* Projects
@@ -196,8 +196,8 @@ describe('a task whose last work is still on its worker', () => {
         projectId: project.projectId,
         title: 'Add a retry',
       })
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-      const worktree = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+      const worktree = folder?.path ?? ''
       writeFileSync(join(worktree, 'retry.ts'), 'retry\n')
       git(worktree, 'add', '.')
       git(worktree, 'commit', '-q', '-m', 'Add a retry')
@@ -207,7 +207,7 @@ describe('a task whose last work is still on its worker', () => {
       assert.isTrue(existsSync(worktree))
       assert.deepStrictEqual((yield* cleanup.list).folders, [])
       const person = (yield* Instance).personId
-      assert.deepStrictEqual(tagOf(yield* Effect.flip(cleanup.remove(task.taskId, null, person))), ['NotHome', 'kept', 'hermes-box'])
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(cleanup.remove(task.taskId, null, person))), ['NotInWorkspace', 'kept', 'hermes-box'])
       assert.isTrue(existsSync(worktree))
       worker.back()
       yield* cleanup.sweep

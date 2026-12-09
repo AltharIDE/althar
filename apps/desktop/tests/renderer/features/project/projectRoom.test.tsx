@@ -178,7 +178,7 @@ describe('the Talk room’s model, once the thread is read', () => {
         { ...items.tool({ title: 'git fetch', toolKind: 'execute', status: 'in_progress' }), sequence: 3 + PAGE },
       ]
       getCoordinator.mockResolvedValue(coordinatorSnapshot({ session: { ...session, turnRunning: true }, items: newer, earlier: true }))
-      // The home says so, and the store reads it: the screen shows it as it shows again, its head read again with it.
+      // The workspace says so, and the store reads it: the screen shows it as it shows again, its head read again with it.
       act(() => emit(changed('thread_item', newer[0]!.id, 'thc')))
       mode = 'visible'
       rerender()
@@ -245,7 +245,7 @@ describe('the Talk room’s model, once the thread is read', () => {
     act(() => emit(streamed('m', 'Hello', 'thc')))
     expect(result.current.streaming.read().has('m')).toBe(true)
     getCoordinator.mockResolvedValue(coordinatorSnapshot({ items: [{ ...items.says('Hello there', 'claude-code', 'm'), sequence: 1 }] }))
-    // Said in full: the store reads it as the home says so.
+    // Said in full: the store reads it as the workspace says so.
     act(() => emit(changed('thread_item', 'm', 'thc')))
     await waitFor(() => expect(result.current.streaming.read().has('m')).toBe(false))
   })
@@ -301,7 +301,7 @@ describe('the Talk room’s model, once the thread is read', () => {
     await waitFor(() => expect(locallyReading(optimistic)).toBe(false))
     await waitFor(() => expect(result.current.coordinator?.items.at(-1)).toMatchObject({ input: { claimed: false } }))
     const stored = { ...items.you('No session', { state: 'queued', interrupting: false }), id: 'not-started', sequence: 1 }
-    // The home's conversation has it, as the store reads it.
+    // The workspace's conversation has it, as the store reads it.
     vi.mocked(client.getCoordinator).mockResolvedValue({ ...first, items: [...first.items, stored] })
     act(() => emit(changed('thread_item', stored.id, 'thc', 'p1')))
     await waitFor(() => expect(result.current.coordinator?.items.some((item) => item.id === stored.id)).toBe(true))
@@ -336,7 +336,7 @@ describe('the Talk room’s model, once the thread is read', () => {
 
 describe('a task’s card in the Talk room', () => {
   /**
-   * The projects as the home lists them, naming the project's coordinator's thread: the store reads that conversation
+   * The projects as the workspace lists them, naming the project's coordinator's thread: the store reads that conversation
    * again, its cards with it, as the project's tasks move.
    */
   const listed = () => vi.fn(async () => ({ cursor: 0, projects: [{ ...project, coordinatorThreadId: 'thc' }] }))

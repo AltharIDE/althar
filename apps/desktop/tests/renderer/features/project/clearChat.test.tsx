@@ -317,7 +317,7 @@ describe('what the window hears of a thread whose view is cleared', () => {
     const { client, emit } = fakeClient({ getCoordinator: vi.fn(async () => now), getThread: wholeOf(() => ({ ...now, items: thread })) })
     const { result } = modelOf(client)
     await waitFor(() => expect(result.current.coordinator?.items).toHaveLength(2))
-    // Something said after the mark, and what it holds said again: the home's conversation, as the store reads it.
+    // Something said after the mark, and what it holds said again: the workspace's conversation, as the store reads it.
     thread = [asked, at(items.says('Before, again', 'claude-code', 'held'), 5), at(items.says('Just said', 'claude-code', 'new'), 101)]
     now = talk(open, { items: thread.slice(0, 2) })
     act(() => emit(changed('thread_item', 'new', 'thc', 'p1')))

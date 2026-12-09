@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 
 import type { BoardSnapshot } from '../api/tasks'
-import type { HeardEvent } from '../api/home'
+import type { HeardEvent } from '../api/workspace'
 import type { CardObject, FeedObject, GoneObject } from '../sync/objects'
 import { canonical } from './hearing'
 import type { Client, Server } from './server'

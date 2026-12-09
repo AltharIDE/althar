@@ -148,7 +148,7 @@ export type RoundBlock =
 
 type NoticeContent = Extract<ThreadItem, { kind: 'notice' }>['content']
 type NoticeStep = NonNullable<NoticeContent['step']>
-/** A step of the work of a kind this window knows: one a newer home says that it doesn't is drawn as Althar's own line. */
+/** A step of the work of a kind this window knows: one a newer workspace says that it doesn't is drawn as Althar's own line. */
 type KnownStep = NoticeStep & { readonly kind: Exclude<NoticeStep['kind'], 'unknown'> }
 const knownStep = (step: NoticeStep | undefined): step is KnownStep => step !== undefined && step.kind !== 'unknown'
 

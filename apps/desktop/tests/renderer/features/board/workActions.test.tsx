@@ -13,7 +13,7 @@ import { card, change, changed, fakeClient } from '../../../fixtures'
 import { servicesFor, storeSettled } from '../../../render'
 
 /*
- * What the person does from a card, on the board or the home, as it shows from the press (docs/decisions/foundations.md,
+ * What the person does from a card, on the board or the workspace, as it shows from the press (docs/decisions/foundations.md,
  * The UI is instant): Done, Keep for later and Abandon move the card at once, a press held over it in the window's
  * store until what it caused arrives, whatever the store reads meanwhile, and come back with a line where they didn't
  * go through; the others keep the card busy until their answer.
@@ -100,7 +100,7 @@ describe('Done and Keep for later, from a card', () => {
       expect(view.phase()).toBe(to)
       await act(async () => answer.resolve())
       expect(view.phase()).toBe(to)
-      // What it caused arrives: from then on, the home's card says where it is.
+      // What it caused arrives: from then on, the workspace's card says where it is.
       view.read([{ ...ready, phase: to }], view.commandOf(call))
       expect(await went).toBe(true)
       await waitFor(() => expect(view.result.current.settling.has('t1')).toBe(false))
@@ -174,14 +174,14 @@ describe('Done and Keep for later, from a card', () => {
     expect(view.result.current.failed['t1']?.message).toBe('That task isn’t there any more.')
   })
 
-  it('holds the card where it went when the answer was lost, until the home says it ran, never back meanwhile', async () => {
+  it('holds the card where it went when the answer was lost, until the workspace says it ran, never back meanwhile', async () => {
     const view = actions()
     await shown(view)
     vi.mocked(view.client.markTaskDone).mockRejectedValue(new Error('The connection closed.'))
     let went: Promise<boolean> = Promise.resolve(false)
     act(() => void (went = view.result.current.markDone('t1')))
     await waitFor(() => expect(view.client.markTaskDone).toHaveBeenCalled())
-    // A read from before the home has it changes nothing: whether it ran is the home's to say.
+    // A read from before the workspace has it changes nothing: whether it ran is the workspace's to say.
     view.read([ready])
     await view.settle()
     expect(view.phase()).toBe('settled')
@@ -191,7 +191,7 @@ describe('Done and Keep for later, from a card', () => {
     expect(view.phases()).toEqual(['ready', 'settled'])
   })
 
-  it('brings a card back whose answer was lost where the home says it didn’t run, with why it was lost', async () => {
+  it('brings a card back whose answer was lost where the workspace says it didn’t run, with why it was lost', async () => {
     const view = actions()
     await shown(view)
     const lost = new Error('The connection closed.')
@@ -253,7 +253,7 @@ describe('a card’s other presses', () => {
     expect(view.client.push).toHaveBeenCalledWith({ commandId: expect.any(String), taskId: 't1', head: 'abc' })
     await act(async () => answer.resolve())
     expect(view.result.current.pushing.has('t1')).toBe(true)
-    // A change that names it: the card as the home has it since.
+    // A change that names it: the card as the workspace has it since.
     const [sent] = vi.mocked(view.client.push).mock.calls[0] ?? []
     view.read([ready], sent?.commandId)
     expect(await went).toBe(true)

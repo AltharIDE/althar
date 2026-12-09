@@ -6,20 +6,20 @@ import { describe, expect, it, vi } from 'vitest'
 import { isWorkerBusy, readBytes, type WorkerCheckout } from '../../src/agentRuns/agentRuns.ts'
 import { AgentRunOutcome, AgentSkillFilesSchema, AgentWorkspaceSetupSchema } from '../../src/index.ts'
 import { fromBinary } from '@bufbuild/protobuf'
-import { connect, ended, frames, head, home, kinds, last, projectId, said, send, tree, workerId, workspaceId, type Call } from './worker.ts'
+import { connect, ended, frames, head, home, kinds, last, projectId, said, send, tree, workerId, folderId, type Call } from './worker.ts'
 
 /*
- * An agent run on a worker, as its home's pool starts it: the home records it and sends its start, with the task's
+ * An agent run on a worker, as its home's pool starts it: the workspace records it and sends its start, with the task's
  * checkout, setup and skills after it; the worker says it is ready, and from then the run's input and output pass on the
- * stream until the worker says how it ended, which the home records before it lets the run go. What the worker says out
+ * stream until the worker says how it ended, which the workspace records before it lets the run go. What the worker says out
  * of turn, or can't have, ends the stream with why, and the run is lost, never left half-started.
  */
 
-const placement = { projectId, providerId: 'codex', workspaceId }
+const placement = { projectId, providerId: 'codex', folderId }
 const workspacePath = '/private/worker/workspaces/task'
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest()
 
-/** A checkout of `bytes`, as the home stages one for a worker. */
+/** A checkout of `bytes`, as the workspace stages one for a worker. */
 const checkoutOf = (bytes: Uint8Array, given: Partial<WorkerCheckout> = {}): WorkerCheckout => ({
   size: bytes.byteLength,
   sha256: digest(bytes),
@@ -30,7 +30,7 @@ const checkoutOf = (bytes: Uint8Array, given: Partial<WorkerCheckout> = {}): Wor
   ...given,
 })
 
-/** A run started on a connected worker, the start the home sent, and the stream it went on. */
+/** A run started on a connected worker, the start the workspace sent, and the stream it went on. */
 const starting = async (options: Parameters<ReturnType<typeof home>['pool']['start']>[2] = {}, hello = {}) => {
   const made = home()
   const call = connect(made.pool, hello)
@@ -51,9 +51,9 @@ const exit = (call: Call, runId: string, outcome: AgentRunOutcome, more = {}) =>
   send(call, { case: 'exit', value: { runId, outcome, ...more } })
 
 describe('a run', () => {
-  it('is recorded before its start is sent, and ready where the worker says its workspace', async () => {
+  it('is recorded before its start is sent, and ready where the worker says its folder', async () => {
     const { call, process, runId, start, outstanding, pool } = await starting()
-    expect(start.value).toMatchObject({ projectId, providerId: 'codex', workspaceId, tools: false })
+    expect(start.value).toMatchObject({ projectId, providerId: 'codex', workspaceId: folderId, tools: false })
     expect(outstanding).toEqual([{ ...placement, runId }])
     expect(pool.list(projectId)[0]).toMatchObject({ busy: true, running: 1 })
     send(call, { case: 'ready', value: { runId, workspacePath } })
@@ -106,7 +106,7 @@ describe('a run', () => {
     }
   })
 
-  it('stops where the home no longer grants it, though the stream goes on to confirm it', async () => {
+  it('stops where the workspace no longer grants it, though the stream goes on to confirm it', async () => {
     let granted = true
     const made = home()
     const call = connect(made.pool)
@@ -229,8 +229,8 @@ describe('a run', () => {
   it('ends its stream where its checkout isn’t the size it said', async () => {
     const bytes = new Uint8Array(10)
     const { call, process } = await starting({ checkout: checkoutOf(bytes, { size: 20 }) })
-    await expect(process).rejects.toThrow('Could not send the project workspace to the worker.')
-    expect(ended(call)).toEqual([{ code: status.UNAVAILABLE, message: 'Could not send the project workspace to the worker.' }])
+    await expect(process).rejects.toThrow('Could not send the project folder to the worker.')
+    expect(ended(call)).toEqual([{ code: status.UNAVAILABLE, message: 'Could not send the project folder to the worker.' }])
   })
 
   it('waits to send its checkout where the worker reserves its account first', async () => {
@@ -283,9 +283,9 @@ describe('a start', () => {
       'This agent isn’t available on the worker. See Settings › Computers.',
     )
     expect(await refused({ providerId: '' })).toBe('Update this worker to open a task’s folder there with no agent of its own.')
-    expect(await refused({ workspaceId: 'ws_1' })).toBe('The worker needs a valid workspace ID.')
+    expect(await refused({ folderId: 'ws_1' })).toBe('The worker needs a valid folder ID.')
     expect(await refused({}, { toolPort: 70_000 })).toBe('The worker needs a valid local tool server port.')
-    expect(await refused({}, { keep: true })).toBe('Only a task’s folder is kept through the home’s absence.')
+    expect(await refused({}, { keep: true })).toBe('Only a task’s folder is kept through the workspace’s absence.')
     expect(await refused({}, { requireReady: true })).toBe('The worker hasn’t checked it can run a task yet.')
     expect(await refused({}, { checkout: checkoutOf(new Uint8Array(4), { head: 'main' }) })).toBe(
       'The worker needs a valid, bounded Git bundle.',
@@ -297,8 +297,8 @@ describe('a start', () => {
       'Update this worker to run the project’s setup in its task checkout.',
     )
     const repositories = [
-      { workspaceId, directory: 'app', checkout: checkoutOf(new Uint8Array(4)) },
-      { workspaceId: `ws_${'8'.repeat(32)}`, directory: 'lib', checkout: checkoutOf(new Uint8Array(4)) },
+      { folderId, directory: 'app', checkout: checkoutOf(new Uint8Array(4)) },
+      { folderId: `ws_${'8'.repeat(32)}`, directory: 'lib', checkout: checkoutOf(new Uint8Array(4)) },
     ]
     expect(await refused({}, { repositories })).toBe('Update this worker to run a task with several repositories.')
     expect(await refused({}, { repositories: repositories.slice(0, 1) })).toBe('The worker needs a valid, bounded set of Git repositories.')
@@ -315,25 +315,25 @@ describe('a start', () => {
   it('is refused while another run holds an older worker’s one stream', async () => {
     const { pool, process } = await starting()
     void process
-    await expect(pool.start(workerId, { ...placement, workspaceId: `ws_${'8'.repeat(32)}` })).rejects.toSatisfy(isWorkerBusy)
+    await expect(pool.start(workerId, { ...placement, folderId: `ws_${'8'.repeat(32)}` })).rejects.toSatisfy(isWorkerBusy)
   })
 
   it('waits for the next stream of a worker that runs tasks side by side, ten seconds at most, or until it is cancelled', async () => {
     const { pool, call } = await starting({}, { sideBySide: true })
     expect(pool.list(projectId)[0]).toMatchObject({ busy: false, sideBySide: true, running: 1 })
-    const second = pool.start(workerId, { ...placement, workspaceId: `ws_${'8'.repeat(32)}` })
+    const second = pool.start(workerId, { ...placement, folderId: `ws_${'8'.repeat(32)}` })
     const next = connect(pool, { sideBySide: true })
     await said(next, 'start')
     void second.catch(() => undefined)
     expect(kinds(call).filter((kind) => kind === 'start')).toHaveLength(1)
     const cancel = new AbortController()
-    const cancelled = pool.start(workerId, { ...placement, workspaceId: `ws_${'9'.repeat(32)}` }, { signal: cancel.signal })
+    const cancelled = pool.start(workerId, { ...placement, folderId: `ws_${'9'.repeat(32)}` }, { signal: cancel.signal })
     await nextTurn()
     cancel.abort()
     await expect(cancelled).rejects.toThrow('The agent start was cancelled.')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     try {
-      const late = expect(pool.start(workerId, { ...placement, workspaceId: `ws_${'a'.repeat(32)}` })).rejects.toThrow(
+      const late = expect(pool.start(workerId, { ...placement, folderId: `ws_${'a'.repeat(32)}` })).rejects.toThrow(
         'The worker didn’t open its next stream in time.',
       )
       await vi.advanceTimersByTimeAsync(10_000)
@@ -344,7 +344,7 @@ describe('a start', () => {
   })
 
   // Its own earlier run there not ended yet: the start waits for it as for a busy worker, never failing on its predecessor.
-  it('waits where the ledger has the workspace in another run, as for a busy worker', async () => {
+  it('waits where the ledger has the folder in another run, as for a busy worker', async () => {
     const { pool, outstanding } = home()
     connect(pool)
     outstanding.push({ ...placement, runId: `war_${'2'.repeat(32)}` })
@@ -356,10 +356,10 @@ describe('a start', () => {
   it('sends a set of repositories each with its own folder, and the setup each runs', async () => {
     const second = `ws_${'8'.repeat(32)}`
     const repositories = [
-      { workspaceId, directory: 'app', checkout: checkoutOf(new Uint8Array(4)) },
-      { workspaceId: second, directory: 'lib', checkout: checkoutOf(new Uint8Array(6)) },
+      { folderId, directory: 'app', checkout: checkoutOf(new Uint8Array(4)) },
+      { folderId: second, directory: 'lib', checkout: checkoutOf(new Uint8Array(6)) },
     ]
-    const setup = { repositories: [{ workspaceId: second, directory: 'lib', commands: ['make'] }] }
+    const setup = { repositories: [{ folderId: second, directory: 'lib', commands: ['make'] }] }
     const { call, process, runId, start } = await starting(
       { repositories, setup },
       { capabilities: [{ projectId, providerId: 'codex', workspaceSets: true, workspaceSetup: true }] },
@@ -382,10 +382,10 @@ describe('a start', () => {
     const { pool } = home()
     connect(pool, { capabilities: [{ projectId, providerId: 'codex', workspaceSets: true, workspaceSetup: true }] })
     const repositories = [
-      { workspaceId, directory: 'app', checkout: checkoutOf(new Uint8Array(4)) },
-      { workspaceId: `ws_${'8'.repeat(32)}`, directory: 'lib', checkout: checkoutOf(new Uint8Array(4)) },
+      { folderId, directory: 'app', checkout: checkoutOf(new Uint8Array(4)) },
+      { folderId: `ws_${'8'.repeat(32)}`, directory: 'lib', checkout: checkoutOf(new Uint8Array(4)) },
     ]
-    const setup = { repositories: [{ workspaceId: `ws_${'7'.repeat(32)}`, directory: 'x', commands: ['make'] }] }
+    const setup = { repositories: [{ folderId: `ws_${'7'.repeat(32)}`, directory: 'x', commands: ['make'] }] }
     await expect(pool.start(workerId, placement, { repositories, setup })).rejects.toThrow(
       'The worker setup does not match its task repositories.',
     )
@@ -464,7 +464,7 @@ describe('a run the worker may still be at', () => {
     const runId = `war_${'2'.repeat(32)}`
     outstanding.push({ ...placement, runId })
     const call = connect(pool)
-    expect(last(call, 'reconcile').value).toMatchObject({ runId, workspaceId })
+    expect(last(call, 'reconcile').value).toMatchObject({ runId, workspaceId: folderId })
     expect(pool.list(projectId)[0]).toMatchObject({ busy: true, running: 1 })
     exit(call, runId, AgentRunOutcome.STOPPED)
     expect(finished.map((one) => one.runId)).toEqual([runId])
@@ -515,7 +515,7 @@ describe('a run’s changes', () => {
     const { call, run, runId } = await running()
     const reading = run.readPatch(tree, head)
     expect(last(call, 'snapshot').value).toMatchObject({ runId, baseTree: tree, baseHead: head, captureIndex: false })
-    await expect(run.readPatch(tree, head)).rejects.toThrow('The worker cannot check that workspace now.')
+    await expect(run.readPatch(tree, head)).rejects.toThrow('The worker cannot check that folder now.')
     answer(call, runId, Buffer.from('diff --git'), Buffer.from('commits'))
     const patch = await reading
     expect([readBytes(patch.patch).toString(), readBytes(patch.commits).toString(), patch.head]).toEqual([
@@ -544,34 +544,32 @@ describe('a run’s changes', () => {
   it('aren’t asked of a worker that can’t copy what is staged, or for a base that isn’t a commit', async () => {
     const { run } = await running()
     await expect(run.readPatch(tree, head, '', true)).rejects.toThrow('Update this worker to copy its staged files.')
-    await expect(run.readPatch('main', head)).rejects.toThrow('The worker cannot check that workspace now.')
-    await expect(run.readPatch(tree, head, workspaceId)).rejects.toThrow('This run does not own that repository.')
+    await expect(run.readPatch('main', head)).rejects.toThrow('The worker cannot check that folder now.')
+    await expect(run.readPatch(tree, head, folderId)).rejects.toThrow('This run does not own that repository.')
   })
 
-  it('stay on the worker where it can’t read them, in its words or in the home’s', async () => {
+  it('stay on the worker where it can’t read them, in its words or in the workspace’s', async () => {
     const { call, run, runId } = await running()
     const reading = run.readPatch(tree, head)
     send(call, { case: 'snapshot', value: { runId, unavailable: true, problem: 'The patch is 5 GB.' } })
     await expect(reading).rejects.toThrow('The patch is 5 GB.')
     const again = run.readPatch(tree, head)
     send(call, { case: 'snapshot', value: { runId, unavailable: true } })
-    await expect(again).rejects.toThrow(/^The worker could not read its workspace changes\. Where they’re large, update the worker/)
+    await expect(again).rejects.toThrow(/^The worker could not read its folder changes\. Where they’re large, update the worker/)
   })
 
   it('end the stream where the worker says them unasked, for another repository, twice, or wrongly', async () => {
     const unasked = await running()
     answer(unasked.call, unasked.runId, Buffer.from('p'), new Uint8Array())
-    expect(ended(unasked.call)).toEqual([{ code: status.FAILED_PRECONDITION, message: 'There is no request for workspace changes.' }])
+    expect(ended(unasked.call)).toEqual([{ code: status.FAILED_PRECONDITION, message: 'There is no request for folder changes.' }])
     const elsewhere = await running()
     const reading = elsewhere.run.readPatch(tree, head)
-    answer(elsewhere.call, elsewhere.runId, Buffer.from('p'), new Uint8Array(), { workspaceId })
+    answer(elsewhere.call, elsewhere.runId, Buffer.from('p'), new Uint8Array(), { workspaceId: folderId })
     await expect(reading).rejects.toThrow('The worker returned changes for a different repository.')
     const invalid = await running()
     void invalid.run.readPatch(tree, head).catch(() => undefined)
     answer(invalid.call, invalid.runId, Buffer.from('p'), new Uint8Array(), { tree: 'main' })
-    expect(ended(invalid.call)).toEqual([
-      { code: status.INVALID_ARGUMENT, message: 'The worker sent invalid workspace transfer metadata.' },
-    ])
+    expect(ended(invalid.call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid folder transfer metadata.' }])
     const twice = await running()
     void twice.run.readPatch(tree, head).catch(() => undefined)
     send(twice.call, {
@@ -594,13 +592,13 @@ describe('a run’s changes', () => {
     answer(wrong.call, wrong.runId, Buffer.from('p'), Buffer.from('c'), { sha256: digest(Buffer.from('q')) })
     await vi.waitFor(() =>
       expect(ended(wrong.call)).toEqual([
-        { code: status.INVALID_ARGUMENT, message: 'The worker returned the wrong workspace transfer digest.' },
+        { code: status.INVALID_ARGUMENT, message: 'The worker returned the wrong folder transfer digest.' },
       ]),
     )
     const extra = await running()
     void extra.run.readPatch(tree, head).catch(() => undefined)
     send(extra.call, { case: 'patch', value: { runId: extra.runId, data: Buffer.from('p') } })
-    expect(ended(extra.call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid workspace transfer bytes.' }])
+    expect(ended(extra.call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid folder transfer bytes.' }])
   })
 
   it('aren’t waited for once the run ends', async () => {
@@ -632,7 +630,7 @@ describe('what a run does in its folder', () => {
     ],
   }
   const commandId = `proc_${'7'.repeat(32)}`
-  /** The file the home last asked the worker of, by the kind of its request. */
+  /** The file the workspace last asked the worker of, by the kind of its request. */
   const fileOf = (call: Call, kind: 'fileRequest' | 'filePut' | 'fileList' | 'refsPut') =>
     (last(call, kind).value as { file?: { runId: string; fileId: string } }).file!
 
@@ -661,10 +659,10 @@ describe('what a run does in its folder', () => {
     await bringing
     const bundle = { size: 1, sha256: new Uint8Array(32), contents: async function* () {} }
     for (const refused of [
-      run.readFile!('a', workspaceId),
-      run.writeFile!('.althar/a', new Uint8Array(), workspaceId),
-      run.listFiles!('a', workspaceId),
-      run.bringRefs!([], bundle, workspaceId),
+      run.readFile!('a', folderId),
+      run.writeFile!('.althar/a', new Uint8Array(), folderId),
+      run.listFiles!('a', folderId),
+      run.bringRefs!([], bundle, folderId),
     ])
       await expect(refused).rejects.toThrow('This run does not own that repository.')
   })
@@ -672,10 +670,10 @@ describe('what a run does in its folder', () => {
   it('ends the stream where the worker answers for files or commands of a run that can’t have them', async () => {
     const file = { runId: '', fileId: 'wfl_1' }
     const refusals: Array<[Parameters<typeof send>[1], string]> = [
-      [{ case: 'filePutResult', value: { file } }, 'The worker answered a file the home didn’t put.'],
-      [{ case: 'refsResult', value: { file } }, 'The worker answered refs the home didn’t bring.'],
-      [{ case: 'fileListing', value: { file } }, 'There is no active workspace for this folder.'],
-      [{ case: 'fileResult', value: { file } }, 'There is no active workspace for this file.'],
+      [{ case: 'filePutResult', value: { file } }, 'The worker answered a file the workspace didn’t put.'],
+      [{ case: 'refsResult', value: { file } }, 'The worker answered refs the workspace didn’t bring.'],
+      [{ case: 'fileListing', value: { file } }, 'There is no active folder for this folder.'],
+      [{ case: 'fileResult', value: { file } }, 'There is no active folder for this file.'],
     ]
     for (const [frame, message] of refusals) {
       const { call } = await running()
@@ -684,7 +682,7 @@ describe('what a run does in its folder', () => {
     }
     const call = connect(home().pool)
     send(call, { case: 'managedReady', value: { runId: '', commandId } })
-    expect(ended(call).map((one) => one.message)).toEqual(['There is no active worker workspace for this command.'])
+    expect(ended(call).map((one) => one.message)).toEqual(['There is no active worker folder for this command.'])
   })
 
   it('runs the project’s commands, helpers and terminals, and previews a port a command serves', async () => {

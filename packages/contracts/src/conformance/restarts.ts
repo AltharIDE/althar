@@ -1,6 +1,6 @@
 import { Effect, Stream } from 'effect'
 
-import type { FeedPosition, FeedPositions } from '../homes/identities'
+import type { FeedPosition, FeedPositions } from '../workspaces/identities'
 import { refusedAs } from '../versions/refusals'
 import { changesIn, ensure, hearing, restartsIn, same } from './hearing'
 import { type Case, type Client, commandId, type Server } from './server'
@@ -10,7 +10,7 @@ import { type Case, type Client, commandId, type Server } from './server'
  * read again from where it stands, said for that log alone, while every other log goes on from the client's place.
  * Each why a client's places can come to: ahead of the log or of no log here (`elsewhere`), not the change there now
  * (`mismatch`), none held in a log with changes (`unheld`), older than the log keeps (`too_old`), and a log that moved
- * under the watch (`moved`). Places of another home refuse the watch whole.
+ * under the watch (`moved`). Places of another workspace refuse the watch whole.
  */
 
 /** Two projects, each with a task: where each log stands, and a change made on either as it is asked for. */
@@ -38,7 +38,7 @@ const placeIn = (positions: FeedPositions, log: string): FeedPosition =>
 
 /** Positions with one log's place as given, or left out. */
 const withPlace = (positions: FeedPositions, log: string, place: FeedPosition | undefined): FeedPositions => ({
-  homeId: positions.homeId,
+  workspaceId: positions.workspaceId,
   logs: [...positions.logs.filter((one) => one.log !== log), ...(place === undefined ? [] : [place])],
 })
 
@@ -99,10 +99,10 @@ export const restarts: ReadonlyArray<Case> = [
           [[none, 'elsewhere', null]],
           'A log that isn’t here is read again, with nowhere to go on from',
         )
-        // Another home's places refuse the watch whole.
-        const elsewhere = { homeId: `home_${NO_CHANGE}`, logs: [] }
+        // Another workspace's places refuse the watch whole.
+        const elsewhere = { workspaceId: `home_${NO_CHANGE}`, logs: [] }
         const refused = yield* Effect.flip(Stream.runHead(client.WatchFrom({ positions: elsewhere, live: false })))
-        yield* ensure(refusedAs(refused, 'SnapshotRequired'), 'Another home’s places refuse the watch', refused)
+        yield* ensure(refusedAs(refused, 'SnapshotRequired'), 'Another workspace’s places refuse the watch', refused)
       }),
   },
   {

@@ -11,7 +11,7 @@ import { openCodeIn } from '../../shared/code/codeHost'
 import { useEditorList } from '../../shared/code/OpenIn'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { useNewTab } from '../tabs/TabsFrame'
-import { showHomes, useHomeState } from '../homes/useHomes'
+import { showWorkspaces, useWorkspaceState } from '../workspaces/useWorkspaces'
 import { canCall } from '../../data/client'
 import { isSection } from '../settings/setting/sections'
 import { isProjectSection } from '../projectSettings/sections'
@@ -26,7 +26,7 @@ import type { Context, Entry, Go, Use } from './model'
 const EMPTY_PROJECTS: ReadonlyArray<import('@althar/contracts').ProjectSummary> = []
 const EMPTY_DOCUMENTS: ReadonlyArray<import('@althar/contracts').SearchDocument> = []
 const USES = 'althar.search.uses'
-/** Whether an action goes in a window on another computer's home: as that home says it takes the call. */
+/** Whether an action goes in a window on another computer's workspace: as that workspace says it takes the call. */
 const remoteAction = (go: Go, takes: (tag: string) => boolean) => {
   switch (go.to) {
     case 'allow':
@@ -34,7 +34,7 @@ const remoteAction = (go: Go, takes: (tag: string) => boolean) => {
     case 'merge':
       return takes('Merge')
     case 'file':
-      // Opened in an editor here, where the home says the file is.
+      // Opened in an editor here, where the workspace says the file is.
       return takes('PlaceOfCode')
     default:
       return true
@@ -80,8 +80,8 @@ export function FinderView({
 }) {
   const { client, cache, feed, host } = useServices()
   const remote = client.connection !== undefined
-  // A home paired over HTTPS takes a permission's answer once the person confirms it with their security key.
-  const answers = useHomeState(host.homes)?.current.kind === 'https'
+  // A workspace paired over HTTPS takes a permission's answer once the person confirms it with their security key.
+  const answers = useWorkspaceState(host.workspaces)?.current.kind === 'https'
   const takes = useCallback((tag: string) => canCall(client, tag) || (tag === 'Answer' && answers), [client, answers])
   const navigate = useNavigate()
   const path = useRouterState({ select: (state) => state.location.pathname })
@@ -253,7 +253,7 @@ export function FinderView({
       }
       case 'command':
         if (go.command === 'new-project') {
-          if (remote) showHomes()
+          if (remote) showWorkspaces()
           else newTab.start()
         } else if (go.command === 'usage') onUsage?.()
         else if (go.command === 'dictate') pressDictationShortcut()

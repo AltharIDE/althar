@@ -1,4 +1,4 @@
-import { HomeId, ClientDeviceId } from '@althar/contracts'
+import { WorkspaceId, ClientDeviceId } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
 import { AUTH_FRAME_LIMIT } from '../stream/authentication'
@@ -8,13 +8,14 @@ import { startSsh, stopSsh, type SshRuntime } from './sshProcess'
 import { streamPort } from '../stream/streamPort'
 import type { SshConnectionOptions, SshTarget } from './sshArguments'
 
+/** `althar-host status --json`, as a host of any release prints it: its workspace's id under the key it had before, `homeId`. */
 const RemoteStatus = Schema.Struct({
   state: Schema.Literal('ready'),
-  homeId: HomeId,
+  workspaceId: WorkspaceId,
   hostDeviceId: ClientDeviceId,
   apiVersion: Schema.Int,
   version: Schema.String.check(Schema.isMaxLength(128)),
-})
+}).pipe(Schema.encodeKeys({ workspaceId: 'homeId' }))
 
 /** Read-only discovery never opens a database on the client or establishes a trusted/paired device. */
 export const inspectSshHost = (target: SshTarget, runtime: SshRuntime = {}) =>
@@ -53,13 +54,13 @@ export const inspectSshHost = (target: SshTarget, runtime: SshRuntime = {}) =>
     }),
   )
 
-/** The caller must select a known home before commands can cross this SSH connection. */
+/** The caller must select a known workspace before commands can cross this SSH connection. */
 export const openSshConnection = (target: SshConnectionOptions, runtime: SshRuntime = {}) =>
   Effect.gen(function* () {
-    const resource = yield* startSsh(target, target.homeId, runtime)
+    const resource = yield* startSsh(target, target.workspaceId, runtime)
     const port = streamPort({ readable: resource.child.stdout, writable: resource.child.stdin, maximum: AUTH_FRAME_LIMIT })
     yield* Effect.addFinalizer(() => Effect.sync(() => port.close()))
-    const identity = yield* receiveBridgeIdentity(port, target.homeId).pipe(
+    const identity = yield* receiveBridgeIdentity(port, target.workspaceId).pipe(
       Effect.catch((error) =>
         error instanceof TransportError ? Effect.fail(error) : Effect.flatMap(stopSsh(resource), () => Effect.fail(resource.failure())),
       ),

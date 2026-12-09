@@ -3845,7 +3845,7 @@
             }
           ]
         },
-        "notHome": {
+        "notInWorkspace": {
           "anyOf": [
             {
               "type": "string"
@@ -6198,14 +6198,14 @@
         "deviceId": {
           "$ref": "#/$defs/ClientDeviceId"
         },
-        "homeId": {
-          "$ref": "#/$defs/HomeId"
-        },
         "role": {
           "$ref": "#/$defs/ClientRole"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/WorkspaceId"
         }
       },
-      "required": ["homeId", "actorId", "deviceId", "role"],
+      "required": ["workspaceId", "actorId", "deviceId", "role"],
       "type": "object"
     },
     "ClientName": {
@@ -8890,7 +8890,7 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
-              "enum": ["HomeLacks"],
+              "enum": ["WorkspaceLacks"],
               "type": "string"
             },
             "call": {
@@ -8904,7 +8904,7 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
-              "enum": ["HomeKeeps"],
+              "enum": ["WorkspaceKeeps"],
               "type": "string"
             },
             "call": {
@@ -9228,7 +9228,7 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
-              "enum": ["NotHome"],
+              "enum": ["NotInWorkspace"],
               "type": "string"
             },
             "name": {
@@ -10938,7 +10938,7 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
-              "enum": ["WorkspaceSnapshotRefused"],
+              "enum": ["FolderSnapshotRefused"],
               "type": "string"
             },
             "why": {
@@ -12139,16 +12139,6 @@
                 }
               ]
             },
-            "home": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "model": {
               "anyOf": [
                 {
@@ -12199,10 +12189,10 @@
                     "none_free",
                     "started",
                     "not_under_way",
-                    "not_brought_home",
+                    "not_brought_back",
                     "close_failed",
-                    "update_home",
-                    "home",
+                    "update_workspace",
+                    "workspace",
                     "review",
                     "local",
                     "lead",
@@ -12232,10 +12222,10 @@
                           "none_free",
                           "started",
                           "not_under_way",
-                          "not_brought_home",
+                          "not_brought_back",
                           "close_failed",
-                          "update_home",
-                          "home",
+                          "update_workspace",
+                          "workspace",
                           "review",
                           "local",
                           "lead",
@@ -12260,6 +12250,16 @@
                   "type": "string"
                 }
               ]
+            },
+            "workspace": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["_tag", "why"],
@@ -12274,15 +12274,15 @@
                   "not": {
                     "enum": [
                       "ApiVersionMismatch",
-                      "HomeLacks",
-                      "HomeKeeps",
+                      "WorkspaceLacks",
+                      "WorkspaceKeeps",
                       "PersonRequired",
                       "Forbidden",
                       "NotFound",
                       "TaskRefused",
                       "ShipRefused",
                       "CantMerge",
-                      "NotHome",
+                      "NotInWorkspace",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
@@ -12348,7 +12348,7 @@
                       "OpenElsewhere",
                       "WorkersOff",
                       "WorkerRefused",
-                      "WorkspaceSnapshotRefused",
+                      "FolderSnapshotRefused",
                       "AgentConnectionRefused",
                       "GoalRefused",
                       "CloudRefused",
@@ -12594,17 +12594,17 @@
     "FeedPositions": {
       "additionalProperties": true,
       "properties": {
-        "homeId": {
-          "$ref": "#/$defs/HomeId"
-        },
         "logs": {
           "items": {
             "$ref": "#/$defs/FeedPosition"
           },
           "type": "array"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/WorkspaceId"
         }
       },
-      "required": ["homeId", "logs"],
+      "required": ["workspaceId", "logs"],
       "type": "object"
     },
     "FieldAnswer": {
@@ -15319,78 +15319,6 @@
       ],
       "type": "object"
     },
-    "HomeFolders": {
-      "additionalProperties": true,
-      "properties": {
-        "lookedIn": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "place": {
-          "additionalProperties": true,
-          "properties": {
-            "grant": {
-              "type": "string"
-            },
-            "where": {
-              "type": "string"
-            }
-          },
-          "required": ["grant", "where"],
-          "type": "object"
-        },
-        "repositories": {
-          "items": {
-            "$ref": "#/$defs/HomeRepository"
-          },
-          "type": "array"
-        }
-      },
-      "required": ["lookedIn", "repositories", "place"],
-      "type": "object"
-    },
-    "HomeId": {
-      "type": "string"
-    },
-    "HomeRepository": {
-      "additionalProperties": true,
-      "properties": {
-        "branch": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "grant": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "where": {
-          "type": "string"
-        },
-        "worked": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "enum": ["Infinity", "-Infinity", "NaN"],
-              "type": "string"
-            }
-          ]
-        }
-      },
-      "required": ["grant", "name", "where", "branch", "worked"],
-      "type": "object"
-    },
     "HomeSnapshot": {
       "additionalProperties": true,
       "properties": {
@@ -16276,7 +16204,7 @@
             }
           ]
         },
-        "notHome": {
+        "notInWorkspace": {
           "anyOf": [
             {
               "type": "string"
@@ -16943,198 +16871,6 @@
         "here",
         "projectId"
       ],
-      "type": "object"
-    },
-    "HomeWorker": {
-      "additionalProperties": true,
-      "properties": {
-        "anyProject": {
-          "type": "boolean"
-        },
-        "atOnce": {
-          "$ref": "#/$defs/AgentsAtOnce"
-        },
-        "behind": {
-          "anyOf": [
-            {
-              "enum": ["worker", "home"],
-              "type": "string"
-            },
-            {
-              "allOf": [
-                {
-                  "not": {
-                    "enum": ["worker", "home"]
-                  }
-                }
-              ],
-              "type": "string"
-            }
-          ]
-        },
-        "busy": {
-          "type": "boolean"
-        },
-        "capacity": {
-          "$ref": "#/$defs/WorkerCapacity"
-        },
-        "connected": {
-          "type": "boolean"
-        },
-        "inUse": {
-          "enum": [true],
-          "type": "boolean"
-        },
-        "joinedWith": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "projects": {
-          "items": {
-            "additionalProperties": true,
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": ["id", "name"],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "providers": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "readiness": {
-          "$ref": "#/$defs/WorkerReadiness"
-        },
-        "release": {
-          "type": "string"
-        },
-        "seen": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "properties": {
-                "connectedAt": {
-                  "type": "string"
-                },
-                "leftAt": {
-                  "type": "string"
-                }
-              },
-              "required": ["connectedAt"],
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "signedIn": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "ssh": {
-          "type": "string"
-        },
-        "task": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "properties": {
-                "project": {
-                  "type": "string"
-                },
-                "taskId": {
-                  "type": "string"
-                },
-                "threadId": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                }
-              },
-              "required": ["taskId", "threadId", "title", "project"],
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "tasks": {
-          "items": {
-            "additionalProperties": true,
-            "properties": {
-              "project": {
-                "type": "string"
-              },
-              "taskId": {
-                "type": "string"
-              },
-              "threadId": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              }
-            },
-            "required": ["taskId", "threadId", "title", "project"],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "update": {
-          "$ref": "#/$defs/WorkerUpdate"
-        },
-        "updatesOnRequest": {
-          "type": "boolean"
-        },
-        "workerId": {
-          "type": "string"
-        }
-      },
-      "required": ["workerId", "connected", "busy", "providers", "projects", "task"],
-      "type": "object"
-    },
-    "HomeWorkers": {
-      "additionalProperties": true,
-      "properties": {
-        "addresses": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "adds": {
-          "type": "boolean"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "workers": {
-          "items": {
-            "$ref": "#/$defs/HomeWorker"
-          },
-          "type": "array"
-        }
-      },
-      "required": ["enabled", "workers"],
       "type": "object"
     },
     "HostReach": {
@@ -20271,21 +20007,6 @@
       "required": ["code", "link", "tokenHash", "expiresAt", "left"],
       "type": "object"
     },
-    "PairingInvitation": {
-      "additionalProperties": true,
-      "properties": {
-        "expiresAt": {
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "homeId": {
-          "$ref": "#/$defs/HomeId"
-        }
-      },
-      "required": ["homeId", "expiresAt"],
-      "type": "object"
-    },
     "PairingStatus": {
       "anyOf": [
         {
@@ -20985,6 +20706,10 @@
             }
           ]
         },
+        "folder": {
+          "enum": ["copy", "worktree", "local"],
+          "type": "string"
+        },
         "lead": {
           "anyOf": [
             {
@@ -21031,13 +20756,9 @@
         "shelf": {
           "enum": ["scratch", "board"],
           "type": "string"
-        },
-        "workspace": {
-          "enum": ["copy", "worktree", "local"],
-          "type": "string"
         }
       },
-      "required": ["workspace", "checked", "shelf", "lead", "reviewer", "brief"],
+      "required": ["folder", "checked", "shelf", "lead", "reviewer", "brief"],
       "type": "object"
     },
     "PresetTuning": {
@@ -25569,7 +25290,7 @@
       "required": ["key", "what", "at", "done"],
       "type": "object"
     },
-    "SnapshotWorkspaceId": {
+    "SnapshotFolderId": {
       "pattern": "^ws_[a-f0-9]{32}$",
       "type": "string"
     },
@@ -26917,7 +26638,7 @@
             }
           ]
         },
-        "notHome": {
+        "notInWorkspace": {
           "anyOf": [
             {
               "type": "string"
@@ -27961,7 +27682,7 @@
     "TaskPlace": {
       "anyOf": [
         {
-          "enum": ["home"],
+          "enum": ["workspace"],
           "type": "string"
         },
         {
@@ -29266,7 +28987,7 @@
                 }
               ]
             },
-            "notHome": {
+            "notInWorkspace": {
               "anyOf": [
                 {
                   "type": "string"
@@ -31051,9 +30772,6 @@
         "certificate": {
           "type": "string"
         },
-        "homeId": {
-          "type": "string"
-        },
         "port": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -31078,17 +30796,17 @@
         },
         "workerId": {
           "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
         }
       },
-      "required": ["homeId", "workerId", "authority", "certificate", "serverName", "port", "addresses"],
+      "required": ["workspaceId", "workerId", "authority", "certificate", "serverName", "port", "addresses"],
       "type": "object"
     },
     "WorkerPlanRequirements": {
       "additionalProperties": true,
       "properties": {
-        "homeOnly": {
-          "type": "boolean"
-        },
         "readOnly": {
           "type": "boolean"
         },
@@ -31096,9 +30814,12 @@
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
           "type": "integer"
+        },
+        "workspaceOnly": {
+          "type": "boolean"
         }
       },
-      "required": ["repositoryCount", "homeOnly", "readOnly"],
+      "required": ["repositoryCount", "workspaceOnly", "readOnly"],
       "type": "object"
     },
     "WorkerPreviewResponse": {
@@ -31316,6 +31037,9 @@
           "minimum": 1,
           "type": "integer"
         },
+        "folderId": {
+          "$ref": "#/$defs/SnapshotFolderId"
+        },
         "head": {
           "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
           "type": "string"
@@ -31335,12 +31059,9 @@
         "tree": {
           "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
           "type": "string"
-        },
-        "workspaceId": {
-          "$ref": "#/$defs/SnapshotWorkspaceId"
         }
       },
-      "required": ["workspaceId", "name", "bytes", "sha256", "head", "tree", "index"],
+      "required": ["folderId", "name", "bytes", "sha256", "head", "tree", "index"],
       "type": "object"
     },
     "WorkerUpdate": {
@@ -31462,6 +31183,270 @@
     "WorksIn": {
       "enum": ["worktree", "checkout"],
       "type": "string"
+    },
+    "WorkspaceFolders": {
+      "additionalProperties": true,
+      "properties": {
+        "lookedIn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "place": {
+          "additionalProperties": true,
+          "properties": {
+            "grant": {
+              "type": "string"
+            },
+            "where": {
+              "type": "string"
+            }
+          },
+          "required": ["grant", "where"],
+          "type": "object"
+        },
+        "repositories": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceRepository"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["lookedIn", "repositories", "place"],
+      "type": "object"
+    },
+    "WorkspaceId": {
+      "type": "string"
+    },
+    "WorkspaceRepository": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "worked": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["grant", "name", "where", "branch", "worked"],
+      "type": "object"
+    },
+    "WorkspaceWorker": {
+      "additionalProperties": true,
+      "properties": {
+        "anyProject": {
+          "type": "boolean"
+        },
+        "atOnce": {
+          "$ref": "#/$defs/AgentsAtOnce"
+        },
+        "behind": {
+          "anyOf": [
+            {
+              "enum": ["worker", "workspace"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["worker", "workspace"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "capacity": {
+          "$ref": "#/$defs/WorkerCapacity"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "inUse": {
+          "enum": [true],
+          "type": "boolean"
+        },
+        "joinedWith": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "projects": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "readiness": {
+          "$ref": "#/$defs/WorkerReadiness"
+        },
+        "release": {
+          "type": "string"
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "connectedAt": {
+                  "type": "string"
+                },
+                "leftAt": {
+                  "type": "string"
+                }
+              },
+              "required": ["connectedAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signedIn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ssh": {
+          "type": "string"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "project": {
+                  "type": "string"
+                },
+                "taskId": {
+                  "type": "string"
+                },
+                "threadId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": ["taskId", "threadId", "title", "project"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tasks": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "project": {
+                "type": "string"
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["taskId", "threadId", "title", "project"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "update": {
+          "$ref": "#/$defs/WorkerUpdate"
+        },
+        "updatesOnRequest": {
+          "type": "boolean"
+        },
+        "workerId": {
+          "type": "string"
+        }
+      },
+      "required": ["workerId", "connected", "busy", "providers", "projects", "task"],
+      "type": "object"
+    },
+    "WorkspaceWorkers": {
+      "additionalProperties": true,
+      "properties": {
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "adds": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "workers": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceWorker"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["enabled", "workers"],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -33902,23 +33887,6 @@
         "type": "object"
       }
     },
-    "FindHomeFolders": {
-      "admin": false,
-      "error": {
-        "$ref": "#/$defs/ApiErrorEncoded"
-      },
-      "kind": "call",
-      "lane": "immediate",
-      "payload": {
-        "not": {
-          "type": "null"
-        }
-      },
-      "socket": true,
-      "success": {
-        "$ref": "#/$defs/HomeFolders"
-      }
-    },
     "FindProjects": {
       "admin": false,
       "error": {
@@ -34000,6 +33968,23 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/SkillsFound"
+      }
+    },
+    "FindWorkspaceFolders": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/WorkspaceFolders"
       }
     },
     "FixAfterMerge": {
@@ -35639,7 +35624,7 @@
       },
       "socket": true,
       "success": {
-        "$ref": "#/$defs/HomeWorkers"
+        "$ref": "#/$defs/WorkspaceWorkers"
       }
     },
     "HandOverHeld": {
@@ -35815,7 +35800,19 @@
       },
       "socket": true,
       "success": {
-        "$ref": "#/$defs/PairingInvitation"
+        "additionalProperties": true,
+        "properties": {
+          "expiresAt": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "homeId": {
+            "$ref": "#/$defs/WorkspaceId"
+          }
+        },
+        "required": ["homeId", "expiresAt"],
+        "type": "object"
       }
     },
     "JoinChanges": {
@@ -38455,6 +38452,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "folderId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SnapshotFolderId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "projectId": {
             "pattern": "^proj_[a-f0-9]{32}$",
             "type": "string"
@@ -38467,16 +38474,6 @@
           "taskId": {
             "pattern": "^task_[a-f0-9]{32}$",
             "type": "string"
-          },
-          "workspaceId": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/SnapshotWorkspaceId"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "required": ["projectId", "taskId", "relativePath"],
@@ -38497,6 +38494,9 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "folderId": {
+            "$ref": "#/$defs/SnapshotFolderId"
+          },
           "id": {
             "$ref": "#/$defs/WorkerSnapshotId"
           },
@@ -38504,12 +38504,9 @@
             "maximum": 134217728,
             "minimum": 0,
             "type": "integer"
-          },
-          "workspaceId": {
-            "$ref": "#/$defs/SnapshotWorkspaceId"
           }
         },
-        "required": ["id", "workspaceId", "offset"],
+        "required": ["id", "folderId", "offset"],
         "type": "object"
       },
       "socket": true,

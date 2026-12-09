@@ -15,7 +15,7 @@ import { TabsFrame } from './features/tabs/TabsFrame'
 
 /*
  * The route every feature's routes hang from, under the window's tabs, with
- * the home's, projects' and tasks' screens the window keeps beside them: the
+ * the workspace's, projects' and tasks' screens the window keeps beside them: the
  * home's, a project's or a task's route says which shows. A notification the person clicked
  * opens its thread, wherever the window was. One provider for every
  * tooltip in the window: the first waits, and the next, while the pointer

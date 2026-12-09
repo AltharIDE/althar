@@ -6,19 +6,19 @@ import { KEPT_RUN_GONE, makeAgentWorkerPool, type AgentRunLedger, type AgentRunA
 import { AgentHomeFrameSchema, AgentRunOutcome, AgentWorkerFrameSchema, type AgentHomeFrame } from '../../src/index.ts'
 
 /*
- * A task's folder on a worker, with its lead at work in it as a helper, while the home's connection to the worker drops
- * mid-turn: the worker keeps both going, and the home keeps what it gave the runtime of them. Once the worker's next stream
- * says it kept the run, the home takes it up again there, naming what it has of what the lead said, and sends again what
+ * A task's folder on a worker, with its lead at work in it as a helper, while the workspace's connection to the worker drops
+ * mid-turn: the worker keeps both going, and the workspace keeps what it gave the runtime of them. Once the worker's next stream
+ * says it kept the run, the workspace takes it up again there, naming what it has of what the lead said, and sends again what
  * the worker didn't take of what the lead was sent: the lead's conversation carries on whole, as if nothing dropped. A
  * worker that comes back without the run loses it, and the lead with it, in words that say so.
  */
 
 const workerId = `wrk_${'1'.repeat(32)}`
 const projectId = `proj_${'3'.repeat(32)}`
-const workspaceId = `ws_${'4'.repeat(32)}`
+const folderId = `ws_${'4'.repeat(32)}`
 const lead = `proc_${'7'.repeat(32)}`
 
-/** The worker's side of a gRPC stream, as the home's side of it sees it. */
+/** The worker's side of a gRPC stream, as the workspace's side of it sees it. */
 class Call extends EventEmitter {
   readonly written: Buffer[] = []
   readonly cancelled = false
@@ -55,10 +55,10 @@ const frames = (call: Call): ReadonlyArray<AgentHomeFrame['payload']> =>
   call.written.map((bytes) => fromBinary(AgentHomeFrameSchema, bytes).payload)
 const last = <C extends NonNullable<AgentHomeFrame['payload']['case']>>(call: Call, kind: C) => {
   const found = frames(call).findLast((frame) => frame.case === kind)
-  if (found === undefined) throw new Error(`Expected the home to send ${kind}.`)
+  if (found === undefined) throw new Error(`Expected the workspace to send ${kind}.`)
   return found as Extract<AgentHomeFrame['payload'], { case: C }>
 }
-/** What the home sent the lead on a stream, as text. */
+/** What the workspace sent the lead on a stream, as text. */
 const sentTo = (call: Call) =>
   frames(call)
     .flatMap((frame) => (frame.case === 'helperInput' ? [Buffer.from(frame.value.data).toString()] : []))
@@ -79,7 +79,7 @@ const hello = (call: Call, detachedRuns: ReadonlyArray<string> = []) =>
     },
   })
 
-/** A home with a worker, its task's folder open there and its lead at work in it, as the runtime opens them. */
+/** A workspace with a worker, its task's folder open there and its lead at work in it, as the runtime opens them. */
 const openFolder = async () => {
   const outstanding: Array<AgentRunAssignment> = []
   const lost: Array<string> = []
@@ -107,7 +107,7 @@ const openFolder = async () => {
   pool.connect(first as never, `home_${'5'.repeat(32)}`, () => workerId)
   hello(first)
   expect(last(first, 'hello').value.keepsHelpers).toBe(true)
-  const opening = pool.start(workerId, { projectId, providerId: '', workspaceId }, { keep: true })
+  const opening = pool.start(workerId, { projectId, providerId: '', folderId }, { keep: true })
   await vi.waitFor(() => expect(frames(first).some((frame) => frame.case === 'start')).toBe(true))
   const start = last(first, 'start')
   expect(start.value.keep).toBe(true)
@@ -153,7 +153,7 @@ it('keeps a lead on a worker going through a dropped connection and takes it up 
   await Promise.resolve()
   expect(ended).toBe(false)
 
-  // The worker's next stream says it kept the run: the home takes it up again, saying what it has of what the lead said.
+  // The worker's next stream says it kept the run: the workspace takes it up again, saying what it has of what the lead said.
   const second = new Call()
   pool.connect(second as never, `home_${'5'.repeat(32)}`, () => workerId)
   hello(second, [runId])
@@ -219,7 +219,7 @@ it('lets a kept lead go where it is stopped while the worker is away, for the wo
   expect(last(second, 'resume').value.helpers).toEqual([])
 })
 
-it('keeps a lead going where its worker can’t confirm its folder ended, as one whose lease ran out while the home slept says', async () => {
+it('keeps a lead going where its worker can’t confirm its folder ended, as one whose lease ran out while the workspace slept says', async () => {
   const { pool, folder, agent, runId, first, outstanding } = await openFolder()
   let ended = false
   for (const exit of [agent.exit, folder.exit])
@@ -227,7 +227,7 @@ it('keeps a lead going where its worker can’t confirm its folder ended, as one
       () => (ended = true),
       () => (ended = true),
     )
-  // An older worker kept the folder going as its lease ran out, and said an end it couldn't confirm, which the home
+  // An older worker kept the folder going as its lease ran out, and said an end it couldn't confirm, which the workspace
   // reads as it wakes: its stream lost, nothing of the run ended.
   send(first, { case: 'exit', value: { runId, outcome: AgentRunOutcome.UNCONFIRMED } })
   await Promise.resolve()

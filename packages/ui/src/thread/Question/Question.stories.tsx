@@ -43,7 +43,7 @@ export const ReplaceSetup: Story = {
   },
 }
 
-/** Brought here to answer it, from the home: its first choice has focus, so a key picks and Enter answers. */
+/** Brought here to answer it, from the workspace: its first choice has focus, so a key picks and Enter answers. */
 export const BroughtHere: Story = {
   args: { focusOnMount: true },
   play: async ({ args, canvasElement }) => {

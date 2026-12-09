@@ -26,7 +26,7 @@ import { useUnstartedSend } from '../composer/useUnstartedSend'
  * steps, outputs and Ship, the coordinator its plans and cleared view.
  *
  * Its items are the window's store's (data/synced.ts), held while it shows,
- * current with the home as each change arrives with the items it moved, and
+ * current with the workspace as each change arrives with the items it moved, and
  * earlier ones read a page at a time into the store, when asked for; anything
  * else about the thread (the agent working, what waits) reads its head again,
  * without its items. What the person says shows
@@ -51,7 +51,7 @@ const NO_ITEMS: ReadonlyArray<ThreadItem> = []
 /** What every conversation's thread has, a task's and the coordinator's alike. */
 export interface Talk {
   readonly threadId: string
-  /** Where the home's order stood as it was read: the store's items show with it once the store stands as far on. */
+  /** Where the workspace's order stood as it was read: the store's items show with it once the store stands as far on. */
   readonly cursor: number
   /** The runtime's placement for a new message. */
   readonly accepting?: 'now' | 'queued' | undefined
@@ -368,7 +368,7 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   const lastPick = useRef<Choice | null>(null)
   /**
    * The thread's head again: the agent working, what waits. Its items are the store's, which stay as they are, and where
-   * the screen shows some it shows once the store has them as current as what moved it, as far on in the home's order as
+   * the screen shows some it shows once the store has them as current as what moved it, as far on in the workspace's order as
    * the head was read: the thread never shows new work under an idle head, nor the turn running while what it took still
    * waits in the queue. One with none to show yet shows at once. `gathered`, the thread whose items have waited for it
    * since its change was heard (`useWatch`), waits no more once it is shown.

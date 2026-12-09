@@ -48,7 +48,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
-import { homeFirst } from '../../store/plans/workerExecution'
+import { backFirst } from '../../store/plans/workerExecution'
 import { moveRun, newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
@@ -223,7 +223,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const files: Array<string> = []
       for (const worktree of yield* worktreesOf(run.taskId)) {
         const [read] = yield* sql<{ commitSha: string | null }>`
-              SELECT commit_sha FROM workspace_snapshots WHERE workspace_id = ${worktree.id} AND node_attempt_id = ${last.id}
+              SELECT commit_sha FROM folder_snapshots WHERE folder_id = ${worktree.id} AND node_attempt_id = ${last.id}
               ORDER BY taken_at DESC, rowid DESC LIMIT 1`
         if (read?.commitSha == null) return null
         // Untracked files do not appear in git diff, so their size and paths are unknown here.
@@ -323,9 +323,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const since = plan?.since ?? null
       for (const worktree of yield* worktreesOf(taskId)) {
         const [last] = yield* sql<{ commitSha: string | null }>`
-              SELECT s.commit_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+              SELECT s.commit_sha FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
               JOIN nodes n ON n.id = a.node_id
-              WHERE s.workspace_id = ${worktree.id} AND n.node_key = 'review' AND s.commit_sha IS NOT NULL
+              WHERE s.folder_id = ${worktree.id} AND n.node_key = 'review' AND s.commit_sha IS NOT NULL
                 AND a.state NOT IN ('cancelled', 'failed') AND (${since} IS NULL OR s.taken_at > ${since})
               ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
         const read =
@@ -345,12 +345,12 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
    * matched, by its tree, rebased or cherry-picked, as each move kept it,
    * where the branch has that copy. Null where none does.
    */
-  const rewrittenAs = (workspaceId: string, path: string, snapshot: string) =>
+  const rewrittenAs = (folderId: string, path: string, snapshot: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const moves = yield* sql<{ rewritten: string | null }>`
             SELECT json_extract(payload, '$.rewritten') AS rewritten FROM record_events
-            WHERE aggregate_type = 'workspace' AND aggregate_id = ${workspaceId} AND type = 'workspace.toward_set'
+            WHERE aggregate_type = 'folder' AND aggregate_id = ${folderId} AND type = 'folder.toward_set'
               AND json_extract(payload, '$.rewritten') IS NOT NULL
             ORDER BY rowid`
       if (moves.length === 0) return null
@@ -401,7 +401,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         change: string | null
       }>`
             SELECT w.id, w.path, w.branch, b.display_name AS name, b.slug, coalesce(w.base_commit, w.base_ref) AS base, w.name AS change
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state <> 'away' AND w.reviewing IS NULL
             ORDER BY b.created_at, b.rowid, w.created_at, w.rowid`
     })
@@ -410,9 +410,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
   const shipHeads = (taskId: string, only?: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const heads: Record<string, string> = {}
-      for (const workspace of yield* worktreesOf(taskId)) {
-        if (only !== undefined && !only.includes(workspace.id)) continue
-        heads[workspace.id] = yield* commitOf(workspace.path, 'HEAD')
+      for (const folder of yield* worktreesOf(taskId)) {
+        if (only !== undefined && !only.includes(folder.id)) continue
+        heads[folder.id] = yield* commitOf(folder.path, 'HEAD')
       }
       return heads
     })
@@ -445,26 +445,26 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       let snapshots = ships.snapshots
       // Older interrupted Ships have no explicit map. A saved review copy can recover its boundary; no saved decision cannot.
       if (ships.heads === undefined && snapshots === undefined) {
-        const saved = yield* sql<{ workspaceId: string; commitSha: string }>`
-              SELECT s.workspace_id, s.commit_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+        const saved = yield* sql<{ folderId: string; commitSha: string }>`
+              SELECT s.folder_id, s.commit_sha FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
               JOIN nodes n ON n.id = a.node_id WHERE n.execution_id = ${run.executionId} AND n.node_key = 'review'
                 AND a.state = 'succeeded' ORDER BY s.taken_at, s.rowid`
-        if (saved.length > 0) snapshots = Object.fromEntries(saved.map((one) => [one.workspaceId, one.commitSha]))
+        if (saved.length > 0) snapshots = Object.fromEntries(saved.map((one) => [one.folderId, one.commitSha]))
       }
       if (ships.heads === undefined && snapshots === undefined)
         return yield* new ToolRefused({
           message: 'This interrupted Ship saved no accepted code boundary. Its work stays held; start a fresh Ship to review it.',
         })
       const heads = { ...ships.heads }
-      for (const workspace of yield* worktreesOf(run.taskId)) {
-        const snapshot = snapshots?.[workspace.id]
+      for (const folder of yield* worktreesOf(run.taskId)) {
+        const snapshot = snapshots?.[folder.id]
         if (snapshot === undefined) continue
-        const head = yield* reviewedCommit(workspace.path, snapshot, yield* commitOf(workspace.path, 'HEAD'))
+        const head = yield* reviewedCommit(folder.path, snapshot, yield* commitOf(folder.path, 'HEAD'))
         if (head === null)
           return yield* new ToolRefused({
             message: 'The reviewed files have no matching commit on the task branch. Commit that reviewed work before retrying Ship.',
           })
-        heads[workspace.id] = head
+        heads[folder.id] = head
       }
       if (snapshots !== undefined)
         yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, '$.ships.heads', json(${JSON.stringify(heads)})), '$.ships.snapshots'), revision = revision + 1 WHERE id = ${run.runId}`
@@ -509,9 +509,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const heads: Record<string, string> = {}
       for (const worktree of yield* worktreesOf(taskId)) {
         const [known] = yield* sql<{ sent: string | null; reviewed: string | null }>`
-              SELECT (SELECT head_commit FROM repository_changes WHERE workspace_id = ${worktree.id} AND head_commit IS NOT NULL
+              SELECT (SELECT head_commit FROM repository_changes WHERE folder_id = ${worktree.id} AND head_commit IS NOT NULL
                   ORDER BY updated_at DESC, rowid DESC LIMIT 1) AS sent,
-                (SELECT commit_sha FROM workspace_snapshots WHERE workspace_id = ${worktree.id}
+                (SELECT commit_sha FROM folder_snapshots WHERE folder_id = ${worktree.id}
                   ORDER BY taken_at DESC, rowid DESC LIMIT 1) AS reviewed`
         let nearest: { readonly commit: string; readonly after: number } | undefined
         for (const candidate of [`${RESTED}${worktree.id}`, known?.sent ?? null, known?.reviewed == null ? null : `${known.reviewed}^`]) {
@@ -795,9 +795,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
-        // What its lead did on its worker comes home first: what waits, its review and its push are all read from the home's
+        // What its lead did on its worker comes back first: what waits, its review and its push are all read from the workspace's
         // copy, which nothing goes out of while its worker still has work it hasn't sent. A review added after reads only.
-        if (!reviewOnly) yield* provide(homeFirst(taskId))
+        if (!reviewOnly) yield* provide(backFirst(taskId))
         // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
         yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
@@ -833,9 +833,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         }
         // Several changes: each ships on its own, with its own review, the bottom of a stack first; one named, with what waits
         // beneath it. One change ships whole, as it always did.
-        // A change is its workspaces of one name, one in each repository it changes: counted and shipped as one.
+        // A change is its folders of one name, one in each repository it changes: counted and shipped as one.
         const [several] = yield* sql<{ n: number }>`
-              SELECT count(DISTINCT coalesce(name, '')) AS n FROM workspaces
+              SELECT count(DISTINCT coalesce(name, '')) AS n FROM folders
               WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL AND state = 'ready'`
         const apart = !reviewOnly && ((several?.n ?? 0) > 1 || onlyChange !== undefined)
         const groups: ReadonlyArray<ReadonlyArray<string>> =
@@ -863,7 +863,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         const shipping =
           first === undefined
             ? undefined
-            : (yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE id IN ${sql.in(first)}`).map((one) => one.path)
+            : (yield* sql<{ path: string }>`SELECT path FROM folders WHERE id IN ${sql.in(first)}`).map((one) => one.path)
         const from = shipping === undefined ? marks : Object.fromEntries(Object.entries(marks).filter(([path]) => shipping.includes(path)))
         // Its review runs where its route says and its plan has one before the work ships: off, its review steps are
         // skipped from the start, as a reviewer after the merge skips them, and it goes up at once, with nothing owed after.
@@ -1111,19 +1111,19 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const shipped = yield* Effect.exit(
         Effect.gen(function* () {
           if (reviewOnly || stays) return { went: [] as Effect.Success<ReturnType<typeof changes.shipToOpen>>, published: undefined }
-          // What its lead did on its worker since, fixing what the review found, comes home before anything goes up.
-          yield* provide(homeFirst(run.taskId))
+          // What its lead did on its worker since, fixing what the review found, comes back before anything goes up.
+          yield* provide(backFirst(run.taskId))
           const accepted = yield* acceptedShip(run)
           if (accepted === undefined) return yield* new ToolRefused({ message: 'Ship has no accepted code boundary.' })
           const went = yield* changes.shipToOpen(run.taskId, only, accepted.heads)
-          const after = (yield* changes.unshipped(run.taskId)).filter((one) => only === undefined || only.includes(one.workspaceId))
+          const after = (yield* changes.unshipped(run.taskId)).filter((one) => only === undefined || only.includes(one.folderId))
           // A change of several with no pull request yet opens its first; one whose last merged or closed, its next.
           const fresh =
             only === undefined
               ? []
               : (yield* sql<{ id: string }>`
-                      SELECT w.id FROM workspaces w WHERE w.task_id = ${run.taskId} AND w.access = 'write' AND w.state = 'ready'
-                        AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL)`).filter(
+                      SELECT w.id FROM folders w WHERE w.task_id = ${run.taskId} AND w.access = 'write' AND w.state = 'ready'
+                        AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)`).filter(
                   (one) => only.includes(one.id),
                 )
           // An interrupted rebranch may temporarily hide its old head from unshipped(). The saved intent still needs
@@ -1184,9 +1184,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           }>`
                 SELECT w.name, w.branch, json_extract(l.snapshot, '$.number') AS number, json_extract(l.snapshot, '$.words.short') AS short,
                   json_extract(l.snapshot, '$.words.prefix') AS prefix
-                FROM workspaces w
+                FROM folders w
                 LEFT JOIN repository_changes c ON c.rowid = (
-                  SELECT max(x.rowid) FROM repository_changes x WHERE x.workspace_id = w.id AND x.pull_request_url IS NOT NULL)
+                  SELECT max(x.rowid) FROM repository_changes x WHERE x.folder_id = w.id AND x.pull_request_url IS NOT NULL)
                 LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
                 WHERE w.id = ${id}`
           if (one === undefined || one.number === null) continue
@@ -1247,7 +1247,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const sql = yield* SqlClient.SqlClient
       const ours = yield* sql<{ url: string }>`
             SELECT DISTINCT pull_request_url AS url FROM repository_changes
-            WHERE workspace_id IN ${sql.in([...only])} AND pull_request_url IS NOT NULL`
+            WHERE folder_id IN ${sql.in([...only])} AND pull_request_url IS NOT NULL`
       return open.filter((one) => ours.some((mine) => mine.url === one.url)).map((one) => one.url)
     })
 
@@ -1517,8 +1517,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     readonly url?: string
   }) =>
     Effect.gen(function* () {
-      // What its lead did on its worker comes home first: what waits is read from the home's copy, and goes up and merges.
-      yield* provide(homeFirst(input.taskId))
+      // What its lead did on its worker comes back first: what waits is read from the workspace's copy, and goes up and merges.
+      yield* provide(backFirst(input.taskId))
       const waits = (yield* changes.aheadOfOpen(input.taskId)).length > 0 || (yield* changes.holds(input.taskId)).length > 0
       // Review and merge is a Ship all the way: its review where it has one, then merged once its required checks pass.
       if (input.how === 'review' && waits)

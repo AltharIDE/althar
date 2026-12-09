@@ -26,7 +26,7 @@ import { repository } from '../support/support'
 type Client = Effect.Success<typeof connected>['client']
 type Read = CollectionsRead['collections'][number]
 
-/** An object without where the home's order stood as it was made: two of the same thing alike, whenever each was made. */
+/** An object without where the workspace's order stood as it was made: two of the same thing alike, whenever each was made. */
 const shape = (object: FeedObject) => JSON.stringify({ ...object, at: 0 }, (_, one: unknown) => canonical(one))
 const canonical = (one: unknown) =>
   one !== null && typeof one === 'object' && !Array.isArray(one)

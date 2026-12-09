@@ -230,7 +230,7 @@ Althar's store, and a second agent's failure of the same file.
 the files again, and asks the agents themselves at most every five minutes.
 Both happen in a round of the runtime's background work by name
 (`SetupHealth.ask`), which the command Settings sends (`CheckSetup`) wakes and
-waits for, with the file system's asynchronous reads; a home of a release
+waits for, with the file system's asynchronous reads; a workspace of a release
 before it is sent none. Nothing else wakes it: no agent is started for this
 while Settings stays closed, so the check costs nothing to someone who never
 opens it. Openings that come while a round waits share it.
@@ -398,8 +398,8 @@ outside, and how the person likes agents to work with them is no measure of
 the change. What a review should check belongs in `REVIEW.md`. A helper works
 only from what its lead asked, and its lead has them.
 
-**The person changes them,** from the home's own window. A window on another
-computer's home shows them, held, under its one line on what it can't change
+**The person changes them,** from the workspace's own window. A window on another
+computer's workspace shows them, held, under its one line on what it can't change
 yet. A socket's right to a call can never be taken back once a release gives
 it, and a project's set is read by every lead in the project, so the right
 waits until who may change it is settled. No agent's tool
@@ -436,4 +436,4 @@ goes on is open.
 - 8 Nov 2026: skills have role and project holdings. Every skill the person has is one list, and a session holds back, in its agent, each one its role or project doesn't get.
 - 8 Nov 2026: where the build of direction A went another way than the prototype's README. Dictation, which had a section of its own for a day, is part of This Mac, and its old address opens there. The servers in a repository's own `.mcp.json` start off in every role and go only to that project's own sessions, never to the review of an outside author's pull request, whose repository never loads its MCP config. How a server stands is read from each agent's own list command and kept, with what a Claude Code session says of one as it starts, rather than asked of every server one by one; a tool count is read only where Althar's own check can start the server and sign in, and is left out where it can't. A skill's one on-off switch is gone: each role's switch takes its place, and the person's skills are held back per agent only where that agent has a way to hold one back. A project's Finished sentence stays one sentence in its Tasks, not a row of its own.
 - 7 Dec 2026: when part of the person's own setup doesn't load (DEV-269, first made as #1092). Claude Code and Codex are asked what they load, in the copies their sessions run, without a turn, a hook or a server, and only as Settings opens, and Althar reads the rest itself. Settings marks each part under its agent's accounts, and a skill on its tile.
-- 7 Dec 2026: the person's instructions (DEV-271): a set for every project and one for each, in the coordinator's and every lead's brief, every project's first, and from their next turn once changed; not a reviewer's or a helper's, and changed by the person alone, from the home's own window (a window on another computer shows them, held). Kept by scope, so a preset's set can be added later without moving them.
+- 7 Dec 2026: the person's instructions (DEV-271): a set for every project and one for each, in the coordinator's and every lead's brief, every project's first, and from their next turn once changed; not a reviewer's or a helper's, and changed by the person alone, from the workspace's own window (a window on another computer shows them, held). Kept by scope, so a preset's set can be added later without moving them.

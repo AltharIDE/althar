@@ -90,7 +90,7 @@ import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from '../../kit
  * for either. Only tasks planned small stand before it for that place. A
  * card counts it as any work beyond the number: "4 of 4 busy, and 1 more".
  *
- * A task whose accepted plan placed it on one of the home's workers runs its
+ * A task whose accepted plan placed it on one of the workspace's workers runs its
  * lead there, and its lead's helpers with it: they take none of this
  * computer's places, and neither the number nor this computer's memory or CPU
  * holds them back. The worker's own number does instead (kit/machine/workerAtOnce.ts): a
@@ -100,11 +100,11 @@ import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from '../../kit
  * updates. A folder a task still has open there takes no place, nor does a
  * finished or stopped task's. A worker of an older release runs one task at a
  * time (its agent stream holds one run): a lead waits there while another task's
- * agent is at work on it, or it still holds another task's workspace. Either
+ * agent is at work on it, or it still holds another task's folder. Either
  * way it says it waits for that worker (`waitsForWorker`); what waits for the
  * same worker goes in Up next's order. What the person did waits for a worker
  * as anything does, so a follow-up to a task at rest there takes a place as its
- * fresh start would. Its reviewer runs on the home and takes a place here as
+ * fresh start would. Its reviewer runs on the workspace and takes a place here as
  * any does.
  */
 
@@ -112,8 +112,8 @@ import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from '../../kit
 const KEY = 'agents_at_once'
 
 /**
- * One of the home's workers as the queue reads it: whether it runs tasks side by side, and updates now; of an older
- * release, the task whose workspace it holds (null where busy with none yet, undefined where it holds none); and what its
+ * One of the workspace's workers as the queue reads it: whether it runs tasks side by side, and updates now; of an older
+ * release, the task whose folder it holds (null where busy with none yet, undefined where it holds none); and what its
  * number comes from, its own where the person set one, else its default from what it reported.
  */
 interface WorkerSeat {
@@ -127,12 +127,12 @@ interface WorkerSeat {
   readonly updateAsked: boolean
   readonly holds: string | null | undefined
   readonly capacity: EnrolledWorkerState['capacity']
-  /** The most memory it has said free since this home started, for one that doesn't say all of it (`workerDefault`). */
+  /** The most memory it has said free since this workspace started, for one that doesn't say all of it (`workerDefault`). */
   readonly seenFreeMib: number
   readonly own: number | null
 }
 
-/** How busy one of the home's workers is, by its own number: the tasks at work there, and how many it takes. */
+/** How busy one of the workspace's workers is, by its own number: the tasks at work there, and how many it takes. */
 export interface WorkerLoad {
   /** The tasks whose agents are at work there now. */
   readonly running: ReadonlyArray<string>
@@ -206,7 +206,7 @@ export interface Holder extends Agent {
   /** Its step and turns are done: what it left running, which is at work, is what keeps its place. */
   readonly kept: boolean
   readonly reason: 'starting' | 'turn' | 'background'
-  /** The home's worker it runs on, by id, which it holds rather than a place here; none on this computer. */
+  /** The workspace's worker it runs on, by id, which it holds rather than a place here; none on this computer. */
   readonly workerId?: string
 }
 
@@ -306,7 +306,7 @@ export class Busy extends Context.Service<
     set(count: number | null): Effect.Effect<void, SqlError.SqlError>
     /**
      * How many agents are at work now on this computer, and how many may be. `holders` are every agent at work, those on
-     * the home's workers too, each saying which (`workerId`); `busy` counts only this computer's.
+     * the workspace's workers too, each saying which (`workerId`); `busy` counts only this computer's.
      */
     readonly now: Effect.Effect<
       {
@@ -329,12 +329,12 @@ export class Busy extends Context.Service<
      */
     readonly held: Effect.Effect<ReadonlyMap<string, PlacesWhy>>
     /**
-     * The tasks whose leads wait for the home's worker their plans placed them on, each with that worker's id: it runs
+     * The tasks whose leads wait for the workspace's worker their plans placed them on, each with that worker's id: it runs
      * another task now. As the queue was last looked at.
      */
     readonly waitsForWorker: Effect.Effect<ReadonlyMap<string, string>>
     /**
-     * How busy each of the home's workers is, by its id, against its own number: the tasks at work there, and how many it
+     * How busy each of the workspace's workers is, by its id, against its own number: the tasks at work there, and how many it
      * takes. Read on the store's readers, from what was committed, as what a window lists them by (Settings › Computers, Runs
      * on, a card): never on the writer, which would hold the thread that answers the person and wait for every write.
      */
@@ -436,7 +436,7 @@ export class Busy extends Context.Service<
       const roomUpTo = (most: number, agent: Agent, small: ReadonlySet<string>) =>
         agent.review !== true && agent.helper === undefined && small.has(agent.taskId) ? most + quickLane : most
       /**
-       * The home's worker each of these tasks' accepted plans placed it on, by task; a task on this computer isn't in it.
+       * The workspace's worker each of these tasks' accepted plans placed it on, by task; a task on this computer isn't in it.
        * None where it can't be read, so each waits for a place here as it would.
        */
       const placedOn = (sql: SqlClient.SqlClient) => (taskIds: Iterable<string>) => {
@@ -486,25 +486,25 @@ export class Busy extends Context.Service<
       const leftOnly = (holders: ReadonlyArray<Holder>) =>
         new Set(holders.flatMap((holder) => (holder.kept ? [keyOf(holder.taskId, holder.review, holder.helper)] : [])))
       /**
-       * Each of the home's workers as the queue reads it (`WorkerSeat`), by id: whether it runs tasks side by side, and of an
-       * older release the task whose workspace it holds, which it runs until that run ends, between turns too; and what its
+       * Each of the workspace's workers as the queue reads it (`WorkerSeat`), by id: whether it runs tasks side by side, and of an
+       * older release the task whose folder it holds, which it runs until that run ends, between turns too; and what its
        * number comes from. None where it can't be read.
        */
-      /** The most memory each worker has said free since this home started, by id (`WorkerSeat.seenFreeMib`). */
+      /** The most memory each worker has said free since this workspace started, by id (`WorkerSeat.seenFreeMib`). */
       const seenFree = new Map<string, number>()
       const occupiedOn = (sql: SqlClient.SqlClient) =>
         Effect.gen(function* () {
           const enrolled = config.workers?.enrolled?.() ?? []
           if (enrolled.length === 0) return new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>
-          // Only an older release's workspace holds it: one that runs tasks side by side holds a folder for none to wait for.
+          // Only an older release's folder holds it: one that runs tasks side by side holds a folder for none to wait for.
           const held = enrolled.flatMap((worker) =>
-            worker.sideBySide !== true && worker.busy && worker.workspaceId !== undefined ? [worker.workspaceId] : [],
+            worker.sideBySide !== true && worker.busy && worker.folderId !== undefined ? [worker.folderId] : [],
           )
           const rows =
             held.length === 0
               ? []
               : yield* sql<{ id: string; taskId: string }>`
-                SELECT id, task_id FROM workspaces WHERE id IN (SELECT value FROM json_each(${JSON.stringify(held)}))`
+                SELECT id, task_id FROM folders WHERE id IN (SELECT value FROM json_each(${JSON.stringify(held)}))`
           const taskOf = new Map(rows.map((row) => [row.id, row.taskId]))
           const kept = yield* sql<{ key: string; value: string }>`SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
           const own = new Map(kept.map((row) => [row.key, ownOf(row.value)]))
@@ -522,11 +522,7 @@ export class Busy extends Context.Service<
                 updating: worker.updating === true && !asked,
                 updateAsked: asked,
                 holds:
-                  sideBySide || !worker.busy
-                    ? undefined
-                    : worker.workspaceId === undefined
-                      ? null
-                      : (taskOf.get(worker.workspaceId) ?? null),
+                  sideBySide || !worker.busy ? undefined : worker.folderId === undefined ? null : (taskOf.get(worker.folderId) ?? null),
                 capacity: worker.capacity,
                 seenFreeMib: seenFree.get(worker.workerId) ?? 0,
                 own: own.get(workerAtOnceKey(worker.workerId)) ?? null,
@@ -537,7 +533,7 @@ export class Busy extends Context.Service<
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.as(
-              Effect.logWarning('Could not read what the home’s workers run', cause),
+              Effect.logWarning('Could not read what the workspace’s workers run', cause),
               new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>,
             ),
           ),
@@ -550,7 +546,7 @@ export class Busy extends Context.Service<
           seat.sideBySide ? workerDefault(seat.capacity, seat.seenFreeMib) : workerDefault(undefined),
         )
       /**
-       * The tasks whose leads' sessions are starting on each of the home's workers, from the moment each was let start there
+       * The tasks whose leads' sessions are starting on each of the workspace's workers, from the moment each was let start there
        * (`gateStarts`) until its start ends: a worker says it runs a task only once it is asked to ready it, so leads let
        * start at once must not all find room there.
        */
@@ -568,7 +564,7 @@ export class Busy extends Context.Service<
       /**
        * Whether a worker has no room for this task now. One that runs tasks side by side: it updates, or as many other tasks
        * are at work or starting there as its number, while nothing of this task is. An older release: another task's agent is
-       * at work there, another's lead is starting there, or it holds another's workspace, or says it is busy with none, while
+       * at work there, another's lead is starting there, or it holds another's folder, or says it is busy with none, while
        * nothing of this task is at work or starting there.
        */
       const workerTaken = (
@@ -911,7 +907,7 @@ export class Busy extends Context.Service<
         })
       const atWork = atWorkOn(sql)
 
-      /** Where the agents at work and those that wait run: the home's worker each task's plan placed it on, or here. */
+      /** Where the agents at work and those that wait run: the workspace's worker each task's plan placed it on, or here. */
       const placedWith = (work: { readonly placed: ReadonlyMap<string, string> }, waiters: ReadonlyArray<Agent>) =>
         Effect.map(
           placedOf(waiters.map((waiter) => waiter.taskId).filter((taskId) => !work.placed.has(taskId))),
@@ -1226,7 +1222,7 @@ export class Busy extends Context.Service<
             work,
             queue.map(({ waiter }) => waiter),
           )
-          // What the home's workers run, read only where something waits for one.
+          // What the workspace's workers run, read only where something waits for one.
           const onWorkers = queue.some(({ waiter }) => workerOf(waiter, on) !== undefined)
             ? yield* occupied
             : (new Map() as ReadonlyMap<string, WorkerSeat>)
@@ -1411,7 +1407,7 @@ export class Busy extends Context.Service<
        * A worker asked to update updates before its next task, and waits for no agent at rest there: an agent of a task
        * placed on it (its lead, a helper) between turns, with nothing left running and nothing to be said to it, lets its
        * session go (`Sessions.retireIdle`, which looks again under its thread's lock). The task's folder there then brings
-       * its work home and closes, and the worker is told. What is said to the agent after starts it again, where its worker
+       * its work back and closes, and the worker is told. What is said to the agent after starts it again, where its worker
        * has room for it: once it is back on its new release.
        */
       const letGoForUpdates = Effect.gen(function* () {
@@ -1651,7 +1647,7 @@ export class Busy extends Context.Service<
       yield* sessions.gateTurns((agent, work) => turn(agent, work))
 
       /*
-       * A task's lead whose session starts while the home's worker its plan placed it on has no room for it, as one let go
+       * A task's lead whose session starts while the workspace's worker its plan placed it on has no room for it, as one let go
        * when its task finished, started again by what is said to it: it waits for that worker in Up next, kept on its thread
        * (`waits_for_place`), and starts there once the worker has room. Let start, it claims its place there until its start
        * ends, one lead at a time, so leads starting meanwhile find that place taken rather than all being sent there. It is

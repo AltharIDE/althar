@@ -19,7 +19,7 @@ describe('objects on the feed', () => {
   it.live('sends what each change moved, each as a read gives it once nothing moves it', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, grant, settled, home } = yield* connected
+        const { client, grant, settled, workspace } = yield* connected
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
         const { positions } = yield* client.ListProjects()
         assert.isDefined(positions)
@@ -39,7 +39,7 @@ describe('objects on the feed', () => {
         const objects = heardObjects(watch.heard)
         const kinds = new Set(objects.map((one) => (one.kind === 'gone' ? one.of : one.kind)))
         assert.deepStrictEqual([...kinds].sort(), ['card', 'item', 'project'])
-        assert.deepStrictEqual(yield* unlikeReads(client, home([task.threadId]), objects), [])
+        assert.deepStrictEqual(yield* unlikeReads(client, workspace([task.threadId]), objects), [])
         const card = newestObjects(objects).find((one) => one.kind === 'card' && one.id === task.id)
         assert.strictEqual(card?.kind === 'card' ? card.task?.title : undefined, 'Objects')
         // And the comparison tells one that says what is no longer so: a card's clock or computer, or a card gone.
@@ -49,7 +49,7 @@ describe('objects on the feed', () => {
             { ...card, here: { deviceId: 'elsewhere', localTaken: null } },
             { kind: 'gone', of: 'card', id: task.id, at: card.at },
           ]
-          for (const one of stale) assert.lengthOf(yield* unlikeReads(client, home([task.threadId]), [one]), 1, JSON.stringify(one))
+          for (const one of stale) assert.lengthOf(yield* unlikeReads(client, workspace([task.threadId]), [one]), 1, JSON.stringify(one))
         }
         // Each goes once a batch, with the last change that moved it; a change carries only what it moved. Each was made
         // after its change, but a card the watcher worked out from the changes before it, which comes with its change.
@@ -113,7 +113,7 @@ describe('objects on the feed', () => {
   it.live('sends the coordinator’s item for a task as its card moves, as a read of the item gives it', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, grant, settled, home } = yield* connected
+        const { client, grant, settled, workspace } = yield* connected
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
         const coordinator = yield* client.GetCoordinator({ projectId: project.id })
         const { positions } = yield* client.ListProjects()
@@ -137,7 +137,7 @@ describe('objects on the feed', () => {
           JSON.stringify(ofCard),
         )
         const objects = heardObjects(watch.heard)
-        assert.deepStrictEqual(yield* unlikeReads(client, home([coordinator.threadId]), objects), [])
+        assert.deepStrictEqual(yield* unlikeReads(client, workspace([coordinator.threadId]), objects), [])
         const item = newestObjects(objects).find((one) => one.id === shown?.id)
         assert.strictEqual(item?.kind === 'item' && item.item?.kind === 'task' ? item.item.content.title : undefined, 'Carded again')
       }),
@@ -207,7 +207,7 @@ describe('objects on the feed', () => {
     ),
   )
 
-  it.live('logs what was written and logged nowhere, each by its kind, on the home’s log or its project’s', () =>
+  it.live('logs what was written and logged nowhere, each by its kind, on the workspace’s log or its project’s', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected
@@ -231,28 +231,28 @@ describe('objects on the feed', () => {
           (seen) => seen.length === 2,
           'the device paired and revoked',
         )
-        const home = positions.homeId
+        const workspace = positions.workspaceId
         assert.deepStrictEqual(
           of('setting').map((event) => [event.aggregateId, event.log]),
           [
-            ['settings:coAuthor', home],
-            ['settings:folderWait', home],
+            ['settings:coAuthor', workspace],
+            ['settings:folderWait', workspace],
           ],
         )
         assert.strictEqual(of('setting')[0]?.command, coAuthor)
         assert.deepStrictEqual(
           of('model_preference').map((event) => [event.aggregateId, event.log]),
-          [['claude', home]],
+          [['claude', workspace]],
         )
         assert.deepStrictEqual(
           of('preset').map((event) => event.log),
-          [home, project.id],
+          [workspace, project.id],
         )
         assert.deepStrictEqual(
           of('client_device').map((event) => [event.aggregateId, event.log]),
           [
-            [device.deviceId, home],
-            [device.deviceId, home],
+            [device.deviceId, workspace],
+            [device.deviceId, workspace],
           ],
         )
       }),

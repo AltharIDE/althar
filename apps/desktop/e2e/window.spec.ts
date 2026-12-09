@@ -87,7 +87,7 @@ test('on KDE: one bar, the strip’s, with KDE’s buttons in KWin’s order at 
   test.skip(process.platform !== 'linux', 'the desktops a Linux window sits on')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  // KWin's buttons as the person has them, in the home's own kwinrc: none of this computer's config is read.
+  // KWin's buttons as the person has them, in the workspace's own kwinrc: none of this computer's config is read.
   const config = join(home, '.config')
   mkdirSync(config, { recursive: true })
   writeFileSync(join(config, 'kwinrc'), '[org.kde.kdecoration2]\nButtonsOnLeft=MS\nButtonsOnRight=IAX\n')

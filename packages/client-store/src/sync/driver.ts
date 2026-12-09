@@ -4,11 +4,11 @@ import { Cause, Clock, Effect, Exit, Fiber, Option, Semaphore, Stream } from 'ef
 import type { Kept } from '../kept/kept'
 import type { Press } from '../store/presses'
 import { makeStore, type Need, type Store } from '../store/store'
-import type { Home } from './home'
+import type { Workspace } from './workspace'
 import { askOf, makeLoader, type Pages } from './loader'
 
 /*
- * What keeps the store current with its home (docs/plans/sync.md, 2.2): it opens on what was kept, watches the feed
+ * What keeps the store current with its workspace (docs/plans/sync.md, 2.2): it opens on what was kept, watches the feed
  * from where the store stands, asking for the objects of every kind and the items of the threads screens hold, reads
  * what a collection held needs as it needs it, and holds each press until what it caused arrives.
  *
@@ -38,13 +38,13 @@ export interface Sync {
   /** A screen lets a collection go. */
   readonly release: (key: CollectionKey) => Effect.Effect<void>
   /**
-   * A screen reaches the end of what is held: its next older page, done once read, or failed with why the home couldn't
+   * A screen reaches the end of what is held: its next older page, done once read, or failed with why the workspace couldn't
    * read it, for the screen to say.
    */
   readonly older: (key: CollectionKey) => Effect.Effect<void, unknown>
   /**
    * Shows a press at once, before anything waits, and sends it where it is run: its answer is the send's own. It is let
-   * go as what it caused arrives; taken back where the home refuses it by a code; and where the send fails otherwise, or
+   * go as what it caused arrives; taken back where the workspace refuses it by a code; and where the send fails otherwise, or
    * is interrupted, held until it is named or its time is out (store/presses.ts).
    */
   readonly press: <A, E, R>(press: Press, send: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -53,25 +53,25 @@ export interface Sync {
 }
 
 /**
- * Whether a send failed as the home's word that it took nothing: a code, but not one that says the connection under the
- * call closed, or that the home lost track of the command, which say nothing of whether it ran.
+ * Whether a send failed as the workspace's word that it took nothing: a code, but not one that says the connection under the
+ * call closed, or that the workspace lost track of the command, which say nothing of whether it ran.
  */
-const refusedByHome = (cause: Cause.Cause<unknown>) => {
+const refusedByWorkspace = (cause: Cause.Cause<unknown>) => {
   const failure = Cause.findErrorOption(cause)
   if (Option.isNone(failure)) return false
   const error = failure.value
   return refusalOf(error) !== undefined && !refusedAs(error, 'ConnectionClosed') && !refusedAs(error, 'CommandRefused', 'outcome_unknown')
 }
 
-export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly pages?: Pages } = {}) =>
+export const makeSync = (workspace: Workspace, options: { readonly kept?: Kept; readonly pages?: Pages } = {}) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const store = makeStore()
     const { kept, pages } = options
     const state = kept === undefined ? undefined : yield* Effect.orElseSucceed(kept.read, () => undefined)
     if (state !== undefined) store.restore(state)
-    // A kind the home works out anew is let go before anything is shown of it; and again each time the watch starts.
-    const said = yield* Effect.orElseSucceed(home.projections, () => undefined)
+    // A kind the workspace works out anew is let go before anything is shown of it; and again each time the watch starts.
+    const said = yield* Effect.orElseSucceed(workspace.projections, () => undefined)
     if (said !== undefined) store.projections(said)
 
     /** The threads followed though no screen holds them, each until its wait is out. */
@@ -82,7 +82,7 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly p
     const watching = Semaphore.makeUnsafe(1)
     let timer: Fiber.Fiber<void> | undefined
     /**
-     * The collections whose last read failed, or left them needing what it asked, and when: asked again at once, a home
+     * The collections whose last read failed, or left them needing what it asked, and when: asked again at once, a workspace
      * that can't answer, or answers in a way this client doesn't know, would be asked for ever. They wait a moment.
      */
     const stuck = new Map<string, number>()
@@ -97,7 +97,7 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly p
     }
 
     /**
-     * Everything held that isn't current asks the home, and what the presses that waited out their time need read again;
+     * Everything held that isn't current asks the workspace, and what the presses that waited out their time need read again;
      * the next press to wait out its time is waited for; and what changed is kept.
      */
     const settle: Effect.Effect<void> = Effect.suspend(() =>
@@ -134,7 +134,7 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly p
     )
 
     const loader = yield* makeLoader(
-      home,
+      workspace,
       store,
       (asked, sent, failed) =>
         Effect.gen(function* () {
@@ -194,17 +194,17 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly p
 
     /**
      * The feed, from where the store stands, until it ends or breaks; refused whole, the store starts over. The numbers
-     * each kind is worked out by are read first, each time: a home upgraded since works a kind out anew, which is let go
+     * each kind is worked out by are read first, each time: a workspace upgraded since works a kind out anew, which is let go
      * before anything is heard of it.
      */
     const watchOnce = (threads: ReadonlyArray<string>) =>
       Effect.gen(function* () {
-        const said = yield* Effect.orElseSucceed(home.projections, () => undefined)
+        const said = yield* Effect.orElseSucceed(workspace.projections, () => undefined)
         if (said !== undefined) store.projections(said)
         yield* settle
         const positions = store.positions()
         if (positions === null) return
-        yield* Stream.runForEachArray(home.watchFrom(positions, { kinds: [...OBJECT_KINDS], threads }), (events) =>
+        yield* Stream.runForEachArray(workspace.watchFrom(positions, { kinds: [...OBJECT_KINDS], threads }), (events) =>
           Effect.gen(function* () {
             store.heard(events, yield* Clock.currentTimeMillis)
             yield* settle
@@ -299,7 +299,7 @@ export const makeSync = (home: Home, options: { readonly kept?: Kept; readonly p
               Effect.gen(function* () {
                 const now = yield* Clock.currentTimeMillis
                 if (Exit.isSuccess(exit)) store.answered(press.commandId, now)
-                else if (refusedByHome(exit.cause)) store.refused(press.commandId)
+                else if (refusedByWorkspace(exit.cause)) store.refused(press.commandId)
                 else store.lost(press.commandId, now)
                 yield* settle
               }),

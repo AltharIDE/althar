@@ -43,18 +43,18 @@ const verify = (bytes = signed(), extra: { minimumSequence?: number; installedVe
     installedVersion: extra.installedVersion ?? '0.1.0',
   })
 
-describe('a worker’s own release, beside the home’s', () => {
+describe('a worker’s own release, beside the workspace’s', () => {
   const policy = { keys: [publicKey], now, arch: 'x64' as const, minimumSequence: 2, installedVersion: '0.1.1' }
   const worker = signed({ ...manifest, product: 'worker' })
 
-  it('is taken only where a worker’s is asked for, and a home’s only where a home’s is', () => {
+  it('is taken only where a worker’s is asked for, and a workspace’s only where a workspace’s is', () => {
     expect(verifyRelease(worker, { ...policy, minimumSequence: 1, installedVersion: '0.1.0', product: 'worker' }).manifest.product).toBe(
       'worker',
     )
     expect(() => verifyRelease(worker, { ...policy, minimumSequence: 1, installedVersion: '0.1.0' })).toThrow()
     expect(() => verifyRelease(signed(), { ...policy, minimumSequence: 1, installedVersion: '0.1.0', product: 'worker' })).toThrow()
     expect(() =>
-      verifyRelease(signed({ ...manifest, product: 'home' }), { ...policy, minimumSequence: 1, installedVersion: '0.1.0' }),
+      verifyRelease(signed({ ...manifest, product: 'workspace' }), { ...policy, minimumSequence: 1, installedVersion: '0.1.0' }),
     ).toThrow()
   })
 

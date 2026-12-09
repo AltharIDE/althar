@@ -35,7 +35,7 @@ import {
   NoRoom,
   NoChangeToOpen,
   NoSession,
-  NotHome,
+  NotInWorkspace,
   NotFound,
   NothingToClear,
   NothingToWaitFor,
@@ -99,14 +99,14 @@ const KINDS: ReadonlyArray<readonly [kind: string, what: Gone | undefined]> = [
   ['canvas', undefined],
 ]
 
-/** What the home says of a code a client has no words for: what another part of it said, as a carried code's home words. */
-const HOME_SAID = 'The home said it its own way.'
+/** What the workspace says of a code a client has no words for: what another part of it said, as a carried code's workspace words. */
+const WORKSPACE_SAID = 'The workspace said it its own way.'
 
 /** The codes only a handler or a client makes, of the code itself (`codedError`), and none of the runtime's errors. */
 const MADE = new Set([
   'ApiVersionMismatch',
-  'HomeLacks',
-  'HomeKeeps',
+  'WorkspaceLacks',
+  'WorkspaceKeeps',
   'PersonRequired',
   'Forbidden',
   'SnapshotRequired',
@@ -122,7 +122,7 @@ const MADE = new Set([
   'OpenElsewhere',
   'WorkersOff',
   'WorkerRefused',
-  'WorkspaceSnapshotRefused',
+  'FolderSnapshotRefused',
   'AgentConnectionRefused',
   'GoalRefused',
   'PresetRefused',
@@ -135,7 +135,7 @@ const MADE = new Set([
   'RelayRefused',
 ])
 
-/** What a home's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
+/** What a workspace's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
 const ASKED_ELSEWHERE = new Set(['worker', 'project_here', 'worker_file', 'task_file', 'terminal', 'picture', 'snapshot', 'preview'])
 
 const madeByHand = (code: SentCode) => MADE.has(code._tag) || (code._tag === 'NotFound' && ASKED_ELSEWHERE.has(code.what ?? ''))
@@ -158,7 +158,7 @@ const CARRIES = [
 
 /** The runtime's errors a pinned code is sent for: none for those a handler makes of the code itself (`codedError`). */
 const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
-  if (CARRIES.includes(code._tag)) return [{ _tag: code._tag, code, message: saidOf(code, HOME_SAID) }]
+  if (CARRIES.includes(code._tag)) return [{ _tag: code._tag, code, message: saidOf(code, WORKSPACE_SAID) }]
   switch (code._tag) {
     case 'NotFound':
       return KINDS.filter(([, what]) => what === code.what).map(([kind]) => new NotFound({ kind, id: 'x' }))
@@ -176,8 +176,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           ...(code.into === undefined ? {} : { into: code.into }),
         }),
       ]
-    case 'NotHome':
-      return [new NotHome({ taskId: 't', why: code.why, name: code.name })]
+    case 'NotInWorkspace':
+      return [new NotInWorkspace({ taskId: 't', why: code.why, name: code.name })]
     case 'NoChangeToOpen':
       return [
         new NoChangeToOpen({
@@ -317,7 +317,7 @@ describe('an error with a code', () => {
         const name = JSON.stringify(error)
         // What only the runtime can say, naming its computer, it says itself: a branch missing here, a tool signed out
         // there, an account about to be removed; what git said, and whose sign-in a host refused, it has itself.
-        const homeSays = (): string => {
+        const workspaceSays = (): string => {
           switch (code._tag) {
             case 'CantMerge':
               return `${Device} has no ${code.detail} branch to merge into.`
@@ -338,10 +338,10 @@ describe('an error with a code', () => {
                 said: code.said ?? '',
               })
             default:
-              return HOME_SAID
+              return WORKSPACE_SAID
           }
         }
-        const message = before ?? homeSays()
+        const message = before ?? workspaceSays()
         assert.strictEqual(said(error), message, name)
         assert.deepStrictEqual(codeOf(error), code, name)
       }
@@ -385,7 +385,7 @@ describe('an error with a code', () => {
       'The pull request changed since you looked. Look again, then accept it.',
     )
     assert.isUndefined(codeOf({ _tag: 'SessionFailed', agentId: 'codex', reason: 'x', summary: 'It stopped.' }))
-    // What git said only the home has: its code says it was git, and its message what git said.
+    // What git said only the workspace has: its code says it was git, and its message what git said.
     assert.deepStrictEqual(codeOf({ _tag: 'GitFailed', args: ['fetch'], cwd: '/r', stderr: '' }), { _tag: 'GitFailed' })
     assert.isUndefined(codeOf(new Error('boom')))
   })
@@ -439,7 +439,7 @@ describe('an error over the API', () => {
         if (kept instanceof ApiError)
           assert.deepStrictEqual(
             [kept.reason, kept.message, kept.code],
-            ['PersonRequired', 'This home doesn’t take that from this connection yet.', { _tag: 'PersonRequired', why: 'socket' }],
+            ['PersonRequired', 'This workspace doesn’t take that from this connection yet.', { _tag: 'PersonRequired', why: 'socket' }],
           )
       }),
     ),

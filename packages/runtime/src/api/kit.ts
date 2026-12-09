@@ -101,7 +101,7 @@ export const apiKit = Effect.gen(function* () {
   const elsewhere = yield* Elsewhere
   const instance = yield* Instance
   const identity = (yield* CurrentClient) ?? {
-    homeId: instance.homeId,
+    workspaceId: instance.workspaceId,
     actorId: instance.personId,
     deviceId: instance.deviceId,
     role: sender.kind,
@@ -243,7 +243,7 @@ export const apiKit = Effect.gen(function* () {
         .positionsAt(value.cursor)
         .pipe(Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })))
       if (!found) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
-      return { ...value, positions: wirePositions(instance.homeId, places) }
+      return { ...value, positions: wirePositions(instance.workspaceId, places) }
     })
   /**
    * A change the person made to what is installed, recorded as their own act under the window's command id (as a
@@ -271,7 +271,7 @@ export const apiKit = Effect.gen(function* () {
       )
     })
   /**
-   * A setting of the person's written, then said on the feed, on the home's own log (docs/research/what-spans-projects.md,
+   * A setting of the person's written, then said on the feed, on the workspace's own log (docs/research/what-spans-projects.md,
    * "Written but logged nowhere"): every other window, a phone, and a client catching up from its places hears it, as the
    * window that made it reads it again. By what of the settings it is (`settings:coAuthor`, as the settings read names
    * them), and as the command that made it, which the API names (0122). Written and said in one transaction, so it never

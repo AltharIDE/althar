@@ -23,7 +23,7 @@ import { gitIn } from '../../support/elsewhereFixtures'
 import { repository } from '../../support/support'
 
 /*
- * The shapes other tools write, older and odder ones included, as each is read (docs/decisions/workspaces-and-runs.md,
+ * The shapes other tools write, older and odder ones included, as each is read (docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"): what isn't the person's or the agent's words is left out, a store or file of an older
  * version is read for what it has, and anything that isn't a shape a tool writes is nothing, never a guess.
  */
@@ -313,11 +313,11 @@ describe('tools’ stores', () => {
     // Paradev: an older install's database, before names, pull requests and times; one with no worktrees at all.
     const local = database(
       join(home, '.paradev', 'local.db'),
-      `CREATE TABLE workspaces (worktree_path TEXT); CREATE TABLE projects (worktree_base_dir TEXT)`,
+      `CREATE TABLE folders (worktree_path TEXT); CREATE TABLE projects (worktree_base_dir TEXT)`,
     )
-    local.exec(`INSERT INTO workspaces VALUES ('/pd/a'), ('/pd/a'), (''); INSERT INTO projects VALUES ('/pd'), ('')`)
+    local.exec(`INSERT INTO folders VALUES ('/pd/a'), ('/pd/a'), (''); INSERT INTO projects VALUES ('/pd'), ('')`)
     local.close()
-    database(join(home, '.paradev', 'host', 'org', 'host.db'), 'CREATE TABLE workspaces (id TEXT)').close()
+    database(join(home, '.paradev', 'host', 'org', 'host.db'), 'CREATE TABLE folders (id TEXT)').close()
 
     const stores = await readStores(placesOf(home, {}, 'darwin'))
     const by = (path: string) => stores.worktrees.find((one) => one.path === path)

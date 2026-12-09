@@ -274,7 +274,7 @@ export interface TaskModel {
   /** Puts the task on Scratch, or on the board with null (a task is a conversation plus parts). */
   readonly shelve: (shelf: 'scratch' | null) => Promise<void>
   /**
-   * Moves it between the home and its workers (ADR-103): shown going there at once; there once its lead's turn ends, with
+   * Moves it between the workspace and its workers (ADR-103): shown going there at once; there once its lead's turn ends, with
    * its work, its lead on `lead`'s model where its own isn't offered there. Back where it runs calls off a move that waits.
    */
   readonly moveTo: (place: string, lead?: { readonly model?: string; readonly effort?: string }) => Promise<void>
@@ -697,7 +697,7 @@ export const useTask = (threadId: string): TaskModel => {
           }
         },
         presses.act,
-        // Who set it shows at once as its home will keep it: the person, or another connection from another computer's window.
+        // Who set it shows at once as its workspace will keep it: the person, or another connection from another computer's window.
         { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control, goalsSetBy(client)) }) },
       ),
     sendNow: conversation.sendNow,
@@ -871,7 +871,7 @@ export const useTask = (threadId: string): TaskModel => {
         setting: 'place',
         // Going there at once; the runtime's word says whether it is there or waits for its lead's turn.
         show: (task) =>
-          place === (task.workerId ?? 'home')
+          place === (task.workerId ?? 'workspace')
             ? (({ placing: _gone, ...rest }) => rest)(task)
             : { ...task, placing: { to: place, why: '' } },
       }),

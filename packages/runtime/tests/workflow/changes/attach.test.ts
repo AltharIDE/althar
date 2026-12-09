@@ -466,7 +466,7 @@ echo 'configured git' >> auth-attempts
       const left = git(task.worktree, 'rev-parse', task.branch)
       git(task.worktree, 'fetch', '-q', bare, 'fix-send-back')
       git(task.worktree, 'checkout', '-q', '--detach', 'FETCH_HEAD')
-      yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${task.taskId}`
       const changes = yield* Changes
       const refused = yield* Effect.flip(
         changes.attach({ taskId: task.taskId, pullRequest: `#${pull.number}`, start: true, actorId: personId }),
@@ -518,11 +518,11 @@ echo 'configured git' >> auth-attempts
       })
       assert.include(drafted, "on that pull request's head")
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string; taskId: string }>`
-        SELECT w.path, w.task_id FROM workspaces w JOIN tasks k ON k.id = w.task_id
+      const [folder] = yield* sql<{ path: string; taskId: string }>`
+        SELECT w.path, w.task_id FROM folders w JOIN tasks k ON k.id = w.task_id
         WHERE k.project_id = ${projectId} AND k.title = 'Answer the review on #1'`
-      assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
-      const [change] = yield* (yield* Changes).ofTask(workspace?.taskId ?? '')
+      assert.strictEqual(git(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
+      const [change] = yield* (yield* Changes).ofTask(folder?.taskId ?? '')
       assert.strictEqual(change?.url, 'https://github.com/meridian/api/pull/1')
     }).pipe(Effect.provide(withQueries(github)))
   })
@@ -660,17 +660,17 @@ describe('attaching a task to a pull request its branch can follow as it is', ()
       git(task.worktree, 'checkout', '-q', '--detach', 'FETCH_HEAD')
       git(task.worktree, 'branch', '-q', '-D', task.branch)
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${task.taskId}`
       const changes = yield* Changes
       // Nothing to start over: it follows at once, without being told to.
       const attached = yield* changes.attach({ taskId: task.taskId, pullRequest: `#${draft.number}`, actorId: personId })
       assert.deepInclude(attached, { kind: 'attached', started: false, kept: 0 })
       assert.strictEqual(git(task.worktree, 'branch', '--show-current'), task.branch)
       assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), head)
-      const [workspace] = yield* sql<{
+      const [folder] = yield* sql<{
         branched: number
-      }>`SELECT branched_at IS NOT NULL AS branched FROM workspaces WHERE task_id = ${task.taskId}`
-      assert.strictEqual(workspace?.branched, 1)
+      }>`SELECT branched_at IS NOT NULL AS branched FROM folders WHERE task_id = ${task.taskId}`
+      assert.strictEqual(folder?.branched, 1)
       const [card] = yield* until(cardOf(projectId, task.taskId), (all) => all[0]?.change != null)
       assert.deepInclude(card?.change, { number: draft.number, draft: true })
       const notice = (yield* items(task.threadId)).find((item) => item.kind === 'notice')
@@ -802,7 +802,7 @@ describe('attaching a task to a pull request, refused before anything moves', ()
           )
         // A worktree with no branch yet, off the head, with one of its name left from before.
         git(task.worktree, 'checkout', '-q', '--detach', 'HEAD')
-        yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${task.taskId}`
+        yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${task.taskId}`
         assert.strictEqual(
           yield* refused(task.taskId),
           `A branch called ${task.branch} is in its repository already, from before. Delete or rename it, then attach PR #1.`,
@@ -824,7 +824,7 @@ describe('attaching a task to a pull request, refused before anything moves', ()
           title: 'Done already',
         })
         const [binding] = yield* sql<{ slug: string }>`
-        SELECT b.slug FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${other.taskId}`
+        SELECT b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${other.taskId}`
         const head = commit(other.worktree, 'done.md', 'Done.\n')
         yield* changes.mergeHere(other.taskId, [{ repository: binding?.slug ?? '', head }])
         assert.strictEqual(yield* refused(other.taskId), 'The task is done: only an open one follows a pull request.')

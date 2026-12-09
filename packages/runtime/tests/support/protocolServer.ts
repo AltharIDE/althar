@@ -70,8 +70,8 @@ export const protocolServer = Effect.gen(function* () {
   const inRuntime = <A, E, R extends Served>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E> =>
     clock.run(Effect.provideContext(effect, context as Context.Context<R>))
   const instance = Context.get(context, Instance)
-  // The home's own log, as the store keeps it, by no project.
-  const logOf = (log: string) => (log === instance.homeId ? '' : log)
+  // The workspace's own log, as the store keeps it, by no project.
+  const logOf = (log: string) => (log === instance.workspaceId ? '' : log)
 
   /** A client served as `sender`, or as an identity a device authenticated as, until the scope closes. */
   const served = (sender: MessageSender, authenticated?: ClientIdentity) =>
@@ -112,7 +112,7 @@ export const protocolServer = Effect.gen(function* () {
         const { deviceId } = yield* registered('paired_device')
         return yield* served({ kind: 'paired_device', deviceId })
       }
-      // Another person, with a socket of their own: an actor of the home's that isn't its person.
+      // Another person, with a socket of their own: an actor of the workspace's that isn't its person.
       const { deviceId } = yield* registered('socket')
       const actorId = `act_${randomBytes(16).toString('hex')}`
       yield* inRuntime(
@@ -122,7 +122,7 @@ export const protocolServer = Effect.gen(function* () {
           yield* sql`UPDATE client_devices SET actor_id = ${actorId} WHERE device_id = ${deviceId}`
         }),
       )
-      return yield* served({ kind: 'socket' }, { homeId: instance.homeId, actorId, deviceId, role: 'socket' })
+      return yield* served({ kind: 'socket' }, { workspaceId: instance.workspaceId, actorId, deviceId, role: 'socket' })
     })
 
   const person = yield* served({ kind: 'window' })

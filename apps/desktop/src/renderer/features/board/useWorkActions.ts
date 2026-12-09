@@ -99,7 +99,7 @@ interface Moved {
   readonly state?: 'abandoned'
 }
 
-/** A card as a press that settles it, or keeps it for later, shows it: moved there from the press, until the home says it. */
+/** A card as a press that settles it, or keeps it for later, shows it: moved there from the press, until the workspace says it. */
 const movedTo =
   (to: Moved) =>
   (card: CardObject): CardObject =>
@@ -191,11 +191,11 @@ export const useWorkActions = (tasks: ReadonlyArray<BoardTask> | null = null): W
       try {
         let lost: unknown
         await sent.catch((failure: unknown) => {
-          // Refused, the store took it back; lost on the way, it holds it until the home says whether it ran.
+          // Refused, the store took it back; lost on the way, it holds it until the workspace says whether it ran.
           if (!synced.screens.pressesHeld().getSnapshot().has(commandId)) throw failure
           lost = failure
         })
-        // As the home has it once the press is let go: one it didn't move comes back, saying so, or why it was lost.
+        // As the workspace has it once the press is let go: one it didn't move comes back, saying so, or why it was lost.
         const now = (await settledCard(synced, commandId, taskId))?.task
         if (to !== undefined && now != null && now.phase !== to.to)
           throw (

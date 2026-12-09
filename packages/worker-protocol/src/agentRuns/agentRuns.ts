@@ -85,7 +85,7 @@ export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } 
 export const MAX_AGENT_CHUNK = 2_048
 export const AGENT_WORKER_LEASE_MS = 8_000
 /**
- * How a worker's update is timed on its home: how long one told to update has to come back on its new release before it
+ * How a worker's update is timed on its workspace: how long one told to update has to come back on its new release before it
  * counts as failed; how long one that ended stays said (done or nothing newer for a short while, failed longer); and how
  * soon one that said it waits for its own work is asked again on the same stream, doubling up to the last.
  */
@@ -105,8 +105,8 @@ export const withWorkerUpdateTiming = (given: Partial<typeof workerUpdateTiming>
 const MAX_UPDATE_MESSAGE = 512
 
 /**
- * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
- * home holds it for no task, or connects; said as waiting while it is connected, as it then waits for what runs there);
+ * Where an update the person asked for stands, by worker, on its workspace: asked (until the worker is between runs and the
+ * workspace holds it for no task, or connects; said as waiting while it is connected, as it then waits for what runs there);
  * started (told to the worker: it can't be taken back then); waiting (the worker said something of its own runs: asked
  * again soon, on the same stream); or how it ended: on a new release, with nothing newer, or failed, and why. Asked or
  * waiting, it takes no new task: it updates before its next.
@@ -138,14 +138,14 @@ const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
 export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
-/** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
+/** A workspace's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<workspace>.<region>.<domain>`. */
 const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
-/** One for each region a home's pass names, at most. */
+/** One for each region a workspace's pass names, at most. */
 const MAX_RELAY_NAMES = 8
-/** Where a worker may reach its home (`host:port`), as its enrollment keeps it, and at most how many it keeps. */
+/** Where a worker may reach its workspace (`host:port`), as its enrollment keeps it, and at most how many it keeps. */
 const HOME_ADDRESS = /^[A-Za-z0-9.:[\]_-]{1,270}$/u
 const MAX_HOME_ADDRESSES = 16
-/** How long the home's addresses are taken as they were last read: its heartbeats' replies say them each second. */
+/** How long the workspace's addresses are taken as they were last read: its heartbeats' replies say them each second. */
 const ADDRESSES_READ_FOR_MS = 30_000
 // eslint-disable-next-line no-control-regex -- Why a worker couldn't send its changes is shown, on one line.
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
@@ -169,7 +169,7 @@ export interface AgentPlacement {
   readonly projectId: string
   /** The agent the run starts there; none (empty) for a task's folder opened with no agent of its own. */
   readonly providerId: string
-  readonly workspaceId: string
+  readonly folderId: string
 }
 
 export interface AgentRunAssignment extends AgentPlacement {
@@ -180,7 +180,7 @@ interface AgentRunOptions {
   readonly signal?: AbortSignal
   /**
    * The run goes only to a slot whose own check, as it said it last, found its agents' sandbox starts and this provider
-   * started there: the slot that receives it, not one the home looked at before.
+   * started there: the slot that receives it, not one the workspace looked at before.
    */
   readonly requireReady?: boolean
   readonly checkout?: WorkerCheckout
@@ -189,19 +189,19 @@ interface AgentRunOptions {
   readonly repositories?: ReadonlyArray<WorkerRepository>
   readonly skills?: ReadonlyArray<WorkerSkillFile>
   /**
-   * Kept going on the worker, with its folder, through its home's stream ending (a restart, a connection that drops), for
-   * the home to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own.
+   * Kept going on the worker, with its folder, through its workspace's stream ending (a restart, a connection that drops), for
+   * the workspace to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own.
    */
   readonly keep?: boolean
 }
 
 /**
- * Runs a worker kept going after the home's stream for them ended, as a new stream's hello names them: the home says
+ * Runs a worker kept going after the workspace's stream for them ended, as a new stream's hello names them: the workspace says
  * which it takes up again, and is given each it took up, as a start gives one. One it doesn't take up is reconciled:
  * stopped, and its end recorded.
  */
 export interface AgentKeptRuns {
-  /** Whether the home takes up this run, with its tools' port here and its repositories where it has several; none where it doesn't. */
+  /** Whether the workspace takes up this run, with its tools' port here and its repositories where it has several; none where it doesn't. */
   readonly wants: (
     workerId: string,
     run: AgentRunAssignment,
@@ -224,7 +224,7 @@ export interface WorkerTool {
 
 export type WorkerSetup = (
   | WorkerSetupCommands
-  | { readonly repositories: ReadonlyArray<WorkerSetupCommands & { readonly workspaceId: string }> }
+  | { readonly repositories: ReadonlyArray<WorkerSetupCommands & { readonly folderId: string }> }
 ) & {
   /** What the worker installs into its own folder, without root, before the commands run. */
   readonly tools?: ReadonlyArray<WorkerTool>
@@ -301,12 +301,12 @@ export const readinessOf = (reported: AgentWorkerReadiness): WorkerReadiness => 
 }
 
 export interface WorkerRepository {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly directory: string
   readonly checkout: WorkerCheckout
 }
 
-/** The home records authority before sending a start and clears it only on confirmed exit. */
+/** The workspace records authority before sending a start and clears it only on confirmed exit. */
 export interface AgentRunLedger {
   readonly bind: (workerId: string, journalId: string) => boolean
   readonly permits: (workerId: string, projectId: string) => boolean
@@ -338,7 +338,7 @@ export interface WorkerLocalMcpCommand {
 }
 
 export interface WorkerAgentProcess {
-  /** The run on its worker, as its home's ledger keeps it. */
+  /** The run on its worker, as its workspace's ledger keeps it. */
   readonly runId: string
   /** Its worker sends what is staged there with its changes (`readPatch`'s `captureIndex`). */
   readonly copiesStaging?: boolean
@@ -351,26 +351,26 @@ export interface WorkerAgentProcess {
   readonly startHelper?: (input: WorkerHelperRequest) => Promise<WorkerManagedProcess>
   /** A terminal in the run's folder, where the worker opens them. */
   readonly startTerminal?: (input: WorkerTerminalRequest) => Promise<WorkerTerminalProcess>
-  /** The files beneath a folder of a repository's checkout, or of a repository set's own folder (no workspace), where it lists them. */
-  readonly listFiles?: (relativePath: string, workspaceId?: string) => Promise<ReadonlyArray<WorkerListedFile>>
+  /** The files beneath a folder of a repository's checkout, or of a repository set's own folder (no folder), where it lists them. */
+  readonly listFiles?: (relativePath: string, folderId?: string) => Promise<ReadonlyArray<WorkerListedFile>>
   readonly output: PassThrough
   /** Settles only when the worker confirms the outcome or this stream is lost. */
   readonly exit: Promise<AgentRunExit>
   readonly write: (chunk: Uint8Array) => Promise<void>
   readonly stop: () => Promise<AgentRunExit>
   readonly ownsRun: () => boolean
-  readonly readFile?: (relativePath: string, workspaceId?: string) => Promise<WorkerFile>
+  readonly readFile?: (relativePath: string, folderId?: string) => Promise<WorkerFile>
   /** Puts a file beneath its checkout's .althar folder, as a canvas's version, where the worker takes such files. */
-  readonly writeFile?: (relativePath: string, bytes: Uint8Array, workspaceId?: string) => Promise<void>
+  readonly writeFile?: (relativePath: string, bytes: Uint8Array, folderId?: string) => Promise<void>
   /**
-   * Brings refs the home fetched into a repository of its checkout, from a bundle thin against what it holds, where the
+   * Brings refs the workspace fetched into a repository of its checkout, from a bundle thin against what it holds, where the
    * worker takes them: settles once each is set there at its commit, or fails with why not, in words to show.
    */
-  readonly bringRefs?: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId?: string) => Promise<void>
-  readonly readPatch: (baseTree: string, baseHead: string, workspaceId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
+  readonly bringRefs?: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, folderId?: string) => Promise<void>
+  readonly readPatch: (baseTree: string, baseHead: string, folderId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
   /**
    * Its worker keeps it through a connection that drops, its helpers at work in it too, and no stream has it now: the
-   * home takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
+   * workspace takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
    */
   readonly away?: () => boolean
 }
@@ -405,13 +405,13 @@ export interface AvailableAgentWorker {
   readonly signedIn?: ReadonlyArray<string>
   /** The Althar release it runs, where it says. */
   readonly release?: string
-  /** It updates when its home asks, where it says. */
+  /** It updates when its workspace asks, where it says. */
   readonly updatesOnRequest?: boolean
-  /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
+  /** It speaks the protocol a version behind its workspace's, which serves it all the same: it's the one to update. */
   readonly behind?: boolean
   /** What its own check found, where it has checked. */
   readonly readiness?: WorkerReadiness
-  /** It offers its agents for any project the home grants it. */
+  /** It offers its agents for any project the workspace grants it. */
   readonly anyProject?: boolean
   readonly capabilities: ReadonlyArray<
     Pick<AgentWorkerCapability, 'projectId' | 'providerId'> &
@@ -434,9 +434,9 @@ export interface AvailableAgentWorker {
   >
   /** It can't take a task now: on an older release, one runs there; or it is updating. */
   readonly busy: boolean
-  /** It runs tasks side by side, as many at once as the home starts there. */
+  /** It runs tasks side by side, as many at once as the workspace starts there. */
   readonly sideBySide?: boolean
-  /** How many runs of this home it serves now. */
+  /** How many runs of this workspace it serves now. */
   readonly running?: number
 }
 
@@ -475,15 +475,15 @@ interface Slot {
   readonly reconcile: (run: AgentRunAssignment) => void
   /** Takes up a run its worker kept going, as `AgentKeptRuns` wants it. Only while it waits for work. */
   readonly takeUp: (run: AgentRunAssignment, wanted: { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> }) => void
-  /** Takes up again a run the home kept through its last stream ending, its helpers with it. Only while it waits for work. */
+  /** Takes up again a run the workspace kept through its last stream ending, its helpers with it. Only while it waits for work. */
   readonly reattach: (run: KeptRun) => void
   /**
-   * Tells it to update now, where it is idle, says it can, and its home holds it for no task: busy until it says how that
+   * Tells it to update now, where it is idle, says it can, and its workspace holds it for no task: busy until it says how that
    * went, or restarts. The update counts as started from then: it can't be taken back.
    */
   readonly update: () => boolean
   /**
-   * Stops the run it holds, where the home holds it no longer: confirmed stopped, the slot frees; unconfirmed, the stream
+   * Stops the run it holds, where the workspace holds it no longer: confirmed stopped, the slot frees; unconfirmed, the stream
    * ends and the run stays outstanding, for the worker to reconcile when it reconnects. False where it holds none now.
    */
   readonly stopRun: () => boolean
@@ -494,7 +494,7 @@ interface PendingSnapshot {
   timer: NodeJS.Timeout
   readonly baseHead: string
   readonly baseTree: string
-  readonly workspaceId: string
+  readonly folderId: string
   readonly captureIndex: boolean
   /** Its patch, commits and, where asked, staged patch, as parts 0, 1 and 2, each received into a file of its own. */
   transfer?: { readonly tree: string; readonly head: string; readonly indexTree?: string; readonly parts: ReceivingParts; finishing?: true }
@@ -519,11 +519,11 @@ interface Run {
   readonly fileWrites: boolean
   /** It lists folders, and reads and writes at a repository set's own folder. */
   readonly folderFiles: boolean
-  /** It takes refs the home brings into its checkout. */
+  /** It takes refs the workspace brings into its checkout. */
   readonly refPuts: boolean
   /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
   readonly resumed: boolean
-  /** A task's folder its worker keeps through a dropped connection, helpers and all, as the home holds it across streams. */
+  /** A task's folder its worker keeps through a dropped connection, helpers and all, as the workspace holds it across streams. */
   readonly kept?: KeptRun
   /** What its send carried into the worker's copy of the project's history, once it is ready there. */
   readonly sent?: { readonly projectId: string; readonly commits: ReadonlyArray<string> }
@@ -536,10 +536,10 @@ interface Run {
 
 const encode = (payload: AgentHomeFrame['payload']): Buffer =>
   Buffer.from(toBinary(AgentHomeFrameSchema, create(AgentHomeFrameSchema, { payload })))
-/** What a worker the person removed hears from its home, between runs or in place of a hello. */
+/** What a worker the person removed hears from its workspace, between runs or in place of a hello. */
 export const removedFrame = (): Buffer => encode({ case: 'removed', value: create(AgentWorkerRemovedSchema) })
 
-/** A capability for any project the home grants: a worker its home set up offers its agents so, and the grants decide. */
+/** A capability for any project the workspace grants: a worker its workspace set up offers its agents so, and the grants decide. */
 export const ANY_PROJECT = '*'
 const covers = (capability: Pick<AgentWorkerCapability, 'projectId'>, projectId: string): boolean =>
   capability.projectId === projectId || capability.projectId === ANY_PROJECT
@@ -558,12 +558,12 @@ export const WORKER_REPOSITORY_FOLDER = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const validRepositorySet = (entries: ReadonlyArray<WorkerRepository>, primary: string, keepsHistory: boolean): boolean =>
   entries.length >= 2 &&
   entries.length <= MAX_WORKER_REPOSITORIES &&
-  entries.some((entry) => entry.workspaceId === primary) &&
-  new Set(entries.map((entry) => entry.workspaceId)).size === entries.length &&
+  entries.some((entry) => entry.folderId === primary) &&
+  new Set(entries.map((entry) => entry.folderId)).size === entries.length &&
   new Set(entries.map((entry) => entry.directory)).size === entries.length &&
   entries.every(
     (entry) =>
-      validWorkerProtocolId(entry.workspaceId, 'ws_') &&
+      validWorkerProtocolId(entry.folderId, 'ws_') &&
       WORKER_REPOSITORY_FOLDER.test(entry.directory) &&
       validCheckout(entry.checkout, sendLimitOf(keepsHistory)),
   ) &&
@@ -612,35 +612,35 @@ export const workerBusyError = (message: string): Error => Object.assign(new Err
 export const isWorkerBusy = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { readonly workerBusy?: boolean }).workerBusy === true
 
-/** A worker's streams first opened or all closed, by the worker: what the home keeps of when each was last connected. */
+/** A worker's streams first opened or all closed, by the worker: what the workspace keeps of when each was last connected. */
 export type AgentWorkerConnectionChanged = (outcome: AgentWorkerConnection, workerId: string) => void
 
-/** The home routes by a verified certificate and the worker's operator-granted project and provider. */
+/** The workspace routes by a verified certificate and the worker's operator-granted project and provider. */
 export const makeAgentWorkerPool = (
   ledger: AgentRunLedger,
   connectionChanged?: AgentWorkerConnectionChanged,
   /**
-   * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
+   * A workspace that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
    * takes them up is given, as it starts.
    */
   options: {
     readonly takesKeptRuns?: boolean
-    /** The protocol version it speaks: its own, but in a test of a home a version ahead of its workers. */
+    /** The protocol version it speaks: its own, but in a test of a workspace a version ahead of its workers. */
     readonly version?: number
   } = {},
 ) => {
   const protocol = options.version ?? WORKER_PROTOCOL_VERSION
   /**
    * The workers it refused for the protocol they speak, by which of the two to update, as each one's last hello said: the
-   * worker, too far behind; or the home, which a worker is ahead of. A hello it takes forgets it.
+   * worker, too far behind; or the workspace, which a worker is ahead of. A hello it takes forgets it.
    */
-  const refused = new Map<string, 'worker' | 'home'>()
+  const refused = new Map<string, 'worker' | 'workspace'>()
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
-  /** The home's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
+  /** The workspace's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
   let namesAtRelay: ReadonlyArray<string> = []
-  /** Where its workers may reach the home now, best first, which each heartbeat's reply tells them too; read at most twice a minute. */
+  /** Where its workers may reach the workspace now, best first, which each heartbeat's reply tells them too; read at most twice a minute. */
   let addressesNow: () => ReadonlyArray<string> = () => []
   let addressesRead: { readonly at: number; readonly addresses: ReadonlyArray<string> } | undefined
   const homeAddresses = (): ReadonlyArray<string> => {
@@ -689,7 +689,7 @@ export const makeAgentWorkerPool = (
   /** The runs each worker kept going, as its latest stream said them, and whether it keeps more than it said. */
   const keptBy = new Map<string, ReadonlySet<string>>()
   /**
-   * Task folders kept through a dropped connection, helpers and all, by run: what the home was given of each lasts while a
+   * Task folders kept through a dropped connection, helpers and all, by run: what the workspace was given of each lasts while a
    * worker's next stream takes it up again (`reattach`), and it is lost once one comes back without it.
    */
   const keptRuns = new Map<string, KeptRun>()
@@ -707,7 +707,7 @@ export const makeAgentWorkerPool = (
   const keepsMore = new Set<string>()
   /**
    * Gives what a worker may still be at, and no stream of it holds, to its streams waiting for work: a run it kept going
-   * and the home wants, taken up; any other, reconciled. One it kept waits while nothing here takes kept runs yet.
+   * and the workspace wants, taken up; any other, reconciled. One it kept waits while nothing here takes kept runs yet.
    */
   const offerOwed = (workerId: string) => {
     const streams = streamsOf(workerId)
@@ -718,7 +718,7 @@ export const makeAgentWorkerPool = (
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
       if (waiting === undefined) return
-      // One the home kept through its last stream ending, its helpers with it: taken up again as it was, where the worker
+      // One the workspace kept through its last stream ending, its helpers with it: taken up again as it was, where the worker
       // still keeps it; lost where it came back without it.
       const held = keptRuns.get(owed.runId)
       if (held !== undefined && held.workerId === workerId && held.process === undefined) {
@@ -746,7 +746,7 @@ export const makeAgentWorkerPool = (
       } else {
         // It keeps more than it named: one it didn't may be kept, for a later hello to name.
         if (keepsMore.has(workerId)) continue
-        // Not before the home can say what its copy lacks of it, where it kept anything of it: then said, as it stops.
+        // Not before the workspace can say what its copy lacks of it, where it kept anything of it: then said, as it stops.
         if (kept?.wants(workerId, owed) === 'wait') continue
         lose(workerId, owed.runId)
       }
@@ -770,7 +770,7 @@ export const makeAgentWorkerPool = (
     clearTimeout(retries.get(workerId))
     retries.delete(workerId)
   }
-  /** Whether the home holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
+  /** Whether the workspace holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
   let held: (workerId: string) => boolean = () => false
   /**
    * An update asked of a worker connected now, not yet told, or one it said it waits for: it updates before its next task,
@@ -782,7 +782,7 @@ export const makeAgentWorkerPool = (
   }
   /**
    * Tells a worker asked to update, where it can be told now; else it's told as soon as it can be: its next stream, a
-   * stream of it freed, its home's hold lifted, or on retry.
+   * stream of it freed, its workspace's hold lifted, or on retry.
    */
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
@@ -800,7 +800,7 @@ export const makeAgentWorkerPool = (
     }
   }
 
-  const connect = (call: ServerDuplexStream<Buffer, Buffer>, homeId: string, enrolledWorker: () => string | undefined): void => {
+  const connect = (call: ServerDuplexStream<Buffer, Buffer>, workspaceId: string, enrolledWorker: () => string | undefined): void => {
     let slot: Slot | undefined
     let capacity: WorkerCapacity | undefined
     let sampledAt = 0
@@ -864,7 +864,7 @@ export const makeAgentWorkerPool = (
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting' && keptRun?.given === undefined)
         lose(slot.workerId, resuming.runId)
       // Kept by its worker, its helpers at work in it: held here for the worker's next stream to take up again, nothing of
-      // it ended but what was of this stream. One stopping, or not yet the home's, ends as any run does.
+      // it ended but what was of this stream. One stopping, or not yet the workspace's, ends as any run does.
       if (run !== undefined && keptRun !== undefined && keptRun.given !== undefined && run.phase !== 'stopping') {
         clearTimeout(run.starting)
         run.cleanup()
@@ -921,11 +921,11 @@ export const makeAgentWorkerPool = (
           if (run !== current || current.phase !== 'starting' || signal.aborted) return
           const data = chunk.subarray(offset, offset + MAX_AGENT_CHUNK)
           bytes += data.byteLength
-          if (bytes > checkout.size) throw new Error('The prepared workspace exceeded its declared size.')
+          if (bytes > checkout.size) throw new Error('The prepared folder exceeded its declared size.')
           await send({ case: 'checkout', value: create(AgentRunBytesSchema, { runId: current.id, data }) })
         }
       }
-      if (!signal.aborted && bytes !== checkout.size) throw new Error('The prepared workspace ended early.')
+      if (!signal.aborted && bytes !== checkout.size) throw new Error('The prepared folder ended early.')
     }
     const interruptSnapshot = (current: Run, error: Error): void => {
       const pending = current.snapshot
@@ -935,22 +935,19 @@ export const makeAgentWorkerPool = (
       pending.transfer?.parts.discard()
       pending.result.reject(error)
     }
-    const readPatch = (current: Run, baseTree: string, baseHead: string, workspaceId = '', captureIndex = false): Promise<WorkerPatch> => {
+    const readPatch = (current: Run, baseTree: string, baseHead: string, folderId = '', captureIndex = false): Promise<WorkerPatch> => {
       if (!ownsRun(current) || current.snapshot !== undefined || !objectId.test(baseTree) || !objectId.test(baseHead))
-        return Promise.reject(new Error('The worker cannot check that workspace now.'))
-      const leasedHelper = current.managed.ownsCheckout(workspaceId)
-      if (!leasedHelper && (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId)))
+        return Promise.reject(new Error('The worker cannot check that folder now.'))
+      const leasedHelper = current.managed.ownsCheckout(folderId)
+      if (!leasedHelper && (current.repositories.size === 0 ? folderId !== '' : !current.repositories.has(folderId)))
         return Promise.reject(new Error('This run does not own that repository.'))
       const result = deferred<WorkerPatch>()
-      const timer = setTimeout(
-        () => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its workspace changes.'),
-        SNAPSHOT_TIMEOUT_MS,
-      )
+      const timer = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its folder changes.'), SNAPSHOT_TIMEOUT_MS)
       timer.unref()
-      current.snapshot = { result, timer, baseHead, baseTree, workspaceId, captureIndex }
+      current.snapshot = { result, timer, baseHead, baseTree, folderId, captureIndex }
       sendControl({
         case: 'snapshot',
-        value: create(AgentSnapshotRequestSchema, { runId: current.id, baseTree, baseHead, workspaceId, captureIndex }),
+        value: create(AgentSnapshotRequestSchema, { runId: current.id, baseTree, baseHead, workspaceId: folderId, captureIndex }),
       })
       return result.promise
     }
@@ -975,8 +972,8 @@ export const makeAgentWorkerPool = (
         (error: unknown) => {
           if (current.snapshot !== pending) return transfer.parts.discard()
           const digest = error instanceof Error && error.message.includes('digest')
-          if (digest) return fail(status.INVALID_ARGUMENT, 'The worker returned the wrong workspace transfer digest.')
-          interruptSnapshot(current, error instanceof Error ? error : new Error('The home couldn’t keep the worker’s changes.'))
+          if (digest) return fail(status.INVALID_ARGUMENT, 'The worker returned the wrong folder transfer digest.')
+          interruptSnapshot(current, error instanceof Error ? error : new Error('The workspace couldn’t keep the worker’s changes.'))
         },
       )
     }
@@ -994,8 +991,8 @@ export const makeAgentWorkerPool = (
       if (
         group !== undefined &&
         (group.length === 0 ||
-          group.some((entry) => !repositories?.some((one) => one.workspaceId === entry.workspaceId)) ||
-          new Set(group.map((entry) => entry.workspaceId)).size !== group.length)
+          group.some((entry) => !repositories?.some((one) => one.folderId === entry.folderId)) ||
+          new Set(group.map((entry) => entry.folderId)).size !== group.length)
       )
         return Promise.reject(new Error('The worker setup does not match its task repositories.'))
       const plan =
@@ -1007,7 +1004,12 @@ export const makeAgentWorkerPool = (
                 AgentWorkspaceSetupSchema,
                 'repositories' in setup
                   ? {
-                      repositories: setup.repositories.map((one) => ({ ...one, commands: [...one.commands] })),
+                      // Each repository's folder, as the message names it: its `workspaceId`.
+                      repositories: setup.repositories.map(({ folderId, ...one }) => ({
+                        ...one,
+                        workspaceId: folderId,
+                        commands: [...one.commands],
+                      })),
                       tools: [...(setup.tools ?? [])],
                     }
                   : { directory: setup.directory, commands: [...setup.commands], tools: [...(setup.tools ?? [])] },
@@ -1022,7 +1024,7 @@ export const makeAgentWorkerPool = (
         // Its folder's earlier run there not ended yet, as the worker last said, or a command the worker runs alone: the start
         // waits for it as for a busy worker, and goes once it is over, rather than failing on its own predecessor and being
         // tried again into it. Neither, the worker isn't the project's.
-        const earlier = ledger.outstanding(slot.workerId).some((one) => one.workspaceId === placement.workspaceId)
+        const earlier = ledger.outstanding(slot.workerId).some((one) => one.folderId === placement.folderId)
         if (earlier) return Promise.reject(workerBusyError('An earlier run of this task there hasn’t ended yet. It starts once that has.'))
         if (ledger.permits(slot.workerId, placement.projectId))
           return Promise.reject(workerBusyError('The worker is running a command of its own. Its task starts once that’s done.'))
@@ -1062,7 +1064,7 @@ export const makeAgentWorkerPool = (
               slot.workerId,
               { ...placement, runId: id },
               toolPort,
-              (repositories ?? []).map((one) => one.workspaceId),
+              (repositories ?? []).map((one) => one.folderId),
             )
           : undefined
       const current = newRun(id, capability, {
@@ -1074,8 +1076,8 @@ export const makeAgentWorkerPool = (
         ...(keptRun === undefined ? {} : { kept: keptRun }),
         requiresSetup: plan !== undefined,
         requiresSkills: assets !== undefined,
-        setupRepositories: new Set(group?.map((entry) => entry.workspaceId)),
-        repositories: new Set(repositories?.map((entry) => entry.workspaceId)),
+        setupRepositories: new Set(group?.map((entry) => entry.folderId)),
+        repositories: new Set(repositories?.map((entry) => entry.folderId)),
         resumed: false,
         sent: {
           projectId: placement.projectId,
@@ -1089,14 +1091,16 @@ export const makeAgentWorkerPool = (
       signal?.addEventListener('abort', abort, { once: true })
       const source = checkout === undefined ? undefined : sourceOf(checkout)
       const entries = repositories?.map((one) => ({
-        workspaceId: one.workspaceId,
+        workspaceId: one.folderId,
         directory: one.directory,
         source: sourceOf(one.checkout),
       }))
       void send({
         case: 'start',
         value: create(AgentRunStartSchema, {
-          ...placement,
+          projectId: placement.projectId,
+          providerId: placement.providerId,
+          workspaceId: placement.folderId,
           runId: id,
           tools: toolPort !== undefined,
           ...(keep === true ? { keep: true } : {}),
@@ -1123,7 +1127,7 @@ export const makeAgentWorkerPool = (
           for (const one of repositories ?? []) await stage(current, one.checkout, transfer.signal)
         })
         .catch(() => {
-          if (!transfer.signal.aborted) fail(status.UNAVAILABLE, 'Could not send the project workspace to the worker.')
+          if (!transfer.signal.aborted) fail(status.UNAVAILABLE, 'Could not send the project folder to the worker.')
         })
       return current.ready.promise
     }
@@ -1247,7 +1251,7 @@ export const makeAgentWorkerPool = (
       run = current
       const workerId = slot.workerId
       void current.ready.promise.then(
-        // One the home can't take up, for anything but a busy ledger, is stopped: nothing here holds it.
+        // One the workspace can't take up, for anything but a busy ledger, is stopped: nothing here holds it.
         (process) =>
           recordWhenFree(
             () => kept?.taken(workerId, assignment, process),
@@ -1259,8 +1263,8 @@ export const makeAgentWorkerPool = (
       sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId }) })
     }
     /**
-     * Takes up again on this stream a run the home kept through its last stream ending, helpers and all: each helper still
-     * at work is named with what the home has of what it said, for the worker to say the rest; nothing of it is the
+     * Takes up again on this stream a run the workspace kept through its last stream ending, helpers and all: each helper still
+     * at work is named with what the workspace has of what it said, for the worker to say the rest; nothing of it is the
      * runtime's to take up, as what it was given of it lasts. One lost again before the worker says so stays held.
      */
     const reattach = (keptRun: KeptRun) => {
@@ -1302,11 +1306,11 @@ export const makeAgentWorkerPool = (
     const processOf = (current: Run, ready: AgentRunReady): WorkerAgentProcess => {
       const { setup, skillsPath, workspacePath, mcpCommands } = ready
       const hasPort = ready.toolsPort > 0 && ready.toolsPort <= 65_535
-      /** A repository of the run's by its workspace, or, where it lists and reads its folder, a set's own folder (none). */
-      const owns = (workspaceId: string, root: boolean) =>
+      /** A repository of the run's by its folder, or, where it lists and reads its folder, a set's own folder (none). */
+      const owns = (folderId: string, root: boolean) =>
         current.repositories.size === 0
-          ? workspaceId === ''
-          : current.repositories.has(workspaceId) || (root && current.folderFiles && workspaceId === '')
+          ? folderId === ''
+          : current.repositories.has(folderId) || (root && current.folderFiles && folderId === '')
       return {
         runId: current.id,
         copiesStaging: current.workspaceIndex,
@@ -1334,40 +1338,40 @@ export const makeAgentWorkerPool = (
         ownsRun: () => ownsRun(current),
         ...(current.fileWrites
           ? {
-              writeFile: (path: string, bytes: Uint8Array, workspaceId = '') => {
-                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
-                return current.files.write(workspaceId, path, bytes)
+              writeFile: (path: string, bytes: Uint8Array, folderId = '') => {
+                if (!owns(folderId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.write(folderId, path, bytes)
               },
             }
           : {}),
         ...(current.fileReads
           ? {
-              readFile: (path: string, workspaceId = '') => {
-                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
-                return current.files.read(workspaceId, path)
+              readFile: (path: string, folderId = '') => {
+                if (!owns(folderId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.read(folderId, path)
               },
             }
           : {}),
         ...(current.refPuts
           ? {
-              bringRefs: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId = '') => {
-                if (!owns(workspaceId, false)) return Promise.reject(new Error('This run does not own that repository.'))
-                return current.files.bring(workspaceId, refs, bundle)
+              bringRefs: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, folderId = '') => {
+                if (!owns(folderId, false)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.bring(folderId, refs, bundle)
               },
             }
           : {}),
         ...(current.folderFiles
           ? {
-              listFiles: (path: string, workspaceId = '') => {
-                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
-                return current.files.list(workspaceId, path)
+              listFiles: (path: string, folderId = '') => {
+                if (!owns(folderId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.list(folderId, path)
               },
             }
           : {}),
         startTerminal: (input) => current.managed.terminal(input),
-        readPatch: (baseTree, baseHead, workspaceId, captureIndex) => {
+        readPatch: (baseTree, baseHead, folderId, captureIndex) => {
           if (captureIndex && !current.workspaceIndex) return Promise.reject(new Error('Update this worker to copy its staged files.'))
-          return readPatch(current, baseTree, baseHead, workspaceId, captureIndex)
+          return readPatch(current, baseTree, baseHead, folderId, captureIndex)
         },
       }
     }
@@ -1382,8 +1386,8 @@ export const makeAgentWorkerPool = (
       if (run === current && current.phase !== 'stopping') {
         current.phase = 'stopping'
         closeTools(current)
-        current.files.close(new Error('The worker workspace is stopping.'))
-        current.managed.close(new Error('The worker workspace is stopping.'))
+        current.files.close(new Error('The worker folder is stopping.'))
+        current.managed.close(new Error('The worker folder is stopping.'))
         current.cleanup()
         clearTimeout(current.starting)
         current.stopping = setTimeout(
@@ -1497,7 +1501,7 @@ export const makeAgentWorkerPool = (
               return true
             },
             remove: () => {
-              // A run, or one to reconcile, holds its workspace: the home doesn't remove a worker then.
+              // A run, or one to reconcile, holds its folder: the workspace doesn't remove a worker then.
               if (closed || run !== undefined || recovering !== undefined || resuming !== undefined) return false
               const told = send({ case: 'removed', value: create(AgentWorkerRemovedSchema) })
               release(new Error('The person removed this worker.'))
@@ -1514,7 +1518,7 @@ export const makeAgentWorkerPool = (
             },
             reconcile: (owed) => {
               recovering = owed
-              sendControl({ case: 'reconcile', value: create(AgentRunReconcileSchema, owed) })
+              sendControl({ case: 'reconcile', value: create(AgentRunReconcileSchema, { runId: owed.runId, workspaceId: owed.folderId }) })
             },
             takeUp: (owed, wanted) => {
               resuming = owed
@@ -1537,7 +1541,7 @@ export const makeAgentWorkerPool = (
               updating.add(slot.workerId)
               updatingHere = true
               stopRetry(slot.workerId)
-              // Told now: started, from the home's side, and no longer the person's to take back.
+              // Told now: started, from the workspace's side, and no longer the person's to take back.
               setUpdate(slot.workerId, { state: 'started' })
               sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema) })
               return true
@@ -1551,7 +1555,7 @@ export const makeAgentWorkerPool = (
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {
-              homeId,
+              homeId: workspaceId,
               workerId,
               // The version they speak: a worker a version behind hears its own, and talks on.
               version: speaks,
@@ -1583,7 +1587,7 @@ export const makeAgentWorkerPool = (
           return
         }
         if (payload.case === 'updateState') {
-          // Only as an answer to the home asking, on this stream.
+          // Only as an answer to the workspace asking, on this stream.
           if (!updatingHere) return fail(status.FAILED_PRECONDITION, 'The worker said how an update went that wasn’t asked for.')
           const { outcome, version, message } = payload.value
           if (version.length > 64) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid update version.')
@@ -1640,9 +1644,9 @@ export const makeAgentWorkerPool = (
             value: create(AgentWorkerHeartbeatSchema, {
               sequence,
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
-              // On every stream, at work or not: one that loses the home's own addresses tries these next.
+              // On every stream, at work or not: one that loses the workspace's own addresses tries these next.
               relayNames: [...namesAtRelay],
-              // And its addresses as they are now: a worker connected at one keeps those the home took since (a new
+              // And its addresses as they are now: a worker connected at one keeps those the workspace took since (a new
               // network, Tailscale) for when it no longer answers there.
               homeAddresses: [...homeAddresses()],
             }),
@@ -1665,26 +1669,25 @@ export const makeAgentWorkerPool = (
         const current = run
         if (payload.case === 'filePutResult') {
           if (current === undefined || !current.fileWrites)
-            return fail(status.FAILED_PRECONDITION, 'The worker answered a file the home didn’t put.')
+            return fail(status.FAILED_PRECONDITION, 'The worker answered a file the workspace didn’t put.')
           // Each answer asks the ledger whether the run still owns its files before it does anything.
           if (current.phase !== 'stopping') frames.before(() => current.files.written(payload))
           return
         }
         if (payload.case === 'refsResult') {
           if (current === undefined || !current.refPuts)
-            return fail(status.FAILED_PRECONDITION, 'The worker answered refs the home didn’t bring.')
+            return fail(status.FAILED_PRECONDITION, 'The worker answered refs the workspace didn’t bring.')
           if (current.phase !== 'stopping') frames.before(() => current.files.brought(payload))
           return
         }
         if (payload.case === 'fileListing') {
           if (current === undefined || !current.folderFiles)
-            return fail(status.PERMISSION_DENIED, 'There is no active workspace for this folder.')
+            return fail(status.PERMISSION_DENIED, 'There is no active folder for this folder.')
           if (current.phase !== 'stopping') frames.before(() => current.files.listed(payload))
           return
         }
         if (payload.case === 'fileResult' || payload.case === 'fileChunk') {
-          if (current === undefined || !current.fileReads)
-            return fail(status.PERMISSION_DENIED, 'There is no active workspace for this file.')
+          if (current === undefined || !current.fileReads) return fail(status.PERMISSION_DENIED, 'There is no active folder for this file.')
           if (current.phase !== 'stopping') frames.before(() => current.files.receive(payload))
           return
         }
@@ -1694,7 +1697,7 @@ export const makeAgentWorkerPool = (
           payload.case === 'managedExit' ||
           payload.case === 'terminalFront'
         ) {
-          if (current === undefined) return fail(status.PERMISSION_DENIED, 'There is no active worker workspace for this command.')
+          if (current === undefined) return fail(status.PERMISSION_DENIED, 'There is no active worker folder for this command.')
           // As a file's: whether the run still owns its commands is asked first.
           if (current.phase !== 'stopping') frames.before(() => current.managed.receive(payload))
           return
@@ -1802,11 +1805,11 @@ export const makeAgentWorkerPool = (
         }
         if (payload.case === 'snapshot' || payload.case === 'patch' || payload.case === 'commits' || payload.case === 'indexPatch') {
           const pending = current.snapshot
-          if (pending === undefined) return fail(status.FAILED_PRECONDITION, 'There is no request for workspace changes.')
+          if (pending === undefined) return fail(status.FAILED_PRECONDITION, 'There is no request for folder changes.')
           if (payload.case === 'snapshot') {
             const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, problem } = payload.value
             if (pending.transfer !== undefined) return fail(status.INVALID_ARGUMENT, 'The worker already sent its patch metadata.')
-            if (payload.value.workspaceId !== pending.workspaceId)
+            if (payload.value.workspaceId !== pending.folderId)
               return fail(status.INVALID_ARGUMENT, 'The worker returned changes for a different repository.')
             if (unavailable)
               return interruptSnapshot(
@@ -1815,8 +1818,8 @@ export const makeAgentWorkerPool = (
                   SHOWN_PROBLEM.test(problem)
                     ? problem
                     : slot?.history.keeps === true
-                      ? 'The worker could not read its workspace changes.'
-                      : `The worker could not read its workspace changes. Where they’re large, update the worker: on its older release it sends back at most ${sendSizeWords(OLDER_WORKER_COMMIT_BYTES)} of new commits and ${sendSizeWords(OLDER_WORKER_PATCH_BYTES)} of other changes at once.`,
+                      ? 'The worker could not read its folder changes.'
+                      : `The worker could not read its folder changes. Where they’re large, update the worker: on its older release it sends back at most ${sendSizeWords(OLDER_WORKER_COMMIT_BYTES)} of new commits and ${sendSizeWords(OLDER_WORKER_PATCH_BYTES)} of other changes at once.`,
                 ),
               )
             if (
@@ -1832,7 +1835,7 @@ export const makeAgentWorkerPool = (
                   index.sha256.byteLength !== 32 ||
                   (index.tree === pending.baseTree) !== (index.size === 0)))
             )
-              return fail(status.INVALID_ARGUMENT, 'The worker sent invalid workspace transfer metadata.')
+              return fail(status.INVALID_ARGUMENT, 'The worker sent invalid folder transfer metadata.')
             let parts: ReceivingParts
             try {
               parts = receiveParts([
@@ -1842,13 +1845,16 @@ export const makeAgentWorkerPool = (
               ])
             } catch (error) {
               // No room for them here: said so, and the changes stay on the worker.
-              return interruptSnapshot(current, error instanceof Error ? error : new Error('The home couldn’t keep the worker’s changes.'))
+              return interruptSnapshot(
+                current,
+                error instanceof Error ? error : new Error('The workspace couldn’t keep the worker’s changes.'),
+              )
             }
             pending.transfer = { tree, head, parts, ...(index === undefined ? {} : { indexTree: index.tree }) }
             // Large changes have longer to arrive, at a slow link's pace.
             clearTimeout(pending.timer)
             pending.timer = setTimeout(
-              () => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its workspace changes.'),
+              () => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its folder changes.'),
               SNAPSHOT_TIMEOUT_MS + transferMsOf(size + commitsSize + (index?.size ?? 0)),
             )
             pending.timer.unref()
@@ -1862,7 +1868,7 @@ export const makeAgentWorkerPool = (
             transfer === undefined || data.byteLength > MAX_AGENT_CHUNK || (at === 2 && transfer.indexTree === undefined)
               ? 'invalid'
               : transfer.parts.write(at, data)
-          if (written === 'invalid') return fail(status.INVALID_ARGUMENT, 'The worker sent invalid workspace transfer bytes.')
+          if (written === 'invalid') return fail(status.INVALID_ARGUMENT, 'The worker sent invalid folder transfer bytes.')
           if (written === 'wait' && transfer !== undefined) {
             // Its disk is slower than the worker: the worker waits for it.
             call.pause()
@@ -1875,8 +1881,8 @@ export const makeAgentWorkerPool = (
         }
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
         const exit = payload.value
-        // A folder kept through its stream ending, the home's process of it given: an end its worker can't confirm is
-        // that stream lost, not the run's end. An older worker says one where its lease ran out while the home slept, and
+        // A folder kept through its stream ending, the workspace's process of it given: an end its worker can't confirm is
+        // that stream lost, not the run's end. An older worker says one where its lease ran out while the workspace slept, and
         // keeps the run going all the same: it is held here as for any stream lost, for the worker's next stream to name
         // kept, or come back without.
         if (exit.outcome === AgentRunOutcome.UNCONFIRMED && current.kept?.given !== undefined && current.phase !== 'stopping') {
@@ -1899,8 +1905,8 @@ export const makeAgentWorkerPool = (
                   : 'The worker could not start the agent. Check the worker log and provider setup.',
               ),
         )
-        current.files.close(new Error('The worker workspace ended.'))
-        current.managed.close(new Error('The worker workspace ended.'))
+        current.files.close(new Error('The worker folder ended.'))
+        current.managed.close(new Error('The worker folder ended.'))
         closeTools(current)
         interruptSnapshot(current, new Error('The agent ended before its changes were received.'))
         current.output.end()
@@ -1977,15 +1983,15 @@ export const makeAgentWorkerPool = (
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
     },
     /**
-     * The home's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries
-     * them, so a worker away from the home's network reaches it through the relay once its own addresses don't answer.
-     * None where the home has no relay.
+     * The workspace's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries
+     * them, so a worker away from the workspace's network reaches it through the relay once its own addresses don't answer.
+     * None where the workspace has no relay.
      */
     relayNames: (names: ReadonlyArray<string>): void => {
       namesAtRelay = [...new Set(names.filter((name) => name.length <= 253 && RELAY_WORKER_NAME.test(name)))].slice(0, MAX_RELAY_NAMES)
     },
     /**
-     * Where its workers may reach the home now (`host:port`), best first, read as each heartbeat's reply says them: a
+     * Where its workers may reach the workspace now (`host:port`), best first, read as each heartbeat's reply says them: a
      * worker keeps them for when the address it is connected at no longer answers, without being set up again.
      */
     homeAddresses: (read: () => ReadonlyArray<string>): void => {
@@ -2020,7 +2026,7 @@ export const makeAgentWorkerPool = (
           ]
         })
         .filter((item) => item.capabilities.length > 0),
-    /** Every worker connected now, whatever it may work on: for the home's own list of its workers, not for placing work. */
+    /** Every worker connected now, whatever it may work on: for the workspace's own list of its workers, not for placing work. */
     connected: (): ReadonlyArray<AvailableAgentWorker> =>
       [...slots.keys()].flatMap((workerId) => {
         const worker = workerOf(workerId)
@@ -2063,7 +2069,7 @@ export const makeAgentWorkerPool = (
       }
     },
     /**
-     * Stops the run a connected worker of an older release holds that the home has no use for any more (`Slot.stopRun`).
+     * Stops the run a connected worker of an older release holds that the workspace has no use for any more (`Slot.stopRun`).
      * One that runs tasks side by side holds nothing a start waits for.
      */
     stopRun: (workerId: string): boolean => {
@@ -2083,7 +2089,7 @@ export const makeAgentWorkerPool = (
     /**
      * Asks a worker to update now: at once where it is connected and idle, else as soon as it is (its next stream, after
      * its run or once it connects). Refused for one connected that can't be asked. What it ran when asked tells its new
-     * release by; `release` is what the home last knew of one that isn't connected.
+     * release by; `release` is what the workspace last knew of one that isn't connected.
      */
     update: (workerId: string, release?: string, isHeld?: (workerId: string) => boolean): boolean => {
       if (isHeld !== undefined) held = isHeld
@@ -2097,10 +2103,10 @@ export const makeAgentWorkerPool = (
       dispatch(workerId)
       return true
     },
-    /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
+    /** Tells a worker asked to update, now that its workspace holds it no longer (`update`'s `isHeld`), where it can be told. */
     retryUpdate: (workerId: string): void => dispatch(workerId),
-    /** Of a worker it refused for the protocol it speaks and its home, the one to update; none for one it serves. */
-    refusedFor: (workerId: string): 'worker' | 'home' | undefined => refused.get(workerId),
+    /** Of a worker it refused for the protocol it speaks and its workspace, the one to update; none for one it serves. */
+    refusedFor: (workerId: string): 'worker' | 'workspace' | undefined => refused.get(workerId),
     /** Takes back an update asked for that the worker hasn't been told of yet: whether there was one. */
     cancelUpdate: (workerId: string): boolean => {
       const state = updates.get(workerId)?.update.state
@@ -2127,7 +2133,7 @@ export const makeAgentWorkerPool = (
         updates.delete(workerId)
         return undefined
       }
-      // Asked of one connected now and not told: something runs there, or its home readies a task there, and it is told
+      // Asked of one connected now and not told: something runs there, or its workspace readies a task there, and it is told
       // once that's over. It waits; nothing is being got yet.
       if (update.state === 'asked' && slots.has(workerId)) return { state: 'waiting' }
       return update
@@ -2149,8 +2155,9 @@ export const makeAgentWorkerPool = (
               : 'This agent isn’t available on the worker. See Settings › Computers.',
           ),
         )
-      if (!validWorkerProtocolId(placement.workspaceId, 'ws_')) return Promise.reject(new Error('The worker needs a valid workspace ID.'))
-      if (options.keep === true && placement.providerId !== '') throw new Error('Only a task’s folder is kept through the home’s absence.')
+      if (!validWorkerProtocolId(placement.folderId, 'ws_')) return Promise.reject(new Error('The worker needs a valid folder ID.'))
+      if (options.keep === true && placement.providerId !== '')
+        throw new Error('Only a task’s folder is kept through the workspace’s absence.')
       if (options.requireReady === true && placement.providerId !== '') {
         const unready = unreadyOf(known.said.readiness, placement.providerId)
         if (unready !== undefined) return Promise.reject(new Error(unready))
@@ -2163,9 +2170,9 @@ export const makeAgentWorkerPool = (
         // Each fits, but not all at once: an older worker takes a set only up to its own limit.
         if (checkout === undefined && !known.history.keeps && together > MAX_WORKER_SET_BYTES)
           throw new Error(
-            `The task’s repositories come to ${sendSizeWords(together)} together; this worker takes at most ${sendSizeWords(MAX_WORKER_SET_BYTES)} at once on its release. Update the worker, or run this task on the home.`,
+            `The task’s repositories come to ${sendSizeWords(together)} together; this worker takes at most ${sendSizeWords(MAX_WORKER_SET_BYTES)} at once on its release. Update the worker, or run this task on the workspace.`,
           )
-        if (checkout !== undefined || !validRepositorySet(repositories, placement.workspaceId, known.history.keeps))
+        if (checkout !== undefined || !validRepositorySet(repositories, placement.folderId, known.history.keeps))
           throw new Error('The worker needs a valid, bounded set of Git repositories.')
         if (!offered.some((cap) => cap.workspaceSets)) throw new Error('Update this worker to run a task with several repositories.')
       }

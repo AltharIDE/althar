@@ -17,12 +17,12 @@ import {
   createInstallationFolders,
   loadInstallation,
   pointRelease,
-  readHomeId,
+  readWorkspaceId,
   saveState,
   storeBootstrap,
   storeSigned,
   updateError,
-  writeJSON,
+  writeConfig,
   type UpdateConfig,
 } from './store'
 
@@ -160,7 +160,7 @@ export const configureUpdates = async (given: HostOptions, commands: ServiceComm
     contains(given.updateRoot, worktrees) ||
     contains(worktrees, given.updateRoot)
   )
-    throw updateError('UpdateFailed', 'Keep the program installation separate from the home profile and worktrees.')
+    throw updateError('UpdateFailed', 'Keep the program installation separate from the workspace profile and worktrees.')
   const root = await createInstallationFolders(given.updateRoot)
   if (
     root.includes('\\') ||
@@ -171,7 +171,7 @@ export const configureUpdates = async (given: HostOptions, commands: ServiceComm
     contains(root, given.keyFile) ||
     (given.encryptedCredential !== undefined && contains(root, given.encryptedCredential))
   )
-    throw updateError('UpdateFailed', 'Keep the program installation separate from the home profile, worktrees and credential files.')
+    throw updateError('UpdateFailed', 'Keep the program installation separate from the workspace profile, worktrees and credential files.')
   const existing = await readPrivate(join(root, 'updates.json'), 131_072)
   const supplied = await Promise.all(given.releaseKeys.map(readReleaseKey))
   const keys = [...new Map(supplied.map((key) => [releaseIdentity(key), key])).values()]
@@ -183,11 +183,11 @@ export const configureUpdates = async (given: HostOptions, commands: ServiceComm
       installation.config.worktrees !== worktrees ||
       installation.config.serviceName !== given.serviceName
     )
-      throw updateError('UpdateFailed', 'This program directory already belongs to another home or service.')
+      throw updateError('UpdateFailed', 'This program directory already belongs to another workspace or service.')
     // Key rotation keeps old verification keys until retained releases no longer need them.
     const merged = [...new Map([...installation.config.keys, ...keys].map((key) => [releaseIdentity(key), key])).values()]
     if (merged.length > 8) throw updateError('UpdateFailed', 'At most eight release verification keys can be retained.')
-    await writeJSON(join(root, 'updates.json'), {
+    await writeConfig(join(root, 'updates.json'), {
       ...installation.config,
       keys: merged,
       automatic: given.automaticUpdates ?? installation.config.automatic,
@@ -200,7 +200,7 @@ export const configureUpdates = async (given: HostOptions, commands: ServiceComm
     throw updateError('UpdateNotConfigured', 'Supply --release-key with the independently trusted Ed25519 host-release public key.')
   if (await services.active(given.serviceName))
     throw updateError('UpdateBusy', 'Stop the existing host after its work finishes before converting it to a managed installation.')
-  const homeId = readHomeId(join(profile, 'althar.sqlite'))
+  const workspaceId = readWorkspaceId(join(profile, 'althar.sqlite'))
   const info = releaseInfo()
   const source = dependencies.source ?? { node: commands.node, entry: commands.entry, version: info.version }
   const id = dependencies.signedBootstrap?.id ?? digest(Buffer.concat([Buffer.from(JSON.stringify(info)), await fs.readFile(source.entry)]))
@@ -214,15 +214,15 @@ export const configureUpdates = async (given: HostOptions, commands: ServiceComm
       'The initial host could not be captured completely, including Node’s LICENSE and its locked adapters. Use an official Node distribution and a built host with dependencies installed.',
     )
   }
-  if ((await services.active(given.serviceName)) || readHomeId(join(profile, 'althar.sqlite')) !== homeId)
-    throw updateError('UpdateBusy', 'The home started while its installation was being prepared. Stop it before completing setup.')
+  if ((await services.active(given.serviceName)) || readWorkspaceId(join(profile, 'althar.sqlite')) !== workspaceId)
+    throw updateError('UpdateBusy', 'The workspace started while its installation was being prepared. Stop it before completing setup.')
   await syncReleaseTree(target)
   await checkCandidate(target, info, dependencies.execute)
   const config: UpdateConfig = {
     format: 1,
     profile,
     worktrees,
-    homeId,
+    workspaceId,
     serviceName: given.serviceName,
     keys,
     bootstrap: id,
@@ -238,7 +238,7 @@ export const configureUpdates = async (given: HostOptions, commands: ServiceComm
   await pointRelease(root, 'current', id)
   await pointRelease(root, 'active', id)
   await writePrivate(join(root, 'launcher'), renderLauncher(root), true)
-  await writeJSON(join(root, 'updates.json'), config)
+  await writeConfig(join(root, 'updates.json'), config)
   const options = { ...given, profile, worktrees, updateRoot: root, installation: root }
   await finishSetup(options, commands, dependencies.execute)
   return { root, automatic: config.automatic }

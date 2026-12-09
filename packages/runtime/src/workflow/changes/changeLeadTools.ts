@@ -30,7 +30,7 @@ import { defineTool } from '../../store/tools/toolDefinition'
 import type { ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
-import { workHomeNow } from '../../store/plans/workerExecution'
+import { workBackNow } from '../../store/plans/workerExecution'
 
 interface ChangeLeadToolsDependencies {
   readonly agents: Agents['Service']
@@ -360,14 +360,14 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
           return asked.queue === true
             ? `${nameOf(snapshot)} has no merge-queue build to read.${now.queueError ? ` ${now.queueError}` : ''}`
             : 'No commit to read checks for.'
-        const workspace = yield* worktreeOf(taskId, snapshot.url)
+        const folder = yield* worktreeOf(taskId, snapshot.url)
         // A host that reads checks only at a commit has a branch read to its commit first, from the worktree's remote.
         if (asked.ref !== undefined && !/^[0-9a-f]{40,64}$/i.test(asked.ref) && !host.hosting.branchChecks) {
-          if (workspace === undefined) return `Resolving a ${host.hosting.service} branch needs a worktree.`
-          ref = yield* remoteTip(workspace.path, yield* host.pushTarget(repository), asked.ref)
+          if (folder === undefined) return `Resolving a ${host.hosting.service} branch needs a worktree.`
+          ref = yield* remoteTip(folder.path, yield* host.pushTarget(repository), asked.ref)
           if (ref === null) return `Could not resolve that ${host.hosting.service} branch to a commit.`
         }
-        return yield* inspectChecks(host, repository, ref, workspace?.path, asked)
+        return yield* inspectChecks(host, repository, ref, folder?.path, asked)
       })
 
     const BaseAsked = Schema.Struct({
@@ -384,8 +384,8 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
       Effect.gen(function* () {
         const { snapshot, host, repository } = yield* namedIn(taskId, asked.pull_request)
         const base = snapshot.target ?? repository.defaultBranch
-        const workspace = yield* worktreeOf(taskId, snapshot.url)
-        const tip = workspace === undefined ? null : yield* remoteTip(workspace.path, yield* host.pushTarget(repository), base)
+        const folder = yield* worktreeOf(taskId, snapshot.url)
+        const tip = folder === undefined ? null : yield* remoteTip(folder.path, yield* host.pushTarget(repository), base)
         if (tip === null) return `Althar couldn't find which commit ${base} is on in ${repository.path.join('/')}.`
         const all = yield* host.checks(repository, tip)
         const reads = yield* Effect.forEach(all.filter((check) => check.state === 'failed').slice(0, LOGS_TO_LEAD), (check) =>
@@ -542,15 +542,15 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
           return yield* new ToolRefused({
             message: `${where} is ${now.state}, so there's nothing to push to. What you committed after it goes in a new pull request, which Althar opens as a draft once you call finish_step: if you haven't, call it with your summary.`,
           })
-        const workspace = yield* worktreeOf(taskId, snapshot.url)
-        if (workspace === undefined || !existsSync(workspace.path))
+        const folder = yield* worktreeOf(taskId, snapshot.url)
+        if (folder === undefined || !existsSync(folder.path))
           return yield* new ToolRefused({
             message: `The task's worktree isn't on ${thisDevice()}, so Althar can't see what is on its branch. Tell the person.`,
           })
         // What the pull request has: its branch as the remote says now, else as its host says, else as Althar last pushed it, else as last seen.
         const tip = yield* remoteTip(
-          workspace.path,
-          yield* pushTargetOf(taskId, host, repository, workspace.path, {
+          folder.path,
+          yield* pushTargetOf(taskId, host, repository, folder.path, {
             number: now.number,
             source: now.source,
             head: now.headRepository !== undefined ? now.headRepository : snapshot.head,
@@ -559,8 +559,8 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
           ),
           now.source,
         )
-        const ahead = yield* aheadOf(workspace.path, tip, [now.headSha, yield* sentTo(link.projectId, snapshot.url), snapshot.headSha])
-        const left = yield* uncommittedFiles(workspace.path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+        const ahead = yield* aheadOf(folder.path, tip, [now.headSha, yield* sentTo(link.projectId, snapshot.url), snapshot.headSha])
+        const left = yield* uncommittedFiles(folder.path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
         // Commits from elsewhere come in as the default branch does: fetched by Althar, merged, never rebased over.
         const bringIn = `Call fetch_from_remote with pull_request ${now.number}, merge what it says it got into your branch (never rebase, nor force a push), then call push_to_pull_request again.`
         if (ahead.kind === 'behind')
@@ -579,7 +579,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
           return yield* new ToolRefused({
             message: `${where} already has every commit on the branch, so there's nothing new to push.${left.length === 0 ? '' : ` What you changed isn't committed yet (${filesWord(left)}): commit it, then ask again.`}`,
           })
-        return { link, snapshot, where, ahead, left, path: workspace.path, branch: workspace.branch }
+        return { link, snapshot, where, ahead, left, path: folder.path, branch: folder.branch }
       })
 
     /** Whether a pull request a lead names is named as any of the project's are, by its link or number, not as one of its task's (web#3). */
@@ -831,10 +831,10 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                     .join(
                       ' and ',
                     )} stays as it is and your commits wait on the branch here. Once the person picks a direction, change_part with preset Change (or ending draft or ready) takes it back to its pull request, and Ship reviews and sends what waits.`
-                // On a worker, what the lead did there comes home first: where it can't, the branch here isn't what it committed.
-                const away = yield* workHomeNow(taskId)
+                // On a worker, what the lead did there comes back first: where it can't, the branch here isn't what it committed.
+                const away = yield* workBackNow(taskId)
                 if (away !== null)
-                  return `Nothing pushed: what you did on your worker hasn't come home yet, so the branch here isn't what you committed. ${away} Call push_to_pull_request again in a moment.`
+                  return `Nothing pushed: what you did on your worker hasn't come back yet, so the branch here isn't what you committed. ${away} Call push_to_pull_request again in a moment.`
                 // In a turn the person's words began, what it committed so far is held now, before its end would hold it.
                 yield* holdBeforePush(taskId)
                 const several = seen.length > 1

@@ -150,8 +150,8 @@ const merged = (working: string, bare: string, github: FakeService, markers = '[
     yield* (yield* Changes).refresh(card.taskId)
     yield* until(cards(project.projectId), (all) => all[0]?.phase === 'settled')
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '' }
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '' }
   })
 
 /** A repository on the fake GitHub, its lead committing as the person does; `pushes.to` is where what is pushed goes. */
@@ -230,11 +230,11 @@ describe('a task that goes back to work', () => {
       assert.isTrue(withoutReview(second?.body ?? '').startsWith('Adds the slider we agreed on, beside the retry.\n\n'))
       assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), mergedHead)
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry-2')
-      const [workspace] = yield* sql<{
+      const [folder] = yield* sql<{
         branch: string
         baseCommit: string
-      }>`SELECT branch, base_commit FROM workspaces WHERE task_id = ${task.taskId}`
-      assert.deepStrictEqual([workspace?.branch, workspace?.baseCommit], ['althar/add-a-retry-2', git(bare, 'rev-parse', 'main')])
+      }>`SELECT branch, base_commit FROM folders WHERE task_id = ${task.taskId}`
+      assert.deepStrictEqual([folder?.branch, folder?.baseCommit], ['althar/add-a-retry-2', git(bare, 'rev-parse', 'main')])
 
       // The task shows both: the new one, and the merged one before it.
       const [both] = yield* until(cards(task.projectId), (cards) => cards[0]?.change?.number === 2)
@@ -320,9 +320,11 @@ describe('a task that goes back to work', () => {
     return Effect.gen(function* () {
       const queries = yield* Queries
       const task = yield* merged(working, bare, github)
-      const homeHas = Effect.map(queries.home(), (home) => home.tasks.filter((one) => one.taskId === task.taskId).map((one) => one.phase))
-      // Merged and settled, it is on neither: the board keeps it below, and the home has no use for it.
-      assert.deepStrictEqual(yield* homeHas, [])
+      const workspaceHas = Effect.map(queries.home(), (home) =>
+        home.tasks.filter((one) => one.taskId === task.taskId).map((one) => one.phase),
+      )
+      // Merged and settled, it is on neither: the board keeps it below, and the workspace has no use for it.
+      assert.deepStrictEqual(yield* workspaceHas, [])
       // The person commits to its branch after the merge: still done, but ready for a new pull request, on the board and the home.
       writeFileSync(join(task.path, 'after.txt'), 'after the merge\n')
       git(task.path, 'add', '-A')
@@ -330,7 +332,7 @@ describe('a task that goes back to work', () => {
       const [ready] = yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready')
       assert.strictEqual((yield* taskRow(task.taskId))?.state, 'done')
       assert.strictEqual(ready?.unshipped?.commits, 1)
-      yield* until(homeHas, (phases) => phases[0] === 'ready')
+      yield* until(workspaceHas, (phases) => phases[0] === 'ready')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -446,8 +448,8 @@ describe('a task that goes back to work', () => {
       const [ready] = yield* until(cards(project.projectId), (all) => all[0]?.phase === 'ready' && all[0].change !== null)
       const taskId = ready?.taskId ?? ''
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-      const path = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      const path = folder?.path ?? ''
       // Its lead commits after the push, and the pull request merges without it.
       appendFileSync(join(path, 'later.txt'), 'later\n')
       git(path, 'add', '-A')
@@ -556,7 +558,7 @@ describe('a task’s next pull request, in its repositories', () => {
           repositories: ['api', 'web'],
         })
         const worktrees = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
         const [api = '', web = ''] = worktrees.map((worktree) => worktree.path)
         commitIn(api, 'retry.txt', 'Retry')
         commitIn(web, 'retry.txt', 'Retry')
@@ -647,8 +649,8 @@ describe('a task’s next pull request, in its repositories', () => {
       yield* (yield* Changes).refresh(ready?.taskId ?? '')
       yield* until(cards(project.projectId), (all) => all[0]?.phase === 'settled')
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
-      commitIn(workspace?.path ?? '', 'change.txt', 'Once more')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
+      commitIn(folder?.path ?? '', 'change.txt', 'Once more')
       yield* until(cards(project.projectId), (all) => all[0]?.unshipped != null)
       // It edits the line the merged pull request added: from upstream's main it applies, from the fork's stale main it wouldn't.
       yield* runs.publish(ready?.taskId ?? '')
@@ -702,7 +704,7 @@ describe('a task’s first pull request in a repository, and a reported round wi
           repositories: ['api', 'web'],
         })
         const worktrees = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
         const [api = '', web = ''] = worktrees.map((worktree) => worktree.path)
         // Its plan changes api alone: api's pull request opens, and web has nothing to propose.
         commitIn(api, 'retry.txt', 'Retry')
@@ -825,7 +827,7 @@ describe('a task’s first pull request in a repository, and a reported round wi
         repositories: ['api', 'web'],
       })
       const worktrees = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       const [api = '', web = ''] = worktrees.map((worktree) => worktree.path)
       // Its plan changes api alone: api's pull request opens, and web has nothing to propose.
       commitIn(api, 'retry.txt', 'Retry')
@@ -885,8 +887,8 @@ describe('a round of work and a restart', () => {
           sql<{ heads: string | null }>`SELECT heads FROM turn_deliveries WHERE thread_id = ${card.threadId} AND heads IS NOT NULL`,
           (rows) => rows.length === 1,
         )
-        const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
-        commitIn(workspace?.path ?? '', 'more.txt', 'One more thing')
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
+        commitIn(folder?.path ?? '', 'more.txt', 'One more thing')
         return { projectId: project.projectId, taskId: card.taskId, pushed: git(bare, 'rev-parse', 'althar/add-a-retry') }
       }).pipe(Effect.provide(runtimeWith(github, file)))
 
@@ -894,7 +896,7 @@ describe('a round of work and a restart', () => {
         // Started again, it holds that commit for Ship, as the turn's end would have, before what leads left waiting goes up.
         const sql = yield* SqlClient.SqlClient
         yield* until(
-          sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${started.taskId}`,
+          sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${started.taskId}`,
           (rows) => rows[0]?.heldAt != null,
         )
         const [card] = yield* until(cards(started.projectId), (all) => all[0]?.held !== undefined && all[0].phase === 'ready')
@@ -1490,9 +1492,9 @@ describe('changing the team of a task that has begun', () => {
       yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
       // The lead commits after the push, and the commit is held for Ship: it goes up only with it, beside the pull request.
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
-      commitIn(workspace?.path ?? '', 'later.txt', 'Later')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      commitIn(folder?.path ?? '', 'later.txt', 'Later')
       yield* (yield* Changes).refresh(task.taskId)
       yield* until(cards(task.projectId), (all) => all[0]?.held?.commits === 1)
       // Adding the review back starts a round all the same: the pull request is not left unreviewed until Ship.

@@ -44,7 +44,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await showPanes(page, { conversation: true, board: true })
 
     await thisComputer()
-    await expect(place()).toHaveText('HomeAlthar')
+    await expect(place()).toHaveText('WorkspaceAlthar')
     await expect(
       row()
         .getByText(/(GB|TB) (free|left)$/)
@@ -73,7 +73,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     const database = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
     try {
       const path = database
-        .prepare(`SELECT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id WHERE k.title = ? AND w.kind IS NULL`)
+        .prepare(`SELECT w.path FROM folders w JOIN tasks k ON k.id = w.task_id WHERE k.title = ? AND w.kind IS NULL`)
         .get(TITLE)?.path
       expect(String(path).startsWith(realpathSync(join(drive, 'Althar')))).toBe(true)
     } finally {
@@ -84,7 +84,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await thisComputer()
     await place().click()
     await page.getByRole('menuitemradio', { name: /^~\/Althar/ }).click()
-    await expect(place()).toHaveText('HomeAlthar')
+    await expect(place()).toHaveText('WorkspaceAlthar')
     await expect(row().getByText('1 earlier folder still in ~/drive/Althar')).toBeVisible()
     await whole().screenshot({ path: 'test-results/task-folders-back.png', scale: 'css' })
   } finally {

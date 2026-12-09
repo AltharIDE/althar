@@ -135,13 +135,13 @@ const opened = (working: string, markers: string, small = true) =>
       (busy) => !busy,
     )
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     return {
       projectId: project.projectId,
       taskId: card.taskId,
       threadId: card.threadId,
       url: card.change?.url ?? '',
-      path: workspace?.path ?? assert.fail('no worktree'),
+      path: folder?.path ?? assert.fail('no worktree'),
     }
   })
 
@@ -610,10 +610,10 @@ describe('the review after a merge, at its edges', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working, '[review:slowly]')
-      const [here] = yield* sql<{ deviceId: string }>`SELECT device_id FROM workspaces WHERE task_id = ${task.taskId}`
+      const [here] = yield* sql<{ deviceId: string }>`SELECT device_id FROM folders WHERE task_id = ${task.taskId}`
       const elsewhere = `dev_${'e'.repeat(32)}`
       yield* sql`INSERT INTO devices (id, name, created_at) VALUES (${elsewhere}, 'Other Mac', '2026-01-01T00:00:00.000Z')`
-      const onDevice = (device: string) => sql`UPDATE workspaces SET device_id = ${device} WHERE task_id = ${task.taskId}`
+      const onDevice = (device: string) => sql`UPDATE folders SET device_id = ${device} WHERE task_id = ${task.taskId}`
       yield* onDevice(elsewhere)
       yield* mergeIt(bare, github, task.taskId)
       const owed = yield* until(reviewOf(task.url), (row) => (row?.attempts ?? 0) > 0)
@@ -828,7 +828,7 @@ describe('the review after a merge, at its edges', () => {
       yield* until(reviewOf(task.url), (row) => (row?.attempts ?? 0) > 0)
       // Its worktree gone and its repository moved: what merged isn't anywhere here. Said in the records, as Althar would find
       // them: on Windows a folder something still works in can't be removed or moved under it.
-      yield* sql`UPDATE workspaces SET path = path || '-gone' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET path = path || '-gone' WHERE task_id = ${task.taskId}`
       yield* sql`UPDATE repository_locations SET path = path || '-moved'`
       yield* aged(task.url)
       yield* (yield* FastLane).retryPendingReviews()
@@ -877,9 +877,9 @@ describe('the review after a merge, at its edges', () => {
       git(working, 'config', `url.${bare}.insteadOf`, `${HOST}/meridian/api.git`)
       yield* mergeIt(bare, github, task.taskId)
       // Owed from where the branch started, to the head that merged.
-      const [workspace] = yield* sql<{ baseCommit: string }>`SELECT base_commit FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ baseCommit: string }>`SELECT base_commit FROM folders WHERE task_id = ${task.taskId}`
       const owed = yield* until(reviewOf(task.url), (row) => row !== undefined)
-      assert.deepStrictEqual([owed?.base, owed?.head], [workspace?.baseCommit, rewritten])
+      assert.deepStrictEqual([owed?.base, owed?.head], [folder?.baseCommit, rewritten])
       yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -974,7 +974,7 @@ const held = (task: { readonly taskId: string; readonly threadId: string }) =>
     yield* until(
       Effect.flatMap(
         SqlClient.SqlClient,
-        (sql) => sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${task.taskId}`,
+        (sql) => sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${task.taskId}`,
       ),
       (rows) => rows[0]?.heldAt != null,
     )

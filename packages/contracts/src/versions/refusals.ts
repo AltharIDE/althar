@@ -7,7 +7,7 @@ import { ErrorCode } from './errorCodes'
 /*
  * What a client decides an error by (docs/plans/refactor.md, 3.6): its code, never the words it came in. A screen that
  * acts on one failure and not another (a name taken, a sign-in to make again, a merge that conflicts) asks for its
- * code's name and why here. A home of an older release sends no code, and a newer one may send one this client doesn't
+ * code's name and why here. A workspace of an older release sends no code, and a newer one may send one this client doesn't
  * know: either is decided by what it sent before codes, in this one place: the reason, which names the code or one it
  * was renamed to; the why it sent, for the refusals that sent one; and else its words, which say a why where they are
  * the code's own sentence for it. Where its words can't tell, the refusal has no why: never a wrong one.
@@ -51,7 +51,7 @@ const BEFORE: Readonly<Record<string, Before>> = {
   InvalidCommand: { names: ['CommandRefused'] },
   // The API's receipt of a command id used for another action, or Althar's own record of one made twice.
   CommandIdReused: { names: ['CommandRefused', 'CommandIdReused'], otherwise: { name: 'CommandIdReused' } },
-  // A device's, or a connection's; else the client's own end of a connection, which is no code of the home's.
+  // A device's, or a connection's; else the client's own end of a connection, which is no code of the workspace's.
   AuthenticationFailed: { names: ['DeviceRefused'], otherwise: { name: 'AuthenticationFailed' } },
   IdentityUnavailable: { names: ['DeviceRefused'], why: 'unreadable' },
   InvalidRequest: { names: ['DeviceRefused'], why: 'bad_request' },
@@ -61,16 +61,16 @@ const BEFORE: Readonly<Record<string, Before>> = {
   ClientRevoked: { names: ['DeviceRefused'], why: 'revoked' },
   SocketUnavailable: { names: ['ConnectionRefused'], why: 'no_socket' },
   PairingLimit: { names: ['PairingRefused'], why: 'too_many' },
-  // The home's pairing, or the desktop's switch for phones.
+  // The workspace's pairing, or the desktop's switch for phones.
   PhonesCantReach: { names: ['PairingRefused', 'PhonesRefused'], otherwise: { name: 'PhonesRefused' } },
   ApprovalUnavailable: { names: ['ApprovalRefused'], why: 'unavailable' },
   ApprovalEnrollmentRefused: { names: ['ApprovalRefused'], why: 'key_refused' },
-  WorkerUnavailable: { names: ['WorkspaceSnapshotRefused'] },
+  WorkerUnavailable: { names: ['FolderSnapshotRefused'] },
   WorkerNotRemoved: { names: ['WorkerRefused'], why: 'not_removed' },
   WorkerNotUpdated: { names: ['WorkerRefused'], why: 'not_updated' },
   WorkerNotAdded: { names: ['WorkerRefused'], why: 'not_added' },
   WorkerNotChanged: { names: ['WorkerRefused'], why: 'not_changed' },
-  // What a home's workers and windows elsewhere asked for that isn't there; else a file a worker couldn't give, in its words.
+  // What a workspace's workers and windows elsewhere asked for that isn't there; else a file a worker couldn't give, in its words.
   // A file a worker couldn't give was sent as not found, in the worker's own words, which tell it from no other.
   NotFound: { names: ['NotFound'] },
   // The agents' catalog's words for an agent it blocks are its own.
@@ -127,13 +127,13 @@ const shapesOf = (name: string): ReadonlyArray<{ readonly why?: string; readonly
 
 /**
  * Words the release before said with facts in them, and the why each is of, by the code: where a task runs, as a
- * worker's own check or the task's plan said it; what a home's workers and windows elsewhere asked for; a push a
+ * worker's own check or the task's plan said it; what a workspace's workers and windows elsewhere asked for; a push a
  * connection's sign-in made; a folder taken; and a preset's name taken.
  */
 const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [RegExp, string]>>>> = {
   PlacementRefused: [
     [/^This task runs on .+\. Move it to .+ first, then to Local\.$/, 'on_worker'],
-    [/^This task runs on .+\.$/, 'home'],
+    [/^This task runs on .+\.$/, 'workspace'],
     [/^Reviews of pull requests run on .+\.$/, 'review'],
     [/ (needs a repository to work in|takes one repository at a time|takes up to \d+ repositories at a time)\.$/, 'repositories'],
     [/ isn’t connected to this project now\.$/, 'gone'],
@@ -147,7 +147,7 @@ const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [R
     [/ GB free, too little for a task\.$/, 'disk'],
     [/ has no git, which a task’s checkout needs\.$/, 'git'],
     [/ doesn’t offer .+\. Pick a model it has\.$/, 'model'],
-    [/ couldn’t bring its work home just now, so it stays there\. /, 'not_brought_home'],
+    [/ couldn’t bring its work home just now, so it stays there\. /, 'not_brought_back'],
     [/ Reconnect it and move it again, or move it from what its last turn brought home\.$/, 'close_failed'],
   ],
   NotFound: [
@@ -166,14 +166,24 @@ const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [R
   CloudRefused: [[/^@.+ is taken\.$/, 'handle_taken']],
 }
 
+/**
+ * A sentence whichever word it has for the workspace or a task's folder: a release before 0.13 said "home" where this one
+ * says "workspace", and "workspace" where it says "folder", and its refusals are still told by their words. A project was
+ * on its home, and is in its workspace.
+ */
+const unnamed = (sentence: string) =>
+  sentence.replace(/\b(?:home|workspace|folder)(?=s?\b)/giu, 'place').replace(/\b(?:on|in)(?= this place\b)/giu, 'in')
+
 /** The why a refusal's words say of a code of that name: none where they're that code's without one; undefined where they aren't that code's. */
 const byWords = (name: ErrorCode['_tag'], message: string): { readonly why?: string } | undefined => {
   for (const [pattern, why] of SAID[name] ?? []) if (pattern.test(message)) return { why }
+  const told = unnamed(message)
   for (const { why, code } of shapesOf(name) ?? []) {
     const said = codeWords(code)
     if (said === undefined || said === '') continue
     // Undo's words are followed by the files it names.
-    if (said === message || (name === 'UndoRefused' && message.startsWith(`${said} `))) return why === undefined ? {} : { why }
+    if (said === message || unnamed(said) === told || (name === 'UndoRefused' && message.startsWith(`${said} `)))
+      return why === undefined ? {} : { why }
   }
   return undefined
 }
@@ -187,7 +197,7 @@ const sentWhy = (name: string, why: string, message: string): string => {
   return why
 }
 
-/** What a client decides an error by from what a home sent before codes: its reason, its why, and else its words. */
+/** What a client decides an error by from what a workspace sent before codes: its reason, its why, and else its words. */
 const before = (error: ApiError): Refusal => {
   const known = BEFORE[error.reason]
   const names: ReadonlyArray<string> = known?.names ?? [error.reason]
@@ -203,7 +213,7 @@ const before = (error: ApiError): Refusal => {
 }
 
 /**
- * What a client decides an error by: its code's name and why, as this release reads them; from a home that sends none,
+ * What a client decides an error by: its code's name and why, as this release reads them; from a workspace that sends none,
  * or a code this release doesn't know, what it sent before codes. Undefined for what isn't the API's error.
  */
 export const refusalOf = (error: unknown): Refusal | undefined => {

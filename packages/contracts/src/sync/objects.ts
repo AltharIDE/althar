@@ -4,19 +4,19 @@ import { BoardCall, BoardTask, Cursor, ProjectSummary, ThreadItem } from '../api
 import { KnownArray, KnownOrNull, OpenLiterals } from '../versions/open'
 
 /*
- * Objects on the feed (docs/plans/sync.md, Phase 1): what a screen is made of, as the home made it, sent with the change
- * that moved it to a watch that asked for its kind. The home makes each once, on its readers, however many watch, and a
+ * Objects on the feed (docs/plans/sync.md, Phase 1): what a screen is made of, as the workspace made it, sent with the change
+ * that moved it to a watch that asked for its kind. The workspace makes each once, on its readers, however many watch, and a
  * watch that asked for none gets none and reads again as before. A change can move more than one: a task's moves its
  * card and its project's counts, a message's input its items. Each goes with the last change of a batch that moved
  * it, as its newest, once: several changes to one object in a batch don't send it twice.
  *
- * Each says where the home's one order stood as it was made (`at`): it shows every change up to there, and may show
+ * Each says where the workspace's one order stood as it was made (`at`): it shows every change up to there, and may show
  * some after. Of an object and a read of the same thing, a client keeps whichever is newer by `at`, a read being as new
  * as the cursor it was made at, and of two objects the one with the higher `at`. A card can come with a change whose
- * cursor is past its `at`: the home works a card out from the changes before it, then says it moved.
+ * cursor is past its `at`: the workspace works a card out from the changes before it, then says it moved.
  */
 
-/** The kinds of object a home makes: a task's card, a thread's item, a project as listed. A newer home may make more. */
+/** The kinds of object a workspace makes: a task's card, a thread's item, a project as listed. A newer workspace may make more. */
 export const OBJECT_KINDS = ['card', 'item', 'project'] as const
 export type ObjectKind = (typeof OBJECT_KINDS)[number]
 
@@ -32,7 +32,7 @@ export const ObjectsWanted = Schema.Struct({
 export type ObjectsWanted = typeof ObjectsWanted.Type
 
 /**
- * A task's card as Home and its board show it, with the calls it waits on and where it shows, which the home's rule
+ * A task's card as Home and its board show it, with the calls it waits on and where it shows, which the workspace's rule
  * says; or, by the project's id, the project's own calls, which wait in its coordinator's conversation. Another task it
  * names as it waits (who holds the places, who works Local, whose checkout it waits for) is named by id alone, its
  * title empty: a client shows the title of a card it may see. What differs by the computer it is on is apart (`here`).
@@ -42,13 +42,13 @@ export const CardObject = Schema.Struct({
   /** The task's id; for a project's own calls, the project's. */
   id: Schema.String,
   projectId: Schema.String,
-  /** Where the home's one order stood as it was made: of it and a read, or of two, a client keeps the newer by it. */
+  /** Where the workspace's one order stood as it was made: of it and a read, or of two, a client keeps the newer by it. */
   at: Cursor,
   /** The task as its board shows it; null for a project's own calls. */
   task: Schema.NullOr(BoardTask),
   /** The calls it waits on: the task's, or the project's own. */
   calls: KnownArray('kind', [BoardCall]),
-  /** Home shows it (the home's `onHome`). */
+  /** Home shows it (the workspace's `onHome`). */
   onHome: Schema.Boolean,
   /** Settled: among its board's settled cards, rather than its open ones. */
   settled: Schema.Boolean,
@@ -58,7 +58,7 @@ export const CardObject = Schema.Struct({
    */
   turnsAt: Schema.NullOr(Schema.String),
   /**
-   * What is so on the computer the home runs on, which a card everyone shares doesn't say: the task working Local there
+   * What is so on the computer the workspace runs on, which a card everyone shares doesn't say: the task working Local there
    * that it would wait for, where its plan can still say so, by id; null where Local is free. Absent where the card says
    * nothing of it.
    */
@@ -99,7 +99,7 @@ export const GoneObject = Schema.Struct({
 })
 export type GoneObject = typeof GoneObject.Type
 
-/** An object as a home sends it. */
+/** An object as a workspace sends it. */
 export const FeedObject = Schema.Union([CardObject, ItemObject, ProjectObject, GoneObject])
 export type FeedObject = typeof FeedObject.Type
 

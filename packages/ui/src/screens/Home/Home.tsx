@@ -39,7 +39,7 @@ import s from './Home.module.css'
  * the calls arrive in its place.
  *
  * Over it all, where the window gives it, what waits on the person in their
- * other homes (`elsewhere`, the home area's OtherHomes): a line at the top
+ * other workspaces (`elsewhere`, the home area's OtherWorkspaces): a line at the top
  * that scrolls away with the page, and moves nothing under it.
  *
  * As the window opens, each line arrives on its own, top to bottom
@@ -123,7 +123,7 @@ export interface HomeNeed {
 export type HomeEvent = Omit<SinceRowProps, 'onOpen' | 'text'> & { id: string }
 
 /** A project, as the home is given it, and whether it has had a task yet. */
-export interface HomeProject {
+export interface WorkspaceProject {
   id: string
   project: ProjectRef
   /** Calls in it that wait on you. */
@@ -144,7 +144,7 @@ export interface HomeProps {
   since: readonly HomeEvent[]
   /** When you last looked: 3 h ago. */
   looked: string
-  projects: readonly HomeProject[]
+  projects: readonly WorkspaceProject[]
   /** Open what something the loop did happened to, by the event's id. */
   onOpenEvent?: (id: string) => void
   onOpenProject?: (id: string) => void
@@ -152,7 +152,7 @@ export interface HomeProps {
   onTalk?: (id: string) => void
   /** Start a new project, in a tab of its own. Without it, no way to from here. */
   onNewProject?: () => void
-  /** At the top, over the calls or the home at rest: what waits on the person in their other homes. */
+  /** At the top, over the calls or the home at rest: what waits on the person in their other workspaces. */
   elsewhere?: ReactNode
   /** From a project's menu in the list: its settings, and taking it out of Althar, which asks first. */
   onProjectSettings?: (id: string) => void
@@ -354,7 +354,7 @@ function Rest({
   t: HomeText['rest']
   since: ReactNode
   hasSince: boolean
-  projects: readonly HomeProject[]
+  projects: readonly WorkspaceProject[]
   running: readonly HomeRun[]
   leaving: boolean
   onLeft: () => void

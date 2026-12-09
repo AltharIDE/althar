@@ -129,7 +129,7 @@ export class Ledger extends Context.Service<
        * of, its task and its thread, is kept beside it, in a row of its own
        * worked out from the rows it names as they stand now (`changeOf.ts`):
        * one a reader meets before that row is worked out as it reads it. Its
-       * place in its log, its project's or, where it is of none, the home's
+       * place in its log, its project's or, where it is of none, the workspace's
        * own, the one after the log's last, is taken in the same statement, by
        * the trigger that keeps them (0121).
        */

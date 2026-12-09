@@ -23,7 +23,7 @@ const feedOf = () => {
   }
 }
 
-describe('where the person looks, said to the home', () => {
+describe('where the person looks, said to the workspace', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
 

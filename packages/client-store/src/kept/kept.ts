@@ -11,7 +11,7 @@ import type { KeptChanges, KeptState } from '../store/store'
  * (`memoryKept`, from the testing entry).
  */
 export interface Kept {
-  /** What was kept, for the home it is of; none where nothing was, or it was of another home. */
+  /** What was kept, for the workspace it is of; none where nothing was, or it was of another workspace. */
   readonly read: Effect.Effect<KeptState | undefined, unknown>
   /** What changed since the last write: put each object and collection, let each gone go, and keep where it stands. */
   readonly write: (changes: KeptChanges) => Effect.Effect<void, unknown>

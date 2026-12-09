@@ -147,12 +147,12 @@ describe('how many agents run at once, in words', () => {
     expect(words.note(9, machine)).toBe('May run hot')
   })
 
-  it('says a home’s held folder keeps its commits there, by its name', () => {
+  it('says a workspace’s held folder keeps its commits there, by its name', () => {
     expect(text.keptOn('runner-1', 1)).toBe('Its commit stays on its branch, on runner-1.')
     expect(text.keptOn('runner-1', 3)).toBe('Its commits stay on its branch, on runner-1.')
   })
 
-  it('names the machine it is about: a home by its name, never this Mac', () => {
+  it('names the machine it is about: a workspace by its name, never this Mac', () => {
     const words = text.atOnce('runner-1')
     expect(words.note(4, machine)).toBe('Default for runner-1’s 16 GB and 10 cores')
     expect(words.mark(machine)).toBe('4 · runner-1')
@@ -190,7 +190,7 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Sound\s*Silent/ })).toBeTruthy())
   })
 
-  it('says where the edge shows from what waits now, once the home is read, naming an agent not on this Mac by its id', async () => {
+  it('says where the edge shows from what waits now, once the workspace is read, naming an agent not on this Mac by its id', async () => {
     const stuck: HomeCall = {
       id: 'a2',
       kind: 'stuck',

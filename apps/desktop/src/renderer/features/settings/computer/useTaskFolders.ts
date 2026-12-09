@@ -31,9 +31,9 @@ export interface TaskFoldersModel {
   /** These stay, each with why, until removed by hand. */
   readonly held: ReadonlyArray<HeldFolder>
   readonly measuring: boolean
-  /** Whether the folders are known: a home on another computer that doesn't list them to this window leaves only when they go. */
+  /** Whether the folders are known: a workspace on another computer that doesn't list them to this window leaves only when they go. */
   readonly listed: boolean
-  /** Absent where the window's home leaves removing folders, and what they hold, to the person. */
+  /** Absent where the window's workspace leaves removing folders, and what they hold, to the person. */
   readonly cleanUp?: () => void
   readonly remove?: (taskId: string) => void
   /** Opens a folder's task; absent where nothing opens one. */
@@ -64,7 +64,7 @@ const rowOf = (folder: FinishedFolder, now: Date): FolderRow => ({
 export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFoldersModel | null => {
   const { client, cache } = useServices()
   const settings = useQuery(reads(client).settings()).data
-  // What the window's home lets it: list them, and remove them; its own runtime, all of it.
+  // What the window's workspace lets it: list them, and remove them; its own runtime, all of it.
   const lists = canCall(client, 'GetTaskFolders')
   const removes = canCall(client, 'RemoveTaskFolder') && canCall(client, 'CleanUpFolders')
   const folders = useQuery({ ...reads(client).folders(), enabled: lists }).data
@@ -120,7 +120,7 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
   if (settings === undefined) return null
   if (folders === undefined) {
     if (lists) return null
-    // Only when they go, as the home's settings say it.
+    // Only when they go, as the workspace's settings say it.
     return { wait: settings.folderWait, setWait, disk: null, goes: [], held: [], measuring: false, listed: false, freed, busy, error }
   }
   const now = new Date()

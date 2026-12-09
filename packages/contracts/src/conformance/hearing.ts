@@ -1,7 +1,7 @@
 import { Deferred, Effect, Exit, Stream } from 'effect'
 
-import type { FeedPositions } from '../homes/identities'
-import type { HeardEvent, HeardLiveLaneEvent, WatchEvent } from '../api/home'
+import type { FeedPositions } from '../workspaces/identities'
+import type { HeardEvent, HeardLiveLaneEvent, WatchEvent } from '../api/workspace'
 
 /*
  * What the cases share: a watch heard as it goes, waited on by what it hears rather than by the clock, and a case's
@@ -114,5 +114,5 @@ export const keptAfter = (from: FeedPositions, heard: ReadonlyArray<HeardEvent>)
       if (event.position === null) kept.delete(event.log)
       else kept.set(event.log, event.position)
     }
-  return { homeId: from.homeId, logs: [...kept.values()] }
+  return { workspaceId: from.workspaceId, logs: [...kept.values()] }
 }

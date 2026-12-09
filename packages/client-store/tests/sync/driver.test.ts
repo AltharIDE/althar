@@ -15,8 +15,8 @@ import { TestClock } from 'effect/testing'
 import {
   AGAIN,
   GATHER,
-  type Home,
-  homeOf,
+  type Workspace,
+  workspaceOf,
   KEEP_AFTER,
   type Kept,
   type KeptChanges,
@@ -27,7 +27,7 @@ import {
   makeSync,
   WAITS,
 } from '../../src'
-import { makeFakeHome, memoryKept } from '../../src/testing'
+import { makeFakeWorkspace, memoryKept } from '../../src/testing'
 import { delivered, held, idle } from '../support/idle'
 import { renaming, titles } from '../support/objects'
 
@@ -35,14 +35,14 @@ const pick = (view: { readonly read: boolean; readonly failed: boolean } | undef
 
 const titlesOf = (members: ReadonlyArray<FeedObject> | undefined) => titles(members ?? [])
 
-/** A home with a project and two tasks, and a store of it. */
+/** A workspace with a project and two tasks, and a store of it. */
 const started = Effect.gen(function* () {
-  const fake = makeFakeHome()
+  const fake = makeFakeWorkspace()
   const projectId = fake.addProject()
   const first = fake.addTask(projectId, 'first')
   const second = fake.addTask(projectId, 'second')
   fake.deliver()
-  const sync = yield* makeSync(fake.home)
+  const sync = yield* makeSync(fake.workspace)
   const open: CollectionKey = { of: 'open', projectId }
   return { fake, sync, projectId, first, second, open }
 })
@@ -161,19 +161,19 @@ describe('keeping the store current', () => {
 
   it.effect('keeps so many boards unheld too, and opens on no more than that of what it kept', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const boards = Array.from({ length: KEPT_UNHELD + 2 }, (): CollectionKey => ({ of: 'open', projectId: fake.addProject() }))
       fake.deliver()
       const kept = memoryKept()
       const run = yield* Scope.make()
-      const sync = yield* Scope.provide(makeSync(fake.home, { kept }), run)
+      const sync = yield* Scope.provide(makeSync(fake.workspace, { kept }), run)
       // Held at once, every one stays; kept as they were.
       for (const key of boards) yield* held(sync, fake, key)
       const opened = (one: typeof sync) => [...one.store.getSnapshot().collections.keys()].filter((name) => name.startsWith('open:'))
       assert.strictEqual(opened(sync).length, KEPT_UNHELD + 2)
       yield* Scope.close(run, Exit.void)
       // Opened on them, none held, it keeps as many as it keeps unheld.
-      const again = yield* makeSync(fake.home, { kept })
+      const again = yield* makeSync(fake.workspace, { kept })
       assert.strictEqual(opened(again).length, KEPT_UNHELD)
       // Let go one by one, the boards let go longest ago go first.
       for (const key of boards) yield* held(again, fake, key)
@@ -188,7 +188,7 @@ describe('keeping the store current', () => {
     }),
   )
 
-  it.effect('starts over where the home refuses the watch whole, reading again what is held', () =>
+  it.effect('starts over where the workspace refuses the watch whole, reading again what is held', () =>
     Effect.gen(function* () {
       const { fake, sync, projectId, open } = yield* started
       yield* held(sync, fake, open)
@@ -214,14 +214,14 @@ describe('keeping the store current', () => {
     }),
   )
 
-  it.effect('reads what the home works each kind out by each time it watches again, letting go a kind it works out anew', () =>
+  it.effect('reads what the workspace works each kind out by each time it watches again, letting go a kind it works out anew', () =>
     Effect.gen(function* () {
       const { fake, sync, projectId, open } = yield* started
       fake.setProjections({ card: 1 })
       yield* held(sync, fake, open)
       yield* idle(sync, fake)
       const reads = fake.asked().length
-      // The home was upgraded meanwhile: the watch breaks, and the next finds cards worked out anew.
+      // The workspace was upgraded meanwhile: the watch breaks, and the next finds cards worked out anew.
       fake.setProjections({ card: 2 })
       fake.endWatches()
       yield* idle(sync, fake)
@@ -234,16 +234,16 @@ describe('keeping the store current', () => {
 
   it.effect('shows a read that failed as failed, and asks again a moment after', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       fake.addTask(projectId, 'first')
       fake.deliver()
       let down = true
-      const home: Home = {
-        ...fake.home,
-        getCollections: (asks) => (down ? Effect.fail('down') : fake.home.getCollections(asks)),
+      const workspace: Workspace = {
+        ...fake.workspace,
+        getCollections: (asks) => (down ? Effect.fail('down') : fake.workspace.getCollections(asks)),
       }
-      const sync = yield* makeSync(home)
+      const sync = yield* makeSync(workspace)
       const open: CollectionKey = { of: 'open', projectId }
       yield* held(sync, fake, open)
       assert.deepStrictEqual(pick(sync.store.getSnapshot().collections.get(`open:${projectId}`)), { read: false, failed: true })
@@ -277,12 +277,12 @@ describe('keeping the store current', () => {
 
   it.effect('reads a kind in pages as long as the client says, its newest and each older one', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       const threadId = fake.threadOf(fake.addTask(projectId, 'first'))
       for (let said = 0; said < 25; said += 1) fake.say(threadId, `said ${said}`)
       fake.deliver()
-      const sync = yield* makeSync(fake.home, { pages: { items: 10 } })
+      const sync = yield* makeSync(fake.workspace, { pages: { items: 10 } })
       const key: CollectionKey = { of: 'items', threadId }
       const holding = () => sync.store.getSnapshot().collections.get(`items:${threadId}`)?.members.length
       yield* held(sync, fake, key)
@@ -303,25 +303,25 @@ describe('keeping the store current', () => {
 
   it.effect('says why an older page failed to whoever asked for it, and asks for it again', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       const first = fake.addTask(projectId, 'first')
       const threadId = fake.threadOf(first)
       for (let said = 0; said < COLLECTION_PAGE.unsaid + 10; said += 1) fake.say(threadId, `said ${said}`)
       fake.deliver()
       let down = false
-      const home: Home = {
-        ...fake.home,
-        getCollections: (asks) => (down ? Effect.fail('down') : fake.home.getCollections(asks)),
+      const workspace: Workspace = {
+        ...fake.workspace,
+        getCollections: (asks) => (down ? Effect.fail('down') : fake.workspace.getCollections(asks)),
       }
-      const sync = yield* makeSync(home)
+      const sync = yield* makeSync(workspace)
       const key: CollectionKey = { of: 'items', threadId }
       yield* held(sync, fake, key)
       down = true
       const asked = yield* Effect.forkChild(Effect.exit(sync.older(key)))
       yield* TestClock.adjust(GATHER)
       assert.deepStrictEqual(yield* Fiber.join(asked), Exit.fail('down'))
-      // What it holds stays, and the page is asked again once the home answers.
+      // What it holds stays, and the page is asked again once the workspace answers.
       assert.strictEqual(sync.store.getSnapshot().collections.get(`items:${threadId}`)?.members.length, COLLECTION_PAGE.unsaid)
       down = false
       yield* Effect.forkChild(sync.older(key))
@@ -330,7 +330,7 @@ describe('keeping the store current', () => {
     }),
   )
 
-  it.effect("truncates a log's collections the home can't go on with, and reads them again", () =>
+  it.effect("truncates a log's collections the workspace can't go on with, and reads them again", () =>
     Effect.gen(function* () {
       const { fake, sync, projectId, open } = yield* started
       yield* held(sync, fake, open)
@@ -344,7 +344,7 @@ describe('keeping the store current', () => {
 })
 
 describe('presses through the store', () => {
-  it.effect('show at once, and let go in the update the home names them in', () =>
+  it.effect('show at once, and let go in the update the workspace names them in', () =>
     Effect.gen(function* () {
       const { fake, sync, projectId, first, open } = yield* started
       yield* held(sync, fake, open)
@@ -368,7 +368,7 @@ describe('presses through the store', () => {
     }),
   )
 
-  it.effect('are taken back at once where the home refuses them', () =>
+  it.effect('are taken back at once where the workspace refuses them', () =>
     Effect.gen(function* () {
       const { fake, sync, projectId, first, open } = yield* started
       yield* held(sync, fake, open)
@@ -402,7 +402,7 @@ describe('presses through the store', () => {
       assert.deepStrictEqual(titlesOf(sync.store.getSnapshot().collections.get(`open:${projectId}`)?.members), ['again', 'second'])
       yield* TestClock.adjust(WAITS.lost - 1)
       assert.deepStrictEqual(sync.store.getSnapshot().presses, [lost, hanging])
-      // Its time out, the board is read again, and they go with that read: the home never had them.
+      // Its time out, the board is read again, and they go with that read: the workspace never had them.
       yield* TestClock.adjust(1)
       yield* idle(sync, fake)
       assert.deepStrictEqual(sync.store.getSnapshot().presses, [])
@@ -411,7 +411,7 @@ describe('presses through the store', () => {
     }),
   )
 
-  it.effect('that the home took and names nothing for go once their time is out, with what is read again', () =>
+  it.effect('that the workspace took and names nothing for go once their time is out, with what is read again', () =>
     Effect.gen(function* () {
       const { fake, sync, first, open } = yield* started
       yield* held(sync, fake, open)
@@ -435,22 +435,22 @@ describe('presses through the store', () => {
 describe('kept between runs', () => {
   it.effect('opens on what it kept, and the feed goes on from where it stood', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       fake.addTask(projectId, 'first')
       fake.deliver()
       const kept = memoryKept()
       const open: CollectionKey = { of: 'open', projectId }
       const run = yield* Scope.make()
-      const sync = yield* Scope.provide(makeSync(fake.home, { kept }), run)
+      const sync = yield* Scope.provide(makeSync(fake.workspace, { kept }), run)
       yield* held(sync, fake, open)
       yield* idle(sync, fake)
       yield* Scope.close(run, Exit.void)
-      // Meanwhile, the home goes on.
+      // Meanwhile, the workspace goes on.
       fake.addTask(projectId, 'second')
       fake.deliver()
       const reads = fake.asked().length
-      const again = yield* makeSync(fake.home, { kept })
+      const again = yield* makeSync(fake.workspace, { kept })
       // Shown at once, as kept; current, it asks nothing.
       yield* again.hold(open)
       assert.deepStrictEqual(titlesOf(again.store.getSnapshot().collections.get(`open:${projectId}`)?.members), ['first'])
@@ -460,9 +460,9 @@ describe('kept between runs', () => {
     }),
   )
 
-  it.effect('lets go of a kind the home works out anew since', () =>
+  it.effect('lets go of a kind the workspace works out anew since', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       fake.addTask(projectId, 'first')
       fake.deliver()
@@ -470,13 +470,13 @@ describe('kept between runs', () => {
       const kept = memoryKept()
       const open: CollectionKey = { of: 'open', projectId }
       const run = yield* Scope.make()
-      const sync = yield* Scope.provide(makeSync(fake.home, { kept }), run)
+      const sync = yield* Scope.provide(makeSync(fake.workspace, { kept }), run)
       yield* held(sync, fake, open)
       yield* idle(sync, fake)
       yield* Scope.close(run, Exit.void)
       fake.setProjections({ card: 2 })
       const reads = fake.asked().length
-      const again = yield* makeSync(fake.home, { kept })
+      const again = yield* makeSync(fake.workspace, { kept })
       yield* held(again, fake, open)
       assert.strictEqual(fake.asked().length, reads + 1)
       assert.deepStrictEqual(again.store.getSnapshot().collections.get(`open:${projectId}`)?.members, fake.fresh(open))
@@ -485,7 +485,7 @@ describe('kept between runs', () => {
 
   it.effect('writes what changed a moment after, and all of it again after a write that failed', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       fake.addTask(projectId, 'first')
       fake.deliver()
@@ -500,7 +500,7 @@ describe('kept between runs', () => {
           }),
       }
       const open: CollectionKey = { of: 'open', projectId }
-      const sync = yield* makeSync(fake.home, { kept })
+      const sync = yield* makeSync(fake.workspace, { kept })
       yield* held(sync, fake, open)
       yield* TestClock.adjust(KEEP_AFTER)
       yield* idle(sync, fake)
@@ -524,21 +524,26 @@ describe('kept between runs', () => {
   )
 })
 
-describe('a home through the calls of its connection', () => {
+describe('a workspace through the calls of its connection', () => {
   it.effect('asks for collections, watches from where it stands, and reads how each kind is worked out', () =>
     Effect.gen(function* () {
       const asked: Array<ReadonlyArray<CollectionAsk>> = []
       const watched: Array<{ readonly positions: FeedPositions; readonly objects: ObjectsWanted }> = []
-      const positions: FeedPositions = { homeId: `home_${'1'.repeat(32)}`, logs: [] }
+      const positions: FeedPositions = { workspaceId: `home_${'1'.repeat(32)}`, logs: [] }
       const info = Schema.decodeUnknownSync(ConnectionInfo)({
-        identity: { homeId: positions.homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
+        identity: {
+          workspaceId: positions.workspaceId,
+          actorId: `act_${'2'.repeat(32)}`,
+          deviceId: `dev_${'3'.repeat(32)}`,
+          role: 'window',
+        },
         hostDeviceId: `dev_${'4'.repeat(32)}`,
         apiVersion: 2,
         appVersion: '1.0.0',
         positions,
         projections: { card: 3 },
       })
-      const home = homeOf({
+      const workspace = workspaceOf({
         GetCollections: ({ collections }) =>
           Effect.sync(() => {
             asked.push(collections)
@@ -548,10 +553,10 @@ describe('a home through the calls of its connection', () => {
         GetConnectionInfo: () => Effect.succeed(info),
       })
       const ask: CollectionAsk = { key: { of: 'projects' } }
-      yield* home.getCollections([ask])
-      yield* Stream.runDrain(home.watchFrom(positions, { kinds: ['card'] }))
+      yield* workspace.getCollections([ask])
+      yield* Stream.runDrain(workspace.watchFrom(positions, { kinds: ['card'] }))
       assert.deepStrictEqual([asked, watched], [[[ask]], [{ positions, objects: { kinds: ['card'] } }]])
-      assert.deepStrictEqual(yield* home.projections, { card: 3 })
+      assert.deepStrictEqual(yield* workspace.projections, { card: 3 })
     }),
   )
 })
@@ -559,13 +564,13 @@ describe('a home through the calls of its connection', () => {
 describe('reading what is asked', () => {
   it.effect('tells whoever waits on a read cut short as the store stops, and on one gathered and never asked', () =>
     Effect.gen(function* () {
-      const fake = makeFakeHome()
+      const fake = makeFakeWorkspace()
       const projectId = fake.addProject()
       fake.deliver()
-      // A home that never answers: the read is under way as the store stops.
-      const home: Home = { ...fake.home, getCollections: () => Effect.never }
+      // A workspace that never answers: the read is under way as the store stops.
+      const workspace: Workspace = { ...fake.workspace, getCollections: () => Effect.never }
       const scope = yield* Scope.make()
-      const loader = yield* makeLoader(home, makeStore(), () => Effect.void).pipe(Scope.provide(scope))
+      const loader = yield* makeLoader(workspace, makeStore(), () => Effect.void).pipe(Scope.provide(scope))
       const reading = yield* Effect.forkChild(Effect.exit(loader.load([{ key: { of: 'open', projectId }, want: 'newest' }])))
       yield* TestClock.adjust(GATHER)
       assert.deepStrictEqual(loader.busy(), { gathering: false, reading: true })

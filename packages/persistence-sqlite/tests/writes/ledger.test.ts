@@ -295,7 +295,7 @@ describe('Ledger', () => {
         },
         { concurrency: 'unbounded', discard: true },
       )
-      // A project's own change is on its log alone: the home's is read by whoever sees the home, a project's by whoever sees it.
+      // A project's own change is on its log alone: the workspace's is read by whoever sees the workspace, a project's by whoever sees it.
       yield* ledger.notify({ projectId: other, aggregateType: 'project', aggregateId: other, aggregateRevision: 2 })
       const places = yield* sql<{ log: string; sequence: number; cursor: number; projectId: string | null }>`
         SELECT p.log, p.sequence, p.cursor, c.project_id FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor ORDER BY p.log, p.sequence`

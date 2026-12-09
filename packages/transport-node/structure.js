@@ -14,21 +14,22 @@ export const structure = {
     {
       path: 'client',
       purpose:
-        'An API connection over a stream: the client that checks identity, version and home, the private descriptor it finds, and disconnecting',
+        'An API connection over a stream: the client that checks identity, version and workspace, the private descriptor it finds, and disconnecting',
     },
     {
       path: 'ssh',
       purpose:
-        "Reaching a home over SSH: the command, OpenSSH's literal arguments, its process and clean-up, and the stdio bridge's protocol",
+        "Reaching a workspace over SSH: the command, OpenSSH's literal arguments, its process and clean-up, and the stdio bridge's protocol",
     },
     {
       path: 'https',
       purpose:
-        'Reaching a home directly: HTTPS origins and bootstrap, binary WebSocket, pairing credentials, and a self-signed certificate for a home phones reach',
+        'Reaching a workspace directly: HTTPS origins and bootstrap, binary WebSocket, pairing credentials, and a self-signed certificate for a workspace phones reach',
     },
     {
       path: 'relay',
-      purpose: "A home's link to Althar's relay: the frames outside HTTP/2, the link itself, and whether an Ed25519 key is worth trusting",
+      purpose:
+        "A workspace's link to Althar's relay: the frames outside HTTP/2, the link itself, and whether an Ed25519 key is worth trusting",
     },
     { path: 'snapshots', purpose: "A worker's copy of a repository, as git objects in chunks" },
   ],

@@ -11,7 +11,7 @@ import { useDictation } from './useDictation'
 
 /*
  * Dictation said from anywhere (ADR-017). The shortcut starts it wherever the
- * person is: where no composer shows (the home, the board, the settings, a
+ * person is: where no composer shows (the workspace, the board, the settings, a
  * page, a task's outputs) it is this that listens, in a thread of its own
  * that is carried from the first word, so its pill (`Carried.tsx`) is at the
  * window's foot, or over the composer the person goes to. It is written down

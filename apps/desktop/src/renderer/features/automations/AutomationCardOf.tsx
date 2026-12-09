@@ -33,7 +33,7 @@ import {
  * the When menu, its lead and reviewer in the window's model picker, what it
  * ends in, and its limits in words. Each change the person makes is the
  * whole definition again, as ChangeAutomation takes it, so one on a
- * schedule a newer home has, which this window doesn't know, isn't changed
+ * schedule a newer workspace has, which this window doesn't know, isn't changed
  * here: it would send another in its place. Where it can't be changed, each
  * row says its value; where the coordinator changed it, what it was, struck
  * through.

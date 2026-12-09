@@ -349,11 +349,11 @@ describe('the review after a merge, in the same task', () => {
       const sql = yield* SqlClient.SqlClient
       const task = yield* smallChange(working, '[review:pass]')
       // Its copy can't be made where it goes: the folder is a file.
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
       // Named as Althar names it, from the task's folder: by the computer's own separators, which are backslashes on Windows.
-      const reviewRoot = join(workspace?.path ?? '', '..', '..', '.review')
+      const reviewRoot = join(folder?.path ?? '', '..', '..', '.review')
       mkdirSync(reviewRoot, { recursive: true })
-      const blocker = join(reviewRoot, `${basename(dirname(workspace?.path ?? ''))}-after-1`)
+      const blocker = join(reviewRoot, `${basename(dirname(folder?.path ?? ''))}-after-1`)
       writeFileSync(blocker, '')
       yield* mergeIt(bare, github, task.taskId)
       const owed = yield* until(

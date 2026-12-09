@@ -45,14 +45,14 @@ import type { Queries } from './queries'
 /** About how much of their encoding the objects kept take: more than every screen of a few clients holds. */
 const KEPT_BYTES = 32 * 1024 * 1024
 
-/** How many objects the home makes at once, for every watch together: each may read a card's worktrees. */
+/** How many objects the workspace makes at once, for every watch together: each may read a card's worktrees. */
 const MADE_AT_ONCE = 8
 
 /** How many changes' items, found through the records they show, are kept, by change: a few batches' worth. */
 const FOUND_KEPT = 4_096
 
 /**
- * The number each kind is worked out by, as `ConnectionInfo` says it: raised where the home changes what an object of it
+ * The number each kind is worked out by, as `ConnectionInfo` says it: raised where the workspace changes what an object of it
  * says rather than its shape, so a client drops what it kept of that kind and reads it again.
  */
 export const PROJECTIONS: Readonly<Record<ObjectKind, number>> = { card: 1, item: 1, project: 1 }
@@ -308,7 +308,7 @@ export const objectReads = (
   const asked: Record<ObjectKind, number> = { card: 0, item: 0, project: 0 }
   /** The objects being made now, by key: one asked for meanwhile waits for it rather than making it again. */
   const making = new Map<string, Deferred.Deferred<FeedObject | undefined>>()
-  /** What the home makes at once, for every watch. */
+  /** What the workspace makes at once, for every watch. */
   const makingNow = Semaphore.makeUnsafe(MADE_AT_ONCE)
   /** The items each change moved through the records they show, by its cursor: found once for every watch. */
   const found = new Map<number, Deferred.Deferred<Found>>()

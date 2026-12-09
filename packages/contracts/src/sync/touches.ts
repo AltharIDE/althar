@@ -64,7 +64,7 @@ export type Place =
   | { readonly place: 'models' }
   /** The presets. */
   | { readonly place: 'presets' }
-  /** The devices paired with the home. */
+  /** The devices paired with the workspace. */
   | { readonly place: 'devices' }
   /** Finished tasks' folders. */
   | { readonly place: 'folders' }
@@ -80,7 +80,7 @@ const REPOSITORIES = new Set(['project', 'task'])
 /** What moves the connections: a connection, and a project, by whose repositories they say where its code is. */
 const CONNECTIONS = new Set(['connection', 'project'])
 /** What moves a card in a coordinator's conversation: a task's card, and what moves its head. */
-const CARDS = new Set(['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'workspace'])
+const CARDS = new Set(['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'folder'])
 /** What moves a project's automations: one of them, one of its runs, or what one asks. */
 const AUTOMATIONS = new Set(['automation', 'automation_occurrence', 'attention_request'])
 
@@ -116,7 +116,7 @@ export const touches = (change: Touching): ReadonlyArray<Place> => {
   if (kind === 'model_preference') of({ place: 'models' })
   if (kind === 'preset') of({ place: 'presets' })
   if (kind === 'client_device') of({ place: 'devices' })
-  if (kind === 'workspace' || kind === 'task') of({ place: 'folders' })
+  if (kind === 'folder' || kind === 'task') of({ place: 'folders' })
   if (threadId !== null) of({ place: 'thread', threadId })
   if (projectId !== null) {
     if (BOARD.has(kind)) of({ place: 'board', projectId })

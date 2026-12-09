@@ -83,8 +83,8 @@ for (const ending of ['plan', 'Ship'] as const) {
             }),
             (busy) => busy.every((one) => !one),
           )
-          const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-          const path = workspace?.path ?? assert.fail('no worktree')
+          const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+          const path = folder?.path ?? assert.fail('no worktree')
           appendFileSync(join(path, 'accepted.txt'), 'accepted\n')
           git(path, 'add', 'accepted.txt')
           git(path, 'commit', '-q', '-m', 'The next accepted change')

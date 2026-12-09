@@ -664,7 +664,7 @@ project 19 open):
 
 Its first project's coordinator was shown in 3.7, 5.0 and 25 s at 8, 40
 and 80 agents, the projects in 0.47, 0.72, 3.3 and 14 s, and its board in
-21 s at 8 and 19 s at 40, then not within a step. The home, which holds
+21 s at 8 and 19 s at 40, then not within a step. The workspace, which holds
 every project's open cards, took 2.8 s with nothing at work, and never
 answered under load.
 
@@ -700,7 +700,7 @@ ms, and about 200 commits a second at 160.
 - **Open cards are what costs most.** A board of 163 open cards takes
   3.8 s with nothing at work and over a minute with 8 agents; one of 15
   takes 0.37 s. Spreading the agents across ten projects didn't help: the
-  home holds every project's cards, and the runtime's thread is shared.
+  workspace holds every project's cards, and the runtime's thread is shared.
 - **What it says of a runtime in TypeScript holding a team:** the cost
   measured is work per change, done on the one thread, much of it again
   for each change: cards worked out again and their reads. What a change
@@ -777,7 +777,7 @@ first window's. Bytes are the JSON's bytes.
 The board was shown 15 to 25 times in each run. The thread's window was
 shown one change in every run, so its "shown" is one sample, and is left
 out. The edge read under one read in a hundred changes, and showed the
-home 2.7 to 3.8 seconds after a change.
+workspace 2.7 to 3.8 seconds after a change.
 
 **The runtime, for all its windows:**
 

@@ -18,7 +18,7 @@ import {
 } from '../../src/index'
 
 /*
- * One rule for where an object belongs (docs/plans/sync.md, "Collections"): the home reads a collection's members by it
+ * One rule for where an object belongs (docs/plans/sync.md, "Collections"): the workspace reads a collection's members by it
  * and a client places an arriving object by it, so the two never disagree.
  */
 
@@ -139,11 +139,11 @@ describe('GetCollections', () => {
     assert.throws(() => decode({ key, before: [4], since: { cursor: 3, version: 1 } }))
   })
 
-  it('reads a collection the home has no parent of as not found', () => {
+  it('reads a collection the workspace has no parent of as not found', () => {
     assert.deepStrictEqual(Schema.decodeUnknownSync(CollectionRead)({ _tag: 'NotFound' }), { _tag: 'NotFound' })
   })
 
-  it("reads a newer home's other answer as Unknown, and a restart it doesn't know as unknown", () => {
+  it("reads a newer workspace's other answer as Unknown, and a restart it doesn't know as unknown", () => {
     const decode = Schema.decodeUnknownSync(CollectionRead)
     assert.deepStrictEqual(decode({ _tag: 'Patches', members: [] }), { _tag: 'Unknown' })
     const range = decode({ _tag: 'Range', members: [], from: null, version: null, log: null, restarted: 'pruned' })
@@ -153,7 +153,7 @@ describe('GetCollections', () => {
   it("leaves out a member of a kind it doesn't know", () => {
     const read = Schema.decodeUnknownSync(CollectionsRead)({
       cursor: 3,
-      positions: { homeId: `home_${'0'.repeat(32)}`, logs: [] },
+      positions: { workspaceId: `home_${'0'.repeat(32)}`, logs: [] },
       collections: [{ _tag: 'Changes', members: [{ kind: 'note', id: 'n', at: 3 }], version: null, log: null }],
     })
     const [first] = read.collections

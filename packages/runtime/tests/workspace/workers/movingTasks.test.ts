@@ -16,7 +16,7 @@ import { rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
 import { notices, repository, runtime, tick, turns, until } from '../../support/support'
 
 /*
- * A task under way moving between the home and its workers (workspace/workers/taskPlaces.ts): one move of it at a time,
+ * A task under way moving between the workspace and its workers (workspace/workers/taskPlaces.ts): one move of it at a time,
  * whoever asks; its lead held between turns while it moves, so what the person says meanwhile goes where it is after; a
  * move that waits for its lead's turn written once; where it is chosen to run following where it runs; and the work on
  * a connected worker never left behind, whatever was said of its last turn.
@@ -42,14 +42,14 @@ const workerOf = (workerId: string): ProjectWorker => ({
 })
 
 /**
- * The home's two workers, as a move reaches them: what each move asked of them, in order, by the worker's name; which are
+ * The workspace's two workers, as a move reaches them: what each move asked of them, in order, by the worker's name; which are
  * connected now; and what the next checkpoint does, landing unless a test says.
  */
 const fleet = () => {
   const asked: Array<string> = []
   const connected = new Set([RUNNER_1, RUNNER_2])
   const checkpoints: Array<Effect.Effect<void, AgentRequestFailed>> = []
-  const named = (workerId: string | null) => (workerId === null ? 'home' : (NAMES[workerId] ?? workerId))
+  const named = (workerId: string | null) => (workerId === null ? 'workspace' : (NAMES[workerId] ?? workerId))
   const workers: WorkerExecutionPlatform = {
     open: () => Effect.die('No lead opens on a worker in these tests.'),
     list: () => [RUNNER_1, RUNNER_2].filter((one) => connected.has(one)).map(workerOf),
@@ -80,7 +80,7 @@ const fleet = () => {
   return { workers, asked, connected, holdCheckpoint, failCheckpoint }
 }
 
-/** A task its lead (Codex) is at work on, as `description` says, on the home; its first turn begun. */
+/** A task its lead (Codex) is at work on, as `description` says, on the workspace; its first turn begun. */
 const underWay = (description: string) =>
   Effect.gen(function* () {
     const instance = yield* Instance
@@ -151,8 +151,8 @@ const move = (taskId: string, to: string, more: { readonly fromLastTurn?: boolea
 const refusal = (taskId: string, to: string, more: { readonly fromLastTurn?: boolean } = {}) =>
   Effect.map(Effect.flip(move(taskId, to, more)), (error) => (error as { message: string }).message)
 
-describe('a task moving between the home and its workers', () => {
-  it.live('refuses Local for a task on a worker, whose work is there: it comes to the home first', () => {
+describe('a task moving between the workspace and its workers', () => {
+  it.live('refuses Local for a task on a worker, whose work is there: it comes to the workspace first', () => {
     const { workers, asked } = fleet()
     return Effect.gen(function* () {
       const task = yield* underWay('[lead:finish]')
@@ -169,33 +169,33 @@ describe('a task moving between the home and its workers', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
-  it.live('keeps a task on a connected worker whose work couldn’t come home, even asked to move from its last turn', () => {
+  it.live('keeps a task on a connected worker whose work couldn’t come back, even asked to move from its last turn', () => {
     const { workers, asked, connected, failCheckpoint } = fleet()
     return Effect.gen(function* () {
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      // Connected, but its work there doesn't land on the home's copy: its folder there is the task's newest work.
-      const stays = 'runner-1 has work that hasn’t come home yet, so the task stays there with it'
-      failCheckpoint('This task’s checkout changed on the home (README.md).')
+      // Connected, but its work there doesn't land on the workspace's copy: its folder there is the task's newest work.
+      const stays = 'runner-1 has work that hasn’t come back yet, so the task stays there with it'
+      failCheckpoint('This task’s checkout changed on the workspace (README.md).')
       assert.strictEqual(
-        yield* refusal(task.taskId, 'home', { fromLastTurn: true }),
-        `${stays}: This task’s checkout changed on the home (README.md).`,
+        yield* refusal(task.taskId, 'workspace', { fromLastTurn: true }),
+        `${stays}: This task’s checkout changed on the workspace (README.md).`,
       )
       // Its folder there is never closed, so the worker keeps it, and it may open there again.
       assert.deepStrictEqual(asked, ['bar runner-1', 'checkpoint runner-1', 'unbar runner-1'])
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
       // Asked again without it, the same.
       failCheckpoint('The worker is busy.')
-      assert.include(yield* refusal(task.taskId, 'home'), stays)
+      assert.include(yield* refusal(task.taskId, 'workspace'), stays)
       assert.notInclude(asked.join('\n'), 'close')
-      // Not connected, it can't bring its work home at all: only then does its last turn's copy do, as the person said.
+      // Not connected, it can't bring its work back at all: only then does its last turn's copy do, as the person said.
       connected.delete(RUNNER_1)
       asked.length = 0
       failCheckpoint('runner-1 went offline.')
-      assert.include(yield* refusal(task.taskId, 'home'), 'couldn’t bring its work home just now, so it stays there.')
+      assert.include(yield* refusal(task.taskId, 'workspace'), 'couldn’t bring its work back just now, so it stays there.')
       failCheckpoint('runner-1 went offline.')
-      const moved = yield* move(task.taskId, 'home', { fromLastTurn: true })
+      const moved = yield* move(task.taskId, 'workspace', { fromLastTurn: true })
       assert.strictEqual(moved.kind, 'placed')
       assert.include(asked, 'close runner-1 from its last checkpoint')
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
@@ -208,8 +208,8 @@ describe('a task moving between the home and its workers', () => {
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      // Its first sync comes; its folder then closes with all of its last work home, or not at all.
-      assert.strictEqual((yield* move(task.taskId, 'home', { fromLastTurn: true })).kind, 'placed')
+      // Its first sync comes; its folder then closes with all of its last work back, or not at all.
+      assert.strictEqual((yield* move(task.taskId, 'workspace', { fromLastTurn: true })).kind, 'placed')
       assert.include(asked, 'close runner-1')
       assert.notInclude(asked, 'close runner-1 from its last checkpoint')
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
@@ -224,9 +224,9 @@ describe('a task moving between the home and its workers', () => {
       const [before] = yield* turns(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
       const checkpoint = yield* holdCheckpoint
-      const moving = yield* Effect.forkChild(move(task.taskId, 'home'))
+      const moving = yield* Effect.forkChild(move(task.taskId, 'workspace'))
       yield* checkpoint.reached
-      // Barred there before its work comes home: nothing opens its folder there again while it moves.
+      // Barred there before its work comes back: nothing opens its folder there again while it moves.
       assert.deepStrictEqual(asked, ['bar runner-1', 'checkpoint runner-1'])
       // Its lead is held between turns meanwhile: a message waits, as the window shows it as it sends.
       assert.strictEqual(yield* sessions.placement(task.threadId), 'queued')
@@ -247,7 +247,9 @@ describe('a task moving between the home and its workers', () => {
         (rows) => rows.some((row) => row.state !== 'pending' && row.state !== 'delivered'),
       )
       assert.notStrictEqual(taken?.providerSessionId, before?.providerSessionId)
-      assert.isTrue((yield* notices(task.threadId)).some((notice) => notice['title'] === 'Moved to this home: its lead carries on there.'))
+      assert.isTrue(
+        (yield* notices(task.threadId)).some((notice) => notice['title'] === 'Moved to this workspace: its lead carries on there.'),
+      )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
@@ -260,11 +262,11 @@ describe('a task moving between the home and its workers', () => {
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
       const checkpoint = yield* holdCheckpoint
-      const home = yield* Effect.forkChild(move(task.taskId, 'home'))
+      const home = yield* Effect.forkChild(move(task.taskId, 'workspace'))
       yield* checkpoint.reached
       // Nothing more reaches the worker while the first is under way.
       assert.deepStrictEqual(asked, ['bar runner-1', 'checkpoint runner-1'])
-      // The person's own, asked meanwhile, goes once the first is over, from where that left it: the home.
+      // The person's own, asked meanwhile, goes once the first is over, from where that left it: the workspace.
       const elsewhere = yield* Effect.forkChild(move(task.taskId, RUNNER_2))
       yield* checkpoint.go
       assert.strictEqual((yield* Fiber.join(home)).kind, 'placed')
@@ -273,7 +275,7 @@ describe('a task moving between the home and its workers', () => {
         'bar runner-1',
         'checkpoint runner-1',
         'close runner-1',
-        'placed home',
+        'placed workspace',
         'unbar runner-1',
         'placed runner-2',
       ])
@@ -318,7 +320,7 @@ describe('a task moving between the home and its workers', () => {
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      assert.strictEqual((yield* move(task.taskId, 'home')).kind, 'placed')
+      assert.strictEqual((yield* move(task.taskId, 'workspace')).kind, 'placed')
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
       assert.strictEqual((yield* move(task.taskId, RUNNER_2)).kind, 'placed')
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_2, runsOn: RUNNER_2, movingTo: undefined })

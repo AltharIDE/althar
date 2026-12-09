@@ -328,7 +328,7 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
       ),
       errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'cleanUp', handler: 'removing', how: '.then' } }],
     },
-    // Behind null until it is read, and in a part spread in where the home allows it.
+    // Behind null until it is read, and in a part spread in where the workspace allows it.
     {
       code: viewModel(`read === undefined ? null : { ...(allowed ? { pause: () => client.pause(id).finally(read) } : {}) }`),
       errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'pause', how: '.finally' } }],
@@ -656,9 +656,9 @@ check(ts, 'no-future-dates', noFutureDates, {
 check(ts, 'calls-in-areas', callsInAreas, {
   valid: [
     // The contract's protocol/api.ts merges the areas' groups, and the runtime's spreads their handlers.
-    `export const Api = HomeApi.merge(DevicesApi, ThreadsApi)`,
-    `const handlers = { ...areas.home, ...areas.threads } satisfies ApiHandlers`,
-    `function* compose(kit) { return { home: yield* homeHandlers(kit), threads: yield* threadsHandlers(kit) } }`,
+    `export const Api = WorkspaceApi.merge(DevicesApi, ThreadsApi)`,
+    `const handlers = { ...areas.workspace, ...areas.threads } satisfies ApiHandlers`,
+    `function* compose(kit) { return { workspace: yield* workspaceHandlers(kit), threads: yield* threadsHandlers(kit) } }`,
     `const all = merged satisfies ApiHandlers`,
     // A call elsewhere is no RPC.
     `function* read(api, threadId) { return yield* api.call(threadId) }`,
@@ -669,7 +669,7 @@ check(ts, 'calls-in-areas', callsInAreas, {
     { code: `const Planted = Rpc.make('Planted', { success: Schema.String })`, errors: [{ messageId: 'defined' }] },
     { code: `export const PlantedApi = RpcGroup.make(Planted)`, errors: [{ messageId: 'defined' }] },
     {
-      code: `const handlers = { ...areas.home, Planted: () => Effect.void } satisfies ApiHandlers`,
+      code: `const handlers = { ...areas.workspace, Planted: () => Effect.void } satisfies ApiHandlers`,
       errors: [{ messageId: 'handled' }],
     },
     {
@@ -858,7 +858,7 @@ check(ts, 'no-agent-ids', noAgentIds, {
     `if (provider === 'openai') week()`,
     `if (credential.provider === 'opencode-go') go()`,
     `const { codex } = places`,
-    `const home = places.claude`,
+    `const workspace = places.claude`,
     // A model's name, a program's path and a call's name: a start, a regex, another case.
     `if (model.startsWith('claude-')) anthropic()`,
     `const openAi = /\\b(gpt[- ]|codex\\b|o[1-9]\\b)/.test(name)`,
@@ -1214,7 +1214,7 @@ check(ts, 'structure', structure, {
       ],
     },
     {
-      filename: at('packages/runtime/src/api/home.ts'),
+      filename: at('packages/runtime/src/api/workspace.ts'),
       code: 'export {}',
       errors: [
         { messageId: 'crowded', data: { folder: 'packages/runtime/src/api', count: 31, cap: 30, table: 'packages/runtime/layers.js' } },

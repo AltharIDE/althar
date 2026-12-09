@@ -11,7 +11,7 @@ index bb4c464..545eeb9 100755
        approvalsReviewer: agentMode.approvalsReviewer,
        ...permissionProfileId ? {
          permissions: permissionProfileId,
-         runtimeWorkspaceRoots: [cwd, ...additionalDirectories]
+         runtimeFolderRoots: [cwd, ...additionalDirectories]
 -      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(agentMode.sandboxPolicy, additionalDirectories) },
 +      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(
 +        typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&

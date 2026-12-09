@@ -15,7 +15,7 @@
 .title {
   margin: 0;
 }
-/* what waits in the person's other homes: over the column's top, in its width, scrolling with the page and moving nothing */
+/* what waits in the person's other workspaces: over the column's top, in its width, scrolling with the page and moving nothing */
 .elsewhere {
   position: absolute;
   z-index: 1;

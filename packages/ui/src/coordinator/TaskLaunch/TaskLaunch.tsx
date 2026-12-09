@@ -120,12 +120,12 @@ export interface LaunchBlocker {
   onStopWaiting?: () => void
 }
 
-/** A computer it can run on: the home, whichever worker is free, or one worker. */
+/** A computer it can run on: the workspace, whichever worker is free, or one worker. */
 export interface LaunchPlace {
   value: string
   /** This Mac, studio, Any free worker, Linux worker 3f9a2c. */
   label: string
-  kind: 'home' | 'any' | 'worker'
+  kind: 'workspace' | 'any' | 'worker'
   /** Where it stands, at its row's end, in a word or two: 12 GB free, At work, No Codex. */
   hint?: string
   /** It can't take this task now: its hint, or the menu's note, says why. */
@@ -133,13 +133,13 @@ export interface LaunchPlace {
 }
 
 /**
- * Where it runs (ADR-103), as it counts down or is held: the home, or one of the home's
+ * Where it runs (ADR-103), as it counts down or is held: the workspace, or one of the workspace's
  * workers. A menu beside where it works, at the head's end; what stops it
- * starting there under the head, with the way back to the home.
+ * starting there under the head, with the way back to the workspace.
  */
 export interface LaunchRunsOn {
   value: string
-  /** The home first, then any free worker, then each worker. */
+  /** The workspace first, then any free worker, then each worker. */
   places: readonly LaunchPlace[]
   onChange: (value: string) => void
   /** At the menu's foot: what runs where, or why no worker can take this task. */
@@ -202,9 +202,9 @@ export interface TaskLaunchText {
   localNote: (taken: string) => string
   /** Planned in a worktree while another task works Local: why, where the coordinator didn't say. */
   localTaken: (taken: string) => string
-  /** Where it runs: the menu's name, and what a problem there offers, going back to the home. */
+  /** Where it runs: the menu's name, and what a problem there offers, going back to the workspace. */
   runsOn: string
-  useHome: (home: string) => string
+  useHome: (workspace: string) => string
   /** The branch its work goes into (ADR-093): the picker's name, the word before it after how the work ends, and a line under its list. */
   toward: string
   into: (end: TaskEnd) => string
@@ -273,7 +273,7 @@ export const taskLaunchText: TaskLaunchText = {
   localNote: (taken) => `Waits for ${taken}.`,
   localTaken: (taken) => `Local is taken by ${taken}.`,
   runsOn: 'Runs on',
-  useHome: (home) => `Use ${home}`,
+  useHome: (workspace) => `Use ${workspace}`,
   toward: 'Works toward',
   into: (end) => (end === TaskEnd.PushOnly || end === TaskEnd.KeepHere ? 'toward' : 'into'),
   towardNote: 'This task only. The project’s branch is beside Run.',
@@ -411,10 +411,10 @@ function BlockerNode({ stands }: { stands: BlockerStands }) {
   )
 }
 
-const placeIcon = (kind: LaunchPlace['kind']) => (kind === 'home' ? 'house' : 'worker')
+const placeIcon = (kind: LaunchPlace['kind']) => (kind === 'workspace' ? 'house' : 'worker')
 
 /**
- * Where it runs, as a menu at the head's end beside where it works: the home,
+ * Where it runs, as a menu at the head's end beside where it works: the workspace,
  * then whichever worker is free and each worker, with where each stands at its
  * row's end, and what that choice means at its foot. The button says the one
  * chosen, by its mark and name.
@@ -422,8 +422,8 @@ const placeIcon = (kind: LaunchPlace['kind']) => (kind === 'home' ? 'house' : 'w
 function PlaceMenu({ runsOn, t }: { runsOn: LaunchRunsOn; t: TaskLaunchText }) {
   const { places, value, onChange, note } = runsOn
   const chosen = places.find((place) => place.value === value) ?? places[0]
-  const home = places.filter((place) => place.kind === 'home')
-  const workers = places.filter((place) => place.kind !== 'home')
+  const workspace = places.filter((place) => place.kind === 'workspace')
+  const workers = places.filter((place) => place.kind !== 'workspace')
   const item = (place: LaunchPlace) => (
     <MenuRadioItem
       key={place.value}
@@ -444,31 +444,31 @@ function PlaceMenu({ runsOn, t }: { runsOn: LaunchRunsOn; t: TaskLaunchText }) {
       {...(note === undefined ? {} : { note })}
       trigger={
         <button type="button" className={s.place} aria-label={`${t.runsOn}: ${chosen?.label ?? ''}`} title={chosen?.label}>
-          <Icon name={placeIcon(chosen?.kind ?? 'home')} size={12} className={s.placeMark} />
+          <Icon name={placeIcon(chosen?.kind ?? 'workspace')} size={12} className={s.placeMark} />
           <span className={s.placeName}>{chosen?.label}</span>
           <Icon name="chevronD" size={9} className={s.placeChevron} />
         </button>
       }
     >
       <MenuRadioGroup label={t.runsOn} value={value} onChange={onChange}>
-        {home.map(item)}
-        {home.length > 0 && workers.length > 0 && <MenuSeparator />}
+        {workspace.map(item)}
+        {workspace.length > 0 && workers.length > 0 && <MenuSeparator />}
         {workers.map(item)}
       </MenuRadioGroup>
     </Menu>
   )
 }
 
-/** What keeps it from starting where it is set to run, under the head, with the way back to the home. */
+/** What keeps it from starting where it is set to run, under the head, with the way back to the workspace. */
 function PlaceProblem({ runsOn, problem, t }: { runsOn: LaunchRunsOn; problem: string; t: TaskLaunchText }) {
-  const home = runsOn.places.find((place) => place.kind === 'home')
+  const workspace = runsOn.places.find((place) => place.kind === 'workspace')
   return (
     <Problem
       size="small"
       className={s.placeProblem}
-      {...(home === undefined || home.value === runsOn.value
+      {...(workspace === undefined || workspace.value === runsOn.value
         ? {}
-        : { action: <LinkButton onClick={() => runsOn.onChange(home.value)}>{t.useHome(home.label)}</LinkButton> })}
+        : { action: <LinkButton onClick={() => runsOn.onChange(workspace.value)}>{t.useHome(workspace.label)}</LinkButton> })}
     >
       {problem}
     </Problem>
@@ -637,7 +637,7 @@ export interface TaskLaunchProps {
   worksInWhy?: string
   /** The task working Local now, by its title, which it would wait for there. */
   localTaken?: string
-  /** Where it runs, where the home has workers: none, and it runs on the home. */
+  /** Where it runs, where the workspace has workers: none, and it runs on the workspace. */
   runsOn?: LaunchRunsOn
   /**
    * The branch its work goes into (ADR-093): it starts from it, and its pull

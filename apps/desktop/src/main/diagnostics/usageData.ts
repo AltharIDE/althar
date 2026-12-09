@@ -5,7 +5,7 @@ import type { AgentId } from '@althar/provider-adapters'
 import type { UsageEvent as Said, Settled, Took } from '@althar/runtime'
 import { PostHog, type PostHogOptions } from 'posthog-node'
 
-import type { HomeUsageEvent } from '../homes/controller'
+import type { WorkspaceUsageEvent } from '../workspaces/controller'
 import { readPreferences, writePreference } from '../preferences/preferences'
 
 /*
@@ -63,8 +63,8 @@ const version: Holds = (value) => typeof value === 'string' && /^\d{1,4}\.\d{1,4
 /** How long a task took, as a bucket: never its own times. */
 export const TOOK = ['under_10m', '10m_to_1h', '1h_to_1d', 'over_1d'] as const satisfies ReadonlyArray<Took>
 
-/** Each event observed in the runtime or home controller must have a check for each property. */
-type Observed = { readonly [E in Said | HomeUsageEvent as E['name']]: { readonly [P in keyof E['properties']]: Holds } }
+/** Each event observed in the runtime or workspace controller must have a check for each property. */
+type Observed = { readonly [E in Said | WorkspaceUsageEvent as E['name']]: { readonly [P in keyof E['properties']]: Holds } }
 
 /** How a task settled. */
 export const SETTLED = ['merged_here', 'pull_request', 'abandoned', 'reviewed', 'seen', 'marked'] as const satisfies ReadonlyArray<Settled>

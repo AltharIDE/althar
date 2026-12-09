@@ -21,7 +21,7 @@ export interface Held {
   version: number | null
   /** The log whose changes move it, as read: a fresh read of that log lets it go. */
   log: string | null
-  /** Where the home's order stood when it was last current: a change it missed after this leaves it out of date. */
+  /** Where the workspace's order stood when it was last current: a change it missed after this leaves it out of date. */
   asOf: number
   /** The first change it missed, since it was last current: where it catches up from. Null while current. */
   staleFrom: number | null
@@ -37,7 +37,7 @@ export interface Held {
   checkAfter: number
   /** Its last read failed, or answered what this client can't use, or left it needing what it asked: it waits to be asked again. */
   failed: boolean
-  /** The home has no such thread or project: it is read again once a screen holds it anew, or a change touches it. */
+  /** The workspace has no such thread or project: it is read again once a screen holds it anew, or a change touches it. */
   missing: boolean
   /** How many screens hold it now. */
   holders: number

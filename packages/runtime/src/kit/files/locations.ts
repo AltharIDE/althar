@@ -7,7 +7,7 @@ import { isAbsolute, join } from 'node:path'
  * told otherwise, and the database in a profile. Until October 2026 Althar
  * was called Charrette. Where Charrette's folders are on this machine and
  * Althar's aren't, Charrette's are used as they are: the profile holds paths
- * inside both, such as accounts' homes and worktrees, so moving them would
+ * inside both, such as accounts' workspaces and worktrees, so moving them would
  * break what it holds.
  */
 

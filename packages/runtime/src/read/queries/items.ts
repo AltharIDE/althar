@@ -617,7 +617,7 @@ export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit,
         ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
         : worktrees[0]
       if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
-        const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.workspaceId}`, `refs/heads/${owner.branch}`])
+        const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.folderId}`, `refs/heads/${owner.branch}`])
         const head = kept ?? branch
         if (head === null) return yield* new NotFound({ kind, id: path })
         return { kept: { root: owner.root, head, worktree: owner.path } }

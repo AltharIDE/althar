@@ -179,7 +179,7 @@ describe('what a task hears', () => {
     await waitFor(() => expect(client.startSession).toHaveBeenCalled())
     expect(onAccepted).toHaveBeenCalledTimes(1)
     const stored = { ...items.you('No lead', { state: 'queued', interrupting: false }), id: 'not-started-task', sequence: 1 }
-    // The home's thread has it, as the store reads it.
+    // The workspace's thread has it, as the store reads it.
     const now = snapshot({ session: null, accepting: 'now' })
     vi.mocked(client.getThread).mockResolvedValue({ ...now, items: [...now.items, stored] })
     act(() => emit(changed('thread_item', stored.id, 'th1', 'p1')))
@@ -327,7 +327,7 @@ describe('what a task hears', () => {
 
   it('says nothing of an item its thread keeps for Althar alone, such as what its lead could see: it draws nothing of it', async () => {
     // Its lead's session starting writes a line of the skills it could see, which the window hears of but never shows: the
-    // home's thread, read again, has none of it.
+    // workspace's thread, read again, has none of it.
     const { result, emit, client, now, held } = runtimeOf({ items: [items.says('Hi.'), { ...items.says('Kept for Althar'), id: 'k1' }] })
     await waitFor(() => expect(idsOf(result.current.snapshot)).toContain('k1'))
     now({ items: held().items.filter((item) => item.id !== 'k1') })

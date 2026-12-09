@@ -54,7 +54,7 @@ import { moveTaskFrom } from '../../store/records/taskStates'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
-import { workHomeNow } from '../../store/plans/workerExecution'
+import { workBackNow } from '../../store/plans/workerExecution'
 
 export interface ChangeShippingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -196,15 +196,15 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   }
 
   /**
-   * A worktree's base branch's refs (`defaultsOf`), by its workspace, and each remote's branch of its name, as a lead
+   * A worktree's base branch's refs (`defaultsOf`), by its folder, and each remote's branch of its name, as a lead
    * fetches and merges `origin/main`: what a merge of its base brings in is read against them.
    */
-  const baseRefsOf = (workspaceId: string) =>
+  const baseRefsOf = (folderId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [row] = yield* sql<{ path: string; baseRef: string | null; defaultBase: string | null }>`
             SELECT w.path, w.base_ref, coalesce(w.toward, b.default_base_ref) AS default_base
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.id = ${workspaceId}`
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.id = ${folderId}`
       if (row === undefined) return []
       const refs = defaultsOf(row)
       const target = (row.baseRef ?? '').replace(/^origin\//, '') || row.defaultBase
@@ -264,7 +264,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
 
   /** A worktree of a task, as `unshippedOf` reads it from the store. */
   type ShippingRow = {
-    workspaceId: string
+    folderId: string
     path: string
     branch: string
     baseCommit: string | null
@@ -335,7 +335,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (head === undefined) return undefined
       const shipped = head
       // What the person left out after it stays out: the count starts where they did, while the branch still has it.
-      const left = (yield* outcome('rev-parse', '--verify', '-q', `${LEFT_OUT}${repository.workspaceId}^{commit}`)).stdout
+      const left = (yield* outcome('rev-parse', '--verify', '-q', `${LEFT_OUT}${repository.folderId}^{commit}`)).stdout
       if (
         left !== '' &&
         left !== head &&
@@ -363,7 +363,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           del: 0,
         })
       return {
-        workspaceId: repository.workspaceId,
+        folderId: repository.folderId,
         path: repository.path,
         branch: repository.branch,
         name: repository.name,
@@ -400,20 +400,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const keptIn = (repository: ShippingRow) =>
     Effect.gen(function* () {
       const host = repository.snapshot === null ? (yield* hostOfRemotes(remotesOf(repository))) !== null : null
-      const commits = yield* commitsOf(repository.path, ['HEAD', `${LEFT_OUT}${repository.workspaceId}`, ...defaultsOf(repository)])
+      const commits = yield* commitsOf(repository.path, ['HEAD', `${LEFT_OUT}${repository.folderId}`, ...defaultsOf(repository)])
       const key = JSON.stringify([repository, host, commits])
-      const found = unshippedKept.get(repository.workspaceId)
+      const found = unshippedKept.get(repository.folderId)
       if (found?.key === key) return found.value
-      const under = unshippedGoing.get(repository.workspaceId)
+      const under = unshippedGoing.get(repository.folderId)
       // Asked again while it is being answered: that answer; a read of another key, as its refs moved, is its own.
       if (under !== undefined && under.key === key)
         return yield* Deferred.await(under.answer).pipe(
           // What its asker couldn't keep, a card made of it doesn't keep either.
           Effect.tapCause(() => noteUnsure('what is unshipped')),
-          Effect.tap(() => (unshippedKept.get(repository.workspaceId)?.key === key ? Effect.void : noteUnsure('what is unshipped'))),
+          Effect.tap(() => (unshippedKept.get(repository.folderId)?.key === key ? Effect.void : noteUnsure('what is unshipped'))),
         )
       const answer = Deferred.makeUnsafe<Unshipped | undefined, unknown>()
-      unshippedGoing.set(repository.workspaceId, { key, answer })
+      unshippedGoing.set(repository.folderId, { key, answer })
       const answered = { sure: true }
       // Its answer stands on its key, which is noted as it is read (kit/git/standsOn.ts): what git says as it works it out isn't,
       // but where git couldn't answer in full, a card made of it isn't kept either.
@@ -421,9 +421,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         Effect.tapCause(() => noteUnsure('what is unshipped')),
         Effect.tap((value) =>
           Effect.gen(function* () {
-            if (answered.sure && commits[0] !== null) unshippedKept.set(repository.workspaceId, { key, value })
+            if (answered.sure && commits[0] !== null) unshippedKept.set(repository.folderId, { key, value })
             else {
-              unshippedKept.delete(repository.workspaceId)
+              unshippedKept.delete(repository.folderId)
               yield* noteUnsure('what is unshipped')
             }
           }),
@@ -431,7 +431,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         Effect.onExit((exit) =>
           Effect.andThen(
             Effect.sync(() => {
-              if (unshippedGoing.get(repository.workspaceId)?.answer === answer) unshippedGoing.delete(repository.workspaceId)
+              if (unshippedGoing.get(repository.folderId)?.answer === answer) unshippedGoing.delete(repository.folderId)
             }),
             Deferred.done(answer, exit),
           ),
@@ -454,13 +454,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const repositories = yield* sql<ShippingRow>`
-            SELECT w.id AS workspace_id, w.path, w.branch, w.base_commit, w.base_ref, b.display_name AS name, b.slug,
+            SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.display_name AS name, b.slug,
               b.remote_fingerprints AS remotes, coalesce(w.toward, b.default_base_ref) AS default_base, c.head_commit AS sent, c.branch AS change_branch, l.id AS link_id, l.product,
               l.snapshot, l.listening,
               coalesce((SELECT max(o.observed_at) FROM observations o WHERE o.subject_type = 'external_link' AND o.subject_id = l.id
                 AND o.kind = 'pushed'), l.created_at) AS opened_at
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
-            LEFT JOIN repository_changes c ON c.id = (SELECT id FROM repository_changes WHERE workspace_id = w.id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+            LEFT JOIN repository_changes c ON c.id = (SELECT id FROM repository_changes WHERE folder_id = w.id
               AND pull_request_url IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1)
             LEFT JOIN external_links l ON l.task_id = w.task_id AND l.kind = 'change' AND l.url = c.pull_request_url
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
@@ -488,7 +488,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         defaultBase: string | null
       }>`
             SELECT w.path, w.base_commit, w.base_ref, l.path AS root, coalesce(w.toward, b.default_base_ref, w.base_ref) AS default_base
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'`
       // No branch of its own to read, or one whose folder is gone (deleted, or on a volume not mounted): not known to be empty.
@@ -531,8 +531,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const sql = yield* SqlClient.SqlClient
       const repositories = yield* sql<{ name: string; path: string; base: string; root: string; opened: number }>`
             SELECT b.display_name AS name, w.path, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root,
-              EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
-            FROM workspaces w
+              EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId}
@@ -669,7 +669,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const left: Array<{ readonly repository: string; readonly branch: string; readonly at: string; readonly commits: number }> = []
       for (const one of after) {
         const at = yield* commitOf(one.path, 'HEAD')
-        yield* git(one.path, 'update-ref', `${LEFT_OUT}${one.workspaceId}`, at)
+        yield* git(one.path, 'update-ref', `${LEFT_OUT}${one.folderId}`, at)
         left.push({ repository: one.name, branch: one.branch, at, commits: one.commits.length })
       }
       yield* sql.withTransaction(
@@ -783,13 +783,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const seen = yield* decodeSnapshot(link.snapshot)
       if (seen.state !== 'open') return
-      const workspace = yield* worktreeOf(taskId, seen.url)
-      if (workspace === undefined || !existsSync(workspace.path)) return
+      const folder = yield* worktreeOf(taskId, seen.url)
+      if (folder === undefined || !existsSync(folder.path)) return
       const sent = yield* sentTo(link.projectId, seen.url)
-      const here = yield* aheadOf(workspace.path, null, [sent, seen.headSha])
+      const here = yield* aheadOf(folder.path, null, [sent, seen.headSha])
       // Held for Ship, what the person's turns committed goes up with Ship alone, after its review: its card offers Ship. Held
       // with nothing left to send, as where the person pushed it themselves, nothing waits: the hold goes.
-      if (workspace.heldAt !== null) {
+      if (folder.heldAt !== null) {
         if (here.kind === 'ahead' && here.count === 0 && (yield* unshippedOf(taskId)).length === 0) yield* releaseHolds(taskId, 'left')
         return
       }
@@ -799,7 +799,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (link.connectionId === null) return yield* holdPush(link, here.head, `${nameOf(seen)}'s host isn't connected`)
       // Still at work long after its turn ended, as on tests it left running, it may yet commit: what it has waits for the person.
       if (late) return yield* holdPush(link, here.head, 'The lead was still at work after its turn')
-      yield* pushLeftTo(taskId, link, workspace, sent).pipe(
+      yield* pushLeftTo(taskId, link, folder, sent).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.failCause(cause)
@@ -819,24 +819,24 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     })
 
   /** What `pushLeftOn` does once it knows there is something to push: asks the host, then pushes or holds. */
-  const pushLeftTo = (taskId: string, link: LinkRow, workspace: { readonly path: string; readonly branch: string }, sent: string | null) =>
+  const pushLeftTo = (taskId: string, link: LinkRow, folder: { readonly path: string; readonly branch: string }, sent: string | null) =>
     Effect.gen(function* () {
-      // On a worker, what its lead did comes home first: where it can't, the branch here isn't what the lead did, and nothing
-      // goes up as its turn ends. The thread said why as the turn ended; it goes up with its next turn's end, once it is home.
-      if ((yield* workHomeNow(taskId)) !== null) return
+      // On a worker, what its lead did comes back first: where it can't, the branch here isn't what the lead did, and nothing
+      // goes up as its turn ends. The thread said why as the turn ended; it goes up with its next turn's end, once it is workspace.
+      if ((yield* workBackNow(taskId)) !== null) return
       const seen = yield* decodeSnapshot(link.snapshot)
       const { snapshot, host, repository } = yield* current(taskId, seen.url)
       // As its host has it now: one merged since Althar last asked takes nothing more (ADR-034).
       if ((yield* host.change(repository, snapshot.number)).state !== 'open') return
-      const onto = sourceOf(snapshot, workspace.branch)
+      const onto = sourceOf(snapshot, folder.branch)
       const tip = yield* remoteTip(
-        workspace.path,
-        yield* pushTargetOf(taskId, host, repository, workspace.path, { ...snapshot, source: onto }),
+        folder.path,
+        yield* pushTargetOf(taskId, host, repository, folder.path, { ...snapshot, source: onto }),
         onto,
       )
-      const ahead = yield* aheadOf(workspace.path, tip, [sent, snapshot.headSha])
+      const ahead = yield* aheadOf(folder.path, tip, [sent, snapshot.headSha])
       if (ahead.kind === 'ahead' && ahead.count === 0) return
-      const why = yield* heldOf(taskId, link, snapshot, workspace.path, workspace.branch, ahead)
+      const why = yield* heldOf(taskId, link, snapshot, folder.path, folder.branch, ahead)
       if (why !== null) return yield* holdPush(link, ahead.head, why)
       if (ahead.kind !== 'ahead') return
       // A turn of its lead's begun since its last ended is that turn's to push, with push_to_pull_request or as it ends: what
@@ -863,7 +863,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   }
 
   /**
-   * Each of the task's worktrees' head, by workspace, as the first turn
+   * Each of the task's worktrees' head, by folder, as the first turn
    * the person's words began after its last run ended found it, or since
    * its last hold was let go, whichever is later: what such turns
    * committed since is theirs, held for Ship. One under way still counts
@@ -880,9 +880,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = ${taskId} AND r.state = 'running' AND json_type(r.parameters, '$.ships') IS NULL)
               AND ((${underWay ? 1 : 0} = 1 AND d.state = 'delivered') OR coalesce(d.ended_at, d.delivered_at) >= max(
                 coalesce((SELECT max(r.ended_at) FROM runs r WHERE r.task_id = ${taskId}), ''),
-                coalesce((SELECT max(e.occurred_at) FROM record_events e JOIN workspaces w ON w.id = e.aggregate_id
-                  WHERE e.aggregate_type = 'workspace' AND w.task_id = ${taskId}
-                    AND e.type IN ('workspace.shipped', 'workspace.hold_left')), '')))
+                coalesce((SELECT max(e.occurred_at) FROM record_events e JOIN folders w ON w.id = e.aggregate_id
+                  WHERE e.aggregate_type = 'folder' AND w.task_id = ${taskId}
+                    AND e.type IN ('folder.shipped', 'folder.hold_left')), '')))
             ORDER BY d.delivered_at, d.rowid LIMIT 1`
       if (first === undefined) return undefined
       return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))(first.heads).pipe(
@@ -931,14 +931,14 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       return yield* sql<Held>`
-            SELECT id AS workspace_id, path, branch, held_at FROM workspaces
+            SELECT id AS folder_id, path, branch, held_at FROM folders
             WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND held_at IS NOT NULL ORDER BY held_at, rowid`
     })
 
   /**
    * Holds for Ship each of the task's worktrees whose branch a turn the
    * person's words began moved: `heads`, each worktree's head as that
-   * turn began, by workspace. What the turn committed stays on the
+   * turn began, by folder. What the turn committed stays on the
    * branch, and nothing pushes it but Ship (a task is a conversation plus
    * parts, "A tweak waits for Ship"). A worktree held already, gone, or
    * with no branch yet is left as it is. How many it held.
@@ -948,7 +948,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const sql = yield* SqlClient.SqlClient
       // A quick task's work stays on this Mac until the person makes it a change: nothing of it ships, so nothing is held.
       const rows = yield* sql<{ id: string; projectId: ProjectId; path: string }>`
-            SELECT w.id, w.project_id, w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id
+            SELECT w.id, w.project_id, w.path FROM folders w JOIN tasks k ON k.id = w.task_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state <> 'cleaned'
               AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
       // Only where something waits to go up: a turn that pushed what it made already holds nothing.
@@ -964,13 +964,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (yield* onlyBase(row.path, before, now, yield* baseRefsOf(row.id))) continue
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', row.id, { heldAt: yield* timestamp })
+            const revision = yield* change('folders', row.id, { heldAt: yield* timestamp })
             yield* fact({
               projectId: row.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: row.id,
               revision,
-              type: 'workspace.held_for_ship',
+              type: 'folder.held_for_ship',
               payload: { from: before, head: now },
               actorId: instance.systemId,
             })
@@ -991,7 +991,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const rows = (yield* sql<{ id: string; projectId: ProjectId; path: string; heldAt: string | null }>`
-              SELECT id, project_id, path, held_at FROM workspaces WHERE task_id = ${taskId}
+              SELECT id, project_id, path, held_at FROM folders WHERE task_id = ${taskId}
                 AND device_id = ${instance.deviceId} AND access = 'write'
                 AND (${heads === undefined ? 1 : 0} = 1 OR (state = 'ready' AND reviewing IS NULL))`).filter(
         (row) => (only === undefined || only.includes(row.id)) && (heads === undefined || heads[row.id] !== undefined),
@@ -1004,13 +1004,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if ((waits && row.heldAt !== null) || (!waits && row.heldAt === null)) continue
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', row.id, { heldAt: waits ? yield* timestamp : null })
+            const revision = yield* change('folders', row.id, { heldAt: waits ? yield* timestamp : null })
             yield* fact({
               projectId: row.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: row.id,
               revision,
-              type: waits ? 'workspace.held_for_ship' : why === 'shipped' ? 'workspace.shipped' : 'workspace.hold_left',
+              type: waits ? 'folder.held_for_ship' : why === 'shipped' ? 'folder.shipped' : 'folder.hold_left',
               ...(waits ? { payload: { from: pinned, head: current } } : {}),
               actorId: instance.systemId,
             })
@@ -1034,24 +1034,24 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (link.listening !== 1) continue
         const seen = yield* decodeSnapshot(link.snapshot)
         if (seen.state !== 'open') continue
-        const workspace = yield* worktreeOf(taskId, seen.url)
-        if (workspace === undefined || !existsSync(workspace.path)) continue
+        const folder = yield* worktreeOf(taskId, seen.url)
+        if (folder === undefined || !existsSync(folder.path)) continue
         // A change's own Ship sends it alone (and what waits beneath it, which ships first, as its own).
-        if (only !== undefined && !only.includes(workspace.id)) continue
-        if (heads !== undefined && heads[workspace.id] === undefined) continue
+        if (only !== undefined && !only.includes(folder.id)) continue
+        if (heads !== undefined && heads[folder.id] === undefined) continue
         const sent = yield* sentTo(link.projectId, seen.url)
-        const here = yield* aheadOf(workspace.path, null, [sent, seen.headSha])
+        const here = yield* aheadOf(folder.path, null, [sent, seen.headSha])
         if (here.kind !== 'ahead') continue
-        const pinned = heads?.[workspace.id]
-        const head = pinned === undefined ? here.head : yield* acceptedHead(taskId, workspace.path, pinned)
+        const pinned = heads?.[folder.id]
+        const head = pinned === undefined ? here.head : yield* acceptedHead(taskId, folder.path, pinned)
         // Already sent by an earlier try, or from elsewhere: a retry never replaces it with a later local head.
-        if (yield* isUnder(workspace.path, head, here.from)) continue
-        if (!(yield* isUnder(workspace.path, here.from, head))) return yield* new ChangedSinceSeen({ taskId, what: 'branch' })
-        const count = yield* countBetween(workspace.path, here.from, head)
+        if (yield* isUnder(folder.path, head, here.from)) continue
+        if (!(yield* isUnder(folder.path, here.from, head))) return yield* new ChangedSinceSeen({ taskId, what: 'branch' })
+        const count = yield* countBetween(folder.path, here.from, head)
         if (count === 0) continue
         if (send) yield* push(taskId, head, seen.url, 'ship')
         const sql = yield* SqlClient.SqlClient
-        const [named] = yield* sql<{ name: string | null }>`SELECT name FROM workspaces WHERE id = ${workspace.id}`
+        const [named] = yield* sql<{ name: string | null }>`SELECT name FROM folders WHERE id = ${folder.id}`
         went.push({ where: nameOf(seen), count, url: seen.url, change: named?.name ?? null })
       }
       return went
@@ -1066,17 +1066,17 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (link.listening !== 1) continue
         const seen = yield* decodeSnapshot(link.snapshot)
         if (seen.state !== 'open') continue
-        const workspace = yield* worktreeOf(taskId, seen.url)
-        if (workspace === undefined || !existsSync(workspace.path)) continue
-        const here = yield* aheadOf(workspace.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
+        const folder = yield* worktreeOf(taskId, seen.url)
+        if (folder === undefined || !existsSync(folder.path)) continue
+        const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
         if (here.kind !== 'ahead') return false
-        measured.add(workspace.id)
+        measured.add(folder.id)
         if (here.count === 0) continue
-        if (!(yield* onlyBase(workspace.path, here.from, here.head, yield* baseRefsOf(workspace.id)))) return false
+        if (!(yield* onlyBase(folder.path, here.from, here.head, yield* baseRefsOf(folder.id)))) return false
         waits = true
       }
       // A hold on a worktree with no open pull request waits for a new one: that is the task's, as it always was.
-      if ((yield* holdsOf(taskId)).some((held) => !measured.has(held.workspaceId))) return false
+      if ((yield* holdsOf(taskId)).some((held) => !measured.has(held.folderId))) return false
       return waits
     })
 
@@ -1088,12 +1088,12 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (link.listening !== 1) continue
         const seen = yield* decodeSnapshot(link.snapshot)
         if (seen.state !== 'open') continue
-        const workspace = yield* worktreeOf(taskId, seen.url)
-        if (workspace === undefined || !existsSync(workspace.path)) continue
-        const here = yield* aheadOf(workspace.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
-        if (here.kind !== 'ahead' || !(yield* onlyBase(workspace.path, here.from, here.head, yield* baseRefsOf(workspace.id))))
+        const folder = yield* worktreeOf(taskId, seen.url)
+        if (folder === undefined || !existsSync(folder.path)) continue
+        const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
+        if (here.kind !== 'ahead' || !(yield* onlyBase(folder.path, here.from, here.head, yield* baseRefsOf(folder.id))))
           return yield* new ShipRefused({ taskId, why: 'working' })
-        heads[workspace.id] = here.head
+        heads[folder.id] = here.head
       }
       // In the task's lock, with what goes read: a Ship let go meanwhile pushes nothing, one claimed here goes on.
       if (wanted !== undefined && !(yield* wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
@@ -1127,17 +1127,17 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         baseCommit: string | null
         branched: number
       }>`
-            SELECT id, name, path, branch, toward, binding_id, held_at, base_commit, branched_at IS NOT NULL AS branched FROM workspaces
+            SELECT id, name, path, branch, toward, binding_id, held_at, base_commit, branched_at IS NOT NULL AS branched FROM folders
             WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND reviewing IS NULL AND state = 'ready'
             ORDER BY created_at, rowid`
-      const unshipped = new Set((yield* unshippedOf(taskId)).map((one) => one.workspaceId))
+      const unshipped = new Set((yield* unshippedOf(taskId)).map((one) => one.folderId))
       const waits = (row: (typeof rows)[number]) =>
         Effect.gen(function* () {
           if (row.heldAt !== null || unshipped.has(row.id)) return true
           const [open] = yield* sql<{ url: string; head: string | null; projectId: string }>`
                 SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head, l.project_id FROM repository_changes c
                 JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.listening = 1
-                WHERE c.workspace_id = ${row.id} AND l.state = 'open' LIMIT 1`
+                WHERE c.folder_id = ${row.id} AND l.state = 'open' LIMIT 1`
           if (open === undefined || !existsSync(row.path)) return false
           const here = yield* aheadOf(row.path, null, [yield* sentTo(open.projectId, open.url), open.head])
           return here.kind === 'ahead' && here.count > 0
@@ -1263,7 +1263,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const rows = yield* sql<{ id: string; path: string; projectId: string }>`
-            SELECT w.id, w.path, w.project_id FROM workspaces w JOIN tasks k ON k.id = w.task_id
+            SELECT w.id, w.path, w.project_id FROM folders w JOIN tasks k ON k.id = w.task_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
               AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
       if (rows.length === 0) return
@@ -1283,7 +1283,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         // What isn't sent yet: past what its open pull request has, or what Althar last pushed of it.
         const [link] = yield* sql<{ url: string; snapshot: string }>`
               SELECT l.url, l.snapshot FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
-              WHERE c.workspace_id = ${row.id} AND l.kind = 'change' AND l.state = 'open'
+              WHERE c.folder_id = ${row.id} AND l.kind = 'change' AND l.state = 'open'
               ORDER BY l.created_at DESC LIMIT 1`
         if (link === undefined) continue
         const seen = yield* decodeSnapshot(link.snapshot)
@@ -1389,7 +1389,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             SELECT w.id, w.project_id, w.binding_id, w.path, w.branch, w.name, w.toward, w.base_ref, w.base_commit, w.setup,
               coalesce(w.toward, b.default_base_ref, 'main') AS target,
               (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
               AND w.reviewing IS NULL AND w.branched_at IS NOT NULL AND w.kind IS NOT 'checkout'
             ORDER BY w.created_at, w.rowid`
@@ -1417,38 +1417,38 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         }
         // Another change of the task's on that branch takes the folder back; else the branch is a new change.
         const [other] = yield* sql<{ id: string; name: string | null }>`
-              SELECT id, name FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND binding_id = ${row.bindingId}
+              SELECT id, name FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND binding_id = ${row.bindingId}
                 AND branch = ${now} AND reviewing IS NULL AND id <> ${row.id} LIMIT 1`
         const met = (yield* gitOutcome(row.path, 'merge-base', 'HEAD', row.target)).stdout.trim()
         const at = yield* timestamp
-        const made = other === undefined ? yield* newId(Ids.workspace) : null
+        const made = other === undefined ? yield* newId(Ids.folder) : null
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const away = yield* change('workspaces', row.id, { state: 'away' })
+            const away = yield* change('folders', row.id, { state: 'away' })
             yield* fact({
               projectId: row.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: row.id,
               revision: away,
-              type: 'workspace.folder_left',
+              type: 'folder.folder_left',
               payload: { to: now },
               actorId: instance.systemId,
             })
             if (other !== undefined) {
-              const back = yield* change('workspaces', other.id, { state: 'ready', path: row.path })
+              const back = yield* change('folders', other.id, { state: 'ready', path: row.path })
               yield* fact({
                 projectId: row.projectId,
-                aggregateType: 'workspace',
+                aggregateType: 'folder',
                 aggregateId: other.id,
                 revision: back,
-                type: 'workspace.folder_back',
+                type: 'folder.folder_back',
                 payload: { from: row.branch },
                 actorId: instance.systemId,
               })
               return
             }
             if (made === null) return
-            yield* sql`INSERT INTO workspaces ${sql.insert({
+            yield* sql`INSERT INTO folders ${sql.insert({
               id: made,
               projectId: row.projectId,
               taskId,
@@ -1469,10 +1469,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             })}`
             yield* fact({
               projectId: row.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: made,
               revision: 1,
-              type: 'workspace.change_started',
+              type: 'folder.change_started',
               payload: { name: now, branch: now, toward: row.toward, followed: row.id },
               actorId: instance.systemId,
             })
@@ -1504,11 +1504,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       }>`
             SELECT w.path, w.branch, coalesce(w.toward, b.default_base_ref, 'main') AS target, b.remote_fingerprints AS remotes,
               (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id, w.project_id
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
               AND w.reviewing IS NULL AND w.branched_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
-                WHERE c.workspace_id = w.id AND l.state = 'open')
+                WHERE c.folder_id = w.id AND l.state = 'open')
               AND EXISTS (SELECT 1 FROM tasks k WHERE k.id = w.task_id AND k.state IN ('open', 'draft'))`
       for (const row of rows) {
         if (!existsSync(row.path)) continue
@@ -1542,7 +1542,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         }
         // By its number where the task has one repository, as it is that repository's; else by its link.
         const [several] = yield* sql<{ n: number }>`
-              SELECT count(DISTINCT binding_id) AS n FROM workspaces WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL`
+              SELECT count(DISTINCT binding_id) AS n FROM folders WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL`
         yield* attach({ taskId, pullRequest: (several?.n ?? 1) > 1 ? pull.url : `#${pull.number}`, actorId: instance.systemId }).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not take a pull request opened from a change’s branch', cause)),
         )
@@ -1574,9 +1574,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const waitsForShip = (taskId: string, link: LinkRow, snapshot: Pick<Snapshot, 'state' | 'url' | 'headSha'>) =>
     Effect.gen(function* () {
       if (snapshot.state !== 'open') return false
-      const workspace = yield* worktreeOf(taskId, snapshot.url)
-      if (workspace?.heldAt == null || !existsSync(workspace.path)) return false
-      const here = yield* aheadOf(workspace.path, null, [yield* sentTo(link.projectId, snapshot.url), snapshot.headSha])
+      const folder = yield* worktreeOf(taskId, snapshot.url)
+      if (folder?.heldAt == null || !existsSync(folder.path)) return false
+      const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, snapshot.url), snapshot.headSha])
       return here.kind !== 'ahead' || here.count > 0
     })
 

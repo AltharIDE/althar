@@ -51,7 +51,7 @@ const windowFor = (options: Partial<Runtime.RuntimeLayerOptions> = {}) =>
         worktreeRoot: join(root, 'worktrees'),
         accountsRoot: join(root, 'accounts'),
         appVersion: '0.0.0-test',
-        deviceName: 'Test home',
+        deviceName: 'Test workspace',
         agents: fakeAgents(),
         secrets: Secrets.memory(),
         connectors: fakeConnectors({}),
@@ -86,7 +86,7 @@ const goneProject = 'project_gone'
 const workerId = `wrk_${'a'.repeat(32)}`
 const LEAD = [{ key: 'implement' as const, agentId: 'codex', model: null, skipped: false }]
 
-describe('window requests for features the home cannot provide', () => {
+describe('window requests for features the workspace cannot provide', () => {
   it.live('reports the unavailable capability and lets a stale removal leave the merge line alone', () =>
     Effect.gen(function* () {
       const { client } = yield* windowFor()
@@ -133,7 +133,7 @@ describe('window requests for features the home cannot provide', () => {
     }),
   )
 
-  it.live('declines automatic worker placement when this home has no worker', () =>
+  it.live('declines automatic worker placement when this workspace has no worker', () =>
     Effect.gen(function* () {
       const { client, project } = yield* windowFor()
       const open = yield* project(repository())
@@ -523,8 +523,8 @@ describe('a window without a task folder or with several repositories', () => {
   )
 })
 
-describe('what belongs on a worker and what comes from the home copy', () => {
-  it.live('reads the home copy after the worker releases it, and does not open it in a home editor', () =>
+describe('what belongs on a worker and what comes from the workspace copy', () => {
+  it.live('reads the workspace copy after the worker releases it, and does not open it in a workspace editor', () =>
     Effect.gen(function* () {
       let onWorker = false
       const workerReads: Array<string> = []
@@ -585,7 +585,7 @@ describe('what belongs on a worker and what comes from the home copy', () => {
         },
         editors: {
           list: () => [{ id: 'zed', name: 'Zed' }],
-          open: () => Effect.die('A worker task must not open in the home editor.'),
+          open: () => Effect.die('A worker task must not open in the workspace editor.'),
         },
       })
       const opened = yield* project(repository())
@@ -622,7 +622,7 @@ describe('what belongs on a worker and what comes from the home copy', () => {
   )
 })
 
-describe('account and storage reads for the home', () => {
+describe('account and storage reads for the workspace', () => {
   it.live('shows when a sign-in ends, and distinguishes a distant expiry from an imminent one', () =>
     Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
