@@ -1,0 +1,275 @@
+/*
+ * 4 · The coordinator's bar. A's band is today's: 8px 12px round a 30px row, nothing under it. A tab is 28px, 7px
+ * round, 12.5px at 500, quiet (--t-3) at rest and ink once lit, at 600; the name keeps a hidden lit copy's width, so
+ * lighting one moves nothing beside it.
+ */
+.row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.row[data-look='band'] {
+  padding: 8px 12px;
+  min-height: 46px;
+}
+.row[data-look='header'] {
+  flex: 1;
+  margin-left: -8px;
+}
+.row[data-look='composer'] {
+  gap: 4px;
+  padding: 0 2px 8px;
+}
+
+.tabWrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.tabWrap:first-child {
+  flex: none;
+}
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 180px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t-3);
+  white-space: nowrap;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.tab:hover {
+  background: var(--line);
+  color: var(--t-1);
+}
+.tabWrap[data-lit] .tab {
+  color: var(--t-1);
+  font-weight: 600;
+}
+.tabWrap[data-lit] .tab:hover {
+  background: none;
+}
+/* the coordinator's, lit, as a lane names itself */
+.tabWrap:first-child[data-lit] .tab {
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+.mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--t-3);
+}
+.tabWrap[data-lit] .mark {
+  color: var(--t-1);
+}
+.name {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+/* the name as it is lit, unseen, holding the width */
+.name::after {
+  content: attr(data-text);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+}
+.name > span,
+.name::after {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab[data-untitled] .name {
+  color: var(--t-3);
+  font-weight: 500;
+}
+
+/* an aside's ×, over its name's end where pointed at */
+.clear {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: -10px;
+  border-radius: 5px;
+  color: var(--t-3);
+  background: var(--n-1);
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.tabWrap:hover .clear,
+.clear:focus-visible {
+  opacity: 1;
+}
+.clear:hover {
+  color: var(--t-1);
+  background: var(--n-4);
+}
+
+/* between the coordinator and its asides */
+.rule {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 6px;
+  background: var(--line-2);
+}
+.end {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding-left: 6px;
+}
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.more:hover,
+.more[aria-expanded='true'] {
+  background: var(--line);
+  color: var(--t-1);
+}
+.menuMark {
+  display: inline-flex;
+  color: var(--t-2);
+}
+
+/* B · in the project's header, where its name was */
+.slot {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+.row[data-look='header'] .end {
+  margin-left: 4px;
+}
+
+/* C · at the composer: tabs as small sheets, the lit one lifted as the window's own tab is */
+.composerRow {
+  order: -1;
+}
+.row[data-look='composer'] .tab {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.row[data-look='composer'] .tabWrap[data-lit] .tab {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  font-size: 12px;
+}
+.row[data-look='composer'] .tabWrap:first-child[data-lit] .tab {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.row[data-look='composer'] .clear {
+  background: var(--paper);
+}
+
+/* D · floating over the thread's top edge, on the conversation's own paper, the thread fading under it */
+.floating {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  pointer-events: none;
+}
+.floating > * {
+  pointer-events: auto;
+}
+.floatName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 70%;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--t-1);
+}
+.floatName > svg {
+  flex: none;
+  color: var(--t-3);
+}
+.floatTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--n-2);
+  font: 500 11px/1 var(--mono);
+  color: var(--t-2);
+}
+.floatBack {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px 0 6px;
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.floatBack:hover {
+  background: var(--line);
+  color: var(--t-1);
+}
+.floatGap {
+  flex: 1;
+}
+.floatPlus {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  border-radius: 99px;
+}

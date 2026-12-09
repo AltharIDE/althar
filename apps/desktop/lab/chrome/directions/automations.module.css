@@ -1,0 +1,190 @@
+/* 7 · Automations, with one or two. */
+
+/* A · this week, Monday to Sunday, over the cards: a band as tall as two runs, today's column lit */
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 22px;
+  border-radius: var(--r-lg);
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  overflow: hidden;
+}
+.day {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  min-height: 92px;
+  padding: 10px 10px 12px;
+}
+.day + .day {
+  box-shadow: inset 1px 0 var(--line);
+}
+.day[data-past] {
+  background: color-mix(in srgb, var(--n-2) 55%, transparent);
+}
+.day[data-today] {
+  background: var(--paper);
+}
+.dayName {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+.day[data-today] .dayName {
+  color: var(--t-1);
+}
+.dayDate {
+  margin-left: 2px;
+  font: 500 11px var(--mono);
+  color: var(--t-4);
+}
+.day[data-today] .dayDate {
+  color: var(--signal-ink);
+}
+.dayRuns {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+.run {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--n-2);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.run i {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--t-3);
+}
+.run[data-next] {
+  background: var(--signal-paper);
+  color: var(--t-1);
+}
+.run[data-next] i {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+.run[data-paused] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t-3);
+}
+.run[data-paused] .runName {
+  text-decoration: line-through;
+  text-decoration-color: var(--t-4);
+}
+.run[data-paused] i {
+  background: var(--signal);
+}
+.runAt {
+  font: 500 11px var(--mono);
+  color: var(--t-3);
+}
+.runName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* B · ideas: the starters beside the cards, dashed and quiet, lit only when pointed at */
+.idea {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 4px;
+  min-width: 0;
+  padding: 16px 18px 14px;
+  border-radius: var(--r-lg);
+  border: 1px dashed var(--line-3);
+  text-align: left;
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+.idea:hover {
+  background: var(--n-1);
+  border-color: var(--t-4);
+}
+.ideaTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ideaPlus {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t-3);
+}
+.idea:hover .ideaPlus {
+  background: var(--signal-fill);
+  box-shadow: none;
+  color: var(--on-signal);
+}
+.ideaName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.idea:hover .ideaName {
+  color: var(--t-1);
+}
+.ideaWhen {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 36px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.ideaPrompt {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--t-3);
+}
+
+/* C · wide: one card a row, its words in full, its runs a longer strip */
+.wide {
+  grid-template-columns: minmax(0, 1fr) !important;
+  max-width: 880px;
+}
+.wide > article {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 32px;
+  padding: 18px 22px 16px;
+}
+.wide > article > :nth-child(1) {
+  grid-column: 1 / -1;
+}
+.wide > article > :nth-child(2) {
+  -webkit-line-clamp: unset;
+  padding-left: 44px;
+}
+.wide > article > :nth-child(3) {
+  align-self: end;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.wide > article > :nth-child(3) i,
+.wide > article > :nth-child(3) span[data-mark] {
+  width: 12px;
+}

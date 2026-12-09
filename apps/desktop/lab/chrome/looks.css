@@ -1,0 +1,134 @@
+/* The lab's own looks, outside the app's modules: each keyed by the direction picked, on the page's root (state.ts). */
+
+/*
+ * 1 · This Mac. Every direction takes the tabs' own box: 28px high, 7px round, its glyph 15px and 10px in, 7px before
+ * the name, 12.5px at 500. Pointing at it lights the same box a tab lights (--line), and its menu open, a step darker.
+ */
+html:not([data-lab-mac='today']) [data-lab-chip] {
+  height: 28px;
+  padding: 0 9px 0 10px;
+  gap: 7px;
+  box-shadow: none;
+  font-weight: 500;
+}
+html:not([data-lab-mac='today']) [data-lab-chip] > svg:first-child {
+  width: 15px;
+  height: 15px;
+}
+html:not([data-lab-mac='today']) [data-lab-chip][aria-expanded='true'] {
+  background: var(--line-2);
+}
+
+/* A · Quiet: no outline, words a step lighter than a tab's at rest is dark; a hairline after it parts the home from its tabs. */
+html[data-lab-mac='a'] [data-lab-chip] {
+  color: var(--t-2);
+}
+html[data-lab-mac='a'] [data-lab-chip] > svg {
+  color: var(--t-3);
+}
+html[data-lab-mac='a'] [data-lab-chip] > svg:not(:first-child) {
+  margin-left: -2px;
+  color: var(--t-4);
+}
+html[data-lab-mac='a'] [data-lab-chip]:is(:hover, [aria-expanded='true']) {
+  color: var(--t-1);
+}
+html[data-lab-mac='a'] [data-lab-chip]:is(:hover, [aria-expanded='true']) > svg:first-child {
+  color: var(--t-2);
+}
+html[data-lab-mac='a'] [data-lab-chip]::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: -7px;
+  width: 1px;
+  height: 16px;
+  background: var(--line-2);
+}
+
+/* B · Glyph: at home, the computer alone, a tab's height square; its name is in its menu and its label. Away, it names the home. */
+html[data-lab-mac='b'] [data-lab-chip] {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+html[data-lab-mac='b'] [data-lab-chip] > span:first-of-type,
+html[data-lab-mac='b'] [data-lab-chip] > svg:not(:first-child) {
+  display: none;
+}
+html[data-lab-mac='b'] [data-lab-chip] > svg:first-child {
+  color: var(--t-2);
+}
+html[data-lab-mac='b'] [data-lab-chip]:is(:hover, [aria-expanded='true']) > svg:first-child {
+  color: var(--t-1);
+}
+
+/* C · Crumb: the home is where the tabs are, so it reads as a path before them, "This Mac /", quiet as a tab at rest. */
+html[data-lab-mac='c'] [data-lab-chip] {
+  padding-right: 10px;
+  color: var(--t-3);
+}
+html[data-lab-mac='c'] [data-lab-chip] > svg:not(:first-child) {
+  display: none;
+}
+html[data-lab-mac='c'] [data-lab-chip]:is(:hover, [aria-expanded='true']) {
+  color: var(--t-1);
+}
+html[data-lab-mac='c'] [data-lab-chip]::after {
+  content: '/';
+  position: absolute;
+  top: 0;
+  right: -11px;
+  width: 8px;
+  line-height: 28px;
+  font-size: 15px;
+  font-weight: 300;
+  text-align: center;
+  color: var(--t-4);
+}
+
+/* D · Tile: the home marked as a project's tab is, its glyph on a tile the size of a project's mark (15px), in ink. */
+html[data-lab-mac='d'] [data-lab-chip] {
+  color: var(--t-1);
+}
+html[data-lab-mac='d'] [data-lab-chip] > svg:first-child {
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--t-2);
+  color: var(--n-1);
+}
+html[data-lab-mac='d'] [data-lab-chip] > svg:not(:first-child) {
+  margin-left: -2px;
+  color: var(--t-4);
+}
+
+/* 4 · The coordinator's bar: the conversation's column holds what floats over it (D); the composer's place stacks C's row over it; B's row stands in for the project's name. */
+[data-lab-talk] {
+  position: relative;
+}
+[data-lab-composer-host] {
+  display: flex;
+  flex-direction: column;
+}
+[data-lab-slot]:not(:empty) + * {
+  display: none;
+}
+
+/* 5 · B: the foot's one line, as quiet as the rows' own words, with no rule over it */
+html[data-lab-run='b'] [data-lab-run-note] {
+  border-top: 0;
+  padding: 2px 14px 10px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+
+/* For a screenshot: what opens is open, at once. */
+html[data-shot] *,
+html[data-shot] *::before,
+html[data-shot] *::after {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}

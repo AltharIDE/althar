@@ -1,0 +1,228 @@
+/* 6 · The Artifacts header, in the page's own column: today's title type (22px, 600), its line, its 30px tools. */
+.head {
+  margin-bottom: 18px;
+}
+.headRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 32px;
+  margin-bottom: 16px;
+}
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--t-1);
+}
+.line {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-2);
+}
+.count {
+  font: 500 13px/1 var(--mono);
+  letter-spacing: 0;
+  color: var(--t-3);
+}
+.end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* the field: today's look, with ⌘F at its end, or × once something is typed */
+.field {
+  flex: 1;
+  max-width: 320px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t-3);
+  transition: box-shadow var(--fast) var(--ease);
+}
+.field:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t-1);
+}
+.field input::placeholder {
+  color: var(--t-3);
+}
+.field input::-webkit-search-cancel-button {
+  display: none;
+}
+.clearWords {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--n-4);
+  color: var(--t-2);
+}
+
+.tally {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--t-2);
+  font-variant-numeric: tabular-nums;
+}
+.tally span {
+  color: var(--t-3);
+}
+.hit {
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  box-shadow: 0 1px 0 0 var(--signal-line);
+}
+
+/* A · one row */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.a .field {
+  width: 280px;
+  flex: none;
+}
+
+/* B · search first: the field the header's widest thing, 40px, the kinds inside its end */
+.bigField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-bottom: 12px;
+  padding: 0 6px 0 4px;
+  border-radius: 11px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift);
+  transition: box-shadow var(--fast) var(--ease);
+}
+.bigField:focus-within {
+  box-shadow:
+    inset 0 0 0 1.5px var(--signal),
+    var(--lift);
+}
+.bigField .field {
+  max-width: none;
+  height: 40px;
+  box-shadow: none;
+  background: none;
+  gap: 10px;
+  padding-left: 12px;
+}
+.bigField .field input {
+  font-size: 14px;
+}
+.inKinds {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--n-2);
+}
+.kindToken {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.kindToken:hover {
+  color: var(--t-1);
+}
+.kindToken[aria-checked='true'] {
+  background: var(--paper);
+  color: var(--t-1);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+
+/* C · shelves: the kinds as tabs on the header's hairline, each with how many it holds */
+.shelves {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  box-shadow: inset 0 -1px var(--line-2);
+}
+.tabs {
+  display: flex;
+  gap: 18px;
+}
+.shelf {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t-3);
+  transition: color var(--fast) var(--ease);
+}
+.shelf:hover {
+  color: var(--t-1);
+}
+.shelf[aria-selected='true'] {
+  color: var(--t-1);
+}
+.shelf[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--t-1);
+}
+.shelfCount {
+  min-width: 18px;
+  padding: 2px 5px;
+  border-radius: 99px;
+  background: var(--n-4);
+  font: 500 10.5px/1.2 var(--mono);
+  color: var(--t-2);
+  text-align: center;
+}
+.shelf[aria-selected='true'] .shelfCount {
+  background: var(--t-1);
+  color: var(--n-1);
+}
+.c .tally {
+  margin: 0 8px 0 0;
+}
+.c .field {
+  width: 260px;
+}
