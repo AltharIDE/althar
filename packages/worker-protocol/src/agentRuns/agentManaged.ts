@@ -16,7 +16,7 @@ import {
 } from '../gen/althar/worker/v1/control_pb.ts'
 import { validWorkerProtocolId } from '../handshake/handshake.ts'
 import { deferred, type Deferred } from './deferred.ts'
-import { MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
+import { fetchMsOf, MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { askedWhenFree } from './ledgerFrames.ts'
 import { HELPER_GONE, makeKeptHelper, type HelperStream, type KeptHelper } from './agentKept.ts'
@@ -212,7 +212,9 @@ export const makeManagedCommands = (
       uploads = uploads
         .then(async () => {
           if (!(await uploading())) return
-          record.timeout = setTimeout(expired, HELPER_UPLOAD_TIMEOUT + transferMsOf(checkout?.size ?? 0)).unref()
+          // As long as its copy's send takes, and, where the worker fetches it from the code host, the hour it gives that.
+          const within = HELPER_UPLOAD_TIMEOUT + transferMsOf(checkout?.size ?? 0) + fetchMsOf([checkout])
+          record.timeout = setTimeout(expired, within).unref()
           await send({
             case: 'helperStart',
             value: create(AgentHelperStartSchema, {

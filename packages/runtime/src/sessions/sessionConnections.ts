@@ -4,6 +4,7 @@ import { dirname, join, posix, relative, sep } from 'node:path'
 import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
+import { REMOTE_FETCH_MS } from '@althar/worker-protocol/agent-runs'
 import {
   AgentRequestFailed,
   AgentExited,
@@ -77,6 +78,18 @@ import { workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
 import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
+
+/**
+ * How long an agent may take to start on a worker: a quarter of an hour, and the hour the worker gives a fetch from the
+ * code host (`REMOTE_FETCH_MS`) for each that may run first: each of the task's repositories as its folder opens there, and
+ * a reviewer's own copy of each besides. Never shorter than the worker's own deadlines, so a fetch still within them, on a
+ * connection that is well, never times the start out here.
+ */
+export const workerStartWithin = (thread: { readonly role: string; readonly repositories?: ReadonlyArray<unknown> }) => {
+  const repositories = Math.max(1, thread.repositories?.length ?? 1)
+  const fetches = thread.role === 'reviewer' ? 2 * repositories : repositories
+  return Duration.millis(15 * 60_000 + fetches * REMOTE_FETCH_MS)
+}
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']
@@ -458,7 +471,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: `Reviewing on the home, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
           description: reviewsHome,
         })
-      const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : Duration.minutes(15)
+      const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : workerStartWithin(thread)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)
       // The session's own scope, from here, so whatever it is given goes with it.

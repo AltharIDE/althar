@@ -174,6 +174,7 @@ const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
 export {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORY_BYTES,
+  REMOTE_FETCH_MS,
   sendLimitOf,
   sendSizeWords,
   validRemoteHeader,
