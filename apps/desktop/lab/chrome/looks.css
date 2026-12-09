@@ -132,3 +132,56 @@ html[data-shot] *::after {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
 }
+
+/*
+ * 8 · The settings system, where the kit's parts aren't swapped: on the sheet, nothing has a border of its own, and the
+ * rules' sentences take the system's anatomy, their name over them where a row's is, the sentence where a row's line is.
+ */
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] {
+  gap: 20px;
+  padding-top: 4px;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='ControlCenter-module__sheet'],
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='RepositorySetups-module__card'],
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='RepositoryFiles-module__list'] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='RepositorySetups-module__tabs'] {
+  background: none;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='ProjectRules-module__key'] {
+  display: none;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__charter'] {
+  border-top: 0;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__clause'] {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 4px;
+  padding: 12px 0 14px;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__clause'] > * {
+  grid-column: 1;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__label'] {
+  padding-top: 0;
+  font: 600 13px/1.35 var(--font);
+  color: var(--t-1);
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__text'] {
+  font-size: 14.5px;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__fixed'] [class*='Charter-module__text'] {
+  font-size: 12.5px;
+}
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__clause']:last-child {
+  border-bottom: 0;
+}
+/* where tasks work is General's to say, once */
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='RepositoryMap-module__worktrees'] {
+  display: none;
+}

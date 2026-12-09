@@ -1,0 +1,581 @@
+/*
+ * 8 · The settings system. One type scale (title 13/600, line 12/400, sentence 14.5), one end where every control lines
+ * up, one rule between rows, space and one hairline between sections, and no border of its own on anything on the sheet.
+ */
+
+/* ⓘ: beside a name, quiet until its row is pointed at or it is focused */
+.info {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: -2px 0 -2px 4px;
+  border-radius: 99px;
+  color: var(--t-4);
+  vertical-align: middle;
+  opacity: 0;
+  transition:
+    opacity var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+.info:hover,
+.info:focus-visible {
+  color: var(--t-1);
+  background: var(--n-3);
+}
+.row:hover .info,
+.sectionHead:hover .info,
+.info:focus-visible,
+.info[data-state='delayed-open'],
+.info[data-state='instant-open'] {
+  opacity: 1;
+}
+
+/* the page read back */
+.summary {
+  margin: -4px 0 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--n-2);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+.summary b {
+  font-weight: 600;
+  color: var(--t-1);
+}
+
+/* a part of a page: apart by space, one hairline over each after the first */
+.section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.section + .section,
+* + .section {
+  margin-top: 6px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.sectionHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 4px;
+}
+.sectionWords {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--t-1);
+}
+.sectionIcon {
+  color: var(--t-3);
+}
+.lede {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-3);
+  text-wrap: pretty;
+}
+.sectionAction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* rows, ruled between */
+.rows {
+  display: grid;
+}
+
+/* one setting: its name and line, its control at the end, centred on the name's line */
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 24px;
+  align-items: center;
+  min-height: 52px;
+  padding: 10px 0;
+}
+.row + .row,
+.rows > * + .row {
+  border-top: 1px solid var(--line);
+}
+.row[data-indent] {
+  padding-left: 20px;
+}
+.row[data-indent]::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 0;
+  bottom: 50%;
+  width: 8px;
+  border-left: 1px solid var(--line-3);
+  border-bottom: 1px solid var(--line-3);
+  border-bottom-left-radius: 5px;
+}
+.words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--t-1);
+}
+.label > .info {
+  margin-left: -4px;
+}
+.mark {
+  display: inline-flex;
+  flex: none;
+}
+.line {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.line:has(*) {
+  white-space: normal;
+}
+.control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 26px;
+}
+.under {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+}
+.rowActions {
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.row:hover .rowActions,
+.rowActions:focus-within {
+  opacity: 1;
+}
+
+/* a sentence: its name where a row's is, the sentence where a row's line is */
+.row[data-sentence] {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 0 14px;
+}
+.row[data-sentence] .words {
+  gap: 4px;
+}
+.sentence {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--t-1);
+  text-wrap: pretty;
+}
+
+/* more: rarely needed, at the foot of its section */
+.more {
+  border-top: 1px solid var(--line);
+}
+.moreButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t-2);
+  text-align: left;
+}
+.moreButton:hover {
+  color: var(--t-1);
+}
+.moreChevron {
+  color: var(--t-3);
+  transition: transform var(--fast) var(--ease);
+}
+.more[data-open] .moreChevron {
+  transform: rotate(90deg);
+}
+.moreNames {
+  font-weight: 400;
+  color: var(--t-3);
+}
+.moreBody {
+  display: grid;
+  padding: 0 0 4px 19px;
+}
+.moreBody > .section {
+  margin-top: 4px;
+  padding-top: 14px;
+}
+
+/* a row per repository */
+.table {
+  display: grid;
+  margin-top: 2px;
+}
+.tr {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.1fr) repeat(var(--cols), minmax(0, 1fr));
+  align-items: center;
+  column-gap: 16px;
+  min-height: 44px;
+  padding: 6px 0;
+}
+.tr[data-head] {
+  min-height: 0;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--line-2);
+}
+.group + .group,
+.tr[data-head] + .group {
+  border-top: 1px solid var(--line);
+}
+.tr[data-head] + .group {
+  border-top: 0;
+}
+.th {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.th[data-align='end'] {
+  text-align: right;
+}
+.repo {
+  display: grid;
+  grid-template-columns: 16px auto;
+  column-gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.repoIcon {
+  color: var(--t-3);
+}
+.repoName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.repoWhere {
+  grid-column: 2;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--t-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td {
+  display: flex;
+  justify-content: flex-end;
+}
+.td[data-align='start'] {
+  justify-content: flex-start;
+}
+.td {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+.open {
+  padding: 2px 0 14px 24px;
+}
+.tableFoot {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+/* code, flat */
+.well {
+  display: grid;
+  gap: 4px;
+}
+.wellLabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.wellCode {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--n-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wellCode > span {
+  display: block;
+}
+.wellCode i {
+  display: inline-block;
+  width: 20px;
+  font-style: normal;
+  color: var(--t-4);
+}
+.wellEmpty {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--n-2);
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+/* a long list, grouped and folded */
+.tokens {
+  display: grid;
+  gap: 10px;
+  padding: 4px 0 2px;
+}
+.tokenGroups {
+  display: grid;
+  gap: 8px;
+}
+.tokenGroup {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: baseline;
+}
+.tokenGroupName {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t-2);
+}
+.tokenCount {
+  margin-left: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+}
+.tokenList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.token {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 280px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--n-2);
+}
+.token code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tokenRemove {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: -4px;
+  border-radius: 4px;
+  color: var(--t-3);
+}
+.tokenRemove:hover {
+  color: var(--danger);
+  background: var(--n-3);
+}
+.tokenMore {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.tokenMore:hover {
+  color: var(--t-1);
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+.tokenFoot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.textButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-2);
+}
+.textButton:hover {
+  color: var(--t-1);
+}
+.tokenFind {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.tokenFindIcon {
+  position: absolute;
+  left: 9px;
+  color: var(--t-3);
+}
+.tokenField {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 12.5px;
+}
+.tokenField:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--signal-line);
+}
+.tokenAdd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tokenAddField {
+  width: 260px;
+  height: 26px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.problem {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* what happened, as figures */
+.tally {
+  display: grid;
+}
+.tallyRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 20px;
+  align-items: center;
+  min-height: 34px;
+  font-size: 12.5px;
+}
+.tallyRow + .tallyRow {
+  border-top: 1px solid var(--line);
+}
+.tallyRow[data-head] {
+  min-height: 0;
+  padding-bottom: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.tallyRow[data-head] + .tallyRow {
+  border-top-color: var(--line-2);
+}
+.tallyName {
+  color: var(--t-1);
+}
+.tallyCell {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.figure {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.of {
+  font-weight: 400;
+  color: var(--t-3);
+}
+.zero {
+  color: var(--t-4);
+}
+.bar {
+  display: block;
+  height: 6px;
+}
+.barWhole {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--n-4);
+}
+.barPart {
+  display: block;
+  height: 100%;
+  background: var(--t-2);
+}
+.bar[data-tone='ask'] .barWhole {
+  background: color-mix(in srgb, var(--signal) 22%, var(--n-3));
+}
+.bar[data-tone='ask'] .barPart {
+  background: var(--signal);
+}
+
+/* a line that waits on the person */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+.notice[data-tone='yours'] {
+  color: var(--signal-ink);
+}
+.noticeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+}

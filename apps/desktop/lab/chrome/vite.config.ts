@@ -137,6 +137,61 @@ const SEAMS: ReadonlyArray<{
       ],
     ],
   },
+  // 8 · Settings: the kit's SettingGroup and SettingRow (and SettingSwitch, made of it) drawn as the system's parts.
+  {
+    file: join(ui, 'setup/Preferences/Preferences.tsx'),
+    prepend: "import { LabSettingGroup, LabSettingRow } from '@lab/settings/system'\n",
+    swaps: [
+      [
+        'export function SettingGroup(',
+        'export function SettingGroup(props: SettingGroupProps) {\n  return <LabSettingGroup props={props} Today={SettingGroupToday as never} />\n}\nfunction SettingGroupToday(',
+      ],
+      [
+        'export function SettingRow(',
+        'export function SettingRow(props: SettingRowProps) {\n  return <LabSettingRow props={props} Today={SettingRowToday as never} />\n}\nfunction SettingRowToday(',
+      ],
+    ],
+  },
+  // 8 · The project's settings: no quick cards, a lede under each page's title, the system's pages where they're drawn.
+  {
+    file: join(renderer, 'features/projectSettings/ProjectSettingsPage.tsx'),
+    prepend: "import { LabSectionBody, labHead } from '@lab/settings/LabSectionBody'\nimport { usePick as useLabPick } from '@lab-state'\n",
+    swaps: [
+      [
+        '  const open = projectSectionText[section]\n',
+        "  const open = projectSectionText[section]\n  const labPick = useLabPick('settings')\n",
+      ],
+      ['        title={open.title}\n', "        {...labHead(labPick, section, open.title, model.name ?? '')}\n"],
+      [
+        "            <ProjectQuickCards model={model} onOpen={() => onSection('tasks')} />",
+        "            {labPick === 'today' && <ProjectQuickCards model={model} onOpen={() => onSection('tasks')} />}",
+      ],
+      ['        <SectionBody\n', '        <LabSectionBody pick={labPick} Today={SectionBody as never}\n'],
+    ],
+  },
+  // 8 · Rules: today's sentences, its sandbox and tally in the system's parts under them.
+  {
+    file: join(renderer, 'features/rules/RulesSection.tsx'),
+    prepend: "import { LabProjectRules } from '@lab/settings/LabSectionBody'\n",
+    swaps: [
+      [
+        '          <ProjectRules\n            project={project}',
+        '          <LabProjectRules Real={ProjectRules as never}\n            project={project}',
+      ],
+    ],
+  },
+  // 8 · Althar's own settings: a lede under each page's title.
+  {
+    file: join(renderer, 'features/settings/SettingsPage.tsx'),
+    prepend: "import { useAltharLede } from '@lab/settings/LabSectionBody'\n",
+    swaps: [
+      [
+        '    <SettingsLayout\n      section={section}\n      title={open.title}\n',
+        '    <SettingsLayout\n      section={section}\n      title={open.title}\n      {...labLede}\n',
+      ],
+      ['  return (\n    <SettingsLayout', '  const labLede = useAltharLede(section)\n  return (\n    <SettingsLayout'],
+    ],
+  },
 ]
 
 const seam = (): Plugin => ({

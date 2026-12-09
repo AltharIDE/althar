@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * What the lab's bar picks, kept across reloads; the address picks it on load, for a screenshot
- * (`?item=mac&mac=b&full=1`). Every item keeps its own direction, so picks add up: a This Mac
+ * (`?item=mac&mac=b&fs=1`). Every item keeps its own direction, so picks add up: a This Mac
  * picked under 1 stays while 4 is looked at.
  */
 
@@ -127,7 +127,7 @@ const picks = Object.fromEntries(
 let state: LabState = {
   item: itemOf(params.get('item')) ?? itemOf(kept.item) ?? 'mac',
   picks,
-  full: params.has('full') ? params.get('full') === '1' : (kept.full ?? false),
+  full: params.has('fs') ? params.get('fs') === '1' : (kept.full ?? false),
   narrow: params.has('narrow') ? params.get('narrow') === '1' : (kept.narrow ?? false),
 }
 const listeners = new Set<() => void>()

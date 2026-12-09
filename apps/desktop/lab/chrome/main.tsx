@@ -63,7 +63,7 @@ const go = (item: ItemId) => {
     case 'automations':
       return project('automations')
     case 'settings':
-      return project('settings', { section: 'general' })
+      return project('settings', { section: new URLSearchParams(window.location.search).get('section') ?? 'general' })
   }
 }
 
@@ -175,7 +175,10 @@ const OPENS: Record<string, () => HTMLElement | undefined> = {
 function Lab() {
   const { narrow } = useLab()
   useEffect(() => {
-    if (window.location.hash === '' || window.location.hash === '#/') go(lab.get().item)
+    const to = new URLSearchParams(window.location.search).get('to')
+    // Any place in the window, for a screenshot: ?to=/settings/tasks.
+    if (to !== null) void router.navigate({ to: to as never })
+    else if (window.location.hash === '' || window.location.hash === '#/') go(lab.get().item)
     const open = OPENS[new URLSearchParams(window.location.search).get('open') ?? '']
     if (open === undefined) return
     let tries = 0

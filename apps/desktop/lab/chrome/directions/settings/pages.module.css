@@ -1,0 +1,230 @@
+/* The project's pages, on the system's parts: what each page has of its own. */
+
+/* General: its mark large beside its name and its palette, the palette of its own mark in every ink */
+.identity {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  padding: 8px 0 4px;
+}
+.preview {
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  border-radius: 18px;
+  background: var(--n-2);
+}
+.fields {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+.fieldLabel {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.fieldLabel + * {
+  margin-bottom: 8px;
+}
+.name {
+  width: min(360px, 100%);
+}
+.inkName {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.palette {
+  display: grid;
+  grid-template-columns: repeat(9, 38px);
+  gap: 6px;
+}
+.swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  transition:
+    background var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
+}
+.swatch:hover {
+  background: var(--n-2);
+}
+.swatch:active {
+  transform: scale(0.94);
+}
+.swatch[aria-checked='true'] {
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1.5px var(--t-1),
+    var(--lift);
+}
+/* another project has it: a small dot under it */
+.swatch[data-taken]::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  left: calc(50% - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--t-4);
+}
+.fieldNote {
+  max-width: 52ch;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t-3);
+}
+.path {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+
+/* the rules' sentences, in a section, as the system's sentence rows */
+.sentences {
+  display: grid;
+}
+
+/* Running: what it runs, a quiet list; its actions on hover */
+.runs {
+  display: grid;
+}
+.run {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  column-gap: 6px;
+  margin-left: -18px;
+  align-items: center;
+  min-height: 48px;
+  padding: 7px 0;
+}
+.run + .run {
+  border-top: 1px solid var(--line);
+}
+/* its rule starts where its words do, not under the grip in the margin */
+.run + .run {
+  border-top: 0;
+  background: linear-gradient(var(--line), var(--line)) no-repeat 18px 0 / calc(100% - 18px) 1px;
+}
+.runWhere {
+  margin-left: 12px;
+}
+.grip {
+  color: var(--t-4);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity var(--fast) var(--ease);
+}
+.run:hover .grip {
+  opacity: 1;
+}
+.runWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.runName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.runName code {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+.default {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--n-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--t-2);
+  letter-spacing: 0.02em;
+}
+.runCommand {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.runWhere {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  font-size: 12px;
+  color: var(--t-2);
+  white-space: nowrap;
+}
+.runFrom {
+  font-size: 11.5px;
+  color: var(--t-4);
+}
+.showAll {
+  justify-self: start;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-2);
+}
+.showAll:hover {
+  color: var(--t-1);
+}
+
+/* setup: a row per repository, the editor opened under its row, flat */
+.none {
+  color: var(--t-4);
+}
+.cellCode {
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setupEdit {
+  margin-top: 4px;
+}
+.wellRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.count {
+  font-weight: 600;
+}
+.quiet {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.wellRow {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wellFoot {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--t-3);
+}
