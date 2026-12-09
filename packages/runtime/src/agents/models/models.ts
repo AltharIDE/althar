@@ -695,7 +695,8 @@ export class Models extends Context.Service<
        */
       const preferred = (agentId: string) =>
         Effect.gen(function* () {
-          yield* (yield* Ledger).notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 })
+          // What it says is the runtime's own, never a client's: one it can't decode is a fault.
+          yield* Effect.orDie((yield* Ledger).notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 }))
         })
       return Models.of({
         catalog: Effect.provide(
