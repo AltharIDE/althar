@@ -74,6 +74,25 @@ sequenceDiagram
 
 A worker of version 1 is served as before. Each of its streams is a connection of its own, kept for eight seconds by that stream's heartbeat. When one ends, the worker stops what ran on it and keeps only the task's folder, for the home to take up again.
 
+## A worker fetches from its code host
+
+From version 2 a worker fetches a task's repository from its code host itself, with its own git sign-in, and the home sends only what the host hasn't. The checkout's source names where (`remote.url`, an HTTPS address, `ssh://`, or `user@host:path`) and the host's commits the task builds on (`remote.have`, at most 64). The worker fetches the host's branches into its copy of the project's history, and each `have` it lacks by its id, then takes the bundle on them. A source of size 0 carries no bundle: the task is the host's commit at `head`, with nothing changed or staged. The worktree gets `origin` and its branches, so a lead fetches as it would anywhere. Git runs as the worker's own account, with no prompt (`GIT_TERMINAL_PROMPT=0`), so a sign-in that's missing fails in git's words rather than waiting.
+
+The home asks a worker whether it can fetch a repository with `repository_check` (`wrc_…`, the address), on any of its streams; the worker answers `repository_checked` with whether `git ls-remote` reached it and, where not, git's words. A check takes at most 30 seconds on the worker. A worker of version 1 is never asked, and takes all of a task's code from the home as before.
+
+```mermaid
+sequenceDiagram
+    participant W as Rust worker
+    participant H as Node home
+    participant G as Code host
+    H-->>W: repository_check (address)
+    W->>G: git ls-remote, its own sign-in
+    W->>H: repository_checked (fetches, or git's words)
+    H-->>W: Source: head, remote (address, have), bundle of what the host hasn't, or none
+    W->>G: git fetch branches, and each have it lacks
+    W->>W: Take the bundle, make the worktree with origin
+```
+
 ## Execution leases
 
 Diagnostics and project commands still run on leases. A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.
