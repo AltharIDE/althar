@@ -236,5 +236,6 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
     stop,
     ownsRun: () => run.process?.ownsRun() === true,
     away: () => run.process === undefined,
+    release: () => run.process?.release?.(),
   }
 }

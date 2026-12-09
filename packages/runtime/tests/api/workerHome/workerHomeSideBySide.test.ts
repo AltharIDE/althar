@@ -25,8 +25,9 @@ import { repository, until } from '../../support/support'
 
 /*
  * A worker of a release that runs tasks side by side (api/workerHome/execution.ts): each task's folder opens there with no
- * agent of its own, beside the others, kept by the worker through the home's absence and taken up again after it; with
- * terminals, and the canvases no checkout carries.
+ * agent of its own, beside the others, kept by the worker through the home's absence and taken up again after it, and open
+ * there, its checkout the task's own copy of its work, until a push takes it all or its task settles; with terminals, and
+ * the canvases no checkout carries.
  */
 
 const workerId = 'wrk_' + '1'.repeat(32)
@@ -40,7 +41,8 @@ const newerWorker = () => {
   const asked = {
     runs: [] as Array<{ providerId: string; workspaceId: string; keep: boolean }>,
     stopped: [] as Array<string>,
-    checkpoints: 0,
+    /** Each push of a task's branch, by the run whose folder it ran in. */
+    pushes: [] as Array<string>,
     terminals: [] as Array<{ directory: string; cols: number; rows: number }>,
     terminalsStopped: 0,
     commandsStopped: 0,
@@ -49,8 +51,8 @@ const newerWorker = () => {
   }
   let kept: AgentKeptRuns | undefined
   let counter = 0
-  /** Its checkpoints fail, as where it dropped out; a canvas file it lists, it can't send. */
-  const failing = { patches: false, reads: new Set<string>(), stops: false }
+  /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped; repositories with work not committed. */
+  const failing = { reads: new Set<string>(), stops: false, dirtyIn: new Set<string>() }
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   /** How each run ends without its home asking, as when the worker drops out. */
@@ -91,11 +93,7 @@ const newerWorker = () => {
       },
       ownsRun: () => owns && !away.has(runId),
       away: () => away.has(runId),
-      readPatch: async (tree, head) => {
-        asked.checkpoints += 1
-        if (failing.patches) throw new Error('Worker disconnected.')
-        return { tree, head, patch: Buffer.alloc(0), commits: Buffer.alloc(0) }
-      },
+      readPatch: async () => assert.fail('Nothing of a task’s work comes home as a patch.'),
       writeFile: async (path, bytes, workspaceId = '') => {
         asked.written.push({ path, workspaceId, text: Buffer.from(bytes).toString() })
         if (workspaceId === '') rootFiles.set(path, Buffer.from(bytes).toString())
@@ -110,7 +108,16 @@ const newerWorker = () => {
         [...rootFiles.entries()]
           .filter(([at]) => at.startsWith(`${path}/`))
           .map(([at, text]) => ({ path: at.slice(path.length + 1), size: text.length })),
-      startCommand: async () => {
+      startCommand: async ({ command, output, directory }) => {
+        // A push of the task's branch from the folder: it goes, all of it committed there unless said otherwise.
+        if (command.includes('althar-sent')) {
+          asked.pushes.push(runId)
+          output(Buffer.from(`althar-sent ${'c'.repeat(40)} none${failing.dirtyIn.has(directory) ? ' dirty' : ''}\n`))
+          return {
+            exit: Promise.resolve({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.EXITED, exitCode: 0 }),
+            stop: async () => undefined,
+          }
+        }
         let done!: (exit: AgentManagedExit) => void
         const exited = new Promise<AgentManagedExit>((resolve) => {
           done = resolve
@@ -234,6 +241,13 @@ const openingOf = (worktree: string, workspaceId: string, repositories?: WorkerO
     toolPort: 3200,
     ...(repositories === undefined ? {} : { repositories }),
   })
+/** The task's branch pushed from its folder on the worker, as the home asks before it ships, merges or moves it. */
+const push = (worktree: string) => ({
+  workerId,
+  projectId,
+  worktree,
+  known: [],
+})
 const run = (worktree: string, workspaceId: string, id: string) => ({
   workerId,
   projectId,
@@ -252,8 +266,6 @@ it.live('opens two tasks’ folders side by side on one worker, each with no age
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const first = repository()
     const second = repository()
@@ -284,16 +296,28 @@ it.live('opens two tasks’ folders side by side on one worker, each with no age
         assert.isDefined(service.reserve!(workerId, 'ws_' + 'c'.repeat(32)))
         // What taking each up again after a restart needs is kept from the start.
         assert.strictEqual(folders.size, 2)
-        const record = JSON.parse([...folders.values()][0] ?? '{}') as { entries: Array<{ worktree: string; base: { head: string } }> }
+        const record = JSON.parse([...folders.values()][0] ?? '{}') as {
+          entries: Array<{ worktree: string; base: { head: string } }>
+          pushed?: true
+        }
         assert.match(record.entries[0]?.base.head ?? '', /^[0-9a-f]{40}$/)
+        // What ran there since isn't pushed: as the home keeps it, taken up again it stays open until a push.
+        assert.isUndefined(record.pushed)
       }),
     )
-    // Each run ended: nothing of either task holds the worker, and both folders closed there.
+    // Each run ended: both folders stay open there, idle, each checkout the task's own copy of what ran in it.
+    assert.deepStrictEqual(worker.asked.stopped, [])
+    assert.isTrue(service.holds!({ workerId, projectId, worktree: first }))
+    assert.isTrue(service.holds!({ workerId, projectId, worktree: second }))
+    // Each pushed from there, all of it: nothing of either task holds the worker, and both folders closed there.
+    yield* service.pushFrom!(push(first))
+    yield* service.pushFrom!(push(second))
     yield* waitFor(() => worker.asked.stopped.length === 2)
+    assert.strictEqual(worker.asked.pushes.length, 2)
   }),
 )
 
-it.live('takes up a folder its worker kept while the home restarted: its work comes home, and it closes once nothing joins it', () =>
+it.live('takes up a folder its worker kept while the home restarted, its work still there, and closes it once a push takes it all', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
     const { ledger, folders } = ledgerOf()
@@ -303,8 +327,6 @@ it.live('takes up a folder its worker kept while the home restarted: its work co
     const before = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const scope = yield* Scope.make()
     yield* before.startCommand!(run(worktree, workspaceId, 'proc_' + '3'.repeat(32))).pipe(Scope.provide(scope))
@@ -316,7 +338,6 @@ it.live('takes up a folder its worker kept while the home restarted: its work co
       () => worker.pool,
       () => ledger,
       undefined,
-      Duration.hours(1),
       Duration.millis(200),
     )
     const kept = after.kept!
@@ -325,16 +346,19 @@ it.live('takes up a folder its worker kept while the home restarted: its work co
     assert.deepStrictEqual(kept.wants(workerId, assignment), { toolPort: 3200 })
     // One whose worktree here is gone, the home doesn't take up: it is reconciled, so stopped.
     assert.isUndefined(kept.wants(workerId, { ...assignment, runId: 'war_' + 'f'.repeat(32) }))
-    const checkpoints = worker.asked.checkpoints
     kept.taken(workerId, assignment, worker.agentOf(runId!, '/worker/kept'))
     yield* waitFor(() => after.holds!({ workerId, projectId, worktree }))
-    // Its work comes home at once.
-    yield* waitFor(() => worker.asked.checkpoints > checkpoints)
     // A command run again joins it as it was: no new folder there.
     const runs = worker.asked.runs.length
     yield* Effect.scoped(after.startCommand!(run(worktree, workspaceId, 'proc_' + '4'.repeat(32))))
     assert.strictEqual(worker.asked.runs.length, runs)
-    // With nothing using it, it closes after a while.
+    // With nothing using it, it stays all the same: its work there isn't pushed, and the worker's checkout has it (that a
+    // folder stays open until a push takes its work is held in workerHomeHold's tests).
+    assert.notInclude(worker.asked.stopped, runId!)
+    assert.isTrue(after.holds!({ workerId, projectId, worktree }))
+    // Pushed from there, all of it: it closes.
+    yield* after.pushFrom!(push(worktree))
+    assert.deepStrictEqual(worker.asked.pushes, [runId!])
     yield* waitFor(() => worker.asked.stopped.includes(runId!))
     assert.isFalse(after.holds!({ workerId, projectId, worktree }))
     yield* Scope.close(scope, Exit.void)
@@ -778,6 +802,61 @@ it.live('says the home’s copy is from its last checkpoint where a worker of an
   }),
 )
 
+it.live('closes a folder of two repositories only once each is pushed, not its first: the second’s work stays there with it', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const api = repository()
+    const web = repository()
+    const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
+    const baseOf = (worktree: string) => ({ head: git(worktree, 'rev-parse', 'HEAD'), tree: git(worktree, 'rev-parse', 'HEAD^{tree}') })
+    const apiId = 'ws_' + '5'.repeat(32)
+    const webId = 'ws_' + '6'.repeat(32)
+    // A folder of both, kept by its worker through a restart of the home, what ran there not pushed.
+    const runId = 'war_' + '9'.repeat(32)
+    folders.set(
+      runId,
+      JSON.stringify({
+        projectId,
+        workspaceId: apiId,
+        entries: [
+          { worktree: api, directory: 'api', workspaceId: apiId, base: baseOf(api) },
+          { worktree: web, directory: 'web', workspaceId: webId, base: baseOf(web) },
+        ],
+      }),
+    )
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.zero,
+    )
+    service.homeTools!(3200)
+    const assignment: AgentRunAssignment = { runId, projectId, workspaceId: apiId, providerId: '' }
+    assert.deepStrictEqual(service.kept!.wants(workerId, assignment), { toolPort: 3200, repositories: [apiId, webId] })
+    service.kept!.taken(workerId, assignment, worker.agentOf(runId, '/worker/kept'))
+    yield* waitFor(() => service.holds!({ workerId, projectId, worktree: web }))
+    // As the home keeps it, through another restart: whether all of its work there is pushed, which lets it close.
+    const pushed = () => (JSON.parse(folders.get(runId) ?? '{}') as { readonly pushed?: true }).pushed === true
+    // The first pushed clean, nothing running: not pushed yet, as the second's work there isn't, so the folder stays.
+    worker.failing.dirtyIn.add('web')
+    yield* service.pushFrom!(push(api))
+    assert.isFalse(pushed())
+    assert.notInclude(worker.asked.stopped, runId)
+    assert.isTrue(service.holds!({ workerId, projectId, worktree: web }))
+    // The second with work not committed there: still not, and a push from it is the worker's, not "here".
+    assert.deepInclude(yield* service.pushFrom!(push(web)), { dirty: true })
+    assert.isFalse(pushed())
+    assert.notInclude(worker.asked.stopped, runId)
+    // All of the second committed and pushed too: now it is, and it closes.
+    worker.failing.dirtyIn.delete('web')
+    yield* service.pushFrom!(push(web))
+    assert.isTrue(pushed())
+    yield* waitFor(() => worker.asked.stopped.includes(runId))
+    assert.isFalse(service.holds!({ workerId, projectId, worktree: web }))
+  }),
+)
+
 it.live('brings refs the home brought a kept folder meanwhile before it is taken up, so a lead joining it finds them', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
@@ -789,8 +868,6 @@ it.live('brings refs the home brought a kept folder meanwhile before it is taken
     const before = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const scope = yield* Scope.make()
     yield* before.startCommand!(run(worktree, workspaceId, 'proc_' + '5'.repeat(32))).pipe(Scope.provide(scope))
@@ -800,7 +877,6 @@ it.live('brings refs the home brought a kept folder meanwhile before it is taken
       () => worker.pool,
       () => ledger,
       undefined,
-      Duration.hours(1),
       // Held long enough after it is taken up for the bring asked meanwhile to reach it, on a slow computer too.
       Duration.minutes(1),
     )
@@ -861,8 +937,6 @@ it.live('opens a terminal in a task’s folder on its worker, opening the folder
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const printed: string[] = []
     const fronts: string[] = []
@@ -887,55 +961,63 @@ it.live('opens a terminal in a task’s folder on its worker, opening the folder
       }),
     )
     assert.strictEqual(worker.asked.terminalsStopped, 1)
+    // What the person did in it is there only until it is pushed: the folder stays until then.
+    assert.deepStrictEqual(worker.asked.stopped, [])
+    yield* service.pushFrom!(push(worktree))
     yield* waitFor(() => worker.asked.stopped.length === 1)
   }),
 )
 
-it.live('keeps the canvases above a task’s repositories in step: the home’s go there as it opens, the worker’s come home', () =>
-  Effect.gen(function* () {
-    const worker = newerWorker()
-    const { ledger } = ledgerOf()
-    const root = mkdtempSync(join(tmpdir(), 'althar-set-'))
-    const api = join(root, 'api')
-    const web = join(root, 'web')
-    for (const [at, from] of [
-      [api, repository()],
-      [web, repository()],
-    ] as const)
-      cpSync(from, at, { recursive: true })
-    mkdirSync(join(root, '.althar/canvases/flow'), { recursive: true })
-    writeFileSync(join(root, '.althar/canvases/flow/index.html'), '<p>home</p>')
-    const repositories = [
-      { workspaceId: 'ws_' + '5'.repeat(32), worktree: api, directory: 'api' },
-      { workspaceId: 'ws_' + '6'.repeat(32), worktree: web, directory: 'web' },
-    ]
-    const service = workerExecution(
-      () => worker.pool,
-      () => ledger,
-      undefined,
-      Duration.hours(1),
-    )
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* service.startCommand!({
-          ...run(api, 'ws_' + '5'.repeat(32), 'proc_' + '7'.repeat(32)),
-          opening: openingOf(api, 'ws_' + '5'.repeat(32), repositories),
-        })
-        // The home's went to the folder above its repositories there.
-        assert.deepStrictEqual(worker.asked.written, [{ path: '.althar/canvases/flow/index.html', workspaceId: '', text: '<p>home</p>' }])
-        // The lead changes it there, and draws another: a checkpoint brings both home, as a tool asks before it acts.
-        worker.rootFiles.set('.althar/canvases/flow/index.html', '<p>worker</p>')
-        worker.rootFiles.set('.althar/canvases/chart/index.html', '<p>chart</p>')
-        yield* service.checkpointWorktree!({ workerId, projectId, worktree: api })
-        assert.strictEqual(readFileSync(join(root, '.althar/canvases/flow/index.html'), 'utf8'), '<p>worker</p>')
-        assert.strictEqual(readFileSync(join(root, '.althar/canvases/chart/index.html'), 'utf8'), '<p>chart</p>')
-        // One it removed there goes here too.
-        worker.rootFiles.delete('.althar/canvases/chart/index.html')
-        yield* service.checkpointWorktree!({ workerId, projectId, worktree: api })
-        assert.isFalse(existsSync(join(root, '.althar/canvases/chart/index.html')))
-      }),
-    )
-  }),
+it.live(
+  'keeps the canvases above a task’s repositories in step: the home’s go there as it opens, the worker’s come home to a lead’s tool',
+  () =>
+    Effect.gen(function* () {
+      const worker = newerWorker()
+      const { ledger } = ledgerOf()
+      const root = mkdtempSync(join(tmpdir(), 'althar-set-'))
+      const api = join(root, 'api')
+      const web = join(root, 'web')
+      for (const [at, from] of [
+        [api, repository()],
+        [web, repository()],
+      ] as const)
+        cpSync(from, at, { recursive: true })
+      mkdirSync(join(root, '.althar/canvases/flow'), { recursive: true })
+      writeFileSync(join(root, '.althar/canvases/flow/index.html'), '<p>home</p>')
+      const repositories = [
+        { workspaceId: 'ws_' + '5'.repeat(32), worktree: api, directory: 'api' },
+        { workspaceId: 'ws_' + '6'.repeat(32), worktree: web, directory: 'web' },
+      ]
+      const service = workerExecution(
+        () => worker.pool,
+        () => ledger,
+      )
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lead = yield* service.open({
+            workerId,
+            projectId,
+            workspaceId: 'ws_' + '5'.repeat(32),
+            providerId: 'codex',
+            worktree: api,
+            toolPort: 3200,
+            repositories,
+          })
+          // The home's went to the folder above its repositories there.
+          assert.deepStrictEqual(worker.asked.written, [{ path: '.althar/canvases/flow/index.html', workspaceId: '', text: '<p>home</p>' }])
+          // The lead changes it there, and draws another: what a tool of its reads first brings both home, before it acts.
+          worker.rootFiles.set('.althar/canvases/flow/index.html', '<p>worker</p>')
+          worker.rootFiles.set('.althar/canvases/chart/index.html', '<p>chart</p>')
+          yield* lead.checkpoint
+          assert.strictEqual(readFileSync(join(root, '.althar/canvases/flow/index.html'), 'utf8'), '<p>worker</p>')
+          assert.strictEqual(readFileSync(join(root, '.althar/canvases/chart/index.html'), 'utf8'), '<p>chart</p>')
+          // One it removed there goes here too.
+          worker.rootFiles.delete('.althar/canvases/chart/index.html')
+          yield* lead.checkpoint
+          assert.isFalse(existsSync(join(root, '.althar/canvases/chart/index.html')))
+        }),
+      )
+    }),
 )
 
 it.live('makes the home’s canvases the worker’s, and never through a link', () =>
@@ -956,7 +1038,7 @@ it.live('makes the home’s canvases the worker’s, and never through a link', 
   }),
 )
 
-it.live('stops what runs in a folder before a move brings its work home, and keeps it there where that fails', () =>
+it.live('stops what runs in a folder as its task moves off, and keeps it there where its work isn’t all pushed', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
     const { ledger } = ledgerOf()
@@ -965,15 +1047,13 @@ it.live('stops what runs in a folder before a move brings its work home, and kee
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const scope = yield* Scope.make()
     yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '1'.repeat(32))).pipe(Scope.provide(scope))
-    // Its last work can't come home: the move is refused, what ran is stopped, and the folder stays there with the work.
-    worker.failing.patches = true
+    // What ran there since its last push isn't pushed: the move is refused, what ran is stopped, and the folder stays there
+    // with the work.
     const refused = yield* Effect.flip(service.closeFolder!({ workerId, worktree }))
-    assert.include(refused.message, 'its folder stays there')
+    assert.include(refused.message, 'so its folder stays there with it')
     assert.strictEqual(worker.asked.commandsStopped, 1)
     assert.deepStrictEqual(worker.asked.stopped, [])
     // While it moves, nothing more starts there.
@@ -983,7 +1063,7 @@ it.live('stops what runs in a folder before a move brings its work home, and kee
     )
     service.unbar!({ workerId, worktree })
     assert.isTrue(service.holds!({ workerId, projectId, worktree }))
-    // The person said to move from the last checkpoint: it closes all the same.
+    // The person said to move from its branch as it was last pushed: it closes all the same.
     assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }), { stopped: 0 })
     assert.isFalse(service.holds!({ workerId, projectId, worktree }))
     yield* waitFor(() => worker.asked.stopped.length === 1)
@@ -1000,8 +1080,6 @@ it.live('doesn’t let an opening under way as its task moves take hold', () =>
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -1040,18 +1118,21 @@ it.live('keeps a home canvas a worker couldn’t send, rather than taking it for
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* service.startCommand!({
-          ...run(api, 'ws_' + '5'.repeat(32), 'proc_' + '7'.repeat(32)),
-          opening: openingOf(api, 'ws_' + '5'.repeat(32), repositories),
+        const lead = yield* service.open({
+          workerId,
+          projectId,
+          workspaceId: 'ws_' + '5'.repeat(32),
+          providerId: 'codex',
+          worktree: api,
+          toolPort: 3200,
+          repositories,
         })
         worker.rootFiles.set('.althar/canvases/flow/index.html', '<p>worker</p>')
         worker.failing.reads.add('.althar/canvases/flow/style.css')
-        yield* service.checkpointWorktree!({ workerId, projectId, worktree: api })
+        yield* lead.checkpoint
         assert.strictEqual(readFileSync(join(root, '.althar/canvases/flow/index.html'), 'utf8'), '<p>worker</p>')
         assert.strictEqual(readFileSync(join(root, '.althar/canvases/flow/style.css'), 'utf8'), 'p{}')
       }),
@@ -1078,10 +1159,14 @@ it.live('says a folder its worker keeps is ahead of the home’s copy before it 
       () => worker.pool,
       () => ledger,
     )
-    // Its work there hasn't come home: neither a checkpoint nor a copy takes the home's as current.
+    // Its work there hasn't gone up: a push from there waits for the worker to come back with it, rather than taking the
+    // home's copy for all of it.
     assert.include(service.behind!(worktree), 'keeps the task’s folder there')
     assert.deepStrictEqual(service.away!(worktree), { workerId, why: 'kept' })
-    assert.include((yield* Effect.flip(service.checkpointWorktree!({ workerId, projectId, worktree }))).message, 'keeps the task’s folder')
+    const pushing = yield* Effect.forkChild(service.pushFrom!(push(worktree)))
+    yield* Effect.yieldNow
+    assert.isUndefined(pushing.pollUnsafe())
+    yield* Fiber.interrupt(pushing)
     // Not taken up before the home's tools are known, nor stopped meanwhile.
     assert.strictEqual(service.kept!.wants(workerId, assignment), 'wait')
     // The worker stopped keeping it: said, and still said by a home started afresh.
@@ -1105,8 +1190,6 @@ it.live('stops a folder let go while its worker was away once it is back, rather
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     service.homeTools!(3200)
     let runId = ''
@@ -1115,12 +1198,15 @@ it.live('stops a folder let go while its worker was away once it is back, rather
         yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '5'.repeat(32)))
         runId = [...folders.keys()][0] ?? ''
         outstanding.push({ runId, workspaceId })
-        // The worker drops out: it keeps the run going, and what was done there since its last checkpoint with it.
+        // The worker drops out: it keeps the run going, and what was done there since its branch was last pushed with it.
         worker.away.add(runId)
-        worker.failing.patches = true
       }),
     )
-    // Stopped here as asked, and its folder let go: the stop can't reach the worker, so it is owed, and said.
+    // Stopped here as asked, it stays the task's, the worker keeping it with its work.
+    assert.isTrue(service.holds!({ workerId, projectId, worktree }))
+    assert.isUndefined((JSON.parse(folders.get(runId) ?? '{}') as { letGo?: boolean }).letGo)
+    // Its task settles, and its folder is let go: the stop can't reach the worker, so it is owed, and said.
+    service.settleFolders!([worktree])
     yield* waitFor(() => (JSON.parse(folders.get(runId) ?? '{}') as { letGo?: boolean }).letGo === true)
     assert.include(service.behind!(worktree), 'stops once it’s back')
     const assignment: AgentRunAssignment = { runId, projectId, workspaceId, providerId: '' }
@@ -1133,34 +1219,27 @@ it.live('stops a folder let go while its worker was away once it is back, rather
     )
     assert.isUndefined(after.kept!.wants(workerId, assignment))
     assert.include(after.behind!(worktree), 'stops once it’s back')
-    // Stopped there: what was done after didn't come home, which is said.
+    // Stopped there: what wasn't pushed from there didn't come into the task, which is said.
     outstanding.length = 0
     folders.delete(runId)
-    assert.include(service.behind!(worktree), 'didn’t come home')
+    assert.include(service.behind!(worktree), 'what wasn’t pushed from there didn’t come into the task')
   }),
 )
 
-it.live('lands a sync a restart cut short as it lands, and lets a settled task’s folder go at once', () =>
+it.live('lets a settled task’s folder taken up after a restart go at once, its work there not pushed', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
     const { ledger, folders } = ledgerOf()
     const worktree = repository()
     const workspaceId = 'ws_' + '4'.repeat(32)
     const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree }).toString().trim()
-    const head = git('rev-parse', 'HEAD')
-    const base = git('rev-parse', 'HEAD^{tree}')
-    // The home went as it took in a change: the checkout has it, the record says only that it was being taken in.
-    writeFileSync(join(worktree, 'landed.txt'), 'from the worker\n')
-    git('add', '-A')
-    const landed = git('write-tree')
-    git('reset', '--quiet')
     const runId = 'war_' + 'd'.repeat(32)
     folders.set(
       runId,
       JSON.stringify({
         projectId,
         workspaceId,
-        entries: [{ worktree, directory: '', base: { head, tree: base }, pending: { head, tree: landed } }],
+        entries: [{ worktree, directory: '', base: { head: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}') } }],
       }),
     )
     const service = workerExecution(
@@ -1168,25 +1247,15 @@ it.live('lands a sync a restart cut short as it lands, and lets a settled task�
       () => ledger,
       undefined,
       Duration.hours(1),
-      Duration.hours(1),
     )
     service.homeTools!(3200)
-    const asked: Array<string> = []
-    const agent = worker.agentOf(runId, '/worker/kept')
-    const watched: WorkerAgentProcess = {
-      ...agent,
-      readPatch: async (tree, from) => {
-        asked.push(tree)
-        return agent.readPatch(tree, from)
-      },
-    }
-    service.kept!.taken(workerId, { runId, projectId, workspaceId, providerId: '' }, watched)
-    yield* waitFor(() => asked.length > 0)
-    // Its next sync starts from what landed, not from before it.
-    assert.strictEqual(asked[0], landed)
-    // Its task settles: held for nothing now, it closes at once.
+    service.kept!.taken(workerId, { runId, projectId, workspaceId, providerId: '' }, worker.agentOf(runId, '/worker/kept'))
+    yield* waitFor(() => service.holds!({ workerId, projectId, worktree }))
+    // Its task settles: held for nothing now, and nothing of it to keep there, it closes at once, pushed or not.
     service.settleFolders!([worktree])
     yield* waitFor(() => worker.asked.stopped.includes(runId))
+    assert.isFalse(service.holds!({ workerId, projectId, worktree }))
+    assert.deepStrictEqual(worker.asked.pushes, [])
   }),
 )
 
@@ -1199,8 +1268,6 @@ it.live('refuses a move while what runs in the folder isn’t confirmed stopped,
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const scope = yield* Scope.make()
     yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '8'.repeat(32))).pipe(Scope.provide(scope))
@@ -1210,6 +1277,7 @@ it.live('refuses a move while what runs in the folder isn’t confirmed stopped,
     worker.failing.stops = false
     service.unbar!({ workerId, worktree })
     yield* Scope.close(scope, Exit.void)
+    yield* service.pushFrom!(push(worktree))
     yield* waitFor(() => worker.asked.stopped.length === 1)
     // Moved to the home: a start that read its old place doesn't open it on the worker.
     service.placed!({ worktrees: [worktree], workerId: null })
@@ -1222,56 +1290,6 @@ it.live('refuses a move while what runs in the folder isn’t confirmed stopped,
     service.placed!({ worktrees: [worktree], workerId })
     yield* Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + 'b'.repeat(32))))
     assert.strictEqual(worker.asked.runs.length, 2)
-  }),
-)
-
-it.live('takes up a sync a restart cut short after its files and before its commits from where it got to', () =>
-  Effect.gen(function* () {
-    const worker = newerWorker()
-    const { ledger, folders } = ledgerOf()
-    const worktree = repository()
-    const workspaceId = 'ws_' + '7'.repeat(32)
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree }).toString().trim()
-    const head = git('rev-parse', 'HEAD')
-    const base = git('rev-parse', 'HEAD^{tree}')
-    // Its files landed; its commit, which would have moved HEAD, hadn't.
-    writeFileSync(join(worktree, 'committed.txt'), 'from a worker commit\n')
-    git('add', '-A')
-    const landed = git('write-tree')
-    git('reset', '--quiet')
-    const runId = 'war_' + 'e'.repeat(32)
-    folders.set(
-      runId,
-      JSON.stringify({
-        projectId,
-        workspaceId,
-        entries: [{ worktree, directory: '', base: { head, tree: base }, pending: { head: 'c'.repeat(40), tree: landed } }],
-      }),
-    )
-    const service = workerExecution(
-      () => worker.pool,
-      () => ledger,
-      undefined,
-      Duration.hours(1),
-      Duration.hours(1),
-    )
-    service.homeTools!(3200)
-    const asked: Array<{ tree: string; head: string }> = []
-    const agent = worker.agentOf(runId, '/worker/kept')
-    service.kept!.taken(
-      workerId,
-      { runId, projectId, workspaceId, providerId: '' },
-      {
-        ...agent,
-        readPatch: async (tree, from) => {
-          asked.push({ tree, head: from })
-          return agent.readPatch(tree, from)
-        },
-      },
-    )
-    yield* waitFor(() => asked.length > 0)
-    // Its files as landed, from the commit the checkout is still at: the worker sends the commit again.
-    assert.deepStrictEqual(asked[0], { tree: landed, head })
   }),
 )
 
@@ -1348,8 +1366,6 @@ it.live('says a worker that runs tasks side by side is free while it works, and 
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const one = 'ws_' + 'a'.repeat(32)
     const release = service.reserve!(workerId, one)
@@ -1408,8 +1424,6 @@ it.live('opens a lead in a folder of its own beside a command’s, joins it agai
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const lead = { workerId, projectId, workspaceId, providerId: 'codex', worktree, toolPort: 3200 }
     yield* Effect.scoped(
@@ -1466,8 +1480,6 @@ it.live('keeps a task’s folder its own while its worker’s connection is down
     const service = workerExecution(
       () => worker.pool,
       () => ledger,
-      undefined,
-      Duration.hours(1),
     )
     const lead = { workerId, projectId, workspaceId, providerId: 'codex', worktree, toolPort: 3200 }
     yield* Effect.scoped(
@@ -1540,8 +1552,6 @@ it.live(
       const service = workerExecution(
         () => older,
         () => ledger,
-        undefined,
-        Duration.hours(1),
       )
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -1569,53 +1579,10 @@ it.live(
           )
         }),
       )
-      // None of its tasks at work there now, nor any outstanding: taken out, once its folder there has closed.
+      // None of its tasks at work there now, nor any outstanding: taken out, once its work there is pushed and its folder has
+      // closed.
+      yield* service.pushFrom!(push(worktree))
       yield* waitFor(() => worker.asked.stopped.length === 1)
       yield* service.revoke!(workerId)
     }),
-)
-
-it.live('keeps a folder’s last landed state where a restart came before its sync landed anything', () =>
-  Effect.gen(function* () {
-    const worker = newerWorker()
-    const { ledger, folders } = ledgerOf()
-    const worktree = repository()
-    const workspaceId = 'ws_' + '2'.repeat(32)
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree }).toString().trim()
-    const head = git('rev-parse', 'HEAD')
-    const base = git('rev-parse', 'HEAD^{tree}')
-    const runId = 'war_' + '2'.repeat(32)
-    folders.set(
-      runId,
-      JSON.stringify({
-        projectId,
-        workspaceId,
-        entries: [{ worktree, directory: '', base: { head, tree: base }, pending: { head: 'c'.repeat(40), tree: 'd'.repeat(40) } }],
-      }),
-    )
-    const service = workerExecution(
-      () => worker.pool,
-      () => ledger,
-      undefined,
-      Duration.hours(1),
-      Duration.hours(1),
-    )
-    service.homeTools!(3200)
-    const asked: Array<string> = []
-    const agent = worker.agentOf(runId, '/worker/kept')
-    service.kept!.taken(
-      workerId,
-      { runId, projectId, workspaceId, providerId: '' },
-      {
-        ...agent,
-        readPatch: async (tree, from) => {
-          asked.push(tree)
-          return agent.readPatch(tree, from)
-        },
-      },
-    )
-    yield* waitFor(() => asked.length > 0)
-    // Nothing of it landed: taken up from before it, the worker sends it all again.
-    assert.strictEqual(asked[0], base)
-  }),
 )
