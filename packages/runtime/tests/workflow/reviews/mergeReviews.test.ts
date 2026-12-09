@@ -6,9 +6,10 @@ import { basename, dirname, join } from 'node:path'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Option, Schema } from 'effect'
+import { Deferred, Duration, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from '../../../src/kit/background/background'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -230,6 +231,39 @@ describe('the review after a merge, in the same task', () => {
       // As if the launch stopped between hearing the merge and owing its review: the merge is read again, and it is owed.
       yield* sql`DELETE FROM merge_reviews WHERE url = ${task.url}`
       yield* (yield* FastLane).retryPendingReviews()
+      yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('lets its reviewer go once it reported, but not the next reviewer started on its thread meanwhile', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* smallChange(working, '[review:pass]')
+      yield* mergeIt(bare, github, task.taskId)
+      yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+      const reviewer = (yield* reviewerThread(task.taskId)) ?? assert.fail('no reviewer thread')
+      // Its turn over, its reviewer is let go once it is idle: by then the review of the merge read again runs on its thread.
+      const [first] = yield* until(
+        turns(reviewer),
+        ([turn]) => turn !== undefined && turn.state !== 'pending' && turn.state !== 'delivered',
+      )
+      const next = yield* Deferred.make<void>()
+      yield* sessions.gateTurns((agent, work) =>
+        Effect.as(agent.threadId === reviewer ? Effect.andThen(Deferred.await(next), work(Effect.void)) : work(Effect.void), true),
+      )
+      yield* sql`DELETE FROM merge_reviews WHERE url = ${task.url}`
+      yield* (yield* FastLane).retryPendingReviews()
+      const again = yield* sessions.running(reviewer)
+      assert.isTrue(Option.isSome(again) && again.value.sessionId !== first?.providerSessionId)
+      // What the first reviewer left goes, and the second, idle until its turn begins, stays.
+      yield* until((yield* Background).running, (all) => !all.some((work) => work.name === 'MergeReviews.done'))
+      assert.deepStrictEqual(
+        Option.map(yield* sessions.running(reviewer), (live) => live.sessionId),
+        Option.map(again, (live) => live.sessionId),
+      )
+      yield* Deferred.succeed(next, undefined)
       yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
