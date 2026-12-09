@@ -26,16 +26,15 @@ progress.
   the bench runs on a Mac as it is.
 - **0.2 Per agent.** A scripted agent at work makes about 550 commits and
   480 change rows a minute, 70% of them `thread_item`. At 160 agents
-  each makes a little over a quarter of what it made at 8 in the same run,
-  as the runtime slows them. SQL for a
-  person's own store is below.
-- **0.3 A card's reads.** Sessions is the busiest, about 6.6 reads a
-  card; its rules read the time about 2.4 times a card (the first pass's
-  20 were the store's own reads of it).
-  Five reads the log doesn't hold: the time, Sessions' state in memory, a
-  pull request about to open, Busy's places and workers, and git. A git
-  look at 300,000 files takes 0.2 to 0.4 s a command, 0.7 s under load;
-  the runtime runs about 0.34 a tool call of each of a look's commands.
+  each makes about a quarter of what it made at 8 in the same run, as the
+  runtime slows them. SQL for a person's own store is below.
+- **0.3 A card's reads.** Sessions is the busiest, about 6.6 reads a card;
+  its rules read the time about 2.4 times a card (the first pass's 20 were
+  most likely the store's own reads of it). Five reads the log doesn't
+  hold: the time, Sessions' state in memory, a pull request about to open,
+  Busy's places and workers, and git. A git look at 300,000 files takes
+  0.2 to 0.4 s a command, 0.7 s under load; the runtime runs about 0.34 a
+  tool call of each of a look's commands.
 - **0.5 A project in memory.** 7,920 to 8,984 objects: 2.7 to 3.3 MB of
   JSON, 4.6 to 5.5 MB of heap, with 11 or 163 tasks open. Items are 84 to
   87% of it; tasks and cards are 0.3 to 0.5 MB. Objects load in 22 to 26
@@ -47,10 +46,12 @@ progress.
   takes about 5% of a core: the cost is the runtime's own work on each
   change, cards worked out again above all. The writer isn't the limit,
   and nothing measured says the language is.
-- **Sync 0.1.** A change reaches a window in about 25 ms. A screen shows
-  it 0.1 to 6 s later, as it reads the screen again. Each window is sent
-  about 2.3 MB a minute of the feed, and each window up to 4 adds 3.4 s
-  of read time a second to the runtime. At 8 windows it saturates.
+- **Sync 0.1.** A change reaches a window in about 20 to 26 ms, with up
+  to 8 windows. A screen shows it 0.1 to 3 s later, as it reads the
+  screen again. Each window is sent about 2.8 MB a minute of the feed,
+  and adds about 5 read calls and 7 s of read time a second; at 8
+  windows the runtime held its commits this time, where the first pass
+  saw them fall by a quarter.
 
 ## How it was run
 
@@ -63,15 +64,19 @@ progress.
     `ALTHAR_RAMP_SECONDS`. A rename, a board and a task opened again are
     timed at most once a second meanwhile, each after the one before
     answered, or those `ALTHAR_RAMP_PROBES` names.
-    `ALTHAR_PHASES=` (empty) runs the ramp alone.
+    `ALTHAR_PHASES=` (empty) runs the ramp alone. `ALTHAR_RAMP_STILL=1`
+    holds each step again with the windows still, and `ALTHAR_RAMP_QUIET`
+    has each step wait for the machine to be quiet, and taken again where
+    it wasn't.
   - `ALTHAR_PROJECTS`: projects the agents share, as evenly as they go.
   - `ALTHAR_PLACES`: the places among agents at work. The tests' roomy
     machine gives 16, Althar's most (`MOST_AT_ONCE`); the run lifts the cap
     with a mock, and the runtime is unchanged. Whether 160 agents need it
     isn't shown: places are taken as an agent starts, and a run with 12
     agents and 4 places had 10.7 in a turn at once.
-  - `ALTHAR_COUNT_READS=1`: every read a screen makes of Sessions, Busy,
-    Changes and the time, by the module that made it
+  - `ALTHAR_COUNT_READS=1`: every read a screen makes of Sessions, Busy
+    and Changes, and every read of the time in the runtime, by the module
+    on the stack, else by the reading fiber's span
     (`tests/real/cardReads.ts`).
   - `ALTHAR_OBJECTS=1`: the project as objects
     (`tests/real/objects.ts`).
@@ -199,7 +204,10 @@ Settings: `ALTHAR_COMMIT_SECONDS` (3), `ALTHAR_COMMIT_BATCHES`
 `ALTHAR_COMMIT_WAYS` (`sqlite,store`), `ALTHAR_STRESS` (`cores,disks`, as
 the responsiveness run reads it), `ALTHAR_COMMITS_OUT`
 (`test-results/commits.json`). The disk-only rows are
-`ALTHAR_STRESS=0,2 ALTHAR_COMMIT_LOADS=busy`.
+`ALTHAR_STRESS=0,2 ALTHAR_COMMIT_LOADS=busy`. The second pass ran each
+way and load apart (`ALTHAR_COMMIT_WAYS=store ALTHAR_COMMIT_LOADS=idle`,
+and so on), each about 35 seconds, and took a part again where something
+else ran during it.
 
 **On a Mac,** the same command adds a third setting, FULL with
 `fullfsync` and `checkpoint_fullfsync`, as the "FULL, fullfsync" rows. For
@@ -237,7 +245,8 @@ store's spans: a transaction that wrote, or a write outside one.
 
 Read-only transactions, 1,100 in the 45 seconds, are left out.
 `mutation_receipt` and some of `task` are the run's own rename, made at
-most once a second, each after the one before answered. In all, 8 agents made 73 commits and 64 change log rows a second.
+most once a second, each after the one before answered. In all, 8 agents
+made 73 commits and 64 change log rows a second.
 
 How the rate holds with more agents is in [0.7](#07-a-runtime-at-a-teams-size).
 
@@ -573,10 +582,10 @@ project with more than one long thread; the client store's indexes.
 
 **What:** 160 scripted agents, each on a task of its own, given work in
 steps of 8, 40, 80 and 160, each step held 30 seconds. Two windows and the
-edge followed the feed, and a rename was timed at most once a second. First on one
-project, then across ten in one runtime. The store was the run's, with
-100,000 changes rather than a million, to keep seeding the 160 tasks to
-about 8 minutes. The places were lifted to 170 (`ALTHAR_PLACES`).
+edge followed the feed, and a rename was timed at most once a second.
+First on one project, then across ten in one runtime. The store was the
+run's, with 100,000 changes rather than a million, to keep seeding the 160
+tasks to about 8 minutes. The places were lifted to 170 (`ALTHAR_PLACES`).
 
 The budgets (`tests/real/budgets.ts`): a call's p95 within 100 ms, the
 event loop's p99 within 50 ms and its longest within 100 ms.
@@ -590,14 +599,14 @@ every step below ran alone. The runtime was the tree as it then stood,
 with step 1.1's log places in progress.
 
 The scripted agents use the in-process transport (`InProcess`): their
-timers and the chunks they stream run on the runtime's own event loop,
-the one measured. What they cost by themselves was measured apart, with
-the storm's loop alone (`storm.ts`'s turn, writing to a stream that is
-read and dropped, in a process of its own): 62 agents streaming 4,100 chunks a second took 4.8% of a core,
-about 12 µs a chunk, and 8 agents 3%. What the runtime does with what
-they stream is the rest, and real agents would ask it of the runtime as
-well, through a process's pipe rather than in memory, but more slowly
-than these.
+timers and the chunks they stream run on the runtime's own event loop, the
+one measured. What they cost by themselves was measured apart, with the
+storm's loop alone (`storm.ts`'s turn, writing to a stream that is read
+and dropped, in a process of its own): 62 agents streaming 4,100 chunks a
+second took 4.8% of a core, about 12 µs a chunk, and 8 agents 3%. What the
+runtime does with what they stream is the rest, and real agents would ask
+it of the runtime as well, through a process's pipe rather than in memory,
+but more slowly than these.
 
 "A change heard" is the first window's; the second's was within about
 10% at the median. A screen's "shown" counts only changes heard in its
@@ -749,60 +758,66 @@ each window the run counts:
   the read that shows it. It includes the window's own pacing: it gathers
   changes for 60 ms, and reads each screen one at a time.
 
+These are of the second pass: each run's step waited for the machine to
+be quiet, and the one-window run's was taken twice, as another helper's
+build overlapped the first. Its runtime had step 1.1's work in progress.
+
 **Per window** (the first window, on the project's screen; the reads of
 the second, on the thread, in brackets). "Heard" and "Shown: projects"
 are the slowest window's, by its median; the other columns are the
-first window's. Bytes were counted as the JSON's characters, which are
-near its bytes, as it is nearly all ASCII; the harness now counts bytes.
+first window's. Bytes are the JSON's bytes.
 
 | Windows | Reads per change | KB a minute: sent, read | Heard, median / p95 | Shown: projects | Shown: coordinator | Shown: board |
 |---:|---:|---|---|---|---|---|
-| 1 | 0.17 | 2,429, 2,544 | 25 / 99 ms | 136 / 272 ms | 1.2 / 2.2 s | 1.7 / 4.7 s |
-| 2 | 0.17 (0.05) | 2,276, 2,212 (1,151) | 26 / 110 ms | 161 / 287 ms | 1.4 / 2.5 s | 2.2 / 4.0 s |
-| 4 | 0.13 (0.05) | 2,209, 1,316 (1,123) | 27 / 93 ms | 190 / 390 ms | 1.3 / 2.9 s | 4.4 / 6.8 s |
-| 8 | 0.09 (0.03) | 1,642, 642 (1,002) | 47 / 191 ms | 552 / 2,044 ms | 2.7 / 8.0 s | 6.4 s, one read |
+| 1 | 0.14 | 2,760, 1,677 | 22 / 83 ms | 131 / 252 ms | 1.8 / 3.3 s | 3.1 / 7.7 s |
+| 2 | 0.17 (0.05) | 3,153, 2,191 (188) | 19 / 66 ms | 133 / 241 ms | 1.0 / 2.6 s | 1.9 / 4.1 s |
+| 4 | 0.16 (0.05) | 2,781, 1,838 (157) | 26 / 109 ms | 168 / 383 ms | 1.4 / 2.8 s | 1.9 / 5.9 s |
+| 8 | 0.14 (0.04) | 2,870, 1,478 (119) | 26 / 94 ms | 226 / 611 ms | 1.9 / 4.2 s | 2.6 / 5.0 s |
 
-At 8 windows the first window's board answered once in the 45 seconds,
-so its figure is one read. The thread's window was shown one change in
-every run, so its "shown" is one sample, and is left out.
-
-**Shown times carried across steps.** A change a screen hadn't shown when
-a step began was counted when the next step's read showed it, measured
-from the change. In these runs the ramp's one step follows the idle
-phase, which changes little, so few carried over; in 0.7's steps it lengthens the
-coordinator's and the projects' times, which is how the coordinator
-"shows" in 83 s in a 30-second step. The harness now counts only changes
-heard in the step (`tests/real/window.ts`); 0.7's rerun is to say how
-much it moved.
-
-The edge read under one read in a hundred changes, and showed the home 3
-to 6 seconds after a change.
+The board was shown 15 to 25 times in each run. The thread's window was
+shown one change in every run, so its "shown" is one sample, and is left
+out. The edge read under one read in a hundred changes, and showed the
+home 2.7 to 3.8 seconds after a change.
 
 **The runtime, for all its windows:**
 
 | Windows | Read calls a second | Their time, summed | Statements' time, summed | Commits a second | Loop p99 | A board read, median |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1 | 12.0 | 11.2 s/s | 6.4 s/s | 73 | 70 ms | 1.4 s |
-| 2 | 14.5 | 13.5 s/s | 7.7 s/s | 72 | 75 ms | 1.5 s |
-| 4 | 23.6 | 21.5 s/s | 12.3 s/s | 73 | 58 ms | 3.3 s |
-| 8 | 23.3 | 72.9 s/s | 49.1 s/s | 55 | 109 ms | 4.0 s |
+| 1 | 9.4 | 13.1 s/s | 3.8 s/s | 72 | 56 ms | 2.6 s |
+| 2 | 17.0 | 10.8 s/s | 5.2 s/s | 84 | 50 ms | 1.6 s |
+| 4 | 28.5 | 25.6 s/s | 10.8 s/s | 75 | 60 ms | 2.2 s |
+| 8 | 45.7 | 60.8 s/s | 30.6 s/s | 75 | 60 ms | 2.0 s |
 
 Summed times count reads that overlap, waits for a reader included, so
 they pass a second a second.
 
+**Against the first pass,** which ran at `f9f55da9` on a machine to
+itself, but counted the JSON's characters and let shown times carry from
+the phase before: the heard and shown times are alike up to 4 windows.
+At 8, the first pass saw heard double (47 / 191 ms), the board shown
+once, and commits fall from 73 to 55 a second with the loop's p99 at
+109 ms; this pass saw none of that. The thread's window read about
+1,100 KB a minute then and 120 to 190 now, and each window is sent a
+fifth more of the feed: the runtime here had 1.1's work in progress,
+which changes the feed (`feed.ts`), and which change did it, this run
+can't say.
+
 **What it says:**
 
-- **A change reaches a window in about 25 ms,** at p95 about 100 ms, with
-  up to 4 windows. At 8 windows it doubles.
+- **A change reaches a window in about 20 to 26 ms,** at p95 under
+  110 ms, with up to 8 windows.
 - **The time to show it is the time to read a screen again.** The board's
-  read takes 1.4 s with 8 agents at work, and a change waits for the read
-  under way and the next. The feed is not the delay.
-- **Each window adds about 3.9 read calls a second and 3.4 s of read time
-  a second,** up to 4. At 8 the runtime saturates: read time triples,
-  commits fall by a quarter, and the agents slow with them.
-- **Bytes are dominated by the feed:** about 2.3 MB a minute a window,
-  some 600 bytes a change, whatever the window shows. Reads add 0.6 to 2.5
-  MB a minute. A store of objects would read none of this again.
+  read takes about 2 s with 8 agents at work, and a change waits for the
+  read under way and the next. The feed is not the delay.
+- **Each window adds about 5 read calls a second and 7 s of read time a
+  second** (9.4 to 45.7 calls and 13 to 61 s from 1 window to 8). At 8
+  windows, the reads' summed time is 61 seconds a second, most of it
+  waiting for a store reader, but commits and the loop held, unlike the
+  first pass. Where 8 windows' reads tip the runtime over lies close to
+  this machine's spread.
+- **Bytes are dominated by the feed:** about 2.8 MB a minute a window,
+  some 730 bytes a change, whatever the window shows. Reads add 0.1 to
+  2.2 MB a minute. A store of objects would read none of this again.
 - The thread's window was on the long task, which isn't at work, so its
   "shown" is of one change. A window on a thread at work wasn't measured.
 - **"Heard" includes the commit.** It starts as the ledger notes the
@@ -817,7 +832,8 @@ cd packages/runtime && ALTHAR_WINDOWS=4 ALTHAR_PHASES=idle ALTHAR_REPEATS=1 \
   ALTHAR_RAMP_SECONDS=45 ALTHAR_AGENTS=8 bun run test:responsiveness
 ```
 
-The "sync" rows of the run's results hold each window's figures.
+The "sync" rows of the run's results hold each window's figures. The
+second pass added `ALTHAR_RAMP_QUIET`, as 0.7's did.
 
 **Not measured:** the phone's part, through the relay; a real Electron
 window, whose renderer also has to draw; windows on other machines.
