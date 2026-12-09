@@ -13,7 +13,7 @@ import { initializeHome } from '../../src/home/home'
 import { reserveDatabase } from '../../src/updates/reservation'
 import { recoverBeforeStart, runUpdateQueue } from '../../src/updates/controller'
 import { loadInstallation, processStamp, readState, saveState, writeJSON, type Transaction } from '../../src/updates/store'
-import { fixtureFiles, updateFixture, NEXT_VERSION } from '../updates/updateFixture'
+import { fixtureFiles, updateFixture, NEXT_VERSION, OTHER_API_VERSION } from '../updates/updateFixture'
 
 const ioFor = (root: string) => {
   const output: string[] = []
@@ -189,7 +189,7 @@ describe('operator update commands', () => {
   })
 
   it('reports refusals and rejects running the queue outside its service lock', async () => {
-    const at = await updateFixture({ apiVersion: 2 })
+    const at = await updateFixture({ apiVersion: OTHER_API_VERSION })
     const { io } = ioFor(at.root)
     const parse = (args: string[]) => parseOptions([...args, '--installation', at.root], {}, at.directory)
     const services = { ...at.services, kick: async () => runUpdateQueue(at.root, at.dependencies) }
