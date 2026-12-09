@@ -4,7 +4,7 @@ import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
-import { listenLocalApi } from './api/clients/apiSocket'
+import { listenLocalApi, type LocalApiOptions } from './api/clients/apiSocket'
 import { Connectivity } from './connections/connectivity'
 import { CloudAccount, type CloudAnswer } from './connections/cloudAccount'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
@@ -58,7 +58,7 @@ export interface Host {
    */
   readonly serve: (port: PortLike, role: 'window' | 'command_line' | 'internal') => Effect.Effect<never>
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
-  readonly listenLocal: (profile: string, networkFingerprint?: string) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
+  readonly listenLocal: (profile: string, options?: LocalApiOptions) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
   /** The HTTPS listener paired devices reach the home on, until its scope closes. */
   readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<{ port: number }, ApiError, Scope.Scope>
   /**
@@ -95,6 +95,11 @@ export interface Host {
   readonly online: (online: boolean) => Effect.Effect<void>
   /** Whether the load meter is on, as the host keeps it: only then does the runtime read the computer on its own. */
   readonly meter: (on: boolean) => Effect.Effect<void>
+  /**
+   * Whether the person's Althar account is on, as the host's feature flag says (off until accounts ship): off, nothing
+   * reaches Althar Cloud, and a session kept from before stays for when it is on again.
+   */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
   /** What usage data says happened, as it happens (ADR-036), for the host to send while the person allows it. */
   readonly usage: UsageData['Service']['events']
   /** What the runtime kept to what it belonged to and carried on past (ADR-047), for a handled crash report. */
@@ -154,7 +159,7 @@ export const startHost = (options: HostOptions) =>
       deviceId: instance.deviceId,
       toolPort: Context.get(context, ToolServer).port,
       serve: (port, role) => Layer.launch(connection(port, { kind: role })).pipe(Effect.provideContext(context)),
-      listenLocal: (profile, networkFingerprint) => listenLocalApi(profile, networkFingerprint).pipe(Effect.provideContext(context)),
+      listenLocal: (profile, given) => listenLocalApi(profile, given).pipe(Effect.provideContext(context)),
       listenNetwork: (given) => listenNetworkApi(given).pipe(Effect.provideContext(context)),
       serveRelay: (given) => serveRelay(given).pipe(Effect.provideContext(context)),
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
@@ -173,6 +178,7 @@ export const startHost = (options: HostOptions) =>
       allowFolder: (path) => Context.get(context, Folders).allow(path),
       online: (online) => Context.get(context, Connectivity).set(online),
       meter: (on) => Context.get(context, MachineLoad).meter(on),
+      accounts: (on) => Context.get(context, CloudAccount).turn(on),
       usage: Context.get(context, UsageData).events,
       failures: Context.get(context, Failures).events,
       settling: settling.pipe(Stream.provideContext(context)),

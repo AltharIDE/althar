@@ -19,6 +19,7 @@ import { runtimeFacts, runtimeNames } from './facts'
 import { agentsLog, stdoutLogger } from './logging'
 import { type Device, deviceHere } from './onDevice'
 import { phonesIn, tlsHere } from './phones'
+import { localSocket } from './localSocket'
 import { relayCloudOf, relayIn } from './relay'
 import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
@@ -175,6 +176,8 @@ const options = {
     ? {}
     : { storage: { profile, logs: process.env.ALTHAR_LOGS } }),
   accountsRoot: join(profile, 'accounts'),
+  // The person's Althar account, only where its feature flag is on, as the main process says (main/preferences/featureFlags.ts).
+  accounts: process.env.ALTHAR_ACCOUNTS === '1',
   // Pictures agents hand back and what commands print, by digest; the main process serves the pictures from here.
   artifactsRoot: join(profile, 'artifacts'),
   // Agents the person asked Althar to download, kept in the profile, never on their PATH.
@@ -248,6 +251,11 @@ interface ClientPort {
 }
 const early: Array<ClientPort> = []
 let accept = (port: Port, role: ClientPort['role']) => void early.push({ port, role })
+/* Whether the command line's socket is open, as the main process says, once the runtime can open it (localSocket.ts). */
+let socketReady: (change: (on: boolean) => Effect.Effect<void>) => void = () => {}
+const socket = new Promise<(on: boolean) => Effect.Effect<void>>((resolve) => {
+  socketReady = resolve
+})
 /* The runtime as its host has it, for the main process's requests to reach. */
 let isReady: (host: Host) => void = () => {}
 let readyNow = false
@@ -376,9 +384,8 @@ const program = Effect.gen(function* () {
   yield* Effect.logInfo('Runtime ready').pipe(Effect.annotateLogs({ version: options.appVersion, pid: process.pid }))
   // The log says when the runtime's thread ran late, and which window's calls took long (lag.ts), packaged or not.
   if (lagLogged()) yield* watchLag()
-  // Socket access is opt-in; its private descriptor grants only the restricted socket role.
-  if (process.env.ALTHAR_API_SOCKET === '1')
-    yield* host.listenLocal(profile).pipe(Effect.catch((error) => Effect.logWarning('The private local API could not start', error)))
+  // The command line's private socket, open unless the person turned it off, as the main process says (localSocket.ts).
+  socketReady(yield* localSocket(profile, host))
   yield* Effect.forkScoped(
     Stream.runForEach(host.usage, ({ event, at }) => Effect.sync(() => parent.postMessage({ type: 'usage', usage: event, usageAt: at }))),
   )
@@ -487,6 +494,11 @@ const tellOnline = (online: boolean) => void ready.then((host) => Effect.runProm
 /** Whether the meter is on, as the main process keeps it (`showLoad`): only then does the runtime read the computer on its own, for the trace. */
 const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(host.meter(on)))
 
+/** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
+const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
+/** Whether the command line reaches this home (`commandLine`), as the main process keeps it: the socket opens or shuts. */
+const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
+
 parent.on('message', (message) => {
   const data = message.data as {
     readonly type?: string
@@ -525,6 +537,8 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  if (data?.type === 'accounts' && typeof data.on === 'boolean') tellAccounts(data.on)
+  if (data?.type === 'command-line' && typeof data.on === 'boolean') tellCommandLine(data.on)
   // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
   // The person chose another place for new tasks' folders, or the default again (null).
   if (data?.type === 'task-root' && (data.chosen === null || (typeof data.chosen === 'string' && isAbsolute(data.chosen))))

@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
 import { AgentRequestFailed } from '@althar/provider-adapters'
-import { Cause, Duration, Effect, Exit } from 'effect'
+import { Cause, Duration, Effect, Exit, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
@@ -586,10 +586,12 @@ const wandering = {
   unbarred: [] as Array<string>,
   checkpointFails: true,
   closing: 'stops' as 'stops' | 'fails' | 'dies',
+  /** Not connected to the home now, as where its connection dropped. */
+  away: false,
 }
 const workers = {
   open: () => Effect.die('No worker opens here.'),
-  list: () => [workerOf(RUNNER_1, 'runner-1', ['small', 'large']), workerOf(RUNNER_2, 'runner-2', ['small'])],
+  list: () => [...(wandering.away ? [] : [workerOf(RUNNER_1, 'runner-1', ['small', 'large'])]), workerOf(RUNNER_2, 'runner-2', ['small'])],
   checkpointWorktree: () =>
     wandering.checkpointFails
       ? Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }))
@@ -603,12 +605,19 @@ const workers = {
   placed: (input: { readonly workerId: string | null }) => void wandering.placedOn.push(input.workerId),
   unbar: (input: { readonly workerId: string }) => void wandering.unbarred.push(input.workerId),
 }
+/** The same, with what the home knows of each worker it enrolled, connected now or not. */
+const enrolledToo = {
+  ...workers,
+  enrolled: () => [
+    { workerId: RUNNER_1, name: 'runner-1', connected: !wandering.away, busy: false, providers: ['claude-code'], projectIds: [] },
+  ],
+}
 
 describe('moving a task to and from workers', () => {
   it.live('moves it out, refuses a model the worker lacks and a worker not listed, and brings its work home as asked', () =>
     Effect.gen(function* () {
       // Each run starts from a fresh worker, as a repeated run does too.
-      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops' })
+      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops', away: false })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const sql = yield* SqlClient.SqlClient
@@ -635,8 +644,13 @@ describe('moving a task to and from workers', () => {
       assert.strictEqual(kept.steps[0]?.model, 'large')
       assert.strictEqual(kept.steps[0]?.effort, 'high')
 
-      // Back home, its checkpoint failing: it stays unless asked to move from its last turn.
-      assert.include(yield* refusal({ to: 'home' }), 'couldn’t bring its work home just now')
+      // Back home, its checkpoint failing while it is connected: its work there is the task's newest, so it stays, whatever
+      // is said of its last turn.
+      assert.include(yield* refusal({ to: 'home' }), 'runner-1 has work that hasn’t come home yet')
+      assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'runner-1 has work that hasn’t come home yet')
+      // Gone from the home, it stays unless asked to move from its last turn.
+      wandering.away = true
+      assert.include(yield* refusal({ to: 'home' }), 'runner-1 couldn’t bring its work home just now')
       // A folder that can't be closed keeps it there, in the words it gave, or in ours where it gave none.
       wandering.closing = 'fails'
       assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'It was busy writing.')
@@ -649,6 +663,49 @@ describe('moving a task to and from workers', () => {
       assert.include((home as { said: string }).said, 'Its work came along as its last turn on runner-1 brought it home, as asked.')
       assert.include((home as { said: string }).said, 'What it ran on runner-1 stopped with the move')
       assert.deepStrictEqual(wandering.placedOn.at(-1), null)
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => (wandering.away = false))),
+      Effect.provide(runtime(':memory:', {}, { workers: enrolledToo })),
+    ),
+  )
+
+  it.live('ends the session of a helper kept to be asked more, which starts again where it runs now', () =>
+    Effect.gen(function* () {
+      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: false, closing: 'stops' })
+      const sessions = yield* Sessions
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const places = makeTaskPlaces({ sessions })
+      const { project, task: made } = yield* task('Helped')
+      yield* accepted(made.taskId, { steps: STEPS })
+      // A helper's agent kept to be asked more, between its turns, on a thread of its own.
+      const other = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Kept' }),
+        projectId: project.projectId,
+        title: 'Kept',
+      })
+      yield* sessions.start({ threadId: other.threadId, agentId: 'claude-code' })
+      yield* until(sessions.running(other.threadId), (running) => Option.isSome(running) && !running.value.turnRunning)
+      const at = new Date().toISOString()
+      yield* sql`INSERT INTO helpers ${sql.insert({
+        id: 'hlp_kept',
+        taskId: made.taskId,
+        projectId: project.projectId,
+        threadId: other.threadId,
+        name: 'Kept',
+        brief: 'Look.',
+        agentId: 'claude-code',
+        state: 'done',
+        startedAt: at,
+        endedAt: at,
+      })}`
+      const out = yield* places.place({ taskId: made.taskId, to: RUNNER_1, actorId: instance.personId })
+      assert.strictEqual(out.kind, 'placed')
+      // Its agent here goes with the move: asked next, it starts again where the task runs now.
+      yield* until(sessions.running(other.threadId), Option.isNone)
+      const [still] = yield* sql<{ state: string; letGoAt: string | null }>`SELECT state, let_go_at FROM helpers WHERE id = 'hlp_kept'`
+      assert.deepStrictEqual([still?.state, still?.letGoAt], ['done', null])
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 })

@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { AgentExited, AgentRequestFailed, AgentStartFailed, type InProcessAgent } from '@althar/provider-adapters'
+import { AgentExited, AgentRequestFailed, AgentStartFailed, type InProcessAgent, OptionUnavailable } from '@althar/provider-adapters'
 import { fakeAgent } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Cause, Deferred, Duration, Effect, Exit, Layer } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Layer, Logger } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
@@ -15,6 +15,7 @@ import { type AgentEntry, Agents } from '../../../src/store/instance/config'
 import { Models } from '../../../src/agents/models/models'
 import { SignIns } from '../../../src/agents/accounts/signIns'
 import { SessionFailed } from '../../../src/kit/errors/errors'
+import { logLine } from '../../../src/kit/files/logFile'
 import { Sessions } from '../../../src/sessions/sessions'
 import { startsAgain } from '../../../src/agents/installs/startAgain'
 import { noReasonWords, signedOutWords } from '../../../src/store/words/words'
@@ -130,6 +131,78 @@ describe('an agent whose start fails', () => {
       assert.strictEqual(summaryOf(exit), signedOutWords)
     }),
   )
+})
+
+describe('the log of a start that failed', () => {
+  const logging = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+    const lines: Array<string> = []
+    return effect.pipe(
+      Effect.provide(Logger.layer([Logger.make((options) => void lines.push(logLine(options)))])),
+      Effect.map((value) => ({ value, lines })),
+    )
+  }
+
+  it.live('says why on the home, with what the agent answered', () =>
+    Effect.gen(function* () {
+      const { lines } = yield* logging(starting('claude-code', ['Not logged in · Please run /login']))
+      const line = lines.find((one) => one.includes('message="Agent could not start"')) ?? ''
+      assert.include(line, 'AgentRequestFailed: Not logged in')
+      assert.include(line, 'answer="{')
+    }),
+  )
+
+  it.live('says how an agent that exited as it started went, and what it wrote, with no credential in it', () => {
+    const exiting = changed((entry) => ({
+      ...entry,
+      transport: (cwd) => ({
+        _tag: 'Process',
+        // The test's own runtime, which every platform has, rather than a shell Windows doesn't.
+        spec: {
+          command: process.execPath,
+          args: ['-e', 'process.stderr.write("fatal: no config for OPENAI_API_KEY=sk-test1234567890\\n"); process.exit(3)'],
+        },
+        cwd,
+      }),
+    }))
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const { lines } = yield* logging(Effect.exit(sessions.start({ threadId: created.threadId, agentId: 'codex' })))
+      const line = lines.find((one) => one.includes('message="Agent could not start"')) ?? ''
+      assert.include(line, 'AgentExited: The agent exited with code 3.')
+      assert.include(line, 'fatal: no config for OPENAI_API_KEY=[REDACTED]')
+      assert.notInclude(lines.join('\n'), 'sk-test1234567890')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agents: exiting })))
+  })
+
+  it.live('takes a credential out of a start’s own reason, in the log and the record', () => {
+    const missing = withProgram('spawn failed: OPENAI_API_KEY=sk-test1234567890 codex')
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const { task: created } = yield* task()
+      const { value, lines } = yield* logging(Effect.exit(sessions.start({ threadId: created.threadId, agentId: 'codex' })))
+      const line = lines.find((one) => one.includes('message="Agent could not start')) ?? ''
+      assert.include(line, 'spawn failed: OPENAI_API_KEY=[REDACTED]')
+      assert.notInclude(lines.join('\n'), 'sk-test1234567890')
+      assert.notInclude(JSON.stringify(value), 'sk-test1234567890')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agents: missing })))
+  })
+
+  it('says why for each error a start fails with', () => {
+    const said = (error: Error) => Cause.pretty(Cause.fail(error))
+    assert.include(said(new AgentStartFailed({ command: 'codex', reason: 'spawn EAGAIN' })), 'AgentStartFailed: spawn EAGAIN')
+    assert.include(
+      said(new AgentExited({ code: null, signal: null, stderr: '', reason: 'The box came back without it.' })),
+      'AgentExited: The agent exited. The box came back without it.',
+    )
+    assert.include(said(new AgentExited({ code: 1, signal: null, stderr: '' })), 'The agent exited with code 1.')
+    assert.include(said(new AgentExited({ code: null, signal: 'SIGKILL', stderr: '' })), 'The agent exited on SIGKILL.')
+    assert.include(
+      said(new OptionUnavailable({ configId: 'model', value: 'x', available: ['y'] })),
+      'OptionUnavailable: model has no value x; it offers y.',
+    )
+    assert.include(said(new SessionFailed({ agentId: 'codex', reason: 'x', summary: 'It stopped.' })), 'SessionFailed: It stopped.')
+  })
 })
 
 /** The fake agents, each changed by `change`. */

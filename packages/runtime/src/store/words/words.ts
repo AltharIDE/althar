@@ -272,9 +272,9 @@ const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'Pu
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
-/** A disk without room for a task's folder, in the words a client says it by. */
+/** A disk without room for a task's folder, or a task's work its worker hasn't sent home, in the words a client says it by. */
 const noRoom = (error: unknown): string | undefined => {
-  const code = tagOf(error) === 'NoRoom' ? codeOf(error) : undefined
+  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotHome' ? codeOf(error) : undefined
   return code === undefined ? undefined : codeWords(code)
 }
 
@@ -308,6 +308,7 @@ export const words = (
       case 'ProjectRefused':
         return "Althar can't change the project that way."
       case 'DocumentRefused':
+      case 'TableRefused':
         return 'Althar can’t show that file here.'
       case 'ImageRefused':
         return "Althar can't send that image."
@@ -542,6 +543,7 @@ export const expected = new Set([
   'DraftChanged',
   'NoRoom',
   'CantMerge',
+  'NotHome',
   'NoChangeToOpen',
   'TaskRefused',
   'NotConnected',
@@ -557,6 +559,7 @@ export const expected = new Set([
   'RepositoryRefused',
   'ProjectRefused',
   'DocumentRefused',
+  'TableRefused',
   'ImageRefused',
   'FileRefused',
   'NotFound',

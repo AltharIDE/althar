@@ -17,8 +17,8 @@ use tonic::transport::Channel;
 
 use crate::{
     agent::{
-        AgentUnit, CHUNK_BYTES, COULD_NOT_START, Failure, LOST_LEASE, Provider, STOP_TIMEOUT,
-        Sender, local_deadline, send, stop_group, unit_write, update_unit_lease,
+        AgentUnit, CHUNK_BYTES, Failure, LOST_LEASE, Provider, STOP_TIMEOUT, Sender,
+        launch_failure, local_deadline, send, stop_group, unit_write, update_unit_lease,
     },
     agent_preview::forward_preview,
     agent_said::{HELD, HelperLink},
@@ -839,7 +839,7 @@ impl Command {
                         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
                             let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                             return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                                Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                                Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                                 None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                                 Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                             });
@@ -905,7 +905,7 @@ impl Command {
                     if size == 0 {
                         let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                         return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                            Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                             None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                             Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                         });
@@ -989,7 +989,7 @@ impl Command {
                     if size == 0 {
                         let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
                         return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                            Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
                             None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
                             Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
                         });

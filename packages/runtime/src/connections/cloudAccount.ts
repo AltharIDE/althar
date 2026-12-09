@@ -43,6 +43,11 @@ import { Secrets } from './secrets'
  * to another account) is never renewed, signed out or written to on its behalf, and what can't be taken back is done
  * only for the account the person asked it of. Signing out forgets the session here first, so this computer is
  * signed out at once whether or not the cloud can be reached, and then ends it there.
+ *
+ * All of it is behind a feature flag, off until accounts ship (`accounts` in the runtime's config, switched by the host
+ * as it runs). Off, nothing here reaches the cloud or touches what is kept: nobody reads as signed in, a sign-in doesn't
+ * start, each call about the account is refused as signed out, and the session, the device key and a sign-in that
+ * ended stay as they were, so turning it on again finds them, reads who is signed in, and goes on.
  */
 
 /** Where the account is, unless the host says otherwise. */
@@ -142,6 +147,7 @@ const Deletion = Schema.Struct({ dueAt: Schema.String })
 const UNREACHABLE = 'Althar couldn’t reach Althar Cloud. Check your connection, and try again.'
 const UNKEPT = 'Althar couldn’t keep this sign-in securely. Try again.'
 const LEFT = 'This sign-in was left.'
+const OFF = 'Althar accounts aren’t available yet.'
 const TAKEN = 'This computer was signed in to another Althar account before. Sign in again, and it signs in as new.'
 const REVOKED = 'This computer was removed from your account. Sign in again, and it signs in as new.'
 
@@ -281,6 +287,13 @@ export class CloudAccount extends Context.Service<
      * with the same person and another number is a new sign-in.
      */
     readonly session: Effect.Effect<number>
+    /** Whether accounts are on: a feature flag, off until they ship. Off, nothing here reaches the cloud. */
+    readonly on: Effect.Effect<boolean>
+    /**
+     * Turns accounts on or off, as the host's flag says, and tells the window and the relay as a change of the account.
+     * Off, a sign-in under way stops, and what is kept stays; on, who is signed in is read again at once.
+     */
+    turn(on: boolean): Effect.Effect<void>
   }
 >()('@althar/runtime/CloudAccount') {
   static readonly layer: Layer.Layer<CloudAccount, never, RuntimeConfig | Secrets | Live> = Layer.effect(
@@ -305,6 +318,10 @@ export class CloudAccount extends Context.Service<
       /** The person's picture, by its id at the cloud, as a `data:` URL: the current one only. */
       const pictures = new Map<string, string>()
       let made = 0
+      // Whether accounts are on (the feature flag): read before anything reaches the cloud or what is kept.
+      let on = config.accounts === true
+      /** `effect` while accounts are on; `otherwise` while they're off, which reaches nothing. */
+      const whileOn = <A, E>(effect: Effect.Effect<A, E>, otherwise: Effect.Effect<A, E>) => Effect.suspend(() => (on ? effect : otherwise))
       // A sign-in still under way when the runtime stops stops with it: its fiber is the layer's scope's, so it ends with it.
       yield* Effect.addFinalizer(() => Effect.sync(() => flows.clear()))
 
@@ -312,8 +329,17 @@ export class CloudAccount extends Context.Service<
       const changed = listeners<void>()
       const told = Effect.andThen(live.publish({ _tag: 'CloudAccount' }), changed.tell(undefined))
 
-      /** A call to the cloud's API, with JSON both ways. */
-      const ask = (path: string, init: Ask) =>
+      /** Whether accounts are on now, read at the moment something would reach the cloud or what is kept. */
+      const isOn = () => on
+      /** What a call answers that never went, as accounts are off: as if the cloud couldn't be reached, so nothing is kept of it. */
+      const NOT_ASKED: Answer = { ok: false, reason: null, status: null }
+
+      /**
+       * A call to the cloud's API, with JSON both ways: none while accounts are off, checked as it would go, so work begun
+       * before they were turned off reaches nothing after.
+       */
+      const ask = (path: string, init: Ask) => Effect.suspend(() => (isOn() ? asked(path, init) : Effect.succeed(NOT_ASKED)))
+      const asked = (path: string, init: Ask) =>
         Effect.tryPromise(async (): Promise<Answer> => {
           const response = await fetch(`${origin}/api${path}`, {
             method: init.method ?? 'POST',
@@ -384,7 +410,7 @@ export class CloudAccount extends Context.Service<
 
       /** The picture behind an id, fetched once: the cloud serves it to anyone, as it is the person's public face. True where it is new. */
       const fetchPicture = (avatar: string | null | undefined) =>
-        avatar == null || pictures.has(avatar)
+        avatar == null || pictures.has(avatar) || !isOn()
           ? Effect.succeed(false)
           : Effect.tryPromise(async () => {
               const response = await fetch(`${origin}/api/avatars/${encodeURIComponent(avatar)}`)
@@ -398,17 +424,19 @@ export class CloudAccount extends Context.Service<
 
       /**
        * Signed out without choosing to: the session and the device key forgotten (the cloud may have removed this
-       * computer, whose key then signs in nothing), who it was kept, and the window told. Inside the lock.
+       * computer, whose key then signs in nothing), who it was kept, and the window told. Inside the lock. Not while
+       * accounts are off: what is kept stays as it was, and turning them on finds out again.
        */
       const endHere = (why: Ended['why'], person: Me) =>
         Effect.gen(function* () {
+          if (!isOn()) return
           const at = new Date(yield* Clock.currentTimeMillis).toISOString()
           era += 1
           changes += 1
           yield* secrets.set(ENDED, JSON.stringify({ why, person, at, aside: false } satisfies Ended))
           yield* secrets.remove(SESSION)
           yield* secrets.remove(DEVICE_KEY)
-        }).pipe(Effect.ignore, Effect.andThen(told))
+        }).pipe(Effect.ignore, Effect.andThen(Effect.suspend(() => (isOn() ? told : Effect.void))))
 
       /** Asks the cloud for a new pair of tokens for a session, by its refresh token signed with the device key. */
       const renew = (session: Kept, key: KeyObject) =>
@@ -444,6 +472,11 @@ export class CloudAccount extends Context.Service<
        * while the cloud answered, it is dropped.
        */
       const fresh = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
+        // On a fiber of the account's own, holding the renewal's turn until it settles: whoever asked may stop waiting (the
+        // relay closing its attempt as accounts go off, say), but a renewal already sent is kept, as the cloud has taken
+        // the refresh token it used, which works only once.
+        Effect.flatMap(background.fork('CloudAccount.fresh', freshHere(force, on), scope), Fiber.join)
+      const freshHere = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
         renewing.withPermits(1)(
           Effect.gen(function* () {
             const { session, current } = yield* lock.withPermits(1)(Effect.map(kept, (found) => ({ session: found, current: era })))
@@ -481,6 +514,8 @@ export class CloudAccount extends Context.Service<
                   return 'ended' as const
                 }
                 if (renewed === null) return 'unreachable' as const
+                // Kept even where accounts were turned off as the cloud answered: it took the old refresh token, which works
+                // once, so this is the session from now on, for when they are on again.
                 yield* keep(renewed).pipe(Effect.catch(() => refused('refused')))
                 return renewed
               }),
@@ -558,6 +593,8 @@ export class CloudAccount extends Context.Service<
           Effect.gen(function* () {
             const session = yield* kept
             if (session === null) return yield* refused('signed_out')
+            // Accounts turned off while the cloud answered: what it said isn't kept.
+            if (!isOn()) return session.person
             if (on.era !== era || (since !== undefined && since !== changes)) return session.person
             const person = change(session.person)
             yield* keep({ ...session, person }).pipe(Effect.catch(() => refused('refused')))
@@ -576,15 +613,13 @@ export class CloudAccount extends Context.Service<
         if (newPicture || JSON.stringify(held.session.person) !== JSON.stringify(person)) yield* told
       })
 
+      /** Who is signed in, read again where anyone is: nothing while accounts are off. */
+      const refresh = Effect.gen(function* () {
+        if (on && (yield* kept) !== null) yield* readMe
+      }).pipe(Effect.ignore)
+
       // While signed in, as the runtime starts and every quarter of an hour: who they are, and whether they still are.
-      yield* background.every(
-        'CloudAccount.refresh',
-        CLOUD_REFRESH,
-        Effect.gen(function* () {
-          if ((yield* kept) !== null) yield* readMe
-        }).pipe(Effect.ignore),
-        { first: 'now', scope },
-      )
+      yield* background.every('CloudAccount.refresh', CLOUD_REFRESH, refresh, { first: 'now', scope })
 
       /** Signs in by a code: asks for it, shows it, opens its page, then polls until the browser confirms it or it ends. */
       const signIn = (flow: Flow) =>
@@ -649,6 +684,11 @@ export class CloudAccount extends Context.Service<
             const me = asked.ok ? Schema.decodeUnknownOption(Me)(asked.body) : null
             if (me === null || me._tag === 'None') {
               flow.state = { state: 'failed', message: UNREACHABLE }
+              return
+            }
+            // Accounts turned off as the browser confirmed it: nothing is kept, and what was kept before stays.
+            if (!isOn()) {
+              flow.state = { state: 'failed', message: OFF }
               return
             }
             const signedAt = yield* Clock.currentTimeMillis
@@ -726,7 +766,7 @@ export class CloudAccount extends Context.Service<
         if (was !== null) yield* background.fork('CloudAccount.signOut', endAtCloud(was), scope)
       })
 
-      return CloudAccount.of({
+      const real = {
         changes: Stream.unwrap(Effect.map(changed.listen, Stream.fromQueue)),
         session: Effect.sync(() => era),
         authorized: (path, init = {}) =>
@@ -885,6 +925,46 @@ export class CloudAccount extends Context.Service<
           yield* keepPerson(answered, (was) => ({ ...was, deletion: null }))
           yield* told
         }),
+      } satisfies Omit<CloudAccount['Service'], 'on' | 'turn'>
+
+      /** Refused as signed out: while accounts are off, nobody is signed in here as far as the window can tell. */
+      const signedOut = refused('signed_out')
+      return CloudAccount.of({
+        changes: real.changes,
+        session: real.session,
+        on: Effect.sync(() => on),
+        turn: (next) =>
+          Effect.suspend(() => {
+            if (next === on) return Effect.void
+            on = next
+            // Off, a sign-in under way stops where it is, before it keeps anything.
+            const stopped = next ? Effect.void : Effect.forEach([...flows.keys()], stop, { discard: true })
+            // On, who is signed in is read again at once, as the runtime starting does, rather than a quarter of an hour on.
+            const woken = next ? background.fork('CloudAccount.woken', refresh, scope) : Effect.void
+            return Effect.all([stopped, told, woken], { discard: true })
+          }),
+        authorized: (path, init) => whileOn(real.authorized(path, init), Effect.succeed<CloudAnswer>({ ok: false, reason: 'signed_out' })),
+        account: whileOn(real.account, Effect.succeed<CloudAccountWire>({ person: null })),
+        start: whileOn(
+          real.start,
+          Effect.sync(() => ({ flowId: `cloud_off_${(made += 1)}`, state: { state: 'failed', message: OFF } as const })),
+        ),
+        get: (flowId) => whileOn(real.get(flowId), Effect.succeed<CloudSignInState>({ state: 'failed', message: OFF })),
+        cancel: real.cancel,
+        // Off, signing out forgets nothing: the session kept from before is there when accounts are on again.
+        signOut: whileOn(real.signOut, Effect.void),
+        putEndingAside: whileOn(real.putEndingAside, Effect.void),
+        changeProfile: (change) => whileOn(real.changeProfile(change), signedOut),
+        setPicture: (bytes) => whileOn(real.setPicture(bytes), signedOut),
+        removePicture: whileOn(real.removePicture, signedOut),
+        ways: whileOn(real.ways, signedOut),
+        removePasskey: (passkeyId, account) => whileOn(real.removePasskey(passkeyId, account), signedOut),
+        unlinkProvider: (provider, account) => whileOn(real.unlinkProvider(provider, account), signedOut),
+        places: whileOn(real.places, signedOut),
+        endPlace: (placeId) => whileOn(real.endPlace(placeId), signedOut),
+        confirm: whileOn(real.confirm, signedOut),
+        scheduleDeletion: (account) => whileOn(real.scheduleDeletion(account), signedOut),
+        cancelDeletion: whileOn(real.cancelDeletion, signedOut),
       })
     }),
   )

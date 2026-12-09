@@ -49,6 +49,8 @@ pub mod cleanup;
 pub mod diagnostic;
 pub mod grpc;
 #[cfg(target_os = "linux")]
+pub mod home_addresses;
+#[cfg(target_os = "linux")]
 pub mod project;
 #[cfg(target_os = "linux")]
 pub mod relay;

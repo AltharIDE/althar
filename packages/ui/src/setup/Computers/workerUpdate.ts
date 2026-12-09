@@ -11,8 +11,11 @@ export type WorkerUpdateView =
   | { readonly state: 'offer'; readonly to: string; readonly from?: string | undefined }
   /** A newer release is out, and it can't be asked (an older worker, or one set up by hand): it updates on its own timer. */
   | { readonly state: 'byItself'; readonly to: string }
-  /** Asked while it runs a task: it updates once that ends, before its next. */
-  | { readonly state: 'afterTask'; readonly to: string }
+  /**
+   * Asked while something runs there: it updates once that ends, before its next task. What it waits for, where its home
+   * says: a task's work, a command the person runs in a task's folder, or a task's last work there, not yet back.
+   */
+  | { readonly state: 'afterTask'; readonly to: string; readonly waitsFor?: readonly WorkerUpdateWait[] | undefined }
   /** Asked while it's offline: it updates once it connects. */
   | { readonly state: 'whenOnline'; readonly to: string }
   /**
@@ -22,6 +25,12 @@ export type WorkerUpdateView =
   | { readonly state: 'running'; readonly to: string; readonly step: 'getting' | 'restarting'; readonly note?: string | undefined }
   | { readonly state: 'done'; readonly version: string }
   | { readonly state: 'failed'; readonly to: string; readonly message: string }
+
+/** What of its home's a worker's update waits for: a task, by its title, and why. */
+export interface WorkerUpdateWait {
+  readonly title: string
+  readonly why: 'work' | 'commands' | 'unsent'
+}
 
 /** A worker, as its update needs it: its name, the tasks at work there, and where its update stands. */
 export interface UpdatingWorker {
@@ -54,7 +63,15 @@ export interface WorkerUpdateText {
   }
   byItself: { one: (name: string, to: string) => string; line: string; also: (count: number) => string }
   press: { one: string; atWork: string; all: string; tryAgain: string; cancel: string }
-  afterTask: { one: (name: string) => string; many: (count: number) => string; line: (tasks: readonly string[]) => string }
+  afterTask: {
+    one: (name: string) => string
+    many: (count: number) => string
+    line: (tasks: readonly string[]) => string
+    /** It waits for what the person runs in these tasks' folders there: theirs to stop. */
+    commands: (tasks: readonly string[]) => string
+    /** It waits for these tasks' last work there to come back: each task says why it hasn't. */
+    unsent: (tasks: readonly string[]) => string
+  }
   whenOnline: { one: (name: string) => string; many: (count: number) => string; line: string }
   running: { one: (name: string) => string; many: (count: number) => string; of: (done: number, all: number) => string }
   done: { one: (name: string, version: string) => string; many: (version: string) => string; line: string }
@@ -114,6 +131,11 @@ export const workerUpdateText: WorkerUpdateText = {
         : tasks.length === 1
           ? `Once ${tasks[0] ?? ''} is done, before its next task.`
           : `Once its ${tasks.length} tasks at work are done, before its next.`,
+    commands: (tasks) => `Once what you run in ${names(tasks)} stops. Stop it to update now.`,
+    unsent: (tasks) =>
+      tasks.length === 1
+        ? `Once ${tasks[0] ?? ''}’s last work there comes back to this computer. The task says why it hasn’t yet.`
+        : `Once the last work of ${names(tasks)} there comes back to this computer. Each task says why it hasn’t yet.`,
   },
   whenOnline: {
     one: (name) => `${name} updates when it connects`,
@@ -215,16 +237,25 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
         }
       case 'byItself':
         return { state: 'byItself', one: single, title: t.byItself.one(name, update.to), line: t.byItself.line, ids: [], byHand: true }
-      case 'afterTask':
+      case 'afterTask': {
+        const waits = (why: WorkerUpdateWait['why']) => (update.waitsFor ?? []).filter((one) => one.why === why).map((one) => one.title)
+        const [unsent, commands] = [waits('unsent'), waits('commands')]
         return {
           state: 'waiting',
           one: single,
           title: t.afterTask.one(name),
-          line: t.afterTask.line(titles(single)),
+          // What it truly waits for, and what the person can do about it, before the tasks at work there.
+          line:
+            unsent.length > 0
+              ? t.afterTask.unsent(unsent)
+              : commands.length > 0
+                ? t.afterTask.commands(commands)
+                : t.afterTask.line(titles(single)),
           ids: [],
           cancel: single.id,
           byHand: false,
         }
+      }
       case 'whenOnline':
         return {
           state: 'waiting',

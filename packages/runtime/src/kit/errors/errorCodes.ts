@@ -151,6 +151,8 @@ const made = (error: unknown): unknown => {
         ...(text(error, 'checkedOut') === '' ? {} : { checkedOut: text(error, 'checkedOut') }),
       }
     }
+    case 'NotHome':
+      return { _tag: tag, why: fieldOf(error, 'why'), name: text(error, 'name') }
     case 'NoChangeToOpen': {
       // The files by their paths, and in the words a home of the release before sent them in, for its clients.
       const paths = fieldOf(error, 'files')
@@ -211,6 +213,10 @@ const made = (error: unknown): unknown => {
     case 'DocumentRefused':
     case 'AccountRefused':
       return { _tag: tag, why: fieldOf(error, 'reason') }
+    case 'TableRefused': {
+      const line = fieldOf(error, 'line')
+      return { _tag: tag, why: fieldOf(error, 'reason'), ...(typeof line === 'number' ? { line } : {}) }
+    }
     case 'UnknownAgent':
       return { _tag: tag, agentId: text(error, 'agentId') }
     case 'OptionUnavailable':

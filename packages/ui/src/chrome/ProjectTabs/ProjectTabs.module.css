@@ -35,6 +35,16 @@
   border-radius: 99px;
   visibility: hidden;
 }
+/* before the tabs: what they belong to, the home the window is on, with the bar's gap after it */
+.start {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  margin-right: -4px;
+}
 .nav {
   flex: 1;
   min-width: 0;
@@ -161,21 +171,6 @@
 .current .select {
   color: var(--t-1);
 }
-/* the end of a project's tab is one place: its dot at rest, its × when pointed at */
-.project .select {
-  padding-right: 25px;
-}
-.project .yours {
-  position: absolute;
-  top: 50%;
-  right: 11px;
-  margin-top: -3px;
-  transition: opacity var(--fast) var(--ease);
-}
-.project:hover .yours,
-.project:has(.close:focus-visible) .yours {
-  opacity: 0;
-}
 .mark,
 .logo {
   flex: none;
@@ -224,6 +219,44 @@
 .close:focus-visible {
   opacity: 1;
 }
+/* its ring inside it: outside, it would cross the name's last letter */
+.close:focus-visible {
+  outline-offset: -2px;
+}
+
+/*
+ * The end of a tab that closes is one place, kept clear of the name: its dot at rest, its × when pointed at or the ×
+ * has the keyboard. Where there is a dot, one turns into the other: the dot swells and fades as the × turns up out
+ * of it, and back, quicker, when left.
+ */
+.tab:has(.close) .select {
+  padding-right: 25px;
+}
+.tab:has(.close) .yours {
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  margin-top: -3px;
+  transition:
+    opacity var(--exit) var(--ease-out),
+    transform var(--exit) var(--ease-out);
+}
+.tab:has(.yours) .close {
+  transition: opacity var(--exit) var(--ease-out);
+}
+.tab:has(.yours) .close svg {
+  transform: rotate(-90deg) scale(0.4);
+  transition: transform var(--exit) var(--ease-out);
+}
+.tab:is(:hover, :has(.close:focus-visible)):has(.close) .yours {
+  opacity: 0;
+  transform: scale(1.8);
+  transition-duration: var(--enter);
+}
+.tab:is(:hover, :has(.close:focus-visible)):has(.yours) :is(.close, .close svg) {
+  transform: none;
+  transition-duration: var(--enter);
+}
 
 .plus {
   flex: none;
@@ -269,9 +302,16 @@
 @media (prefers-reduced-motion: reduce) {
   .lights button,
   .tab,
-  .sorting .project,
-  .yours,
-  .close {
+  .sorting .project {
     transition: none;
+  }
+  /* nothing turns or grows: the dot and the × only fade, one into the other */
+  .tab:has(.close) .yours,
+  .tab:has(.yours) .close svg {
+    transform: none;
+    transition-property: opacity;
+  }
+  .tab:is(:hover, :has(.close:focus-visible)):has(.close) .yours {
+    transform: none;
   }
 }

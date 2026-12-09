@@ -138,15 +138,21 @@ describe('managing saved homes', () => {
   const fixture = (inspect = async (_target: unknown) => status) => {
     let at = 1_000
     const profile = temporary()
-    const opened: Array<{ home: WindowHome; projectId?: string; fresh?: true }> = []
+    const opened: Array<{ home: WindowHome; projectId?: string; fresh?: true; from: number; apart?: true }> = []
     const told: Array<{ owner: number; name: string }> = []
     let overviews = 0
     const glances = homeGlances({ profile, now: () => at, writeAfter: 0, wanted: () => controller.wanted() })
     const controller = homeController({
       store: homeStore(profile),
       inspect,
-      open: (home, projectId, fresh) => {
-        opened.push({ home, ...(projectId === undefined ? {} : { projectId }), ...(fresh === true ? { fresh } : {}) })
+      open: (home, projectId, fresh, from, apart) => {
+        opened.push({
+          home,
+          ...(projectId === undefined ? {} : { projectId }),
+          ...(fresh ? { fresh } : {}),
+          from,
+          ...(apart ? { apart } : {}),
+        })
       },
       changed: (owner, state) => {
         if (state.current.kind === 'ssh') told.push({ owner, name: state.current.home.name })
@@ -312,18 +318,36 @@ describe('managing saved homes', () => {
     const at = fixture()
     const home = await at.saved()
     await at.controller.open(1, home.id, 'prj_ledger')
-    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, projectId: 'prj_ledger' })
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, projectId: 'prj_ledger', from: 1 })
     await at.controller.open(1, 'local', 'althar')
-    expect(at.opened.at(-1)).toEqual({ home: { kind: 'local' }, projectId: 'althar' })
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'local' }, projectId: 'althar', from: 1 })
     await expect(at.controller.open(1, home.id, '../../etc')).rejects.toThrow('project')
   })
   it('opens a home on New project, and only where it was asked for in so many words', async () => {
     const at = fixture()
     const home = await at.saved()
     await at.controller.open(1, home.id, undefined, true)
-    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, fresh: true })
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, fresh: true, from: 1 })
     await at.controller.open(1, 'local', undefined, 'yes')
-    expect(at.opened.at(-1)).toEqual({ home: { kind: 'local' } })
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'local' }, from: 1 })
+  })
+  it('opens a home in the place of the window that asked, or apart only where it was asked for in so many words', async () => {
+    const at = fixture()
+    const home = await at.saved()
+    at.controller.register(2, { kind: 'local' })
+    await at.controller.open(2, home.id)
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, from: 2 })
+    await at.controller.open(2, home.id, undefined, false, true)
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, from: 2, apart: true })
+    await at.controller.open(1, 'local', undefined, undefined, 'yes')
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'local' }, from: 1 })
+  })
+  it('takes the place of the window that connected a home, with the home it made', async () => {
+    const at = fixture()
+    const checked = await at.controller.inspect(1, { target: 'fixture' })
+    await at.controller.connect(1, checked.checkId, 'VPS')
+    const home = (await at.controller.list()).at(-1)!
+    expect(at.opened.at(-1)).toEqual({ home: { kind: 'ssh', home }, from: 1 })
   })
 })
 

@@ -22,6 +22,7 @@ import type { Limits, Out } from '../../agents/accounts/limits'
 import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
+import { givesInstructions, instructionsChanged, instructionsInBrief } from '../../policy/instructions'
 import { change, fact, timestamp } from '../../store/records/records'
 import { filesForTurn } from '../input/sentFiles'
 import {
@@ -385,8 +386,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const { thread } = running
       if ((yield* sql`SELECT 1 FROM turn_undo_recoveries WHERE thread_id = ${thread.threadId} AND state = 'prepared' LIMIT 1`).length > 0)
         return false
-      // A session being replaced takes no more turns. Keep queued inputs for the replacement.
-      if (running.stopping || running.handover === 'under_way' || threads.get(thread.threadId) !== running) return false
+      // A session being replaced takes no more turns. Keep queued inputs for the replacement. Nor while its task moves: what
+      // waits goes where the task is once the move is over (`holdForMove`).
+      if (running.stopping || running.handover === 'under_way' || running.moving === true || threads.get(thread.threadId) !== running)
+        return false
       const idleCanStart = Effect.gen(function* () {
         if (inputBatches.pending(thread.threadId) || !(yield* idleDue(running)) || (yield* inputWaiting(thread.threadId))) return false
         return thread.role !== 'task' || (yield* runnableGoal(thread.threadId)) === null
@@ -573,8 +576,34 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         copiesNote !== null && (copiesNote !== copiesState(thread.projectId).told || brief !== undefined || records !== null)
           ? copiesNote
           : null
+      // A lead and the coordinator follow the person's own instructions from the turn after the person changes them
+      // (policy/instructions.ts): read as the turn is made, given whole with the brief, the records after a compaction or the
+      // brief of work an aside became, and otherwise first in the turn as they change. A brief made before they changed, as
+      // the coordinator's waiting for the person's first words, is told them too.
+      const instructionsBefore = running.instructionsTold
+      const instructionsNow =
+        knowsTime && !compacting
+          ? yield* instructionsInBrief({ projectId: thread.projectId }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logWarning('Could not read the person’s instructions', cause), instructionsBefore),
+              ),
+            )
+          : undefined
+      const instructionsNews =
+        instructionsNow === undefined || records !== null || becameWork !== null
+          ? null
+          : brief !== undefined
+            ? givesInstructions(brief.text, instructionsNow)
+              ? null
+              : instructionsChanged(instructionsNow)
+            : instructionsNow === instructionsBefore || (instructionsBefore === undefined && instructionsNow === null)
+              ? null
+              : // Not told them since a compaction that gave no records (a review's lead), they're given as they stand.
+                instructionsBefore === undefined
+                ? instructionsNow
+                : instructionsChanged(instructionsNow)
       const withRecords = (...news: Array<string | null>) =>
-        [timeNews, records, copiesNews, ...news].filter((part) => part !== null).join('\n\n') || null
+        [timeNews, records, copiesNews, instructionsNews, ...news].filter((part) => part !== null).join('\n\n') || null
       const added = [setUp, asked === null ? null : sentWithWords(asked), knowsTime ? timeLine(timeNow, zone) : null].filter(
         (said) => said !== null && said !== '',
       )
@@ -690,6 +719,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         running.waitsForWords = undefined
         running.adoptedLead = undefined
         if (knowsTime && (brief !== undefined || timeNews !== null)) running.timeTold = { at: timeNow, zone }
+        if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
       running.turnRunning = true
       running.stoppedByPerson = false
@@ -886,8 +916,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       let prevented = false
       const streamed = yield* Effect.suspend(() => {
         // Preparation, the place's begun hook and the listening baseline can all yield. Ownership is checked at dispatch,
-        // so a stop or takeover during any of them never sends a prompt to the outgoing agent.
-        if (running.stopping || running.handover === 'under_way' || threads.get(thread.threadId) !== running) {
+        // so a stop or takeover during any of them never sends a prompt to the outgoing agent, nor a move that began meanwhile
+        // to the folder it is closing: what it would have read goes back to wait.
+        if (
+          running.stopping ||
+          running.handover === 'under_way' ||
+          running.moving === true ||
+          // Moved while it was readied: its prompt goes where the task is now, never to the connection it moved off.
+          running.moved ||
+          threads.get(thread.threadId) !== running
+        ) {
           prevented = true
           return Effect.void
         }
@@ -1137,6 +1175,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if ((prevented || refused || held) && !compacting) {
         running.brief = brief
         running.timeTold = timeNews === null ? timeBefore : undefined
+        running.instructionsTold = instructionsBefore
       }
       // Refused, its prompt never went: what it spent before is the turn's that tries again.
       if (refused) running.before = spent
@@ -1271,7 +1310,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         turnRunning: running?.turnRunning === true,
         handingOver: running?.handover === 'under_way',
         nextLead: running?.nextLead !== undefined,
-        moved: running?.moved === true,
+        moved: running?.moved === true || running?.moving === true,
         claimed: claimed !== undefined,
         compactQueued: yield* compactQueued(threadId),
         waitingForPlace: running === undefined && (waiting?.waits != null || busy !== undefined),

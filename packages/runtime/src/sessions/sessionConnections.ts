@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, posix, relative, sep } from 'node:path'
+import { dirname, join, posix, relative, sep } from 'node:path'
 import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import {
   AgentRequestFailed,
+  AgentExited,
   AgentStartFailed,
   OptionUnavailable,
   type Question,
@@ -32,7 +33,7 @@ import type { InstanceInfo } from '../store/instance/instance'
 import { type LeftRunning, stillBusy } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
 import type { Live } from '../store/instance/live'
-import { WORK, workOf } from '../kit/machine/machine'
+import { composeEnvOf, WORK, workOf } from '../kit/machine/machine'
 import { type Permissions, type RequestContext, moveSession } from '../policy/permissions/permissions'
 import type { Policies } from '../policy/policies'
 import { processes, treeOf } from '../kit/machine/ports'
@@ -174,12 +175,18 @@ const modelRefused = (cause: Cause.Cause<unknown>, definition: AgentEntry['defin
  */
 const PROGRAM_WAIT = { every: Duration.seconds(3), within: Duration.minutes(1) }
 
+/** How much of what an exited agent wrote goes with why it didn't start. */
+const STDERR_KEPT = 2_000
+
 /** The agent's whole answer to the request that failed its start, with any credential in it taken out, for the log and the record. */
 const answerOf = (cause: Cause.Cause<unknown>): string | undefined => {
   const found = Cause.findErrorOption(cause)
-  return Option.isSome(found) && found.value instanceof AgentRequestFailed && found.value.raw !== undefined
-    ? redact(found.value.raw)
-    : undefined
+  if (Option.isNone(found)) return undefined
+  const error = found.value
+  if (error instanceof AgentRequestFailed) return error.raw === undefined ? undefined : redact(error.raw)
+  // One that exited as it started answered only on its stderr: its end, which says why.
+  if (error instanceof AgentExited) return error.stderr.trim() === '' ? undefined : redact(error.stderr).trim().slice(-STDERR_KEPT)
+  return undefined
 }
 
 /** The variables a launch inherits from Althar's own environment, as `process.ts` hands them on. */
@@ -559,9 +566,21 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
       }
+      // A task's own folder names its Compose stack, as its setup, its runs and its teardown have it, a review's that runs the
+      // pull request's code too; the person's checkout, Local, keeps Compose's own name.
+      const stack =
+        selectedWorker === null && thread.role === 'task'
+          ? thread.repositories.find((repository) => repository.local === 0)?.worktree
+          : undefined
       const transport = entry.transport(
         cwdOf(thread),
-        { ...accounts.env(account), [WORK]: work, ...guarded, ALTHAR_WORKER: sessionId },
+        {
+          ...accounts.env(account),
+          [WORK]: work,
+          ...(stack === undefined ? {} : composeEnvOf(dirname(stack))),
+          ...guarded,
+          ALTHAR_WORKER: sessionId,
+        },
         transportOptions,
       )
       const processId = selectedWorker === null && transport._tag === 'Process' ? yield* newId(Ids.process) : undefined
@@ -935,15 +954,19 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         }
         // The whole answer, its code and all its data (failures.ts' rawOf), is the log's and the record's; the person reads words.
         const answer = answerOf(started.cause)
-        yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again', started.cause).pipe(
+        // An error's words may quote a command or a worker: no credential in them reaches the log or the record.
+        const why = redact(Cause.pretty(started.cause))
+        yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again').pipe(
           Effect.annotateLogs({
+            cause: why,
             agent: definition.id,
             session: sessionId,
             thread: thread.threadId,
+            ...(selectedWorker === null ? {} : { worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn) }),
             ...(answer === undefined ? {} : { answer }),
           }),
         )
-        const reason = answer === undefined ? Cause.pretty(started.cause) : `${Cause.pretty(started.cause)}\nIt answered: ${answer}`
+        const reason = answer === undefined ? why : `${why}\nIt answered: ${answer}`
         // A folder gone from under it fails its start as a missing command would (ENOENT): said as the folder, never
         // that an agent that is there isn't installed.
         const folder = cwdOf(thread)
@@ -1130,7 +1153,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           }
           const { every, within } = runtimeConfig.programWait ?? PROGRAM_WAIT
           yield* Effect.logInfo('Waiting for the agent’s own program, which isn’t there yet').pipe(
-            Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: check() ?? '' }),
+            Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: redact(check() ?? '') }),
           )
           // Looked for again every so often, for a bounded while; then started either way, and said as it stands.
           const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))

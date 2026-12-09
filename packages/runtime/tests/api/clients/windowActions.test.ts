@@ -19,6 +19,7 @@ import { listTools, repository, runtime } from '../../support/support'
 
 /** What a lead has that the coordinator doesn't: its own task and worktree's. */
 const OWN = [
+  'ask_helper',
   'change_issue',
   'draft_review',
   'fetch_from_remote',

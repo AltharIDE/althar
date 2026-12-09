@@ -14,6 +14,7 @@ import { FIRST_CHROME_WAIT } from './windows/desktopChrome'
 import { startDictation } from './system/dictation'
 import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
+import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
 import { startHomeConnections } from './homes/main'
 import { tell } from './ipc/ipc'
@@ -204,7 +205,25 @@ const preferences = holdPreferences({
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
     if (key === 'showLoad') runtime.meter()
+    if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
+  },
+})
+
+/*
+ * Feature flags: all off in a packaged app, always; in a build from source, as the Feature flags menu left them
+ * (preferences/heldFeatureFlags.ts). The end-to-end tests run it as a packaged app's where they ask
+ * (ALTHAR_AS_PACKAGED), to show a release ignores flags a profile kept on. Packaged builds leave this out.
+ */
+const asPackaged = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_AS_PACKAGED === '1'
+const features = holdFeatureFlags({
+  dev: !app.isPackaged && !asPackaged,
+  profile: () => locations().profile,
+  changed: (flags) => {
+    runtime.accounts()
+    // Off, homes reached through Althar's relay are dialed again at their own address alone.
+    if (!flags.accounts) homes.relaysOff()
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:feature-flags', flags)
   },
 })
 
@@ -265,6 +284,8 @@ const windows = startWindows({
 })
 
 const homes = startHomeConnections({
+  // Through Althar's relay too only while the person's Althar account is on (its feature flag), as everything of it.
+  relayed: () => features.on('accounts'),
   // Each home a window is open on says what needs the person here, as this computer's runtime does.
   attention: { heard: attention.homeHeard, gone: attention.homeGone },
   // This computer's own servers and skills, for a window on another home to offer there (homes/servers.ts).
@@ -295,6 +316,7 @@ const runtime = runtimeProcess({
   mark: launch.mark,
   firstScreenDrawn: launch.drawn,
   preferences,
+  accounts: () => features.on('accounts'),
   nudged: attention.heard,
   usage: usage.record,
   crashed: crashes.report,
@@ -386,7 +408,8 @@ void ready.then(() => {
     name: app.name,
     dev: !app.isPackaged,
     checkForUpdates: updates.check(),
-    report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
+    // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
+    report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
     homes: windows.showHomes,
   })
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.

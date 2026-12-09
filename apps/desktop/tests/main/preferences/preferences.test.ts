@@ -15,7 +15,7 @@ import { readAppPreferences, writeAppPreference } from '../../../src/main/prefer
 const profile = () => mkdtempSync(join(tmpdir(), 'althar-preferences-'))
 
 describe('the app’s preferences kept in the profile', () => {
-  it('start awake while plugged in, every notification on, the count on, silent with no sound to go back to, the first editor found, the load in the bar, usage data and crash reports on, light or dark as the system is, not opening at login, thread links opening beside the conversation, and pages keeping cookies until their task is done', async () => {
+  it('start awake while plugged in, every notification on, the count on, silent with no sound to go back to, the first editor found, the load in the bar, usage data and crash reports on, light or dark as the system is, not opening at login, letting the command line in, thread links opening beside the conversation, and pages keeping cookies until their task is done', async () => {
     expect(await readAppPreferences(profile())).toEqual({
       keepAwake: true,
       awakeOnBattery: false,
@@ -32,6 +32,7 @@ describe('the app’s preferences kept in the profile', () => {
       appearance: 'light',
       accent: 'althar',
       openAtLogin: false,
+      commandLine: true,
       keepWorkingOnClose: false,
       inTraySaid: false,
       browserLinks: 'local',
@@ -95,15 +96,34 @@ describe('the app’s preferences kept in the profile', () => {
     expect(holds('keepWorkingOnClose', 'true')).toBe(false)
   })
 
-  it('keep usage data and crash reports off, and say so in the file, when the file is there but can’t be read', async () => {
+  it('keep usage data, crash reports and the command line off, and say so in the file, when the file is there but can’t be read', async () => {
     const at = profile()
-    writeFileSync(join(at, 'desktop.json'), '{"usageData": false, "keepAwa')
-    expect(await readAppPreferences(at)).toEqual({ ...DEFAULT_PREFERENCES, usageData: false, crashReports: false })
-    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({ usageData: false, crashReports: false })
+    writeFileSync(join(at, 'desktop.json'), '{"usageData": false, "commandLine": false, "keepAwa')
+    expect(await readAppPreferences(at)).toEqual({ ...DEFAULT_PREFERENCES, usageData: false, crashReports: false, commandLine: false })
+    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({
+      usageData: false,
+      crashReports: false,
+      commandLine: false,
+    })
     writeFileSync(join(at, 'desktop.json'), '[1, 2]')
-    expect(await readAppPreferences(at)).toMatchObject({ usageData: false, crashReports: false })
+    expect(await readAppPreferences(at)).toMatchObject({ usageData: false, crashReports: false, commandLine: false })
     // None at all is a new profile: everything where it starts.
     expect(await readAppPreferences(join(at, 'none'))).toEqual(DEFAULT_PREFERENCES)
+  })
+
+  it('let the command line in where the person never said, and keep it out where they turned it off', async () => {
+    // A profile kept before the switch was there: what it holds stays, and the command line takes its default, on.
+    const before = profile()
+    writeFileSync(join(before, 'desktop.json'), JSON.stringify({ icon: 'ink', keepAwake: false, openAtLogin: true }))
+    expect(await readAppPreferences(before)).toEqual({ ...DEFAULT_PREFERENCES, keepAwake: false, openAtLogin: true, commandLine: true })
+    // Turned off, it stays off across a restart, whatever else changes beside it.
+    await writeAppPreference(before, 'commandLine', false)
+    await writeAppPreference(before, 'keepAwake', true)
+    expect((await readAppPreferences(before)).commandLine).toBe(false)
+    expect(JSON.parse(readFileSync(join(before, 'desktop.json'), 'utf8'))).toMatchObject({ icon: 'ink', commandLine: false })
+    // Only on or off: anything else kept reads as never said.
+    expect(holds('commandLine', 'off')).toBe(false)
+    expect(preferencesIn({ commandLine: 0 }).commandLine).toBe(true)
   })
 
   it('write the file whole, leaving nothing beside it', async () => {

@@ -221,10 +221,13 @@ export function ConnectHome({
   onClose,
   onHide = onClose,
   said,
+  accounts = false,
 }: {
   homes: HomesHost
   /** Where Homes being experimental is kept as said, once for every window. Without it, it isn't said. */
   said?: ExperimentalStore | undefined
+  /** Whether the person's Althar account is on (its feature flag, off until accounts ship): only then is the relay said. */
+  accounts?: boolean
   /** The person's first home: it opens on what a home is. */
   first?: boolean
   onClose: () => void
@@ -234,6 +237,8 @@ export function ConnectHome({
   const finished = useRef(() => {})
   const experimental = useExperimental(said, c.experimental)
   const flow = useFlow(homes, () => finished.current())
+  // Said only while the person's Althar account is on (its feature flag), as the relay's other offers are.
+  const relayed = accounts && flow.pair.info?.relayed === true
   const install = useSetup(homes, flow)
   useEffect(() => {
     finished.current = () => {
@@ -416,7 +421,7 @@ export function ConnectHome({
                     ) : (
                       <>
                         Tasks and conversations are available. Approvals need a trusted device.
-                        {flow.pair.info?.relayed === true && ' Away from its network, it’s reached through Althar’s relay.'}
+                        {relayed && ' Away from its network, it’s reached through Althar’s relay.'}
                       </>
                     )}
                   </p>

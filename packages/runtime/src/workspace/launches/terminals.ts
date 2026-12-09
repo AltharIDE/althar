@@ -415,6 +415,7 @@ export class Terminals extends Context.Service<
             path: folder,
             where,
             worker,
+            env,
           } = yield* launches.terminalFolder({
             projectId: input.projectId,
             taskId: input.taskId,
@@ -434,7 +435,7 @@ export class Terminals extends Context.Service<
                       cwd: folder,
                       cols: input.cols,
                       rows: input.rows,
-                      env: envOf(process.env, process.platform, version),
+                      env: { ...envOf(process.env, process.platform, version), ...env },
                     }),
                   catch: (cause) =>
                     new Error(`Althar couldn't start ${basename(shell.file)}: ${cause instanceof Error ? cause.message : String(cause)}`),

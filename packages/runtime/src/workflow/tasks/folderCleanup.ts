@@ -16,7 +16,7 @@ import { Background } from '../../kit/background/background'
 import { Changes } from '../changes/changes'
 import { measure } from '../../kit/files/diskUsage'
 import { RuntimeConfig } from '../../store/instance/config'
-import { ChangedSinceSeen, FolderStayed, TaskRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, FolderStayed, NotHome, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
 import { git, uncommittedFiles } from '../../kit/git/git'
@@ -24,12 +24,14 @@ import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
+import { tearDown } from '../../workspace/launches/teardowns'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
 import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
 import { diskOf } from '../../workspace/worktrees/room'
 import { Sessions } from '../../sessions/sessions'
 import { addItem } from '../../store/threads/threads'
+import { notHomeAt } from '../../store/plans/workerExecution'
 
 /*
  * Finished tasks' folders, removed to free the disk (ADR-056). A task is
@@ -44,21 +46,23 @@ import { addItem } from '../../store/threads/threads'
  * Only what may still be needed keeps a folder: something running from it
  * or coming back into it, files not committed that never left it (a picture
  * handed as evidence that Althar keeps a copy of did), git not being able to
- * read it, or its being opened in an editor within the day. Its commits never
- * keep it: they stay on its branch, and its last one under
+ * read it, its being opened in an editor within the day, or its lead's work
+ * on a worker not having come home into it yet. Its commits never keep it: they stay on its branch, and its last one under
  * `refs/althar/kept/<workspace>`. An artifact's own chat keeps its folder
  * while the artifact is there: its canvas's files are drawn there. The person
  * can still remove a held folder by hand, but while something runs from it.
  * What holds a folder is asked again just before it goes, while nothing can
  * start on its thread, bring it back, open it or start running from it
  * (`withFolder`); by hand, it stays where more would be lost with it than the
- * person was told. A folder goes only once its last commit is kept, so its
- * changes still read and it comes back from there
- * (`workspace/worktrees/bringBack.ts`), and counts as gone only once nothing
- * of it is left; its branch stays. An idle lead still held on it stops first.
- * Its thread says it went, as a line. The task's own folder, around its
- * repositories' worktrees, goes once nothing is left in it but what agents'
- * tools keep there (`LEFT_BY_TOOLS`), as do those left so from before.
+ * person was told. Just before a worktree goes, its repository's teardown
+ * runs in it (`workspace/launches/teardowns.ts`), and never holds it up. A
+ * folder goes only once its last commit is kept, so its changes still read
+ * and it comes back from there (`workspace/worktrees/bringBack.ts`), and
+ * counts as gone only once nothing of it is left; its branch stays. An idle
+ * lead still held on it stops first. Its thread says it went, as a line.
+ * The task's own folder, around its repositories' worktrees, goes once
+ * nothing is left in it but what agents' tools keep there (`LEFT_BY_TOOLS`),
+ * as do those left so from before.
  *
  * What each folder takes on the disk, and what holds it, is measured in
  * the background as Settings asks, and kept a while. A sweep runs a while
@@ -333,8 +337,9 @@ export class FolderCleanup extends Context.Service<
     cleanUp(actorId: ActorId): Effect.Effect<FoldersFreed, unknown>
     /**
      * Removes one finished task's folder by hand, though something of what is
-     * in it holds it: refused while something runs from it, and where more
-     * would be lost with it than `seen`, what the person was told holds it.
+     * in it holds it: refused while something runs from it, where more
+     * would be lost with it than `seen`, what the person was told holds it,
+     * and while its lead's work on a worker hasn't come home into it.
      */
     remove(taskId: string, seen: FolderHeld | null, actorId: ActorId): Effect.Effect<FoldersFreed, unknown>
     /** Removes the folders whose wait is up, and, with Smart, makes room when the disk runs low. */
@@ -482,6 +487,17 @@ export class FolderCleanup extends Context.Service<
         return present.length === 0 ? Effect.succeed(0) : sizeOf(present)
       }
 
+      /**
+       * Its lead's work on a worker that hasn't come home into it yet, as things stand, without asking the worker: what
+       * would come into it once the worker sends it, lost with the folder; its folder there still open counts.
+       */
+      const notHomeIn = (candidate: Candidate) =>
+        notHomeAt(
+          config.workers,
+          candidate.workspaces.filter((workspace) => workspace.access === 'write'),
+          true,
+        )
+
       /** A merged change with commits after its pull request: not finished after all. */
       const unshippedOf = (candidate: Candidate) =>
         candidate.kind === 'merged'
@@ -526,7 +542,8 @@ export class FolderCleanup extends Context.Service<
         const folders = []
         for (const candidate of all) {
           const known = facts.get(candidate.taskId)
-          if (known?.unshipped === true) continue
+          // Its work still on its worker, or more of it to come: not finished after all, as it reads once it has come home.
+          if (known?.unshipped === true || notHomeIn(candidate) !== null) continue
           folders.push({
             taskId: candidate.taskId,
             threadId: candidate.threadId ?? '',
@@ -548,7 +565,7 @@ export class FolderCleanup extends Context.Service<
       /** Whether a folder stays by itself as things stand: something holds it, or it isn't finished after all. */
       const staysBy = (candidate: Candidate) =>
         Effect.gen(function* () {
-          if (yield* runningFrom(candidate)) return true
+          if ((yield* runningFrom(candidate)) || notHomeIn(candidate) !== null) return true
           if (holdOf(false, yield* lostWith(candidate), yield* openedLately(candidate)) !== null) return true
           return yield* unshippedOf(candidate)
         })
@@ -573,6 +590,8 @@ export class FolderCleanup extends Context.Service<
           for (const workspace of candidate.workspaces) {
             if (workspace.access === 'write') {
               if (existsSync(workspace.path)) {
+                // What its setup started outside it is undone first, in it, as its repository's teardown says; it goes all the same.
+                yield* tearDown(workspace.id)
                 // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
                 yield* kept(workspace.path, `${KEPT}${workspace.id}`)
                 const copy = reviewCopyOf(workspace.path)
@@ -611,10 +630,11 @@ export class FolderCleanup extends Context.Service<
        * asked again while nothing can start on its thread, bring them back,
        * open them or start running from them: by itself, one held stays; by
        * hand, one something runs from is refused, as is one where more would
-       * be lost than the person was told. An idle lead held on it stops
-       * first. What went, its size measured just before it went, null where it
-       * couldn't be; null where nothing did, as when the task went back to
-       * work meanwhile; the refusal, by hand.
+       * be lost than the person was told, or its lead's work on a worker
+       * hasn't come home into it. An idle lead held on it stops first. What
+       * went, its size measured just before it went, null where it couldn't
+       * be; null where nothing did, as when the task went back to work
+       * meanwhile; the refusal, by hand.
        */
       const removeTask = ({ candidate, why, days, seen = null }: Chosen, actorId: ActorId) =>
         Effect.gen(function* () {
@@ -628,6 +648,9 @@ export class FolderCleanup extends Context.Service<
               // As it is now: it may have gone back to work, come back, been opened, changed or started running meanwhile.
               const now = (yield* candidates).find((one) => one.taskId === candidate.taskId)
               if (now === undefined) return null
+              // Its lead's work still on its worker, or coming home from it as its idle lead stops: it comes into this folder.
+              const away = notHomeIn(now)
+              if (away !== null) return why === 'hand' ? new NotHome({ taskId: now.taskId, ...away }) : null
               const lost = yield* lostWith(now)
               if (why === 'hand') {
                 if (yield* runningFrom(now)) return new TaskRefused({ taskId: now.taskId, why: 'folder_in_use' })
@@ -686,7 +709,7 @@ export class FolderCleanup extends Context.Service<
               contained('Folders.remove', () => 'failed' as const),
             )
             if (went === 'failed') failed += 1
-            else if (went instanceof TaskRefused || went instanceof ChangedSinceSeen) return yield* went
+            else if (went instanceof TaskRefused || went instanceof ChangedSinceSeen || went instanceof NotHome) return yield* went
             else if (went !== null) {
               if (went.bytes === null) unknown = true
               else measured += went.bytes

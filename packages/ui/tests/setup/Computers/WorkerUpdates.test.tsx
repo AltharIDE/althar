@@ -47,6 +47,10 @@ describe('the fleet’s update, said', () => {
       line: 'Once Repair token refresh is done, before its next task.',
       cancel: 'wrk_hermes',
     })
+    // What it truly waits for, where its home says: what the person can do about it.
+    expect(
+      fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0', waitsFor: [{ title: 'Repair token refresh', why: 'commands' }] }, refresh)]),
+    ).toMatchObject({ state: 'waiting', line: 'Once what you run in Repair token refresh stops. Stop it to update now.' })
     expect(fleetUpdate([hermes({ state: 'whenOnline', to: '0.3.0' })])).toMatchObject({
       state: 'waiting',
       title: 'hermes-box updates when it connects',

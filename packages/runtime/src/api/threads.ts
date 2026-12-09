@@ -99,6 +99,8 @@ export const threadsHandlers = ({
         ),
       ReadOutput: ({ threadId, itemId }) => api(queries.output(threadId, itemId)),
       ReadDocument: ({ threadId, path }) => api(queries.document(threadId, path)),
+      ReadTable: ({ threadId, path, after }) => api(queries.table(threadId, path, after)),
+      CountTableRows: ({ threadId, path }) => api(queries.tableRows(threadId, path)),
       ClearView: ({ commandId, threadId }) =>
         api(
           Effect.flatMap(envelope('thread.clear_view', { threadId }, commandId), (made) =>

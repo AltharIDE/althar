@@ -1001,6 +1001,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
       wantedAgents: [],
       relayNames: [],
+      homeAddresses: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1058,6 +1059,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
       wantedAgents: [],
       relayNames: [],
+      homeAddresses: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1122,6 +1124,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
       wantedAgents: [],
       relayNames: [],
+      homeAddresses: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1898,7 +1901,12 @@ void test(
     const third = connect()
     third.send(hello(workerId, journalId, true, false, false, false, false, newer))
     equal((await third.read())?.case, 'hello')
-    await rejects(pool.start(workerId, placement), /previous run still owns/i)
+    // Its own earlier run not ended yet: the start waits for it, as for a busy worker, rather than failing.
+    await rejects(pool.start(workerId, placement), (error: unknown) => {
+      ok(isWorkerBusy(error))
+      match((error as Error).message, /earlier run of this task there hasn’t ended yet/)
+      return true
+    })
     first.call.end()
     other.call.end()
     third.call.end()

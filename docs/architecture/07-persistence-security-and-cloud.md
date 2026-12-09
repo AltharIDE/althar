@@ -101,10 +101,12 @@ ones that can be tested.
   revision in the record and the feed.
 - **Every project-scoped row carries its project,** and references between
   them are composite, `(id, project_id)`, so no row can point into another
-  project. The record, the feed and artifacts carry it too; in the cloud it is
-  the partition, the filter for each member's feed, and the export boundary.
+  project. The record, the feed and artifacts carry it too; in a home that
+  holds several projects it is the filter for each member's feed, and it is
+  the export boundary when a project moves to another home.
 - **Device-only data stays in device-keyed tables,** such as where a device
-  keeps its worktrees, so linking a project to the cloud never carries it.
+  keeps its worktrees, so moving a project to another home, the cloud
+  included, never carries it.
 - **Every reference to an artifact,** including one inside a JSON column, also
   has an `artifact_links` row, so cleanup marks what is used without parsing
   JSON.
@@ -399,74 +401,66 @@ writable replicas.
 Backup/mirroring and shared collaboration are different products:
 
 - **Backup/mirror:** one canonical writer; copies restore or inspect.
-- **Shared project:** one cloud command authority orders aggregate revisions.
+- **Shared project:** still one writer, the project's home, which orders every
+  change; its members reach it as clients (below).
 
 Do not market file synchronization of SQLite/artifacts as collaboration.
 
 ## Cloud authority
 
-[ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
-proposes an earlier step: the same runtime and single-writer SQLite profile
-can live on a personal host or a managed single-player home, with leased
-workers. The local deployment stays. Its SSH/relay paths, leases and
-provider-support policy amend the laptop-first sequence and blanket
-subscription restriction below if accepted. Multiplayer Postgres authority
-remains a later option, not a prerequisite for a remote project.
+**Decided, 8 Dec 2026** ([the shape](../plans/shape.md)): every project has
+one home, the TypeScript runtime, as its only writer, wherever it runs. This
+replaces the direction this section used to set: a multiplayer Postgres
+authority, one cloud command authority ordering aggregate revisions,
+authority split by operation or aggregate, and the cloud leasing work to the
+person's devices or local runners.
 
-The cloud is introduced when sharing or cross-device continuity is actually
-valuable.
+- **On the person's own computer or server,** one home holds all their
+  projects, in one SQLite file, with a log per project. Their clients
+  connect to it directly, or from the phone through the relay.
+- **An organization may run a home on its own server,** holding many
+  projects. Its members reach it directly or through the relay, and it
+  checks every call against the organization's signed access list from
+  Althar Cloud's control plane
+  ([`@althar/access`](../../packages/access/README.md)).
+- **In Althar Cloud, an organization's projects live in its home there,**
+  as a Linear workspace holds its teams: the same runtime, holding many
+  projects, and each member sees only those their access reaches. Clients
+  reach them through Althar Cloud's sync service, which speaks the same
+  protocol as a home and applies the same access rules; they never connect
+  to a hosted home directly. How the cloud runs is its own.
+- **Postgres is only for Althar Cloud's control plane:** accounts,
+  organizations, access and billing. It is never a project's authority.
+- **Cloud workers stay.** Any home, the person's own included, may send a
+  task to a worker in Althar Cloud, as it sends one to a worker of its own
+  (Run in cloud). Agents' tasks in the cloud run in sandboxes of their own.
 
-It comes first as a relay, not an authority
+The relay keeps no project state
 ([ADR-048](../decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)):
-the laptop's runtime dials out to it, a paired phone talks to the runtime
-through it, encrypted end to end, and it keeps no project state. The laptop
-stays canonical. Cloud authority, as below, comes when a project is shared by
-several people or work must go on with the laptop shut.
+a home dials out to it, and a paired phone talks to the home through it,
+encrypted end to end. A project that must go on with the laptop shut moves
+to a home that stays up, on the person's own server or in Althar Cloud.
+[ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
+proposes the homes and workers; its SSH/relay paths, leases and
+provider-support policy amend the laptop-first sequence and blanket
+subscription restriction below if accepted.
 
-### Shape
+Do not copy SQLite files between homes, or to the cloud. A project moves to
+another home as a stopped, versioned export and import, with the old writer
+fenced first.
 
-Start as a private modular monolith:
+### Worker leases
 
-- authenticated API/client gateway;
-- canonical command/query modules;
-- Postgres;
-- durable job/outbox mechanism;
-- object storage;
-- webhook ingress;
-- local-runner lease/control channel;
-- audit and policy modules.
+A lease is held where the attempt is canonical: the project's home. It
+leases an attempt to a worker, one of its own or one in Althar Cloud; how a
+worker claims work is DEV-130's ADR.
 
-Do not copy local SQLite files to the cloud. Migrate through explicit versioned
-commands/snapshots.
+A worker in the cloud takes only credentials that may be used remotely: API
+keys from storage on the cloud side, never a subscription's sign-in or one
+of the person's own computers' (doc 03, rules 5–8). Work on a subscription
+stays on the person's own computers.
 
-### Per-operation authority
-
-Avoid a single `project.mode` such as local/synced/collaborative. Authority is
-per operation/aggregate:
-
-- shared project metadata and tasks may be cloud-authoritative;
-- repository bytes and local workspaces remain on a device;
-- a hosted executor may own one leased node attempt;
-- local drafts may remain local until published;
-- integration connections may live in cloud or on an approved runner.
-
-The client resolves the authoritative endpoint behind one typed control-plane
-API.
-
-### Local runner leases
-
-A lease is held where the attempt is canonical. While the laptop is (the
-relay above), it is the laptop that leases an attempt to a runner in the cloud,
-a headless host (ADR-048), and what follows applies with the roles turned
-round; how a runner claims work is DEV-130's ADR. Once the cloud is the
-authority, it leases to the person's device as written here.
-
-A runner in the cloud takes only credentials that may be used remotely: API
-keys from storage on the cloud side, never a subscription's sign-in or one of
-the laptop's (doc 03, rules 5–8). Work on a subscription stays on the person's
-device, which is the local runner below.
-
-A cloud-authoritative run delegated locally requires:
+A run leased to a worker requires:
 
 - device registration and user-visible trust;
 - declared provider/repository/skill/integration capabilities;
@@ -487,10 +481,10 @@ These are separate actions:
 
 1. Authenticate an account.
 2. Register/trust a device.
-3. Link or create a cloud project.
+3. Create a project in the cloud, or move one there.
 4. Choose metadata/artifact/source visibility.
 5. Invite collaborators and assign roles.
-6. Optionally enable a local runner or hosted execution.
+6. Optionally let a home send tasks to workers in the cloud.
 
 Unlinking must state whether it:
 

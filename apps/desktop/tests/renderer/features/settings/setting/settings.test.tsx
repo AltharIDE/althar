@@ -8,7 +8,7 @@ import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../../../../../src/main/preferences/appPreferences'
 import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../../../../../src/renderer/features/settings/computer/useAddWorker'
-import type { WorkersHost, WorkerSetup } from '../../../../../src/homes/workers'
+import type { WorkerCheck, WorkersHost, WorkerSetup } from '../../../../../src/homes/workers'
 import { SYSTEM_SOUND } from '../../../../../src/main/attention/notify'
 import { soundToPutBack } from '../../../../../src/renderer/features/settings/QuickCards'
 import { keys } from '../../../../../src/renderer/data/reads'
@@ -377,6 +377,7 @@ describe('the Settings tab', () => {
         'Agents, needs you',
         'MCP servers',
         'Skills',
+        'Instructions',
         'Code hosts and trackers',
         'Tasks',
         'Pull requests',
@@ -410,12 +411,33 @@ describe('the Settings tab', () => {
     expect(screen.getByRole('heading', { name: 'Work on this Mac', level: 1 })).toBeTruthy()
   })
 
+  it('keeps the person’s instructions for every project, saved at once, and what is written outlasts a look elsewhere', async () => {
+    const { client } = fakeClient({
+      getInstructions: vi.fn(async () => [{ scope: 'everywhere' as const, body: '', changedAt: null }]),
+    })
+    withServices(<Settings at="instructions" />, client)
+    expect(screen.getByRole('heading', { name: 'Instructions', level: 1 })).toBeTruthy()
+    const field = await screen.findByRole('textbox', { name: 'Instructions' })
+    expect(screen.getByRole('heading', { name: 'For every project', level: 2 })).toBeTruthy()
+    expect(screen.getByText(/reviewers don’t/)).toBeTruthy()
+    await userEvent.type(field, 'Write in British English.')
+    await toSection('Skills')
+    await toSection('Instructions')
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveProperty('value', 'Write in British English.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.setInstructions).toHaveBeenCalledWith({ body: 'Write in British English.' })
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    // Those for a project are its own, in its settings: none here.
+    expect(screen.queryByText('For this project')).toBeNull()
+  })
+
   it('names its sections as the address does, and takes nothing else for one', () => {
     expect(SECTIONS).toEqual([
       'account',
       'agents',
       'mcp-servers',
       'skills',
+      'instructions',
       'code-hosts',
       'tasks',
       'pull-requests',
@@ -1145,7 +1167,16 @@ describe('the Settings tab', () => {
     const home = await within(nav).findByRole('list', { name: 'studio' })
     // What it runs isn't said under its name: the person knows the computer by its name.
     expect(within(nav).queryByText('Ubuntu 24.04.1 LTS')).toBeNull()
-    for (const name of ['Agents', 'MCP servers', 'Skills', 'Code hosts and trackers', 'Tasks', 'Pull requests', 'Computers'])
+    for (const name of [
+      'Agents',
+      'MCP servers',
+      'Skills',
+      'Instructions',
+      'Code hosts and trackers',
+      'Tasks',
+      'Pull requests',
+      'Computers',
+    ])
       expect(within(home).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy()
     const here = within(nav).getByRole('list', { name: 'This Mac' })
     for (const name of ['Work on this Mac', 'Notifications', 'Appearance', 'Editor and browser'])
@@ -1185,6 +1216,8 @@ describe('the Settings tab', () => {
     expect(await screen.findByRole('switch', { name: 'Show how hard studio works' })).toBeTruthy()
     expect(screen.queryByText('Agents at once')).toBeNull()
     expect(screen.queryByRole('switch', { name: /Pause all automations/ })).toBeNull()
+    // Nor the command line's switch: it reaches this computer's runtime, not the home's.
+    expect(screen.queryByRole('switch', { name: 'Let the command line reach Althar' })).toBeNull()
   })
 
   it('on an older home, shows its own settings as they stand under one strip with its update', async () => {
@@ -1390,6 +1423,64 @@ describe('the Settings tab', () => {
     await userEvent.click(await within(page).findByRole('checkbox', { name: 'Kestrel' }))
     expect(client.setWorkerProjects).toHaveBeenCalledWith({ workerId, projectIds: ['proj_m'] })
     expect(within(page).getByText('Signed in')).toBeTruthy()
+  })
+
+  it('says a worker none of whose signed-in agents could start isn’t ready, with why, and checks it again from the agent’s row', async () => {
+    const workerId = `wrk_${'4'.repeat(32)}`
+    let answer: (agents: WorkerCheck['agents']) => void = () => undefined
+    const bridge: WorkersHost = {
+      release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.3.0', base: 'https://example.com' })),
+      setup: vi.fn(async () => null),
+      setUp: vi.fn(async () => undefined),
+      act: vi.fn(async () => undefined),
+      onSetup: vi.fn(() => () => undefined),
+      agents: vi.fn(() => new Promise<WorkerCheck['agents']>((resolve) => (answer = resolve))),
+      check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
+      signIn: vi.fn(async () => undefined),
+      signInAct: vi.fn(async () => undefined),
+      onSignIn: vi.fn(() => () => undefined),
+    }
+    const box: HomeWorker = {
+      workerId,
+      name: 'hermes-box',
+      ssh: 'althar@hermes-box',
+      anyProject: true,
+      signedIn: ['codex'],
+      connected: true,
+      busy: false,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+      readiness: {
+        sandbox: { starts: true },
+        tools: [],
+        models: [],
+        agents: [{ providerId: 'codex', starts: false, problem: 'Not logged in.' }],
+      },
+    }
+    const workers = [box]
+    const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers })) })
+    withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
+    const page = screen.getByRole('main')
+    const tile = await within(page).findByRole('button', { name: /hermes-box/u })
+    expect(tile.textContent).toContain('Not ready')
+    expect(tile.textContent).toContain('Codex couldn’t start')
+    expect(tile.textContent).not.toContain('Free')
+    await userEvent.click(tile)
+    expect(await within(page).findByText('Couldn’t start')).toBeTruthy()
+    expect(within(page).getByText('Not logged in.')).toBeTruthy()
+    await userEvent.click(within(page).getByRole('button', { name: 'Sign in again' }))
+    expect(bridge.signIn).toHaveBeenCalledWith('althar@hermes-box', 'codex', 'device')
+    // Put right on the worker: its whole check runs now, says so at once, and what it found shows before the home says it.
+    await userEvent.click(within(page).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(page).getByRole('button', { name: 'Check again' }))
+    expect(bridge.agents).toHaveBeenCalledWith('althar@hermes-box')
+    expect((within(page).getByRole('button', { name: 'Checking…' }) as HTMLButtonElement).disabled).toBe(true)
+    act(() => answer([{ id: 'codex', name: 'Codex', signedIn: true, started: true }]))
+    expect(await within(page).findByText('Signed in')).toBeTruthy()
+    expect(within(page).queryByText('Not logged in.')).toBeNull()
+    expect(within(page).getByText('Free')).toBeTruthy()
   })
 
   it('keeps a worker whose check found its sandbox can’t start, with the command that lets it, and allows it with sudo in one press', async () => {
@@ -1812,6 +1903,30 @@ describe('the Settings tab', () => {
     expect(await alert()).toBe('That couldn’t be kept. Try again.')
     await waitFor(() => expect(vi.mocked(client.getSettings).mock.calls.length).toBeGreaterThan(reads))
     await waitFor(() => expect(paused.getAttribute('aria-checked')).toBe('false'))
+  })
+
+  it('lets the command line reach Althar until the person turns it off, and keeps their choice', async () => {
+    const host = fakeHost()
+    const { client } = fakeClient()
+    withServices(<Settings at="this-mac" />, client, host)
+    const page = screen.getByRole('main')
+    const line = await within(page).findByRole('switch', { name: 'Let the command line reach Althar' })
+    expect(line.getAttribute('aria-checked')).toBe('true')
+    expect(
+      within(page).getByText('So can anything else running as you, agents too. None of it can speak for you or let a device in.'),
+    ).toBeTruthy()
+    await userEvent.click(line)
+    expect(host.setPreference).toHaveBeenLastCalledWith('commandLine', false)
+    await waitFor(() => expect(line.getAttribute('aria-checked')).toBe('false'))
+    cleanup()
+    // Turned off before, it shows off.
+    withServices(
+      <Settings at="this-mac" />,
+      fakeClient().client,
+      fakeHost({ preferences: vi.fn(async () => ({ ...DEFAULT_PREFERENCES, commandLine: false })) }),
+    )
+    const kept = await within(screen.getByRole('main')).findByRole('switch', { name: 'Let the command line reach Althar' })
+    await waitFor(() => expect(kept.getAttribute('aria-checked')).toBe('false'))
   })
 
   it('says when a number of agents at once can’t be kept, and shows what was kept', async () => {

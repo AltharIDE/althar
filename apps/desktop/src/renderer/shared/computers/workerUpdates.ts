@@ -140,8 +140,12 @@ export const workerUpdateOf = (
           ? { state: 'afterTask', to }
           : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
     case 'waiting':
-      // Something of its own runs there: its home asks it again before long.
-      return worker.connected ? { state: 'afterTask', to } : { state: 'whenOnline', to }
+      // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows.
+      return !worker.connected
+        ? { state: 'whenOnline', to }
+        : update.for === undefined || update.for.length === 0
+          ? { state: 'afterTask', to }
+          : { state: 'afterTask', to, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
       // Its updater restarts it: gone from its home meanwhile.
       return {
