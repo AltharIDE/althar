@@ -483,7 +483,7 @@ it.live(
     Effect.gen(function* () {
       const worktree = repository()
       const host = temporary()
-      execFileSync('git', ['clone', '--quiet', '--bare', worktree, host])
+      execFileSync('git', ['clone', '--quiet', '--bare', '--', worktree, host])
       execFileSync('git', ['remote', 'add', 'origin', `file://${host}`], { cwd: worktree })
       execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: worktree })
       const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree }).toString().trim()

@@ -70,10 +70,17 @@ export interface RepositoryFetch {
   readonly signIn?: ReadonlyArray<string> | undefined
 }
 
+/** What git said, without the stops and spaces it ends in: walked back, as a pattern would take time on many of them. */
+const withoutTrailingStops = (said: string): string => {
+  let end = said.length
+  while (end > 0 && (said[end - 1] === '.' || /\s/u.test(said[end - 1] ?? ''))) end -= 1
+  return said.slice(0, end).trim()
+}
+
 /** Why a worker can't fetch a repository from its code host, in sentences: what git said there, and how to sign it in. */
 export const cantFetchWords = (name: string, { repository, host, problem, signIn }: RepositoryFetch): string => {
   const where = host === undefined ? repository : `${repository} from ${host}`
-  const said = problem.trim().replace(/[.\s]*$/u, '')
+  const said = withoutTrailingStops(problem)
   const fix =
     signIn === undefined || signIn.length === 0
       ? 'Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.'
