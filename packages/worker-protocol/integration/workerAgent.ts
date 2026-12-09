@@ -53,6 +53,8 @@ const workspaceId = 'ws_' + '4'.repeat(32)
 const journalId = 'wjn_' + '5'.repeat(32)
 const providerId = 'codex'
 const placement = { projectId, workspaceId, providerId }
+/** A task's folder with no agent of its own, as a worker of version 2 runs every task: its agents run beside it, as helpers. */
+const folderOnly = { ...placement, providerId: '' }
 
 const fixture = async (t: TestContext, id = homeId, { removed = false, many = false, takesKeptRuns = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-agent-worker-'))
@@ -1144,7 +1146,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
 const native = fileURLToPath(new URL('../../../target/debug/althar-worker', import.meta.url))
 
 void test(
-  'the native guardian completes setup under its lease before it passes ACP bytes',
+  'the native guardian completes setup on its worker’s permit before it passes ACP bytes',
   { timeout: 15_000, skip: process.platform !== 'linux' },
   async (t) => {
     const { root } = await fixture(t)
@@ -1167,9 +1169,8 @@ void test(
       const stopped = once(child, 'exit')
       const output = child.stdout[Symbol.asyncIterator]()
       equal((await output.next()).value?.[0], 1)
-      const lease = Buffer.alloc(8)
-      lease.writeBigUInt64LE(process.hrtime.bigint() / 1_000_000n + 6000n)
-      child.stdin.write(lease)
+      // Its worker's permit to start, once it recorded the unit's group.
+      child.stdin.write(Buffer.from([0]))
       let setup = Buffer.alloc(0)
       while (setup.length < 2 || setup.length < setup.readUInt16LE(0) + 2) {
         const chunk = await output.next()
@@ -1201,7 +1202,7 @@ void test(
 )
 
 void test(
-  'the native guardian gives the provider only its ACP data and exits without a lease',
+  'the native guardian gives the provider only its ACP data and exits once its worker lets go',
   { timeout: 15_000, skip: process.platform !== 'linux' },
   async (t) => {
     const { root } = await fixture(t)
@@ -1214,10 +1215,7 @@ void test(
     const stopped = once(child, 'exit')
     const output = child.stdout[Symbol.asyncIterator]()
     equal((await output.next()).value?.[0], 1)
-    // The Linux CLOCK_MONOTONIC and Node's hrtime have the same timebase.
-    const lease = Buffer.alloc(8)
-    lease.writeBigUInt64LE(process.hrtime.bigint() / 1_000_000n + 6000n)
-    child.stdin.write(lease)
+    child.stdin.write(Buffer.from([0]))
     const frame = Buffer.from([1, 5, 0, 104, 101, 108, 108, 111])
     child.stdin.write(frame)
     deepEqual((await output.next()).value, Buffer.from('hello'))
@@ -1397,7 +1395,8 @@ void test(
           equal(told?.keeps, true)
           ok(told.commits.includes(head), stderr())
         }
-        return pool.start(workerId, placement, {
+        // A task's folder: its agents run beside it, as helpers.
+        return pool.start(workerId, folderOnly, {
           ...(grouped
             ? {
                 repositories: [
@@ -1460,7 +1459,7 @@ void test(
             yield bundle
           },
         }
-        const beside = await competing.pool.start(workerId, placement, { checkout: competed, toolPort })
+        const beside = await competing.pool.start(workerId, folderOnly, { checkout: competed, toolPort })
         ok(sentWorkspace)
         ok(beside.workspacePath !== agent.workspacePath)
         ok(agent.ownsRun())
@@ -1530,9 +1529,15 @@ void test(
       socket.destroy()
       await service.stop()
       equal((await service.exit).outcome, AgentRunOutcome.STOPPED)
-      const echoed = once(agent.output, 'data', { signal: AbortSignal.timeout(8000) })
-      await agent.write(Buffer.from(data + '\n'))
-      deepEqual(await echoed, [Buffer.from('Home source\n' + data + '\n')])
+      // Its lead, a helper in its folder.
+      let echoedLead!: (bytes: Uint8Array) => void
+      const leadBytes = new Promise<Uint8Array>((resolve) => {
+        echoedLead = resolve
+      })
+      const lead = await agent.startHelper({ id: 'proc_' + 'd'.repeat(32), directory, providerId, output: echoedLead })
+      ok(lead.write !== undefined)
+      await lead.write(Buffer.from(data + '\n'))
+      equal(Buffer.from(await leadBytes).toString(), 'Home source\n' + data + '\n')
       writeFileSync(join(leadCheckout, 'stage.txt'), 'staged on the native worker\n')
       execFileSync('git', ['add', 'stage.txt'], { cwd: leadCheckout })
       const staged = execFileSync('git', ['write-tree'], { cwd: leadCheckout }).toString().trim()
@@ -1556,6 +1561,7 @@ void test(
         signal: AbortSignal.timeout(5000),
       })
       equal(await response.text(), 'home tools')
+      await lead.stop()
       equal((await agent.stop()).outcome, AgentRunOutcome.STOPPED)
       equal(existsSync(agent.skillsPath), false)
       // Its end recorded, nothing asks for the run again: the worker takes its checkout away.
@@ -1606,7 +1612,7 @@ void test(
 )
 
 void test(
-  'the native worker keeps a task’s folder for a command after the lead beside its idle agent stops, and takes a lead again',
+  'the native worker keeps a task’s folder for a command after its lead stops, and takes a lead again',
   { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
@@ -1643,7 +1649,7 @@ void test(
       tools.close()
       tools.closeAllConnections()
     })
-    // Its agents echo what they're told, and say nothing until then: the run's own one is never told anything.
+    // Its agents echo what they're told, and say nothing until then.
     const config = join(root, 'agent-config')
     writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
     const child = spawn(
@@ -1674,7 +1680,7 @@ void test(
       if (child.exitCode !== null) throw new Error(stderr)
       if (pool.list(projectId).some((slot) => !slot.busy)) break
     }
-    const run = await pool.start(workerId, placement, {
+    const run = await pool.start(workerId, folderOnly, {
       checkout,
       toolPort: (tools.address() as AddressInfo).port,
       setup: { directory: '', commands: ['printf ready'] },
@@ -1691,7 +1697,7 @@ void test(
       equal(Buffer.from(await spoken).toString(), 'lead in the shared folder')
       return started
     }
-    // A lead beside the run's idle agent, and a command the person runs in the same folder.
+    // A lead in the task's folder, and a command the person runs in the same folder.
     const first = await lead('proc_' + 'a'.repeat(32))
     const command = await run.startCommand({
       id: 'proc_' + 'b'.repeat(32),
@@ -1734,7 +1740,7 @@ void test(
 )
 
 void test(
-  'the native worker keeps a lead going through a dropped connection, and the home takes it up again where its conversation was',
+  'the native worker keeps a lead, a command and a terminal going through a dropped connection, and the home takes them up again where they were',
   { timeout: 40_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
@@ -1826,8 +1832,8 @@ void test(
       throw new Error(`${why}\n${stderr}`)
     }
     await until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never connected')
-    // The task's folder, kept by its worker, and its lead at work in it.
-    const folder = await pool.start(workerId, { ...placement, providerId: '' }, { keep: true, checkout })
+    // The task's folder, its worker's, and its lead at work in it, a command and a terminal beside it.
+    const folder = await pool.start(workerId, folderOnly, { checkout })
     folder.output.resume()
     let heard = ''
     const lead = await folder.startHelper!({
@@ -1843,24 +1849,75 @@ void test(
     )
     await lead.write!(Buffer.from('a prompt\n'))
     await until(() => heard === 'a prompt\n', 'The lead never answered')
+    // A command that counts, a line each tenth of a second.
+    let counted = ''
+    const counter = await folder.startCommand({
+      id: 'proc_' + 'e'.repeat(32),
+      directory: '',
+      command: 'i=0; while :; do i=$((i+1)); echo $i; sleep 0.1; done',
+      output: (bytes) => void (counted += Buffer.from(bytes).toString()),
+    })
+    let counterEnded = false
+    void counter.exit.then(
+      () => (counterEnded = true),
+      () => (counterEnded = true),
+    )
+    // A terminal, its shell echoing what it is typed.
+    let shown = ''
+    const fronts: string[] = []
+    ok(folder.startTerminal !== undefined)
+    const terminal = await folder.startTerminal({
+      id: 'proc_' + 'f'.repeat(32),
+      directory: '',
+      cols: 80,
+      rows: 24,
+      output: (bytes) => void (shown += Buffer.from(bytes).toString()),
+      front: (name) => void fronts.push(name),
+    })
+    let terminalEnded = false
+    void terminal.exit.then(
+      () => (terminalEnded = true),
+      () => (terminalEnded = true),
+    )
+    await terminal.write(Buffer.from('echo before-$((6*7))\n'))
+    await until(() => shown.includes('before-42'), `The terminal never answered: ${JSON.stringify(shown)}`)
+    await until(() => counted.split('\n').length > 3, 'The command never counted')
 
-    // Mid-turn, the connection drops. The lead goes on there; what it is told meanwhile waits for the worker.
+    // Mid-turn, the connection drops. All three go on there; what they are told meanwhile waits for the worker.
     drop()
     await until(() => folder.away?.() === true, 'The home never saw the connection drop')
+    const countedBefore = counted
     await lead.write!(Buffer.from('said while away\n'))
+    terminal.resize(100, 30)
+    await terminal.write(Buffer.from('echo away-$((6*7)) $(stty size)\n'))
     equal(ended, false)
 
-    // The worker connects again by itself, and the home takes the folder up again, its lead in it, where it was.
+    // The worker connects again by itself, and the home takes the folder up again, each in it where it was.
     await until(() => folder.away?.() === false, 'The home never took the folder up again', 20_000)
     await until(() => heard === 'a prompt\nsaid while away\n', `The lead lost its conversation: ${JSON.stringify(heard)}`)
     await lead.write!(Buffer.from('and after\n'))
     await until(() => heard.endsWith('and after\n'), 'The lead stopped answering after the drop')
-    equal(ended, false)
+    // What the terminal was typed while away ran at the size it was given meanwhile.
+    await until(() => shown.includes('away-42 30 100'), `The terminal lost what it was typed: ${JSON.stringify(shown)}`)
+    // The command counted on through the drop, with no gap in what came home.
+    await until(() => counted.length > countedBefore.length + 20, 'The command stopped counting after the drop')
+    const numbers = counted
+      .split('\n')
+      .filter((line) => line !== '')
+      .map(Number)
+    deepEqual(
+      numbers,
+      numbers.map((_, index) => index + 1),
+    )
+    equal(ended || counterEnded || terminalEnded, false)
     ok(folder.ownsRun())
 
-    // Only the person stopping it stops it.
+    // Only the person stopping them stops them.
     await lead.stop()
     equal((await lead.exit).outcome, AgentRunOutcome.STOPPED)
+    await counter.stop()
+    equal((await counter.exit).outcome, AgentRunOutcome.STOPPED)
+    await terminal.stop()
     equal((await folder.stop()).outcome, AgentRunOutcome.STOPPED)
   },
 )

@@ -62,7 +62,7 @@ pub mod wire {
     include!(concat!(env!("OUT_DIR"), "/althar.worker.v1.rs"));
 }
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_HELLO_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
