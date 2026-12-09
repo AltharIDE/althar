@@ -10,15 +10,15 @@ import {
   type WorkerUnfit,
 } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
-import { Cause, Effect, Exit, Option, Semaphore } from 'effect'
+import { Cause, Effect, Option, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { redact } from '../../store/artifacts/diagnostics'
 import { touchCard } from '../../store/threads/cards'
-import { sentence } from '../../store/words/words'
 import { RuntimeConfig } from '../../store/instance/config'
 import { type Carried, saidOf } from '../../kit/errors/errorCodes'
 import { NotFound } from '../../kit/errors/errors'
+import { refusalWords } from '../../store/tools/toolRefusal'
+import { fromWorker } from './workerPush'
 import type { PlanStep } from '../../store/plans/parameters'
 import { change, fact } from '../../store/records/records'
 import type { Sessions } from '../../sessions/sessions'
@@ -193,19 +193,6 @@ const sameMove = (one: MovingTo | undefined, other: MovingTo) =>
   one.lead?.model === other.lead?.model &&
   one.lead?.effort === other.lead?.effort
 
-/** What went wrong, as the worker or the home said it: one line, its secrets taken out, ending as a sentence. */
-const reasonOf = (cause: Cause.Cause<unknown>): string => {
-  const error = Cause.findErrorOption(cause)
-  const said =
-    Option.isSome(error) && typeof error.value === 'object' && error.value !== null && 'message' in error.value
-      ? String(error.value.message)
-      : Cause.pretty(cause)
-  const line = redact(said.split('\n').find((one) => one.trim() !== '') ?? '')
-    .trim()
-    .replace(/^\w*Error: /u, '')
-  return line === '' ? 'It didn’t say why.' : sentence(line)
-}
-
 /** A worker connected to the home now, by its own list or the home's of every worker it enrolled. */
 const connectedNow = (config: RuntimeConfig['Service'], projectId: string, workerId: string) =>
   (config.workers?.list(projectId) ?? []).some((one) => one.workerId === workerId) ||
@@ -372,9 +359,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       const config = yield* RuntimeConfig
       const { task, from, nameOf, refuse } = at
       let connected = at.connected
-      // Its work comes along: from a worker, brought home and checked against what the home has (api/workerHome/workerWorkspace.ts)
-      // before anything moves. Where it can't be, the task stays where it runs: with a worker that is connected, always, since its
-      // work there is the task's newest; with one that isn't, unless the person said to move from what its last turn brought home.
+      // Its work comes along: from a worker, pushed from there by the worker itself and fetched into the home's copy, before
+      // anything moves. Where it can't go, the task stays where it runs: with a worker that is connected, always, since its work
+      // there is the task's own; with one that isn't, unless the person said to move from its branch as it was last pushed.
       let behind = false
       let stoppedThere = 0
       const placeFolders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
@@ -386,50 +373,24 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           // Nothing more opens there from here on, as a lead started for a message sent meanwhile: it would open in a folder
           // the move is about to close.
           for (const folder of placeFolders) config.workers?.bar?.({ workerId: from, worktree: folder.path })
-          const checkpoint = config.workers?.checkpointWorktree
-          // Why it couldn't, as the worker or the home said it: logged with the task, the worker and the folder, and said.
-          const reasons: Array<string> = []
-          for (const folder of placeFolders) {
-            if (checkpoint === undefined) {
-              if (!reasons.includes('This home can’t bring work back from its workers.'))
-                reasons.push('This home can’t bring work back from its workers.')
-              continue
-            }
-            const saved = yield* Effect.exit(checkpoint({ workerId: from, projectId: task.projectId, worktree: folder.path }))
-            if (Exit.isSuccess(saved)) continue
-            const reason = reasonOf(saved.cause)
-            // All it said, redacted, as what it said may quote a credential: never its cause as it came.
+          const pushed = yield* fromWorker(input.taskId)
+          const problem = pushed === null ? undefined : refusalWords(pushed)
+          behind = pushed !== null
+          if (pushed !== null) {
+            // Logged with the task and the worker, in its words, its secrets taken out (store/tools/toolRefusal.ts).
             yield* Effect.logWarning('A worker couldn’t bring a task’s work home').pipe(
-              Effect.annotateLogs({
-                task: input.taskId,
-                worker: from,
-                worktree: folder.path,
-                reason,
-                detail: redact(Cause.pretty(saved.cause)),
-              }),
+              Effect.annotateLogs({ task: input.taskId, worker: from, why: pushed.why, reason: problem ?? '' }),
             )
-            if (!reasons.includes(reason)) reasons.push(reason)
+            // Connected as it failed, judged again: one that dropped while it was asked is told to reconnect, and may move from
+            // its branch as it was last pushed.
+            connected = connectedNow(config, task.projectId, from)
           }
-          behind = reasons.length > 0
-          // Connected as it failed, judged again: one that dropped while it was asked is told to reconnect, and may move from
-          // what its last turn brought home.
-          if (behind) connected = connectedNow(config, task.projectId, from)
-          if (behind && connected && checkpoint !== undefined)
-            return yield* refuse({ why: 'kept_there', name: nameOf(from), problem: reasons.join(' ') })
-          if (behind && input.fromLastTurn !== true)
-            // In the home's words, with why: those of `not_brought_home` have no room for it.
-            return yield* refuse(
-              { why: 'close_failed', name: nameOf(from) },
-              // Trying again only helps where the home can ask for the work: one that can't only moves from the last turn.
-              `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} ${
-                checkpoint === undefined
-                  ? 'Move it from what its last turn brought home.'
-                  : `${connected ? 'Try the move again' : 'Reconnect it and move it again'}, or move it from what its last turn brought home.`
-              }`,
-            )
-          // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone;
-          // then its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the
-          // last checkpoint of a worker that isn't connected.
+          if (behind && connected)
+            return yield* refuse({ why: 'kept_there', name: nameOf(from), ...(problem === undefined ? {} : { problem }) })
+          if (behind && input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
+          // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone.
+          // Where anything there isn't pushed, the task stays there with it, unless the person said to move from its last push
+          // off a worker that isn't connected.
           for (const folder of placeFolders) {
             const closed = yield* Effect.exit(
               config.workers?.closeFolder?.({
@@ -443,12 +404,12 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               // Connected as it failed, judged again: one that dropped while it closed is told to reconnect, not to try again.
               connected = connectedNow(config, task.projectId, from)
               const why = Cause.findErrorOption(closed.cause)
-              const said = Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`
+              const said = Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t push its work.`
               return yield* refuse(
                 { why: 'close_failed', name: nameOf(from) },
                 connected
                   ? `${said} Try the move again.`
-                  : `${said} Reconnect it and move it again, or move it from what its last turn brought home.`,
+                  : `${said} Reconnect it and move it again, or move it from its branch as it was last pushed.`,
               )
             }
             stoppedThere += closed.value.stopped

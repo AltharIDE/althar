@@ -103,6 +103,14 @@ export const withWorkerUpdateTiming = (given: Partial<typeof workerUpdateTiming>
   return () => void Object.assign(workerUpdateTiming, was)
 }
 const MAX_UPDATE_MESSAGE = 512
+/** How long a worker whose last stream ended has to come back before it is said gone: a lease's time. */
+export const workerLeaving = { graceMs: AGENT_WORKER_LEASE_MS }
+/** For tests: how long a worker has to come back, for the rest of the test; puts it back when called. */
+export const withWorkerLeavingGrace = (graceMs: number) => {
+  const was = workerLeaving.graceMs
+  workerLeaving.graceMs = graceMs
+  return () => void (workerLeaving.graceMs = was)
+}
 
 /**
  * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
@@ -373,6 +381,12 @@ export interface WorkerAgentProcess {
    * home takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
    */
   readonly away?: () => boolean
+  /**
+   * Lets its stream go without stopping it: a folder its worker keeps, as through a connection that drops, taken up again as
+   * its next stream says it kept it. For a folder with nothing running in it whose worker is to update: its checkout, the
+   * task's own copy of its work, stays there through it.
+   */
+  readonly release?: () => void
 }
 
 export interface WorkerCapacity {
@@ -799,6 +813,28 @@ export const makeAgentWorkerPool = (
       // Reporting must never interrupt worker execution or cleanup.
     }
   }
+  /**
+   * Workers whose last stream ended, each until it is said gone: one whose next stream says hello within a lease's time
+   * never was, as when one run's stream ended (a refusal, a timeout) and the worker opened another at once. Only a worker
+   * with no stream for longer than its lease left.
+   */
+  const leaving = new Map<string, NodeJS.Timeout>()
+  const lastStreamEnded = (workerId: string): void => {
+    clearTimeout(leaving.get(workerId))
+    const timer = setTimeout(() => {
+      leaving.delete(workerId)
+      if (!slots.has(workerId)) reportConnection('disconnected', workerId)
+    }, workerLeaving.graceMs)
+    timer.unref()
+    leaving.set(workerId, timer)
+  }
+  /** A worker's first stream said hello: connected, unless it never left, its last stream having ended only a moment ago. */
+  const firstStreamSaidHello = (workerId: string): void => {
+    const pending = leaving.get(workerId)
+    if (pending === undefined) return reportConnection('connected', workerId)
+    clearTimeout(pending)
+    leaving.delete(workerId)
+  }
 
   const connect = (call: ServerDuplexStream<Buffer, Buffer>, homeId: string, enrolledWorker: () => string | undefined): void => {
     let slot: Slot | undefined
@@ -853,7 +889,7 @@ export const makeAgentWorkerPool = (
         if (updatingHere) updating.delete(slot.workerId)
         if (streams?.size === 0) {
           slots.delete(slot.workerId)
-          reportConnection('disconnected', slot.workerId)
+          lastStreamEnded(slot.workerId)
         }
         // What it held is over: an update asked meanwhile is told on a stream of it waiting for work, where one is, now
         // rather than at its next stream or retry, which may never come.
@@ -1332,6 +1368,15 @@ export const makeAgentWorkerPool = (
         write: (chunk) => write(current, chunk),
         stop: () => stop(current),
         ownsRun: () => ownsRun(current),
+        ...(current.kept === undefined
+          ? {}
+          : {
+              release: () => {
+                if (run !== current || current.phase !== 'running' || closed) return
+                lost()
+                call.end()
+              },
+            }),
         ...(current.fileWrites
           ? {
               writeFile: (path: string, bytes: Uint8Array, workspaceId = '') => {
@@ -1547,7 +1592,7 @@ export const makeAgentWorkerPool = (
           streams.add(slot)
           slots.set(workerId, streams)
           renew(AGENT_WORKER_LEASE_MS)
-          if (streams.size === 1) reportConnection('connected', workerId)
+          if (streams.size === 1) firstStreamSaidHello(workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {

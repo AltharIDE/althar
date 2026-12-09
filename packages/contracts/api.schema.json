@@ -8724,17 +8724,27 @@
             "name": {
               "type": "string"
             },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "why": {
               "anyOf": [
                 {
-                  "enum": ["unsent", "kept"],
+                  "enum": ["unsent", "kept", "old", "sign_in", "push"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["unsent", "kept"]
+                        "enum": ["unsent", "kept", "old", "sign_in", "push"]
                       }
                     }
                   ],
@@ -36812,6 +36822,31 @@
           }
         },
         "required": ["commandId", "taskId", "heads"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "PushFromWorker": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId"],
         "type": "object"
       },
       "socket": false,
