@@ -1,4 +1,6 @@
 import { createHash, randomUUID, X509Certificate } from 'node:crypto'
+import type { Duplex } from 'node:stream'
+import { createServer as createTlsServer, type TLSSocket } from 'node:tls'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Server, ServerCredentials, status, type MethodDefinition, type ServerDuplexStream } from '@grpc/grpc-js'
 import { removedFrame, runAgentMethod, type AgentWorkerPool } from '../agentRuns/agentRuns.ts'
@@ -105,8 +107,19 @@ const fail = (call: ServerDuplexStream<Buffer, Buffer>, code: status, message: s
   call.emit('error', Object.assign(new Error(message), { code }))
 }
 
-/** Start the worker handshake listener with mutual TLS and explicit enrollment. */
-export const bindWorkerHandshake = async (address: string, home: HomeWorkerTransport): Promise<{ port: number; close: () => void }> => {
+/**
+ * A connection that came some other way, its TLS not yet begun, as Althar's relay brings a worker's
+ * (apps/relay/PROTOCOL.md, section 9), handed to the listener: the same mutual TLS, certificates and services as one on
+ * its port. `verified` is told once its TLS is through and its certificate is a worker's the home has now; one that
+ * never gets there, or whose certificate is the authority's but no worker's the home has (one it removed), is never told.
+ */
+export type InjectWorker = (connection: Duplex, verified: () => void) => void
+
+/** Start the worker handshake listener with mutual TLS and explicit enrollment; `inject` takes a connection from elsewhere. */
+export const bindWorkerHandshake = async (
+  address: string,
+  home: HomeWorkerTransport,
+): Promise<{ port: number; inject: InjectWorker; close: () => void }> => {
   if (home.certificateAuthorityPem.length === 0) throw new Error('The home needs a certificate authority for enrolled workers')
   const credentials = ServerCredentials.createSsl(
     home.certificateAuthorityPem,
@@ -377,7 +390,40 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         else resolve(bound)
       })
     })
-    return { port, close: () => server.forceShutdown() }
+    // Its TLS taken here rather than by gRPC's own, so whoever handed it on hears when the worker's certificate is
+    // through: the same authority, certificate and key, a certificate required. Node checks a peer's certificate only on
+    // a socket a TLS server made, so each connection has a server of its own, never listening, whose one secure
+    // connection is this one. gRPC reads the worker's certificate off the TLS socket it is given, as off its own.
+    const injector = server.createConnectionInjector(ServerCredentials.createInsecure())
+    return {
+      port,
+      inject: (connection, verified) => {
+        const tls = createTlsServer({
+          ca: home.certificateAuthorityPem,
+          cert: home.certificatePem,
+          key: home.privateKeyPem,
+          minVersion: 'TLSv1.2',
+          requestCert: true,
+          rejectUnauthorized: true,
+          ALPNProtocols: ['h2'],
+        })
+        tls.on('tlsClientError', (_error, socket: TLSSocket) => socket.destroy())
+        tls.once('secureConnection', (socket: TLSSocket) => {
+          socket.on('error', () => socket.destroy())
+          connection.once('close', () => socket.destroy())
+          if (!socket.authorized) return socket.destroy()
+          // Through only as a worker the home has now: one it removed, whose certificate is still the home's authority's,
+          // is still answered (that it was removed), but within the door's limits for one not through, and let go there.
+          if (enrolledBy(home, socket.getPeerCertificate().raw)() !== undefined) verified()
+          injector.injectConnection(socket)
+        })
+        tls.emit('connection', connection)
+      },
+      close: () => {
+        injector.destroy()
+        server.forceShutdown()
+      },
+    }
   } catch (error) {
     server.forceShutdown()
     throw error

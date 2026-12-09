@@ -13,6 +13,9 @@ import {
   relayHomeName,
   relayLinkName,
   relayNamesOf,
+  relayWorkerName,
+  relayWorkerNamesOf,
+  RelayWorkerName,
   relayRegionHost,
 } from '../../src/homes/relayNames'
 import { canonicalJson, checkRelayPass, readRelayPass, relayPassSigningInput } from '../../src/homes/relayPass'
@@ -137,10 +140,31 @@ describe('relay names', () => {
     for (const valid of given.names.valid) {
       const read = readRelayName(valid.name, given.names.domain)
       expect(read).toEqual(
-        valid.kind === 'home' ? { kind: 'home', home: valid.home, region: valid.region } : { kind: 'link', region: valid.region },
+        valid.kind === 'home'
+          ? { kind: 'home', home: valid.home, region: valid.region, door: 'api' }
+          : { kind: 'link', region: valid.region },
       )
     }
     for (const invalid of given.names.invalid) expect(readRelayName(invalid, given.names.domain)).toBeUndefined()
+  })
+
+  it('names a home’s door for its workers beside its API’s, and reads it back as that door', () => {
+    const api = relayNamesOf(home, ['eu', 'na'], RELAY_DOMAIN)
+    const workers = relayWorkerNamesOf(api)
+    expect(workers).toEqual([relayWorkerName(home, 'eu', RELAY_DOMAIN), relayWorkerName(home, 'na', RELAY_DOMAIN)])
+    expect(workers[0]?.startsWith('w-')).toBe(true)
+    expect(readRelayName(workers[0] ?? '', RELAY_DOMAIN)).toEqual({ kind: 'home', home, region: 'eu', door: 'workers' })
+    expect(readRelayName((workers[1] ?? '').toUpperCase(), RELAY_DOMAIN)).toEqual({ kind: 'home', home, region: 'na', door: 'workers' })
+    expect(Schema.is(RelayWorkerName)(workers[0])).toBe(true)
+    expect(Schema.is(RelayWorkerName)(api[0])).toBe(false)
+    // Only a home's own names become its workers': a link's name, or anything else, doesn't.
+    expect(relayWorkerNamesOf([relayLinkName('eu', RELAY_DOMAIN), 'x-0.eu.althar-relay.net'])).toEqual([])
+    for (const not of [
+      `w-${'0'.repeat(31)}.eu.${RELAY_DOMAIN}`,
+      `w--${'0'.repeat(32)}.eu.${RELAY_DOMAIN}`,
+      `hw-${'0'.repeat(32)}.eu.${RELAY_DOMAIN}`,
+    ])
+      expect(readRelayName(not, RELAY_DOMAIN)).toBeUndefined()
   })
 
   it('names a home, its link and its region the way it reads them back', () => {

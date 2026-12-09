@@ -12,6 +12,7 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { install } from '../../../../skills/tests/support'
+import { CloudAccount } from '../../../src/connections/cloudAccount'
 import { CanvasSaves } from '../../../src/coordinator/canvases/canvasSaves'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { NotFound } from '../../../src/kit/errors/errors'
@@ -136,7 +137,10 @@ const screensChanges = () => {
     const where = relative(renderer, file)
     // What the screens call: anything that isn't only a read, by its name, and what is named as one and isn't.
     for (const [, call] of source.matchAll(/client\s*\.([a-zA-Z]+)\(/g))
-      if (call !== undefined && (CHANGES_NAMED_AS_READS.has(call) || !/^(get|list|read|find|search|watch|status|check|look)/.test(call)))
+      if (
+        call !== undefined &&
+        (CHANGES_NAMED_AS_READS.has(call) || !/^(get|list|read|find|search|watch|status|check|look|count)/.test(call))
+      )
         made.set(call, where)
     // The window's own preferences, set by name, and those a map names.
     for (const [, key] of source.matchAll(/\bset\('([a-zA-Z]+)'/g)) if (key !== undefined) made.set(key, where)
@@ -168,7 +172,13 @@ describe('settings, for the coordinator and leads', () => {
       }
       assert.strictEqual(listed('settings/setting/sections.ts', 'SECTIONS'), 'SETTINGS_SECTIONS')
       assert.strictEqual(listed('projectSettings/sections.ts', 'PROJECT_SECTIONS'), 'PROJECT_SETTINGS_SECTIONS')
-      for (const id of SETTINGS_SECTIONS) assert.include(all, `\nalthar/${id} — `, `read_settings doesn't cover althar/${id}`)
+      // The person's Althar account only while accounts are on: a feature flag, off until they ship.
+      for (const id of SETTINGS_SECTIONS.filter((one) => one !== 'account'))
+        assert.include(all, `\nalthar/${id} — `, `read_settings doesn't cover althar/${id}`)
+      assert.notInclude(all, '\nalthar/account — ')
+      assert.match(yield* callTool(coordinator, 'read_settings', { section: 'althar/account' }), /There is no section/)
+      yield* (yield* CloudAccount).turn(true)
+      assert.include(yield* callTool(coordinator, 'read_settings', {}), '\nalthar/account — ')
       for (const id of PROJECT_SETTINGS_SECTIONS) assert.include(all, `project/${id} — `, `read_settings doesn't cover project/${id}`)
       const rules = yield* callTool(coordinator, 'read_settings', { section: 'project/rules' })
       assert.match(rules, /never \(Never\): \[/)

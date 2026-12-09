@@ -194,7 +194,7 @@ export const sentAttachments = (pictures: ReadonlyArray<Picture>): ReadonlyArray
       meta: facts.join(' · '),
       ...(picture.digest === null
         ? { status: 'failed' as const }
-        : { src: own ?? pictureUrl(picture.digest), thumb: own ?? pictureUrl(picture.digest, true) }),
+        : { src: own ?? pictureUrl(picture.digest), thumb: own ?? pictureUrl(picture.digest, true), original: pictureUrl(picture.digest) }),
       ...(picture.width === null ? {} : { width: picture.width }),
       ...(picture.height === null ? {} : { height: picture.height }),
     }

@@ -24,6 +24,7 @@ import {
   ChangedSinceSeen,
   CloneRefused,
   DocumentRefused,
+  TableRefused,
   FileRefused,
   FolderRefused,
   ImageRefused,
@@ -34,6 +35,7 @@ import {
   NoRoom,
   NoChangeToOpen,
   NoSession,
+  NotHome,
   NotFound,
   NothingToClear,
   NothingToWaitFor,
@@ -124,8 +126,13 @@ const MADE = new Set([
   'AgentConnectionRefused',
   'GoalRefused',
   'PresetRefused',
+  'InstructionsRefused',
   'SkillRefused',
   'PlacementRefused',
+  // Made by the account's handlers, of what Althar Cloud refused or couldn't be asked.
+  'CloudRefused',
+  // Made by the host that runs the relay, of what it couldn't keep in its profile.
+  'RelayRefused',
 ])
 
 /** What a home's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
@@ -169,6 +176,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           ...(code.into === undefined ? {} : { into: code.into }),
         }),
       ]
+    case 'NotHome':
+      return [new NotHome({ taskId: 't', why: code.why, name: code.name })]
     case 'NoChangeToOpen':
       return [
         new NoChangeToOpen({
@@ -231,6 +240,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
     case 'DocumentRefused':
     case 'AccountRefused':
       return [{ _tag: code._tag, reason: code.why, path: '/a.md' }]
+    case 'TableRefused':
+      return [{ _tag: code._tag, reason: code.why, path: '/a.csv', ...(code.line === undefined ? {} : { line: code.line }) }]
     case 'UnknownAgent':
       return [{ _tag: code._tag, agentId: code.agentId }]
     case 'ImageRefused':
@@ -353,6 +364,7 @@ describe('an error with a code', () => {
     for (const reason of ProjectRefused.fields.reason.literals) assert.isDefined(codeOf(new ProjectRefused({ reason })), reason)
     for (const reason of DocumentRefused.fields.reason.literals)
       assert.isDefined(codeOf(new DocumentRefused({ reason, path: '/a' })), reason)
+    for (const reason of TableRefused.fields.reason.literals) assert.isDefined(codeOf(new TableRefused({ reason, path: '/a' })), reason)
     for (const reason of ImageRefused.fields.reason.literals) assert.isDefined(codeOf(new ImageRefused({ reason, name: null })), reason)
     for (const reason of FileRefused.fields.reason.literals) assert.isDefined(codeOf(new FileRefused({ reason, name: 'a' })), reason)
     for (const why of NoteRefused.fields.why.literals) assert.isDefined(codeOf(new NoteRefused({ why, most: 1 })), why)

@@ -35,6 +35,26 @@ describe('a worker’s update', () => {
     // Not knowing either release, nothing is said.
     expect(workerUpdateOf(worker(), null)).toBeUndefined()
     expect(workerUpdateOf(worker({ release: undefined }), '0.3.0')).toBeUndefined()
+    // Where it doesn't say, its home does: one it serves a version behind is behind.
+    expect(workerUpdateOf(worker({ release: undefined, behind: 'worker' }), '0.3.0')).toEqual({ state: 'offer', to: '0.3.0' })
+    expect(workerUpdateOf(worker({ release: undefined, behind: 'worker' }), null)).toBeUndefined()
+    // One it turns away for its release, offline: its reach says to update it, and nothing says it again.
+    expect(workerUpdateOf(worker({ connected: false, release: undefined, behind: 'worker' }), '0.4.0')).toBeUndefined()
+  })
+
+  // hermes-box's said "Getting 0.3.4" while it only waited, and never what it waited for.
+  it('waits, never says it is being got, while something runs there, and says what of its home’s it waits for', () => {
+    const waiting = worker({ update: { state: 'waiting', for: [{ taskId: 'tsk_1', title: 'Worker row load', why: 'commands' }] } })
+    expect(workerUpdateOf(waiting, '0.3.4')).toEqual({
+      state: 'afterTask',
+      to: '0.3.4',
+      waitsFor: [{ title: 'Worker row load', why: 'commands' }],
+    })
+    expect(workerUpdateOf(worker({ update: { state: 'waiting' } }), '0.3.4')).toEqual({ state: 'afterTask', to: '0.3.4' })
+    expect(workerUpdateOf(worker({ connected: false, update: { state: 'waiting' } }), '0.3.4')).toEqual({
+      state: 'whenOnline',
+      to: '0.3.4',
+    })
   })
 
   it('follows what its home says of an update asked for', () => {

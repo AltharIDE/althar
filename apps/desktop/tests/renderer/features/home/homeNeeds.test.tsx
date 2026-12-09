@@ -120,6 +120,35 @@ describe('a ready task’s line', () => {
     expect(need?.brief).toBe(`api #12 · ${why}`)
     expect(need?.ready).toBeDefined()
   })
+
+  it('says why a change whose last work is still on its worker isn’t ready, with no Merge or Ship beside it', () => {
+    const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+    const passed = change({
+      draft: false,
+      checks: { outcome: 'passed', passed: 1, failed: 0, running: 0, total: 1, failing: [], list: [] },
+    })
+    const held = { since: '2026-10-07T09:00:00.000Z', commits: 2 }
+    const [merges, ships] = needsOf({
+      calls: [],
+      ready: [task({ kind: 'change', change: passed }), task({ taskId: 't2', kind: 'change', change: passed, held })],
+      refs,
+      agentName,
+    })
+    expect([merges?.ready?.next.kind, ships?.ready?.next.kind]).toEqual(['merge', 'ship'])
+    const waits = needsOf({
+      calls: [],
+      ready: [
+        task({ kind: 'change', change: passed, notHome: why }),
+        task({ taskId: 't2', kind: 'change', change: passed, held, notHome: why }),
+      ],
+      refs,
+      agentName,
+    })
+    expect(waits.map((need) => [need.kind, need.brief, need.ready])).toEqual([
+      ['Not ready to accept', why, undefined],
+      ['Not ready to accept', why, undefined],
+    ])
+  })
 })
 
 describe('calls answered here', () => {

@@ -30,7 +30,7 @@ import {
   type AgentWorkerReadiness,
   type AgentWorkspaceSetupResult,
 } from '../gen/althar/worker/v1/control_pb.ts'
-import { validWorkerProtocolId, WORKER_PROTOCOL_VERSION } from '../handshake/handshake.ts'
+import { olderOf, validWorkerProtocolId, WORKER_PROTOCOL_VERSION, WORKER_VERSION_REFUSED, workerVersionOf } from '../handshake/handshake.ts'
 import {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORIES,
@@ -106,9 +106,10 @@ const MAX_UPDATE_MESSAGE = 512
 
 /**
  * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
- * home holds it for no task, or connects); started (told to the worker: it can't be taken back then); waiting (the
- * worker said something of its own runs: asked again soon, on the same stream); or how it ended: on a new release,
- * with nothing newer, or failed, and why.
+ * home holds it for no task, or connects; said as waiting while it is connected, as it then waits for what runs there);
+ * started (told to the worker: it can't be taken back then); waiting (the worker said something of its own runs: asked
+ * again soon, on the same stream); or how it ended: on a new release, with nothing newer, or failed, and why. Asked or
+ * waiting, it takes no new task: it updates before its next.
  */
 export type WorkerUpdate =
   | { readonly state: 'asked' }
@@ -137,6 +138,15 @@ const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
 export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
+/** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
+const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+/** One for each region a home's pass names, at most. */
+const MAX_RELAY_NAMES = 8
+/** Where a worker may reach its home (`host:port`), as its enrollment keeps it, and at most how many it keeps. */
+const HOME_ADDRESS = /^[A-Za-z0-9.:[\]_-]{1,270}$/u
+const MAX_HOME_ADDRESSES = 16
+/** How long the home's addresses are taken as they were last read: its heartbeats' replies say them each second. */
+const ADDRESSES_READ_FOR_MS = 30_000
 // eslint-disable-next-line no-control-regex -- Why a worker couldn't send its changes is shown, on one line.
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
@@ -251,7 +261,12 @@ export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: st
   if (readiness === undefined) return 'The worker hasn’t checked it can run a task yet.'
   if (!readiness.sandbox.starts) return 'The worker’s agents’ sandbox can’t start there.'
   const started = readiness.agents.find((agent) => agent.providerId === providerId)
-  return started?.starts === true ? undefined : 'This agent isn’t ready on the worker. See Settings › Computers.'
+  if (started?.starts === true) return undefined
+  // Why, in the agent's own words, where its check said.
+  if (started === undefined) return 'The worker hasn’t started this agent once yet.'
+  return started.problem === undefined
+    ? 'This agent couldn’t start on the worker.'
+    : `This agent couldn’t start on the worker: ${started.problem}`
 }
 
 /** A worker's check as it reported it, kept to what can be shown and trusted. */
@@ -392,6 +407,8 @@ export interface AvailableAgentWorker {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
+  readonly behind?: boolean
   /** What its own check found, where it has checked. */
   readonly readiness?: WorkerReadiness
   /** It offers its agents for any project the home grants it. */
@@ -440,7 +457,7 @@ interface Slot {
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
   readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
   /** What it said of itself; who is signed in, again with its heartbeats. */
-  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest'>
+  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
@@ -606,11 +623,38 @@ export const makeAgentWorkerPool = (
    * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
    * takes them up is given, as it starts.
    */
-  options: { readonly takesKeptRuns?: boolean } = {},
+  options: {
+    readonly takesKeptRuns?: boolean
+    /** The protocol version it speaks: its own, but in a test of a home a version ahead of its workers. */
+    readonly version?: number
+  } = {},
 ) => {
+  const protocol = options.version ?? WORKER_PROTOCOL_VERSION
+  /**
+   * The workers it refused for the protocol they speak, by which of the two to update, as each one's last hello said: the
+   * worker, too far behind; or the home, which a worker is ahead of. A hello it takes forgets it.
+   */
+  const refused = new Map<string, 'worker' | 'home'>()
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
+  /** The home's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
+  let namesAtRelay: ReadonlyArray<string> = []
+  /** Where its workers may reach the home now, best first, which each heartbeat's reply tells them too; read at most twice a minute. */
+  let addressesNow: () => ReadonlyArray<string> = () => []
+  let addressesRead: { readonly at: number; readonly addresses: ReadonlyArray<string> } | undefined
+  const homeAddresses = (): ReadonlyArray<string> => {
+    if (addressesRead === undefined || performance.now() - addressesRead.at > ADDRESSES_READ_FOR_MS) {
+      let addresses: ReadonlyArray<string> = []
+      try {
+        addresses = [...new Set(addressesNow().filter((one) => HOME_ADDRESS.test(one)))].slice(0, MAX_HOME_ADDRESSES)
+      } catch {
+        // Its networks unread this time: none said, and a worker keeps those it has.
+      }
+      addressesRead = { at: performance.now(), addresses }
+    }
+    return addressesRead.addresses
+  }
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
   /** The stream that said last what its worker is: each says the same, the latest most recently. */
   const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
@@ -728,7 +772,18 @@ export const makeAgentWorkerPool = (
   }
   /** Whether the home holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
   let held: (workerId: string) => boolean = () => false
-  /** Tells a worker asked to update, where it can be told now; else it's told on its next stream, its home's hold lifted, or on retry. */
+  /**
+   * An update asked of a worker connected now, not yet told, or one it said it waits for: it updates before its next task,
+   * so nothing new starts there (no run, no task's folder) until it has updated, failed, or the person took it back.
+   */
+  const awaitsUpdate = (workerId: string): boolean => {
+    const state = updates.get(workerId)?.update.state
+    return (state === 'asked' || state === 'waiting') && latest(workerId)?.said.updatesOnRequest === true
+  }
+  /**
+   * Tells a worker asked to update, where it can be told now; else it's told as soon as it can be: its next stream, a
+   * stream of it freed, its home's hold lifted, or on retry.
+   */
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
     if ((state === 'asked' || state === 'waiting') && !holdingAny(workerId))
@@ -800,6 +855,10 @@ export const makeAgentWorkerPool = (
           slots.delete(slot.workerId)
           reportConnection('disconnected', slot.workerId)
         }
+        // What it held is over: an update asked meanwhile is told on a stream of it waiting for work, where one is, now
+        // rather than at its next stream or retry, which may never come.
+        const freed = slot.workerId
+        queueMicrotask(() => dispatch(freed))
       }
       const keptRun = run?.kept
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting' && keptRun?.given === undefined)
@@ -927,6 +986,9 @@ export const makeAgentWorkerPool = (
       // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
       if (slot !== undefined && updating.has(slot.workerId))
         return Promise.reject(workerBusyError('The worker is updating. Its task starts once that’s done.'))
+      // Asked to update, it updates before its next task: nothing new opens there meanwhile, or its update would wait on it.
+      if (slot !== undefined && awaitsUpdate(slot.workerId))
+        return Promise.reject(workerBusyError('The worker updates before its next task. Its task starts once that’s done.'))
       if (signal?.aborted === true) return Promise.reject(new Error('The agent start was cancelled.'))
       const group = setup !== undefined && 'repositories' in setup ? setup.repositories : undefined
       if (
@@ -955,8 +1017,17 @@ export const makeAgentWorkerPool = (
         return Promise.reject(new Error('The project setup is too large for the worker.'))
       const assets = skills === undefined ? undefined : workerSkillBundle(skills)
       const id = `war_${randomUUID().replaceAll('-', '')}`
-      if (slot === undefined || !ledger.begin(slot.workerId, { ...placement, runId: id }))
-        return Promise.reject(new Error('A previous run still owns this worker or workspace.'))
+      if (slot === undefined) return Promise.reject(new Error('The worker connection is closed.'))
+      if (!ledger.begin(slot.workerId, { ...placement, runId: id })) {
+        // Its folder's earlier run there not ended yet, as the worker last said, or a command the worker runs alone: the start
+        // waits for it as for a busy worker, and goes once it is over, rather than failing on its own predecessor and being
+        // tried again into it. Neither, the worker isn't the project's.
+        const earlier = ledger.outstanding(slot.workerId).some((one) => one.workspaceId === placement.workspaceId)
+        if (earlier) return Promise.reject(workerBusyError('An earlier run of this task there hasn’t ended yet. It starts once that has.'))
+        if (ledger.permits(slot.workerId, placement.projectId))
+          return Promise.reject(workerBusyError('The worker is running a command of its own. Its task starts once that’s done.'))
+        return Promise.reject(new Error('This worker isn’t set up for this project now.'))
+      }
       const output = new PassThrough({ highWaterMark: MAX_BUFFERED_BYTES })
       // A disconnect can arrive before a consumer has attached to either result.
       output.on('error', () => undefined)
@@ -1340,8 +1411,16 @@ export const makeAgentWorkerPool = (
           return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
         const { payload } = fromBinary(AgentWorkerFrameSchema, bytes, { readUnknownFields: false })
         if (slot === undefined) {
-          if (payload.case !== 'hello' || payload.value.workerId !== workerId || payload.value.version !== WORKER_PROTOCOL_VERSION)
-            return fail(status.PERMISSION_DENIED, 'The worker identity or protocol version did not match.')
+          if (payload.case !== 'hello' || payload.value.workerId !== workerId)
+            return fail(status.PERMISSION_DENIED, 'The worker identity did not match.')
+          // Its own version, or one behind, which it serves all the same; further apart, refused, saying which to update.
+          const speaks = workerVersionOf(payload.value.version, payload.value.version, protocol)
+          if (speaks === undefined) {
+            const older = olderOf(payload.value.version, protocol)
+            refused.set(workerId, older)
+            return fail(status.PERMISSION_DENIED, WORKER_VERSION_REFUSED[older])
+          }
+          refused.delete(workerId)
           const { capabilities } = payload.value
           const distinct = new Set(capabilities.map(({ projectId, providerId }) => `${projectId}/${providerId}`))
           if (
@@ -1394,6 +1473,7 @@ export const makeAgentWorkerPool = (
               ...(hello.anyProject ? { anyProject: true } : {}),
               ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
               ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+              ...(speaks < protocol ? { behind: true } : {}),
             },
             capabilities,
             history: {
@@ -1473,13 +1553,16 @@ export const makeAgentWorkerPool = (
             value: create(AgentHomeHelloSchema, {
               homeId,
               workerId,
-              version: WORKER_PROTOCOL_VERSION,
+              // The version they speak: a worker a version behind hears its own, and talks on.
+              version: speaks,
               leaseMs: AGENT_WORKER_LEASE_MS,
               reserveBeforeTransfer,
               // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
               takesLargeCheckpoints: true,
               // A kept run's helpers are taken up again with it (reattach): its worker keeps them through the stream ending.
               keepsHelpers: true,
+              // Its own, where it serves a worker a version behind: the worker's updater takes no release past it.
+              homeVersion: protocol,
             }),
           })
           // What its worker may still be at, and no stream of it holds: taken up, or reconciled, on this stream.
@@ -1557,6 +1640,11 @@ export const makeAgentWorkerPool = (
             value: create(AgentWorkerHeartbeatSchema, {
               sequence,
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+              // On every stream, at work or not: one that loses the home's own addresses tries these next.
+              relayNames: [...namesAtRelay],
+              // And its addresses as they are now: a worker connected at one keeps those the home took since (a new
+              // network, Tailscale) for when it no longer answers there.
+              homeAddresses: [...homeAddresses()],
             }),
           })
           return
@@ -1787,6 +1875,15 @@ export const makeAgentWorkerPool = (
         }
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
         const exit = payload.value
+        // A folder kept through its stream ending, the home's process of it given: an end its worker can't confirm is
+        // that stream lost, not the run's end. An older worker says one where its lease ran out while the home slept, and
+        // keeps the run going all the same: it is held here as for any stream lost, for the worker's next stream to name
+        // kept, or come back without.
+        if (exit.outcome === AgentRunOutcome.UNCONFIRMED && current.kept?.given !== undefined && current.phase !== 'stopping') {
+          lost()
+          call.end()
+          return
+        }
         if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
@@ -1838,8 +1935,9 @@ export const makeAgentWorkerPool = (
     return {
       last,
       sideBySide,
-      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free.
-      busy: sideBySide ? updating.has(workerId) : streams.some((one) => one.busy()),
+      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free. Asked to update,
+      // it takes none until it has.
+      busy: awaitsUpdate(workerId) || (sideBySide ? updating.has(workerId) : streams.some((one) => one.busy())),
       running: streams.filter((one) => one.holding() !== undefined).length,
     }
   }
@@ -1877,6 +1975,22 @@ export const makeAgentWorkerPool = (
     connectPreview: previews.connect,
     wantAgents: (ids: ReadonlyArray<string>): void => {
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
+    },
+    /**
+     * The home's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries
+     * them, so a worker away from the home's network reaches it through the relay once its own addresses don't answer.
+     * None where the home has no relay.
+     */
+    relayNames: (names: ReadonlyArray<string>): void => {
+      namesAtRelay = [...new Set(names.filter((name) => name.length <= 253 && RELAY_WORKER_NAME.test(name)))].slice(0, MAX_RELAY_NAMES)
+    },
+    /**
+     * Where its workers may reach the home now (`host:port`), best first, read as each heartbeat's reply says them: a
+     * worker keeps them for when the address it is connected at no longer answers, without being set up again.
+     */
+    homeAddresses: (read: () => ReadonlyArray<string>): void => {
+      addressesNow = read
+      addressesRead = undefined
     },
     /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
     keepRuns: (handlers: AgentKeptRuns): void => {
@@ -1985,6 +2099,8 @@ export const makeAgentWorkerPool = (
     },
     /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
     retryUpdate: (workerId: string): void => dispatch(workerId),
+    /** Of a worker it refused for the protocol it speaks and its home, the one to update; none for one it serves. */
+    refusedFor: (workerId: string): 'worker' | 'home' | undefined => refused.get(workerId),
     /** Takes back an update asked for that the worker hasn't been told of yet: whether there was one. */
     cancelUpdate: (workerId: string): boolean => {
       const state = updates.get(workerId)?.update.state
@@ -2011,6 +2127,9 @@ export const makeAgentWorkerPool = (
         updates.delete(workerId)
         return undefined
       }
+      // Asked of one connected now and not told: something runs there, or its home readies a task there, and it is told
+      // once that's over. It waits; nothing is being got yet.
+      if (update.state === 'asked' && slots.has(workerId)) return { state: 'waiting' }
       return update
     },
     start: async (workerId: string, placement: AgentPlacement, options: AgentRunOptions = {}): Promise<WorkerAgentProcess> => {

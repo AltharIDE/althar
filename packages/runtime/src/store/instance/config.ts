@@ -28,6 +28,7 @@ import type { ModelFactsOptions } from '../../agents/models/modelFacts'
 import type { PageAnswer, PageCall } from '../../kit/bridges/pageBridge'
 import type { ComputerAnswer, ComputerCall, ComputerOwner } from '../../kit/bridges/computerBridge'
 import type { SkillsConfig } from '../../agents/tools/skills'
+import type { Converse } from '../../agents/tools/setupHealth'
 import type { WorkerExecutionPlatform } from '../plans/workerExecution'
 import type { WorkerWait } from '../plans/workerWait'
 
@@ -178,6 +179,8 @@ export interface AgentsConfig {
     readonly env?: Readonly<Record<string, string | undefined>>
     /** Runs one of the person's agents' own commands, as sync writes through them; the agents' own on this computer without it. */
     readonly run?: (command: string, args: ReadonlyArray<string>) => Promise<{ readonly code: number; readonly output: string }>
+    /** Talks to one of their agents' own commands, as a setup check asks what it loads (`setupHealth.ts`); the agents' own without it. */
+    readonly converse?: Converse
   }
   /** Where what is known of models comes from (`agents/models/modelFacts.ts`); without it, nothing is fetched and nothing is known. */
   readonly modelFacts?: ModelFactsOptions
@@ -218,6 +221,13 @@ export interface ConnectionsConfig {
   readonly connectivity?: ConnectivityOptions
   /** Althar Cloud, where this computer signs in to the person's Althar account (`connections/cloudAccount.ts`): its origin. Without it, https://althar.ai. */
   readonly cloudOrigin?: string
+  /**
+   * Whether the person's Althar account is on as the runtime starts: a feature flag, off until accounts ship, which only a
+   * development build of the desktop turns on. Off, nothing reaches Althar Cloud (no sign-in, no account read, no session
+   * renewed or ended) and a session kept from before stays as it is (`connections/cloudAccount.ts`). The host switches it
+   * while the runtime runs (`Host.accounts`).
+   */
+  readonly accounts?: boolean
 }
 
 /** The rules and what they keep for the person (the policy's area). */
@@ -283,6 +293,11 @@ export interface WorkflowConfig {
   /** How long a change's checks may run, while Althar sees them through, before the change is the person's: 45 minutes unless a test says (ADR-041). */
   readonly checksStuck?: Duration.Duration
   /**
+   * How long a change's lead holds back from its failed checks while another agent is at work on its pull request: 20
+   * minutes unless a test says otherwise (DEV-206).
+   */
+  readonly othersWait?: Duration.Duration
+  /**
    * How long a publish step that failed for a reason that may pass (the code host's 5xx, a rate limit, a timeout, a dropped
    * connection) waits before Althar tries it once more by itself: 30 seconds unless a test says otherwise (DEV-173).
    */
@@ -325,6 +340,11 @@ export interface ReadConfig {
   readonly keptFor?: Duration.Duration
   /** How this computer's load is read, and how often at most (`read/usage/machineLoad.ts`). */
   readonly load?: LoadOptions
+  /**
+   * How often the search index looks for what changed, once it has caught up (`read/finder/finderIndex.ts`): every 300
+   * milliseconds unless a test says otherwise.
+   */
+  readonly finderEvery?: Duration.Duration
 }
 
 /**
@@ -438,6 +458,8 @@ export interface BusyOptions {
 export interface SetupOptions {
   /** How long a setup may run before it is stopped and counts as failed: ten minutes unless a test says otherwise. */
   readonly within?: Duration.Duration
+  /** How long a task's folder's teardown may run before it is stopped and the folder goes all the same (`teardowns.ts`): two minutes unless a test says otherwise. */
+  readonly teardownWithin?: Duration.Duration
   /** The shell it runs in, as a login shell: the person's own (`SHELL`) unless a test says otherwise. */
   readonly shell?: string
 }

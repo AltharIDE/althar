@@ -139,6 +139,8 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
       assert.strictEqual(grant.serverName, SERVER_NAME)
       assert.match(grant.workerId, /^wrk_[a-f0-9]{32}$/u)
       assert.isTrue(grant.addresses.length > 0)
+      // A home with no relay on gives no names at it.
+      assert.isUndefined(grant.relays)
       assert.deepStrictEqual(JSON.parse(readFileSync(join(paths.profile, 'workers.json'), 'utf8')), { version: 2, port: grant.port })
       const signed = new X509Certificate(grant.certificate)
       assert.isTrue(signed.checkIssued(new X509Certificate(grant.authority)))
@@ -167,6 +169,8 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
         value: {
           $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
           wantedAgents: [],
+          relayNames: [],
+          homeAddresses: [],
           sequence: 1,
           reportsSignIn: true,
           signedIn: ['codex', 'claude'],
@@ -184,6 +188,8 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
         value: {
           $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
           wantedAgents: [],
+          relayNames: [],
+          homeAddresses: [],
           sequence: 2,
           reportsSignIn: false,
           signedIn: [],
@@ -208,6 +214,65 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
         home.enrolled?.()?.map((one) => one.workerId),
         [again.workerId],
       )
+    }),
+  ),
+)
+
+it.live('tells its workers its names for them at Althar’s relay with each heartbeat, from when its port opens, and none without', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = workerTestDirectory()
+      const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
+      mkdirSync(paths.profile, { mode: 0o700 })
+      let listener: WorkerListener | undefined
+      const scope = yield* Effect.scope
+      const home = workerExecution(
+        () => listener?.agentWorkers,
+        () => listener,
+        () =>
+          openWorkers(paths, homeId).pipe(
+            Effect.tap((opened) => Effect.sync(() => (listener = opened))),
+            Scope.provide(scope),
+            Effect.mapError((error) => error.message),
+          ),
+      )
+      // Its relay's door opened before its worker port: the port is given its names as it opens.
+      const hex = homeId.slice('home_'.length)
+      home.relayNames?.([`h-${hex}.eu.althar-relay.net`, `h-${hex}.na.althar-relay.net`])
+      const worker = newKey()
+      const grant = yield* home.admin!.add({ publicKey: worker.publicKey, name: 'laptop', ssh: null })
+      // Its grant says them too, its workers' door's, so a worker set up away from the home's network reaches it first time.
+      assert.deepStrictEqual(grant.relays, [`w-${hex}.eu.althar-relay.net`, `w-${hex}.na.althar-relay.net`])
+      const connected = workerWith(root, grant, worker.key)
+      yield* Effect.addFinalizer(() => Effect.sync(() => connected.close()))
+      assert.strictEqual((yield* Effect.promise(() => connected.hello(hello(grant.workerId))))?.case, 'hello')
+      const heartbeat = (sequence: number) =>
+        Effect.promise(async () => {
+          connected.send({
+            case: 'heartbeat',
+            value: {
+              $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
+              wantedAgents: [],
+              relayNames: [],
+              homeAddresses: [],
+              sequence,
+              reportsSignIn: false,
+              signedIn: [],
+            },
+          })
+          const reply = await connected.read()
+          return reply?.case === 'heartbeat' ? reply.value.relayNames : null
+        })
+
+      // Its API's names at the relay, one for each region, in order: its workers hear their own door's, `w-` for `h-`.
+      assert.deepStrictEqual(yield* heartbeat(1), [`w-${hex}.eu.althar-relay.net`, `w-${hex}.na.althar-relay.net`])
+      assert.deepStrictEqual(yield* heartbeat(2), [`w-${hex}.eu.althar-relay.net`, `w-${hex}.na.althar-relay.net`])
+      // Its relay closed: none.
+      home.relayNames?.([])
+      assert.deepStrictEqual(yield* heartbeat(3), [])
+      // Open again in one region: that one.
+      home.relayNames?.([`h-${hex}.na.althar-relay.net`])
+      assert.deepStrictEqual(yield* heartbeat(4), [`w-${hex}.na.althar-relay.net`])
     }),
   ),
 )

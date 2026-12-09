@@ -62,6 +62,12 @@ On Linux, the end-to-end tests never open anything on your desktop: each run get
 ALTHAR_E2E_DISPLAY=inherit bun run test:e2e e2e/home.spec.ts
 ```
 
+### Feature flags
+
+Work already on main that isn't released yet sits behind a feature flag, off until it ships (`src/main/preferences/featureFlags.ts`). In a build from source, ⌘⌥⇧F (Ctrl+Alt+Shift+F off a Mac) opens the Feature flags menu, where each flag is a switch, kept in the profile's `desktop.json` across restarts and acted on at once. A packaged app has every flag off, reads none and has no menu. One flag for now:
+
+- **Accounts**: the person's Althar account, in Althar Cloud: the door before the welcome, Settings › Your account, and reaching this computer from anywhere through Althar's relay. Off, the runtime makes no call to Althar Cloud and never links to the relay; a sign-in kept from before stays, and is picked up when it's on again. An end-to-end spec turns it on with `withFeatures` (`e2e/support.ts`).
+
 ### On Linux
 
 `bun run package` makes an AppImage, a deb and an rpm of the app (Linux

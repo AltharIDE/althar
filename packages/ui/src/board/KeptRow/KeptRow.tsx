@@ -55,7 +55,7 @@ export function KeptRow({ title, at, current, onOpen, onDone, doneHint, busy = f
       {onDone && (
         <span className={s.done}>
           <Tooltip label={doneHint === undefined ? t.done : `${t.done}: ${doneHint}`}>
-            <IconButton icon="check" label={t.done} size="small" tooltipShut busy={busy} onClick={onDone} />
+            <IconButton icon="check" label={t.done} size="small" tooltip={false} busy={busy} onClick={onDone} />
           </Tooltip>
         </span>
       )}

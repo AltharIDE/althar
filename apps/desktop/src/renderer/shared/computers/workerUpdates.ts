@@ -124,7 +124,10 @@ export const workerUpdateOf = (
   refused?: string,
   cancelRefused?: string,
 ): WorkerUpdateView | undefined => {
-  const behind = worker.release !== undefined && newest !== null && newer(newest, worker.release)
+  // Behind the newest release; where it doesn't say its own, behind its home's, as one its home serves a version behind is.
+  // One its home turns away for its release isn't connected, and its reach says to update it: not said twice.
+  const behind =
+    newest !== null && (worker.release === undefined ? worker.connected && worker.behind === 'worker' : newer(newest, worker.release))
   const to = newest ?? worker.release ?? ''
   if (refused !== undefined) return { state: 'failed', to, message: refused }
   const update = worker.update
@@ -137,8 +140,12 @@ export const workerUpdateOf = (
           ? { state: 'afterTask', to }
           : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
     case 'waiting':
-      // Something of its own runs there: its home asks it again before long.
-      return worker.connected ? { state: 'afterTask', to } : { state: 'whenOnline', to }
+      // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows.
+      return !worker.connected
+        ? { state: 'whenOnline', to }
+        : update.for === undefined || update.for.length === 0
+          ? { state: 'afterTask', to }
+          : { state: 'afterTask', to, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
       // Its updater restarts it: gone from its home meanwhile.
       return {

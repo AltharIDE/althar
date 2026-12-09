@@ -9,14 +9,18 @@ import { camelToSnake, snakeToCamel } from 'effect/String'
 
 import { BackupFailed, backUpBeforeMigrating, latestBackup, reasonOf } from './backups'
 import { idOf, loaderFor, type Migration, MIGRATIONS_TABLE, migrations } from '../migrations'
+import { keepMade, madeBefore } from './inMemory'
 import { checkMaintenance, DatabaseInMaintenance } from './maintenance'
 import { ReadLane } from './readLane'
 
 export { ReadLane }
 export { ReadPriority } from './readLane'
 
-/** How many prepared statements the store keeps: more than the runtime has. */
-export const PREPARED = 2_000
+/**
+ * How many prepared statements the store keeps: more than the runtime has, with room for it to grow. It keeps only
+ * what it has run, so room costs nothing until it's used.
+ */
+export const PREPARED = 3_000
 
 /** Timings stay in the runtime log even if opening or migration fails. */
 const timed = <A, E, R>(stage: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
@@ -134,6 +138,10 @@ const migrate = (options: DatabaseOptions) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const list = options.migrations ?? migrations
+      // A test's store in memory, with the store's own migrations, is made as the first one this process migrated (inMemory.ts).
+      const asBefore = options.filename === ':memory:' && options.migrations === undefined
+      const made = asBefore ? madeBefore() : undefined
+      if (made !== undefined) yield* sql.withTransaction(Effect.forEach(made, (statement) => sql.unsafe(statement), { discard: true }))
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}`
       if (tables.length > 0) {
         const [row] = yield* sql<{ latest: number | null }>`SELECT max(migration_id) AS latest FROM ${sql(MIGRATIONS_TABLE)}`
@@ -158,6 +166,7 @@ const migrate = (options: DatabaseOptions) =>
           backup: copy ?? (backups === undefined ? null : latestBackup(backups)),
         })
       }
+      if (asBefore && made === undefined) yield* keepMade
       yield* sql`PRAGMA foreign_keys = ON`
     }),
   )

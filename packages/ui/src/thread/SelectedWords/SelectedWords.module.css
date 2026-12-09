@@ -1,0 +1,24 @@
+/* What can be done with words selected: a small sheet over them, centred on them, that grows from them */
+.sheet {
+  position: fixed;
+  z-index: var(--z-float);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--float);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--lift-pop);
+  white-space: nowrap;
+  transform: translate(-50%, calc(-100% - 8px));
+  transform-origin: 50% 100%;
+  animation: grow var(--enter) var(--ease-out);
+}
+
+@keyframes grow {
+  from {
+    opacity: 0;
+    scale: var(--scale-pop);
+  }
+}

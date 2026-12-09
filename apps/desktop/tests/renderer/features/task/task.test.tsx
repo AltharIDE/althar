@@ -2528,6 +2528,13 @@ describe('a task', () => {
     await waitFor(() => expect(second.client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
+  it('says over the composer why its Ship and Merge wait, while its lead’s last work is still on its worker', async () => {
+    const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, notHome: why } })) })
+    withServices(<Task />, client)
+    expect(await screen.findByText(why)).toBeTruthy()
+  })
+
   it('offers how its conflicts go, as its project says or otherwise, and nothing on the menu’s button while it goes by the project', async () => {
     const { client } = await taskMenu({ resolveConflicts: { task: null, project: true } })
     const choices = within(screen.getByRole('group', { name: 'Resolve conflicts automatically' }))
@@ -3825,14 +3832,17 @@ describe('a task', () => {
   })
 
   it('reads the accounts again at the reset of one out of usage, so it can be picked then', async () => {
-    const until = new Date(Date.now() + 300).toISOString()
-    // Codex is out until a moment from now, as the runtime says each time it is asked.
-    const at = () =>
-      agents.map((agent) =>
+    const until = isoAfter(60_000)
+    // Codex is out until a minute from now, as the runtime says each time it is asked; when it was asked is kept.
+    const asked: Array<number> = []
+    const at = () => {
+      asked.push(Date.now())
+      return agents.map((agent) =>
         agent.id === 'codex'
           ? { ...agent, accounts: [{ ...usual('acc_codex', 'signed_in'), outUntil: Date.now() < Date.parse(until) ? until : null }] }
           : agent,
       )
+    }
     const call = {
       id: 'st11',
       kind: 'stuck' as const,
@@ -3854,9 +3864,19 @@ describe('a task', () => {
       status: vi.fn(async () => ({ ...status, agents: at() })),
       getThread: vi.fn(async () => thread({ attention: [call] })),
     })
-    withServices(<Task />, client)
-    expect(await screen.findByText('No other model is free now.')).toBeTruthy()
-    expect(await screen.findByRole('button', { name: /^Continue with/ })).toBeTruthy()
+    // On the test's clock, which the test moves past the reset: with the reset a moment away on the machine's own, a first
+    // read slower than that moment never saw Codex out.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      withServices(<Task />, client)
+      expect(await screen.findByText('No other model is free now.')).toBeTruthy()
+      // Past its reset, and the second after it, the accounts are read again, and Codex can be picked.
+      await act(() => vi.advanceTimersByTimeAsync(61_000))
+      expect(await screen.findByRole('button', { name: /^Continue with/ })).toBeTruthy()
+      expect(asked.some((when) => when >= Date.parse(until))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('starts the lead picked when the person says something to a task none is working on, with that as its first turn', async () => {
@@ -4496,6 +4516,7 @@ describe('the face a task opens on', () => {
     // The person goes elsewhere while it says the rest; a page more is said, then their new message.
     view.rerender(kept('hidden'))
     getThread.mockResolvedValue(snapshot({ items: [{ ...items.you('Now fix the other one'), sequence: 2 + PAGE }], earlier: true }))
+    act(() => emit(changed('thread_item', 'new')))
     view.rerender(kept('visible'))
     await screen.findByText('Now fix the other one')
     expect(screen.queryByText(/It was in the merge/)).toBeNull()

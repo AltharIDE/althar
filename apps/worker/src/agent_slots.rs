@@ -7,6 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -18,6 +19,7 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, MissedTickBehavior, interval},
 };
+use tonic::transport::Channel;
 
 use crate::{
     agent::{AgentUnit, CHUNK_BYTES, Failure, MAX_LEASE, SlotEnd, stop_group, update_unit_lease},
@@ -25,6 +27,8 @@ use crate::{
     agent_reservation::Reservation,
     agent_skills::SkillDirectory,
     agent_workspace_set::AgentWorkspace,
+    althar_relay::{PreviewPace, RelayNames},
+    home_addresses::HomeAddresses,
     wire::AgentRunStart,
 };
 
@@ -119,6 +123,20 @@ async fn keep(
 #[derive(Default)]
 pub struct AgentSlots {
     pub(crate) provisioning: crate::agent::Provisioning,
+    /// The home's names for its workers at Althar's relay, as its heartbeats say them, where the worker keeps them.
+    pub(crate) relays: Option<RelayNames>,
+    /// Its addresses, as its heartbeats say them, where the worker keeps them: its enrollment.
+    pub(crate) addresses: Option<HomeAddresses>,
+    /// What its previews through Althar's relay take of their streams, all of them together.
+    pub(crate) relayed_previews: Arc<PreviewPace>,
+    /// Its one connection through Althar's relay, which its streams there share, by the name it was dialled by and which
+    /// dial it was: HTTP/2 carries their calls side by side, so a busy worker holds one of the relay's streams, not one a
+    /// run, and opens few of its connections.
+    relayed: RefCell<Option<(String, u64, Channel)>>,
+    dials: Cell<u64>,
+    /// Counts the times its home answered at one of its addresses again while its streams went through the relay.
+    direct_count: Cell<u64>,
+    direct_again: Notify,
     /// How many streams wait for work: one, but between one taking work and the next opening.
     waiting: Cell<usize>,
     took: Notify,
@@ -146,6 +164,80 @@ impl Drop for Serving<'_> {
 const MAX_NAMED: usize = 64;
 
 impl AgentSlots {
+    /// Streams that keep the names the home's heartbeats give them at Althar's relay in `relays`, and the addresses they
+    /// give in `addresses`.
+    pub fn hearing(relays: RelayNames, addresses: HomeAddresses) -> Self {
+        Self {
+            relays: Some(relays),
+            addresses: Some(addresses),
+            ..Self::default()
+        }
+    }
+
+    /// The connection through Althar's relay by `name` that its streams share, and which dial it is: `dial`led where it has
+    /// none by that name.
+    pub(crate) async fn relayed<F>(
+        &self,
+        name: &str,
+        dial: impl FnOnce() -> F,
+    ) -> Result<(Channel, u64), Failure>
+    where
+        F: Future<Output = Result<Channel, Failure>>,
+    {
+        let shared = self
+            .relayed
+            .borrow()
+            .as_ref()
+            .filter(|(by, _, _)| by == name)
+            .map(|(_, dialled, channel)| (channel.clone(), *dialled));
+        if let Some(shared) = shared {
+            return Ok(shared);
+        }
+        let channel = dial().await?;
+        let dialled = self.dials.get() + 1;
+        self.dials.set(dialled);
+        *self.relayed.borrow_mut() = Some((name.to_owned(), dialled, channel.clone()));
+        Ok((channel, dialled))
+    }
+
+    /// Lets the connection through the relay go where it is still the one `dialled`: the next stream there dials anew. The
+    /// streams on it keep it until they end.
+    pub(crate) fn forget_relayed(&self, dialled: u64) {
+        let mut relayed = self.relayed.borrow_mut();
+        if relayed
+            .as_ref()
+            .is_some_and(|(_, shared, _)| *shared == dialled)
+        {
+            *relayed = None;
+        }
+    }
+
+    /// Its home answered at one of its addresses again: the stream waiting through the relay ends, for the next to open
+    /// there, and the connection through the relay goes once the runs on it end.
+    pub fn direct_again(&self) {
+        self.relayed.borrow_mut().take();
+        self.direct_count.set(self.direct_count.get() + 1);
+        self.direct_again.notify_waiters();
+    }
+
+    /// How many times its home answered directly again so far: what a stream opened through the relay saw.
+    pub(crate) fn direct_so_far(&self) -> u64 {
+        self.direct_count.get()
+    }
+
+    /// Settles once its home answers directly again since `seen`.
+    pub(crate) async fn direct_since(&self, seen: u64) {
+        loop {
+            let notified = self.direct_again.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.direct_count.get() != seen {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     /// A stream took work: another opens to wait beside it.
     pub(crate) fn took(&self, flag: &Cell<bool>) {
         if !flag.replace(true) {
@@ -283,5 +375,76 @@ where
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Waker};
+    use tonic::transport::Endpoint;
+
+    /// Whether `future` is over at once.
+    fn over_at_once(future: impl Future<Output = ()>) -> bool {
+        let future = std::pin::pin!(future);
+        future
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_ready()
+    }
+
+    /// A channel that connects only once it is used, which these tests never do.
+    fn unused() -> Result<Channel, Failure> {
+        Ok(Endpoint::from_static("http://w.eu.althar-relay.net").connect_lazy())
+    }
+
+    #[tokio::test]
+    async fn streams_through_the_relay_share_one_connection_until_it_is_let_go()
+    -> Result<(), Failure> {
+        let slots = AgentSlots::default();
+        let dials = Cell::new(0);
+        let dial = || async {
+            dials.set(dials.get() + 1);
+            unused()
+        };
+        let (_, first) = slots.relayed("w-eu", dial).await?;
+        let (_, again) = slots.relayed("w-eu", dial).await?;
+        assert_eq!((first, again, dials.get()), (1, 1, 1));
+        // Another name is another connection, the one they share from then on.
+        let (_, other) = slots.relayed("w-na", dial).await?;
+        assert_eq!((other, dials.get()), (2, 2));
+        // A stream that ended in error on a connection already let go lets nothing else go.
+        slots.forget_relayed(first);
+        assert_eq!(slots.relayed("w-na", dial).await?.1, 2);
+        // One on the shared connection does: the next dials anew.
+        slots.forget_relayed(other);
+        assert_eq!(slots.relayed("w-na", dial).await?.1, 3);
+        // A dial that fails keeps nothing.
+        slots.forget_relayed(3);
+        assert!(
+            slots
+                .relayed("w-na", || async {
+                    Err::<Channel, Failure>("refused".into())
+                })
+                .await
+                .is_err()
+        );
+        assert_eq!(slots.relayed("w-na", dial).await?.1, 4);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_home_answering_directly_again_ends_the_wait_through_the_relay() -> Result<(), Failure>
+    {
+        let slots = AgentSlots::default();
+        slots.relayed("w-eu", || async { unused() }).await?;
+        let seen = slots.direct_so_far();
+        assert!(!over_at_once(slots.direct_since(seen)));
+        slots.direct_again();
+        assert!(over_at_once(slots.direct_since(seen)));
+        // Its connection through the relay goes with it: the next stream there dials again.
+        assert_eq!(slots.relayed("w-eu", || async { unused() }).await?.1, 2);
+        // A stream opened since waits for the next time.
+        assert!(!over_at_once(slots.direct_since(slots.direct_so_far())));
+        Ok(())
     }
 }

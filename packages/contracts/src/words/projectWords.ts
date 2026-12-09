@@ -5,7 +5,7 @@ import { firstThree } from './sentence'
 
 /*
  * What a client says of the codes about a project and what goes into one: a folder, a clone, a repository put on a
- * host, a branch, a document, a message's images and files, and a note (errorWords.ts says the rest). Each in the words
+ * host, a branch, a document, a table, a message's images and files, and a note (errorWords.ts says the rest). Each in the words
  * the runtime said before codes, which a client already released reads as its home's message.
  */
 
@@ -94,6 +94,24 @@ export const documentRefused = {
   too_large: 'This document is too large to show here. Open it in your editor.',
   unknown: undefined,
 } as const satisfies Record<CodeOf<'DocumentRefused'>['why'], string | undefined>
+
+/** Why a CSV or TSV isn't shown as a table, by why; one that doesn't read as one, from the line it stops. */
+export const tableRefused = ({ why, line }: CodeOf<'TableRefused'>): string | undefined => {
+  switch (why) {
+    case 'not_table':
+      return 'Only CSV and TSV files show as a table. Open the file in your editor.'
+    case 'outside':
+      return 'This file isn’t in the task’s worktree.'
+    case 'too_large':
+      return 'This file is too large to show as a table. Open it in your editor.'
+    case 'broken':
+      return line === undefined
+        ? 'This file doesn’t read as a table.'
+        : `This file stops reading as a table at line ${line.toLocaleString('en')}.`
+    case 'unknown':
+      return undefined
+  }
+}
 
 /** Why an image sent with a message isn't sent, by why, of the image by its name. */
 const images = {

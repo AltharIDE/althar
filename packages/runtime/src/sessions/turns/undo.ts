@@ -99,7 +99,11 @@ export const undoTarget = (itemId: string) =>
     return target
   })
 
-/** No running plan, helper, checkout move or shared Local checkout may race a restore. */
+/**
+ * No running plan, helper, checkout move or shared Local checkout may race a restore. A helper's session counts but where
+ * the helper is done and kept: its own stays, idle, to be asked more (coordinator/helpers.ts). One stopped, or that couldn't
+ * go on, counts while its agent stops.
+ */
 export const canUndoTask = (taskId: string, threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -109,7 +113,8 @@ export const canUndoTask = (taskId: string, threadId: string) =>
       OR EXISTS (SELECT 1 FROM workspaces WHERE task_id = ${taskId} AND access = 'write'
         AND (coalesce(kind, 'worktree') <> 'worktree' OR state <> 'ready' OR moving_to IS NOT NULL))
       OR EXISTS (SELECT 1 FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
-        WHERE t.task_id = ${taskId} AND t.id <> ${threadId} AND s.state IN ('starting', 'active', 'waiting_approval', 'cancelling'))
+        WHERE t.task_id = ${taskId} AND t.id <> ${threadId} AND s.state IN ('starting', 'active', 'waiting_approval', 'cancelling')
+          AND NOT EXISTS (SELECT 1 FROM helpers h WHERE h.thread_id = t.id AND h.state = 'done'))
     ) AS n`
     if (busy?.n === 1) return yield* fail('busy')
     const instance = yield* Instance

@@ -44,15 +44,16 @@ import altharFace from '../../../../resources/faces/althar-ai.svg'
 import type { AccentSource, Appearance } from '../../../main/preferences/appPreferences'
 import { SYSTEM_SOUND } from '../../../main/attention/notify'
 import { canCall } from '../../data/client'
-import { useModels, useSetAgentOff } from '../../data/models'
+import { useAgentsOff, useModels, useSetAgentOff } from '../../data/models'
 import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
 import { useAppVersion } from '../../shared/window/appVersion'
-import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
-import { useHomeName } from '../homes/useHomes'
+import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { device, platform } from '../../shared/words/device'
+import { useHomeName } from '../../shared/words/homeName'
 import { choosing, edgePlaces, edgeWords } from '../../shared/window/edge'
 import { useEditorPictures, useEditorsRead } from '../../shared/code/OpenIn'
 import { usePlaces } from '../../shared/computers/usePlaces'
@@ -72,8 +73,12 @@ import { ComputersSection } from './computer/ComputersSection'
 import { ModelsView } from './agents/ModelsView'
 import { QuickCards } from './QuickCards'
 import { ChangedBy } from './setting/ChangedBy'
+import { AccountDeletionBanner } from './account/AccountDeletionBanner'
 import { AccountSection } from './account/AccountSection'
-import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
+import { YourAccountCard } from './account/YourAccountCard'
+import { FIRST_SECTION, groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { useFeature } from '../../shared/window/features'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
 import s from './setting/Settings.module.css'
@@ -93,8 +98,10 @@ import { PLACES, useStorage } from './computer/useStorage'
 import { type RunOutside, useRunOutside } from './tasks/useRunOutside'
 import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
-import { ServersSection, SkillsSection } from './agents/ToolSections'
+import { OwnSetupSection, ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
+import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
+import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
 /*
  * Althar's settings, as a tab of the window beside the home's. Down the
@@ -107,6 +114,13 @@ import { AgentCatalogSection } from './agents/AgentCatalogSection'
  * where it was made, and what was kept comes back. Nothing here says what
  * is running: settings are calm.
  */
+
+/** The person's instructions for every project, where the window's home doesn't show them here. */
+const unshownInstructions: Unshown = {
+  icon: 'pencil',
+  title: (home: string) => `Your instructions for every project stay on ${home} for now`,
+  line: `${farText('them')} Its agents there still follow them.`,
+}
 
 export interface SettingsPageProps {
   start: StartModel
@@ -133,11 +147,13 @@ export interface SettingsPageProps {
   worker?: string
   /** Opens a computer out in Computers, or none: all of them. */
   onComputer?: (id: string | null) => void
+  /** Your account's sign-in, asked for in the address (`signIn`), started: the address forgets the ask, so nothing starts it again. */
+  onSignInTaken?: () => void
 }
 
 export function SettingsPage({
   start,
-  section,
+  section: addressed,
   onSection,
   focus,
   onTask,
@@ -147,7 +163,11 @@ export function SettingsPage({
   agent: shown,
   worker,
   onComputer,
+  onSignInTaken,
 }: SettingsPageProps) {
+  // The person's Althar account is behind its feature flag, off until accounts ship: off, its address opens the first section.
+  const accountsOn = useFeature('accounts')
+  const section = addressed === 'account' && !accountsOn ? FIRST_SECTION : addressed
   const preferences = usePreferences()
   const sounds = useSounds()
   const connections = useConnections()
@@ -159,7 +179,10 @@ export function SettingsPage({
   const accounts = useAccountSignIn(start)
   // Here too, so a choice still being kept outlasts a look at another section; where Althar shows is asked again as its section opens.
   const looks: Looks = { appIcon: useAppIcon(), edge: useEdgePlace(section === 'appearance') }
+  // And what the person is writing of their instructions, unsaved, so a look at another section loses none of it.
+  const instructions = useInstructions(null)
   const agents = start.status?.agents ?? []
+  const off = useAgentsOff()
   // Asked to sign an agent in again: its tab opens with its signed-out account's sign-in started, which takes focus. Once.
   const [asked, setAsked] = useState(signIn ?? shown)
   if ((signIn ?? shown) !== undefined && (signIn ?? shown) !== asked) setAsked(signIn ?? shown)
@@ -182,7 +205,7 @@ export function SettingsPage({
   }, [wanted?.id, meant])
   // A section where something waits on the person has a dot: an account to sign in again.
   const yours: Partial<Record<Section, boolean>> = {
-    agents: agents.some((agent) => agent.accounts.some((account) => account.signIn === 'signed_out')),
+    agents: agents.some((agent) => !off.has(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')),
     'code-hosts': connections.list?.connections.some((connection) => connection.state === 'reauth_required') === true,
   }
   const open = sectionText[section]
@@ -198,8 +221,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
+      {...(home.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
+          {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
+          {!home.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
@@ -213,8 +239,11 @@ export function SettingsPage({
         accounts={accounts}
         connections={connections}
         looks={looks}
+        instructions={instructions}
         home={home}
         {...(asked === undefined ? {} : { asked })}
+        accountAsked={signIn === CLOUD_SIGN_IN}
+        {...(onSignInTaken === undefined ? {} : { onSignInTaken })}
         {...(onTask === undefined ? {} : { onTask })}
         {...(onWhatsNew === undefined ? {} : { onWhatsNew })}
         lit={focus === 'task-folders'}
@@ -244,8 +273,11 @@ function SectionBody({
   accounts,
   connections,
   looks,
+  instructions,
   home,
   asked,
+  accountAsked,
+  onSignInTaken,
   onTask,
   onWhatsNew,
   lit,
@@ -258,10 +290,15 @@ function SectionBody({
   accounts: AccountSignInModel
   connections: ConnectionsModel
   looks: Looks
+  /** The person's instructions for every project, as they are being written. */
+  instructions: InstructionsModel
   /** The home the window is on, whose sections are its own. */
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
   asked?: string
+  /** Sent here to sign in to Althar again, as the window's bar does: until it is taken. */
+  accountAsked: boolean
+  onSignInTaken?: () => void
   onTask?: (threadId: string) => void
   onWhatsNew?: () => void
   /** The task folders' row comes into view and lights for a moment: the person was sent there to free space. */
@@ -275,7 +312,7 @@ function SectionBody({
   const { client } = useServices()
   switch (section) {
     case 'account':
-      return <AccountSection />
+      return <AccountSection signInAsked={accountAsked} {...(onSignInTaken === undefined ? {} : { onTaken: onSignInTaken })} />
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':
@@ -290,6 +327,19 @@ function SectionBody({
         <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
         <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+      )
+    case 'instructions':
+      // A home's own, shown to a window on another computer as they stand: only its own window changes them.
+      return (
+        <HomeHolds
+          reads={['GetInstructions']}
+          changes={['SetInstructions']}
+          unshown={unshownInstructions}
+          since={LAST_WITHOUT_INSTRUCTIONS}
+          behind={behindText.instructions}
+        >
+          <InstructionsSection model={instructions} />
+        </HomeHolds>
       )
     case 'code-hosts':
       return <CodeHostsSection model={connections} />
@@ -449,6 +499,8 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
             <>
               <AgentAccounts agent={chosen} start={start} signIn={accounts} readOnly={!signsIn} />
+              {/* What of the person's own setup it doesn't load, where the home reads their agents' tools at all. */}
+              {canCall(client, 'GetAgentTools') && <OwnSetupSection agentId={chosen.id} />}
             </>
           ) : (
             <AgentInstall
@@ -486,7 +538,7 @@ const opensAtLogin = platform === 'darwin' || platform === 'win32'
 /**
  * How Althar works on this computer. In a window on another computer's home, only what is this computer's own: keeping
  * it awake, the bar's load, opening at login and dictation; the home's agents at once and task folders are under
- * Computers, and its automations under Tasks.
+ * Computers, and its automations under Tasks. Whether the command line reaches it shows only in its own window.
  */
 function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
@@ -532,6 +584,16 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             glyph={<Icon name="automation" size={15} />}
             checked={preferences.openAtLogin}
             onChange={(on) => set('openAtLogin', on)}
+          />
+        )}
+        {/* The command line reaches this computer's own runtime, so the switch is in its own window. */}
+        {own && (
+          <SettingSwitch
+            title={text.commandLineTitle}
+            note={text.commandLineNote}
+            glyph={<Icon name="terminal" size={15} />}
+            checked={preferences.commandLine}
+            onChange={(on) => set('commandLine', on)}
           />
         )}
         {own && paused !== null && (

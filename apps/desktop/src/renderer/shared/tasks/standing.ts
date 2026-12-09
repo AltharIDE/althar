@@ -25,6 +25,7 @@ export {
   readyText,
   readyWordOf,
   standingOf,
+  waitsToComeHome,
   type ChangeStanding as Standing,
   type NextThing as Next,
 } from '@althar/contracts'

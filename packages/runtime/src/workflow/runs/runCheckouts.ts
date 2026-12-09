@@ -19,6 +19,7 @@ import {
   type Moved,
   type Spot,
   checkoutsHeld,
+  dropMove,
   giveBackSpot,
   moveToLocal,
   moveToWorktree,
@@ -33,8 +34,10 @@ import { change, fact, timestamp } from '../../store/records/records'
 import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from '../../sessions/sessions'
 import { Setups } from '../../workspace/launches/setups'
-import { makeTaskPlaces, placesWaiting } from '../../workspace/workers/taskPlaces'
+import { localRefusal, makeTaskPlaces, placementRefused, placesWaiting } from '../../workspace/workers/taskPlaces'
 import { summarize } from '../../store/words/words'
+import { addItem } from '../../store/threads/threads'
+import { saidOf } from '../../kit/errors/errorCodes'
 
 interface RunCheckoutsDependencies {
   readonly busy: Busy['Service']
@@ -180,8 +183,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
           where.kind === 'taken'
             ? { why: 'taken', by: where.by }
             : where.kind === 'changes'
-              ? { why: 'changes', repository: where.repository }
-              : undefined
+              ? { why: 'changes', repository: where.repository, ...(where.midway === undefined ? {} : { midway: where.midway }) }
+              : where.kind === 'overwrites'
+                ? { why: 'changes', repository: where.repository, overwrites: where.files }
+                : undefined
         const next: CheckoutHold = {
           place: { how: 'start' },
           since: hold?.since ?? (yield* timestamp),
@@ -332,10 +337,39 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
       actorId: ActorId,
       consent?: MoveConsent,
     ): Effect.Effect<Moved, unknown, Store> =>
+      // One move of the task at a time, whichever: to Local and to a worker each read where it runs inside it, so they never
+      // both pass on one reading and leave it Local and on a worker at once.
+      places.alone(taskId, movingNow(taskId, to, change, actorId, consent))
+
+    const movingNow = (
+      taskId: string,
+      to: 'worktree' | 'checkout',
+      change: string | null,
+      actorId: ActorId,
+      consent?: MoveConsent,
+    ): Effect.Effect<Moved, unknown, Store> =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+        const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`
+            SELECT id, project_id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
         if (thread === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
+        // On a worker, its work is in its folder there, and the person's checkout is here: it comes to the home first. A move
+        // to Local that waited from before it went there is called off, said once.
+        const onWorker = to === 'checkout' ? yield* localRefusal(taskId) : undefined
+        if (onWorker !== undefined) {
+          const waited = yield* sql<{ one: number }>`
+              SELECT 1 AS one FROM workspaces WHERE task_id = ${taskId} AND moving_to = 'checkout' LIMIT 1`
+          if (waited.length > 0) {
+            yield* dropMove(taskId)
+            yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Didn’t move to Local: ${saidOf({ _tag: 'PlacementRefused', ...onWorker })}`,
+            })
+            yield* touchCard(taskId)
+          }
+          return yield* placementRefused(onWorker)
+        }
         const lead = yield* sessions.running(thread.id)
         if (Option.isSome(lead) && lead.value.turnRunning) {
           const why = to === 'checkout' ? 'Moves to Local once its lead’s turn ends.' : 'Moves to a worktree once its lead’s turn ends.'

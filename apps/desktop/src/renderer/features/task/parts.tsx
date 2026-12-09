@@ -243,13 +243,16 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
         : move === undefined || dropMove === undefined
           ? []
           : moving === undefined
-            ? [
-                {
-                  label: task.local === true ? t.toWorktree : t.toLocal,
-                  onClick: () => move(task.local === true ? 'worktree' : 'checkout'),
-                  variant: 'quiet' as const,
-                },
-              ]
+            ? // On a worker, its folder there is its work: it comes to the home before it can work Local.
+              task.local !== true && task.workerId != null
+              ? []
+              : [
+                  {
+                    label: task.local === true ? t.toWorktree : t.toLocal,
+                    onClick: () => move(task.local === true ? 'worktree' : 'checkout'),
+                    variant: 'quiet' as const,
+                  },
+                ]
             : moving.seen === undefined
               ? [{ label: t.callOff, onClick: dropMove, variant: 'quiet' as const }]
               : [

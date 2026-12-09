@@ -347,6 +347,41 @@ pub(crate) async fn install_given_tools() {
     }
 }
 
+/// How long the home's agents go before they are checked again: an hour after a check that passed. After one that
+/// failed (an agent signed in here that couldn't start, a program still missing, its sandbox), a minute, doubling with
+/// each that fails in a row up to fifteen: a sign-in or a fix made on the worker is seen within minutes, while an agent
+/// that stays broken isn't started every minute for as long as it does.
+pub(crate) fn check_again_after(failures: u32) -> Duration {
+    if failures == 0 {
+        return Duration::from_secs(60 * 60);
+    }
+    Duration::from_secs(60 << (failures - 1).min(4)).min(Duration::from_secs(15 * 60))
+}
+
+/// Its own check, run again now as its service's start runs it (`althar-worker-check.service`, which the release's
+/// setup writes): whatever made a run's start fail here reaches the home with the worker's next heartbeats.
+pub(crate) async fn check_again() {
+    let started = timeout(
+        Duration::from_secs(5),
+        Command::new("/usr/bin/systemctl")
+            .args([
+                "--user",
+                "--no-block",
+                "start",
+                "althar-worker-check.service",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await;
+    if !matches!(started, Ok(Ok(status)) if status.success()) {
+        eprintln!("Couldn't ask the worker's check to run again");
+    }
+}
+
 /// Install the home's known agent programs and run the same readiness check as Settings.
 pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
     let program = env::current_exe()?
@@ -617,6 +652,100 @@ mod tests {
     }
 
     #[test]
+    fn a_sets_setup_goes_to_its_agent_unit_as_arguments_and_is_read_back_the_same() -> io::Result<()>
+    {
+        use crate::{
+            agent_workspace_set::WorkspaceSet,
+            wire::{AgentRepositorySetup, AgentWorkspaceRepository, AgentWorkspaceSource},
+        };
+        let fixture = tempfile::tempdir()?;
+        let project = fixture.path().canonicalize()?.join("project");
+        let app = "ws_0123456789abcdef0123456789abcdef";
+        let lib = "ws_fedcba9876543210fedcba9876543210";
+        let repository = |workspace_id: &str, directory: &str| AgentWorkspaceRepository {
+            workspace_id: workspace_id.into(),
+            directory: directory.into(),
+            source: Some(AgentWorkspaceSource::default()),
+        };
+        let workspaces = WorkspaceSet::new(
+            project.join("run"),
+            "run",
+            app,
+            &[repository(app, "app"), repository(lib, "lib")],
+        )?
+        .publish()?;
+        fs::create_dir_all(workspaces.root.join("app/web"))?;
+        fs::create_dir(workspaces.root.join("lib"))?;
+        let setup = |workspace_id: &str, directory: &str, commands: &[&str]| AgentRepositorySetup {
+            workspace_id: workspace_id.into(),
+            directory: directory.into(),
+            commands: commands.iter().map(|command| (*command).into()).collect(),
+        };
+        let given = AgentWorkspaceSetup {
+            repositories: vec![
+                setup(app, "web", &["bun install", "bun run build"]),
+                setup(lib, "", &["uv sync"]),
+            ],
+            ..Default::default()
+        };
+        let plan = SetupPlan::from_wire(&workspaces, &given)?;
+        let mut args = plan.guardian_args();
+        let root = workspaces.root.as_os_str();
+        let folder = |path: &str| Path::new(root).join(path).into_os_string();
+        assert_eq!(
+            args,
+            [
+                "--agent-unit-with-repository-setup".into(),
+                "2".into(),
+                app.into(),
+                folder("app/web"),
+                "2".into(),
+                "bun install".into(),
+                "bun run build".into(),
+                lib.into(),
+                folder("lib"),
+                "1".into(),
+                "uv sync".into(),
+            ]
+        );
+        args.extend(["claude".into(), "--print".into()]);
+        let (read, executable, rest) = SetupPlan::repository_args(&workspaces.root, &args[1..])?;
+        assert_eq!(read.guardian_args(), plan.guardian_args());
+        assert_eq!(executable, "claude");
+        assert_eq!(rest, ["--print"]);
+        // Arguments cut short or miscounted, as nothing the worker writes is.
+        for cut in [1, 2, 3, 4, 5, args.len() - 2] {
+            assert!(
+                SetupPlan::repository_args(&workspaces.root, &args[1..cut]).is_err(),
+                "{cut}"
+            );
+        }
+        let mut miscounted = args.clone();
+        miscounted[1] = "9".into();
+        assert!(SetupPlan::repository_args(&workspaces.root, &miscounted[1..]).is_err());
+        miscounted[1] = "2".into();
+        miscounted[2] = "ws_x".into();
+        assert!(SetupPlan::repository_args(&workspaces.root, &miscounted[1..]).is_err());
+        // A repository the run hasn't, one twice, or a project's own setup beside the repositories', is refused.
+        for repositories in [
+            vec![setup("ws_ffffffffffffffffffffffffffffffff", "", &["true"])],
+            vec![setup(app, "", &["true"]), setup(app, "web", &["true"])],
+        ] {
+            let given = AgentWorkspaceSetup {
+                repositories,
+                ..Default::default()
+            };
+            assert!(SetupPlan::from_wire(&workspaces, &given).is_err());
+        }
+        let beside = AgentWorkspaceSetup {
+            commands: vec!["true".into()],
+            ..given
+        };
+        assert!(SetupPlan::from_wire(&workspaces, &beside).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn a_run_finds_the_sandbox_the_worker_ships_then_the_persons_programs_then_the_systems() {
         let path = worker_path();
         let folders: Vec<_> = env::split_paths(&path).collect();
@@ -625,6 +754,16 @@ mod tests {
         assert!(at(".local/bin").is_none_or(|own| own < system));
         assert!(at("althar-worker/bin").is_none_or(|shipped| shipped < system));
         assert!(at("node/bin").is_none_or(|node| node > system));
+    }
+
+    #[test]
+    fn a_failing_check_comes_again_sooner_and_waits_longer_each_time_up_to_fifteen_minutes() {
+        let minutes = |failures| check_again_after(failures).as_secs() / 60;
+        assert_eq!(minutes(0), 60);
+        assert_eq!(
+            [1, 2, 3, 4, 5, 6, u32::MAX].map(minutes),
+            [1, 2, 4, 8, 15, 15, 15]
+        );
     }
 
     #[test]

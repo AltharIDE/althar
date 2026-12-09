@@ -1,8 +1,12 @@
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import type { ChildProcess } from 'node:child_process'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { budget } from '@althar/testing/budget'
 import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+
+import { ALL_OFF, type FeatureFlags } from '../src/main/preferences/featureFlags'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
 
@@ -185,6 +189,9 @@ export const launch = async (
       ALTHAR_CODE_HOME: home,
       // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
       ALTHAR_QUIT_WITHOUT_ASKING: '1',
+      // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
+      // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
+      ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
       // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
       // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
       ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
@@ -206,6 +213,18 @@ export const launch = async (
   // Keep the process while the transport is live: process() itself is unavailable after the app quits.
   const child = electronApp.process()
   return { electronApp, child, page: await mainWindow(electronApp) }
+}
+
+/**
+ * Turns feature flags on in the profile's desktop.json before the app launches, as the Feature flags menu of a build
+ * from source keeps them (main/preferences/featureFlags.ts): every spec's app is one, and has them all off otherwise.
+ */
+export const withFeatures = (home: string, flags: Partial<FeatureFlags>) => {
+  const profile = join(home, 'profile')
+  mkdirSync(profile, { recursive: true })
+  const file = join(profile, 'desktop.json')
+  const kept = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+  writeFileSync(file, JSON.stringify({ ...kept, featureFlags: { ...ALL_OFF, ...flags } }))
 }
 
 /** Answers the folder picker with `path`, or several, as if the person chose them. */
@@ -296,6 +315,19 @@ export const reveal = async (page: Page, what: Locator) => {
     await expect(what).toBeInViewport({ timeout: budget.small })
   }).toPass({ timeout: budget.medium })
 }
+
+/** Althar's own windows shown now, by their ids: a home's window parked behind another isn't (main/windows/windowPlaces.ts). */
+export const shownWindows = (electronApp: ElectronApplication) =>
+  electronApp.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((one) => !one.isDestroyed() && one.isVisible() && one.webContents.getURL().split(/[?#]/)[0]?.endsWith('/renderer/index.html'))
+      .map((one) => one.id)
+      .toSorted((a, b) => a - b),
+  )
+
+/** The id of the window a page is in. */
+export const windowIdOf = async (electronApp: ElectronApplication, page: Page) =>
+  (await electronApp.browserWindow(page)).evaluate((one) => one.id)
 
 /** Sizes Althar's window, and waits until its page is laid out at the new width. */
 export const sizeWindow = async (electronApp: ElectronApplication, page: Page, width: number, height: number) => {
@@ -401,6 +433,8 @@ export const toBoard = async (page: Page, title: string) => {
   if ((await asides.count()) > 0) {
     await asides.getByRole('tab', { name: title }).click()
     await page.getByRole('button', { name: 'Make it a task' }).click()
+    // It opens as the task it is now.
+    await page.getByRole('button', { name: /^Back to / }).click()
     await expect(asides.getByRole('tab', { name: title })).toHaveCount(0)
     return
   }
@@ -429,7 +463,57 @@ export const planTask = (page: Page, title: string, lead = '[lead:finish]') => s
 export const startTask = async (page: Page, title: string, lead = '[lead:finish]') => {
   await planTask(page, title, lead)
   const plan = page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
-  await plan.getByRole('button', { name: 'Start now', exact: true }).click()
+  const start = plan.getByRole('button', { name: 'Start now', exact: true })
+  // Pressed once the card has come in and folded what it folds, as the person presses it. Pressed while the thread still
+  // moves under it, Playwright finds the button unstable and retries, scrolling it to the middle of the view: the thread,
+  // scrolled up from its bottom, rightly stops following it, and a reply said after is drawn nowhere (#453).
+  await start.waitFor()
+  await still(page)
+  await start.click()
+}
+
+/** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
+export const workingLead = async (page: Page, home: string) => {
+  await startTask(page, 'Keep the session alive', '[lead:wait]')
+  await expect
+    .poll(() => {
+      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+      try {
+        return (
+          store
+            .prepare(`SELECT t.id FROM turn_deliveries d
+          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
+          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
+            .get() !== undefined
+        )
+      } finally {
+        store.close()
+      }
+    })
+    .toBe(true)
+}
+
+/** Quits with work running, as a second Quit does: it says yes to the question the first asks. */
+export const quitAnyway = async (electronApp: ElectronApplication, child: ChildProcess) => {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  // Teardown may reach an app already quitting; either Quit can close the transport before its evaluation answers.
+  await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
+  if (child.exitCode === null && child.signalCode === null) await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
+  // An evaluation failing is not enough: the process must actually exit.
+  await exited
+}
+
+/**
+ * Closes the window as the person does, by its close button, and waits until it is gone. Playwright's own close ends the
+ * page under the window, which never hears that it is closing: whether an activation or a Quit just after finds it gone,
+ * and opens another, hangs on how far its teardown got, and one that finds it still there opens none. Closed as a person
+ * closes it, it is closing from the first.
+ */
+export const closeWindow = async (electronApp: ElectronApplication, page: Page) => {
+  const closed = page.waitForEvent('close')
+  await (await electronApp.browserWindow(page)).evaluate((window) => window.close())
+  await closed
 }
 
 /** A section of the project's settings: Settings, the last of its views in its header, then the section down the side. */

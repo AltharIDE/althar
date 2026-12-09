@@ -41,6 +41,8 @@ export type LiveEvent =
   | { readonly _tag: 'Drafting'; readonly threadId: string; readonly drafts: ReadonlyArray<Draft> }
   /** Every account's plan usage and the warnings not yet seen, whole each time either changes (agents/accounts/planUsage.ts). */
   | { readonly _tag: 'PlanUsage'; readonly usage: PlanUsageView }
+  /** This computer's Althar account changed: who is signed in, or why they aren't (connections/cloudAccount.ts). Nothing of it. */
+  | { readonly _tag: 'CloudAccount' }
   | {
       readonly _tag: 'SessionStarted'
       readonly threadId: string
@@ -58,6 +60,11 @@ export type LiveEvent =
    * with the words (store/records/followUps.ts), by their input.
    */
   | { readonly _tag: 'PersonSaid'; readonly threadId: string; readonly inputId: string }
+  /**
+   * An aside made a task on the person's word while its lead waited only for that: by the call it had open for it, or null
+   * between steps. `commandId` is the press's own. Its lead carries on (workflow/tasks/shelves.ts).
+   */
+  | { readonly _tag: 'AsideMade'; readonly threadId: string; readonly commandId: string; readonly attentionId: string | null }
   /**
    * A turn began; `byPerson` when it carries something shown in the thread, not only what Althar wrote, which the stall
    * watch starts its budget again for; `personsWord` when it carries words the person sent from a window or a paired
@@ -133,6 +140,8 @@ export const watchedOf = (event: LiveEvent): Watched | undefined => {
       return { _tag: 'Terminals', projectId: event.projectId, terminals: event.terminals }
     case 'PlanUsage':
       return { _tag: 'PlanUsage', usage: event.usage }
+    case 'CloudAccount':
+      return { _tag: 'CloudAccount' }
     case 'Drafting':
       return { _tag: 'Drafting', threadId: event.threadId, drafts: event.drafts }
     default:
@@ -150,6 +159,7 @@ export const watchedKey = (event: Watched): string => {
     case 'Terminals':
       return `${event._tag}:${event.projectId}`
     case 'PlanUsage':
+    case 'CloudAccount':
       return event._tag
     default:
       return `${event._tag}:${event.threadId}`

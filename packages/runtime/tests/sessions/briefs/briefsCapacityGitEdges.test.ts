@@ -504,7 +504,7 @@ describe('the brief of a helper', () => {
       assert.include(named, 'Look at the retry.')
       const thrown = yield* helperOf({ name: 'Scout', brief: 'Try it.', change: null, copy: true })
       assert.include(thrown, 'a copy of your own of the task’s change')
-      assert.include(thrown, 'thrown away when you end')
+      assert.include(thrown, 'thrown away, never brought into the lead’s work')
       const shared = yield* helperOf({ name: 'Scout', brief: 'Fix it.', change: 'Part two' })
       assert.include(shared, 'the worktree of its change “Part two”, on althar/retry')
       const whole = yield* helperOf({ name: 'Scout', brief: 'Fix it.', change: null })
@@ -518,6 +518,55 @@ describe('the brief of a helper', () => {
       const { project, task: created } = yield* task('Helped')
       const helper = { name: 'Scout', brief: 'x', change: null }
       assert.isNull(yield* afterCompaction(threadOf(created, project.projectId, { helper })))
+    }).pipe(Effect.provide(runtime())),
+  )
+})
+
+describe('the brief of a lead with helpers', () => {
+  it.live('names those at work, and those kept to be asked more with where each one’s last answer is, but none let go', () =>
+    Effect.gen(function* () {
+      const { briefFor } = yield* briefs
+      const sql = yield* SqlClient.SqlClient
+      const { project, task: created } = yield* task('Helped')
+      const [workspace] = yield* sql<{ path: string }>`
+        SELECT path FROM workspaces WHERE task_id = ${created.taskId} AND access = 'write' AND state = 'ready' ORDER BY created_at LIMIT 1`
+      const at = new Date().toISOString()
+      const helper = (id: string, name: string, state: string, more: Record<string, unknown> = {}) =>
+        sql`INSERT INTO helpers ${sql.insert({
+          id,
+          taskId: created.taskId,
+          projectId: project.projectId,
+          threadId: `thr_${id}`,
+          name,
+          brief: 'Read it.',
+          agentId: 'claude-code',
+          state,
+          startedAt: at,
+          ...more,
+        })}`
+      const lead = () => briefFor(threadOf(created, project.projectId), { kind: 'start' })
+      assert.notInclude(yield* lead(), 'Your helpers')
+      yield* helper('hlp_working', 'Splitter', 'working')
+      yield* helper('hlp_once', 'Reader', 'done', { endedAt: at })
+      yield* helper('hlp_asked', 'Tester', 'done', { endedAt: at, asks: 2, copyPath: '/nowhere/copy' })
+      yield* helper('hlp_gone', 'Gone', 'done', { endedAt: at, letGoAt: at })
+      yield* helper('hlp_stopped', 'Stopped', 'stopped', { endedAt: at, letGoAt: at })
+      const text = yield* lead()
+      assert.include(text, 'Your helpers at work, each on a change it was handed')
+      assert.include(text, '"Splitter" on the task’s change. stop_helper stops one.')
+      const kept =
+        /Your helpers that have ended, kept until this task settles, which ask_helper asks more: (.*)\. stop_helper lets one go\./.exec(
+          text,
+        )?.[1]
+      const scratch = workspace === undefined ? null : join(workspace.path, '.althar', 'scratch', 'helpers')
+      assert.strictEqual(
+        kept,
+        scratch === null
+          ? '"Reader" on the task’s change; "Tester" in a copy of the task’s change'
+          : `"Reader" on the task’s change, its last answer whole in ${join(scratch, 'hlp_once.md')}; "Tester" in a copy of the task’s change, its last answer whole in ${join(scratch, 'hlp_asked-3.md')}`,
+      )
+      assert.notInclude(text, '"Gone"')
+      assert.notInclude(text, '"Stopped"')
     }).pipe(Effect.provide(runtime())),
   )
 })
@@ -590,7 +639,7 @@ describe('the brief of a reviewer', () => {
       yield* addItem({ projectId: project.projectId as ProjectId, threadId: created.threadId }, 'step_result', { summary: 'It merged.' })
       const major = yield* briefFor(
         reviewerOf(created, project.projectId, {
-          merged: { words: 'pull request #7', bringsBack: 'major' },
+          merged: { url: 'https://github.com/meridian/api/pull/7', words: 'pull request #7', bringsBack: 'major' },
           description: 'Why.',
           repositories: [],
         }),
@@ -602,9 +651,14 @@ describe('the brief of a reviewer', () => {
       assert.include(major, 'Only blocking and major findings come back')
       assert.include(major, 'The lead says:\nIt merged.')
       assert.include(major, 'The task: Retry checkout\n\nWhy.')
-      const all = yield* briefFor(reviewerOf(created, project.projectId, { merged: { words: 'pull request #7', bringsBack: 'all' } }), {
-        kind: 'start',
-      })
+      const all = yield* briefFor(
+        reviewerOf(created, project.projectId, {
+          merged: { url: 'https://github.com/meridian/api/pull/7', words: 'pull request #7', bringsBack: 'all' },
+        }),
+        {
+          kind: 'start',
+        },
+      )
       assert.notInclude(all, 'Only blocking and major findings come back')
       assert.include(all, 'What merged is in /nowhere/meridian')
     }).pipe(Effect.provide(runtime())),
@@ -614,9 +668,14 @@ describe('the brief of a reviewer', () => {
     Effect.gen(function* () {
       const { briefFor } = yield* briefs
       const { project, task: created } = yield* task('Merged')
-      const text = yield* briefFor(reviewerOf(created, project.projectId, { merged: { words: 'pull request #7', bringsBack: 'all' } }), {
-        kind: 'start',
-      })
+      const text = yield* briefFor(
+        reviewerOf(created, project.projectId, {
+          merged: { url: 'https://github.com/meridian/api/pull/7', words: 'pull request #7', bringsBack: 'all' },
+        }),
+        {
+          kind: 'start',
+        },
+      )
       assert.notInclude(text, 'The lead says')
     }).pipe(Effect.provide(runtime())),
   )

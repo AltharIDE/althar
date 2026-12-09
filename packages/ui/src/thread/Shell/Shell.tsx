@@ -21,6 +21,16 @@ export interface DocRef {
   source?: string
   /** The document, as markdown. */
   body: string
+  /** A CSV or TSV's rows as far as they were read, where it is one: it opens as a table, and its body is nothing. */
+  table?: TableRef
+}
+
+/** A table's rows as far as they were read: its head, the first row, and the rows after it. */
+export interface TableRef {
+  readonly head: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  /** How many rows it has past its head; undefined while they are counted. */
+  readonly total?: number
 }
 
 export interface ImageRef {
@@ -36,6 +46,8 @@ export interface ImageRef {
   label?: string
   /** Where the image is, at full size. */
   src?: string
+  /** Where its full-size original is, to save it, where src is a copy the host drew it from instead. Without it, src. */
+  original?: string
   /** A smaller copy, for where it shows small, as in Shots. Without it, src. */
   thumb?: string
   /** Its size in pixels, when known, so its box has its shape before it loads. */
@@ -49,6 +61,9 @@ export interface ImageRef {
   /** Something to draw in place of an image, when there is no src. */
   view?: ReactNode
 }
+
+/** How saving a picture went: kept, not wanted after all (the person cancelled), or not kept, with why in a line. */
+export type PictureSaved = { readonly kind: 'saved' } | { readonly kind: 'cancelled' } | { readonly kind: 'failed'; readonly why: string }
 
 /** Where an image stands, when the host knows before the picture loads. */
 export type ImageStatus = 'loading' | 'failed'
@@ -89,6 +104,11 @@ export interface ThreadShell {
   openDoc?: (doc: DocRef) => void
   /** Opens an image at full size; with the set it belongs to, such as a turn's screenshots, the others are a key away. */
   openImage?: (image: ImageRef, set?: readonly ImageRef[]) => void
+  /**
+   * Saves a picture's full-size original on this computer, where the person chooses, under a name made from its own.
+   * Without it, pictures offer no download.
+   */
+  savePicture?: (image: ImageRef) => Promise<PictureSaved>
   openStep?: (step: StepRef) => void
   /** The code an agent names: without it, a name in backticks is code text, as any other. */
   code?: CodeShell

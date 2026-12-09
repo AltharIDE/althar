@@ -21,6 +21,8 @@ import s from './Menu.module.css'
  * it is the item's accessible description. A setting can sit in a menu too,
  * changed in place: a few choices side by side (MenuSegments), or a switch
  * (MenuSwitchItem). Choosing either keeps the menu open, to see it change.
+ * An item says whether it was picked with ⌘, Ctrl or Shift held, for one
+ * that opens something apart that way, as a link does (MenuPick).
  */
 
 export interface MenuProps {
@@ -109,7 +111,10 @@ export function Menu({
           {...(boundary === null ? {} : { collisionBoundary: boundary })}
           loop
           onCloseAutoFocus={(event) => {
-            if (returnFocus !== undefined && !returnFocus()) event.preventDefault()
+            // Focus goes back to its button once it has gone, unless it was put somewhere since, as into another menu opened
+            // while this one went: taken from there, it would close that menu.
+            const since = document.activeElement !== null && document.activeElement !== document.body
+            if (since || (returnFocus !== undefined && !returnFocus())) event.preventDefault()
           }}
           /*
            * Going, it is inert: the pointer leaving an item as it stops taking
@@ -205,6 +210,16 @@ function useDescribed(description: ReactNode) {
   return { foot: describing.foot, tall: description != null && !describing.foot, handlers }
 }
 
+/** How an item was picked. */
+export interface MenuPick {
+  /** With ⌘, Ctrl or Shift held, as a link is opened apart: in a window of its own. */
+  readonly apart: boolean
+}
+
+/** Whether a press held what opens something apart. */
+const heldApart = (event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly shiftKey: boolean }) =>
+  event.metaKey || event.ctrlKey || event.shiftKey
+
 export interface MenuItemProps extends ItemBase {
   icon?: IconName
   /** Something before the label in place of an icon, like a project's mark. */
@@ -213,7 +228,7 @@ export interface MenuItemProps extends ItemBase {
   tone?: 'default' | 'danger'
   /** With danger: grey like the items round it until it is highlighted, then red, for a menu where it shouldn't call out. */
   quiet?: boolean
-  onSelect: () => void
+  onSelect: (pick: MenuPick) => void
 }
 
 export function MenuItem({
@@ -231,15 +246,25 @@ export function MenuItem({
 }: MenuItemProps) {
   const { ids, aria } = useItemIds(hint, description)
   const described = useDescribed(description)
+  // What the press that picks it held: Radix's select says nothing of it.
+  const apart = useRef(false)
   return (
     <M.Item
       className={cx(s.item, described.tall && s.tall, tone === 'danger' && (quiet ? s.quietDanger : s.danger))}
       disabled={disabled}
       {...aria}
       {...described.handlers}
+      onPointerDown={(event) => {
+        apart.current = heldApart(event)
+      }}
+      onKeyDown={(event) => {
+        apart.current = heldApart(event)
+      }}
       onSelect={(e) => {
         if (keepOpen) e.preventDefault()
-        onSelect()
+        const pick = { apart: apart.current }
+        apart.current = false
+        onSelect(pick)
       }}
     >
       {(lead != null || icon) && <span className={s.lead}>{lead ?? (icon && <Icon name={icon} size={13} />)}</span>}

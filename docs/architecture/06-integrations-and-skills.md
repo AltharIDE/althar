@@ -152,13 +152,18 @@ The local MVP therefore uses:
 
 It does not silently create a public tunnel.
 
-A cloud deployment adds a public webhook ingress that:
+A project in Althar Cloud has a home that stays up, and its webhooks go to
+that home ([the shape](../plans/shape.md)), through an ingress that:
 
 - verifies and durably queues deliveries before acknowledgement;
-- resolves tenant and connection;
+- resolves the project and connection;
 - deduplicates/replays safely;
-- fans into canonical cloud commands;
-- notifies or leases work to local runners where needed.
+- hands each delivery to the project's home, which records it as it records
+  what it pulls.
+
+A home on the person's own computer keeps to pulling. A relay may later
+forward its webhooks to it, and it still catches up by pulling after a gap
+([automations](../plans/automations.md)).
 
 Webhook availability does not make the external system Althar's command
 authority.
@@ -193,7 +198,7 @@ What isn't alike, as read on 31 October 2026:
 
 | What | Where it's missing | Why | What follows |
 | --- | --- | --- | --- |
-| Running a failed check again | Bitbucket Cloud | Not built: its pipeline can run again, whole | ADR-081, task 1 |
+| Running only what failed again | Bitbucket Cloud | A check there is a whole pipeline, and it runs again whole | A new pipeline on the same commit, and the coordinator is told it runs whole |
 | Running a failed check again, and its log (`checkLogs`) | Bitbucket Data Center | Can't: its builds are another service's | Said, with the build's link |
 | A merge queue | GitHub without one on the branch, GitLab without merge trains, Bitbucket Cloud without one, and Data Center | GitHub's and GitLab's are the project's settings, and Data Center has none | Althar's merge line stands in, one merge at a time into each branch (ADR-081, task 5), with auto-merge as its merge on GitLab and on Data Center from 8.15 |
 | Reopening a closed one | Bitbucket Cloud | Can't: declining is final | Closing is asked-for there |

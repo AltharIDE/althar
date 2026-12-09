@@ -6,12 +6,14 @@ import { fiveOf } from './sentence'
 import {
   agentConnectionRefused,
   approvalRefused,
+  cloudRefused,
   commandRefused,
   connectionRefused,
   deviceRefused,
   goalRefused,
   pairingRefused,
   phonesRefused,
+  relayRefused,
   snapshotRequired,
   workersOff,
   workspaceSnapshotRefused,
@@ -36,6 +38,7 @@ import {
   publishRefused,
   repositoriesNeeded,
   repositoryRefused,
+  tableRefused,
 } from './projectWords'
 import {
   attachRefused,
@@ -180,6 +183,12 @@ const cantMerge = {
   unknown: () => undefined,
 } as const satisfies Record<Merge['why'], (merge: Merge & { readonly into: string }) => string | undefined>
 
+/** Why a task's work on its worker hasn't come home, by why, with the worker by its name. */
+const notHome = {
+  unsent: (name: string) => `${name} hasn’t sent the task’s last work home yet. Try again in a moment.`,
+  kept: (name: string) => `${name} isn’t connected, so the task’s last work there hasn’t come home. Try again once it’s back.`,
+} as const
+
 /** Why a task has no pull request to open, by why, with the files it concerns where it names them. */
 const noChangeToOpen = {
   working: () => "The task's work isn't done yet.",
@@ -229,6 +238,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return code.why === 'unknown' ? undefined : shipRefused[code.why]
     case 'CantMerge':
       return cantMerge[code.why]({ ...code, into: code.into ?? 'the default branch' })
+    case 'NotHome':
+      return code.why === 'unknown' ? undefined : notHome[code.why](code.name)
     case 'NoChangeToOpen':
       return code.why === 'unknown'
         ? undefined
@@ -293,6 +304,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return `Althar has no agent called ${code.agentId}.`
     case 'DocumentRefused':
       return documentRefused[code.why]
+    case 'TableRefused':
+      return tableRefused(code)
     case 'ImageRefused':
       return imageRefused(code)
     case 'FileRefused':
@@ -377,6 +390,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
         : `${elsewhere[code.agent]} still has this conversation open in another window. Close it there and send again.`
     case 'PhonesRefused':
       return phonesRefused[code.why]
+    case 'RelayRefused':
+      return relayRefused[code.why]
     case 'WorkersOff':
       return workersOff[code.why]
     // In the words of what manages the home's workers, which the home says.
@@ -388,8 +403,14 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return agentConnectionRefused[code.why]
     case 'GoalRefused':
       return goalRefused[code.why]
+    case 'InstructionsRefused':
+      return code.why === 'long' && code.most !== undefined
+        ? `Instructions are at most ${code.most.toLocaleString('en')} characters.`
+        : undefined
     case 'PresetRefused':
       return presetRefused(code)
+    case 'CloudRefused':
+      return cloudRefused(code)
     case 'ChangeRefused':
       return changeRefused(code)
     case 'MergeReviewRefused':

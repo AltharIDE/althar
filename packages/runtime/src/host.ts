@@ -4,9 +4,11 @@ import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
-import { listenLocalApi } from './api/clients/apiSocket'
+import { listenLocalApi, type LocalApiOptions } from './api/clients/apiSocket'
 import { Connectivity } from './connections/connectivity'
+import { CloudAccount, type CloudAnswer } from './connections/cloudAccount'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
+import { type RelayControl, RelayReaches, type RelayStanding } from './api/clients/relayReach'
 import { envelope } from './store/records/envelope'
 import { type Failure, Failures } from './store/instance/failures'
 import { Folders } from './workspace/projects/folders'
@@ -50,12 +52,13 @@ export interface Host {
   readonly toolPort: number
   /**
    * The API over one client's port, until the port closes: a window's, or the
-   * command line's own as a window's, with the person's word; or the app's
-   * main process's own (`internal`).
+   * command line's own (`command_line`), with a window's powers and the
+   * person's word, whose answers keep that they were given there; or the
+   * app's main process's own (`internal`).
    */
-  readonly serve: (port: PortLike, role: 'window' | 'internal') => Effect.Effect<never>
+  readonly serve: (port: PortLike, role: 'window' | 'command_line' | 'internal') => Effect.Effect<never>
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
-  readonly listenLocal: (profile: string, networkFingerprint?: string) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
+  readonly listenLocal: (profile: string, options?: LocalApiOptions) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
   /** The HTTPS listener paired devices reach the home on, until its scope closes. */
   readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<{ port: number }, ApiError, Scope.Scope>
   /**
@@ -66,6 +69,24 @@ export interface Host {
   readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError | RelayRefused, Scope.Scope>
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
+  /**
+   * Reach this computer from anywhere, where the host runs the relay itself (the desktop's own home): lets a window
+   * switch it with `control`, standing as given; `relayStands` says how it stands as that changes.
+   */
+  readonly relay: (control: RelayControl, standing: RelayStanding) => Effect.Effect<void>
+  readonly relayStands: (standing: RelayStanding) => Effect.Effect<void>
+  /**
+   * This computer's Althar account, as the relay asks it for its key's registration and its pass: who is signed in, by
+   * their account's id (their address where the cloud gave none), or null; a call on their session
+   * (`CloudAccount.authorized`); a word each time the account changes (`CloudAccount.changes`), profile edits too; and
+   * which session is kept, a number that moves only with a new sign-in or a sign-out (`CloudAccount.session`).
+   */
+  readonly cloud: {
+    readonly who: Effect.Effect<string | null>
+    readonly authorized: (path: string, init?: { readonly method?: string; readonly body?: unknown }) => Effect.Effect<CloudAnswer>
+    readonly changes: Stream.Stream<void>
+    readonly session: Effect.Effect<number>
+  }
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
   readonly openProject: (path: string) => Effect.Effect<OpenedProject, Effect.Error<ReturnType<Projects['Service']['open']>>>
   /** A folder the person chose on the host, allowed: its grant, which a window opens it by. */
@@ -74,6 +95,11 @@ export interface Host {
   readonly online: (online: boolean) => Effect.Effect<void>
   /** Whether the load meter is on, as the host keeps it: only then does the runtime read the computer on its own. */
   readonly meter: (on: boolean) => Effect.Effect<void>
+  /**
+   * Whether the person's Althar account is on, as the host's feature flag says (off until accounts ship): off, nothing
+   * reaches Althar Cloud, and a session kept from before stays for when it is on again.
+   */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
   /** What usage data says happened, as it happens (ADR-036), for the host to send while the person allows it. */
   readonly usage: UsageData['Service']['events']
   /** What the runtime kept to what it belonged to and carried on past (ADR-047), for a handled crash report. */
@@ -133,10 +159,18 @@ export const startHost = (options: HostOptions) =>
       deviceId: instance.deviceId,
       toolPort: Context.get(context, ToolServer).port,
       serve: (port, role) => Layer.launch(connection(port, { kind: role })).pipe(Effect.provideContext(context)),
-      listenLocal: (profile, networkFingerprint) => listenLocalApi(profile, networkFingerprint).pipe(Effect.provideContext(context)),
+      listenLocal: (profile, given) => listenLocalApi(profile, given).pipe(Effect.provideContext(context)),
       listenNetwork: (given) => listenNetworkApi(given).pipe(Effect.provideContext(context)),
       serveRelay: (given) => serveRelay(given).pipe(Effect.provideContext(context)),
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
+      relay: (control, standing) => Context.get(context, RelayReaches).switchable(control, standing),
+      relayStands: (standing) => Context.get(context, RelayReaches).stands(standing),
+      cloud: {
+        who: Effect.map(Context.get(context, CloudAccount).account, ({ person }) => (person === null ? null : (person.id ?? person.email))),
+        authorized: (path, init) => Context.get(context, CloudAccount).authorized(path, init),
+        changes: Context.get(context, CloudAccount).changes,
+        session: Context.get(context, CloudAccount).session,
+      },
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(
           Effect.provideContext(context),
@@ -144,6 +178,7 @@ export const startHost = (options: HostOptions) =>
       allowFolder: (path) => Context.get(context, Folders).allow(path),
       online: (online) => Context.get(context, Connectivity).set(online),
       meter: (on) => Context.get(context, MachineLoad).meter(on),
+      accounts: (on) => Context.get(context, CloudAccount).turn(on),
       usage: Context.get(context, UsageData).events,
       failures: Context.get(context, Failures).events,
       settling: settling.pipe(Stream.provideContext(context)),

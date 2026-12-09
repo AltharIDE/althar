@@ -37,6 +37,8 @@ export const workersForProfile = (
     const scope = yield* Effect.scope
     let home: Home | undefined
     let execution: WorkerExecutionPlatform | undefined
+    // The home's names at Althar's relay, as the runtime gave them last, for a worker transport that loads after.
+    let atRelay: ReadonlyArray<string> = []
     let listener: WorkerListener | undefined
     let homeId: string | undefined
     const load = Effect.tryPromise({
@@ -74,6 +76,8 @@ export const workersForProfile = (
       )
       execution = made
       if (toolPort !== undefined) made.homeTools?.(toolPort)
+      // The home's names at Althar's relay, given before its workers loaded: theirs now.
+      made.relayNames?.(atRelay)
       keepRuns()
       return made
     }
@@ -83,6 +87,10 @@ export const workersForProfile = (
     const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: 'This home has no workers yet.' })
     const delegating: WorkerExecutionPlatform = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
+      relayNames: (names) => {
+        atRelay = names
+        execution?.relayNames?.(names)
+      },
       list: (projectId) => execution?.list(projectId) ?? [],
       enrolled: () => execution?.enrolled?.() ?? null,
       addresses: () => execution?.addresses?.() ?? null,
@@ -121,12 +129,15 @@ export const workersForProfile = (
       unbar: (input) => execution?.unbar?.(input),
       placed: (input) => execution?.placed?.(input),
       behind: (worktree) => execution?.behind?.(worktree),
+      away: (worktree) => execution?.away?.(worktree),
       reserve: (workerId, workspaceId) => execution?.reserve?.(workerId, workspaceId),
       settle: (workerId) => execution?.settle?.(workerId) ?? false,
     }
     if (loaded !== undefined) platform(loaded)
     return {
       execution: delegating,
+      /** The worker port's door for a worker that came through Althar's relay: none until the port is open. */
+      inject: () => listener?.inject ?? null,
       listen: (id: string) =>
         Effect.gen(function* () {
           homeId = id

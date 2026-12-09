@@ -1584,6 +1584,19 @@
           },
           "type": "array"
         },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SetupPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "skillSync": {
           "$ref": "#/$defs/SyncView"
         },
@@ -1668,6 +1681,37 @@
     "AlwaysScope": {
       "enum": ["exact", "prefix", "kind"],
       "type": "string"
+    },
+    "AnsweredFrom": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["window", "paired_device", "socket", "command_line"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["window", "paired_device", "socket", "command_line"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "deviceId", "device"],
+      "type": "object"
     },
     "ApiErrorEncoded": {
       "additionalProperties": true,
@@ -2612,75 +2656,6 @@
       "required": ["id", "kind", "title", "reason", "command", "stuck", "createdAt"],
       "type": "object"
     },
-    "AutomationCard": {
-      "additionalProperties": true,
-      "properties": {
-        "ask": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "properties": {
-                "done": {
-                  "type": "boolean"
-                },
-                "what": {
-                  "enum": ["resume", "run"],
-                  "type": "string"
-                }
-              },
-              "required": ["what", "done"],
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "automationId": {
-          "type": "string"
-        },
-        "definition": {
-          "$ref": "#/$defs/AutomationDefinition"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "revision": {
-          "anyOf": [
-            {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "was": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AutomationDefinition"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": ["automationId", "definition", "was", "ask", "state", "nextAt"],
-      "type": "object"
-    },
     "AutomationDefinition": {
       "additionalProperties": true,
       "properties": {
@@ -2742,7 +2717,7 @@
           ]
         },
         "content": {
-          "$ref": "#/$defs/AutomationCard"
+          "$ref": "#/$defs/HeardAutomationCard"
         },
         "createdAt": {
           "type": "string"
@@ -2882,7 +2857,7 @@
       "additionalProperties": true,
       "properties": {
         "automation": {
-          "$ref": "#/$defs/AutomationView"
+          "$ref": "#/$defs/HeardAutomationView"
         },
         "cursor": {
           "maximum": 9007199254740991,
@@ -2938,215 +2913,6 @@
         }
       },
       "required": ["agentId", "model"],
-      "type": "object"
-    },
-    "AutomationSummary": {
-      "additionalProperties": true,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "latest": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pauseReason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pausedBy": {
-          "anyOf": [
-            {
-              "enum": ["person", "itself"],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "projectId": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "reviewRequested": {
-          "anyOf": [
-            {
-              "enum": [true],
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "revision": {
-          "anyOf": [
-            {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "schedule": {
-          "$ref": "#/$defs/Schedule"
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "work": {
-          "enum": ["task", "review"],
-          "type": "string"
-        }
-      },
-      "required": ["id", "projectId", "name", "prompt", "schedule", "work", "state", "pausedBy", "pauseReason", "nextAt", "latest"],
-      "type": "object"
-    },
-    "AutomationView": {
-      "additionalProperties": true,
-      "properties": {
-        "allPaused": {
-          "type": "boolean"
-        },
-        "definition": {
-          "$ref": "#/$defs/AutomationDefinition"
-        },
-        "id": {
-          "type": "string"
-        },
-        "latest": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pauseReason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pausedBy": {
-          "anyOf": [
-            {
-              "enum": ["person", "itself"],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "postsReviews": {
-          "type": "boolean"
-        },
-        "projectId": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "reviewRequested": {
-          "anyOf": [
-            {
-              "enum": [true],
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "revision": {
-          "anyOf": [
-            {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "runs": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "schedule": {
-          "$ref": "#/$defs/Schedule"
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "work": {
-          "enum": ["task", "review"],
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "projectId",
-        "name",
-        "prompt",
-        "schedule",
-        "work",
-        "state",
-        "pausedBy",
-        "pauseReason",
-        "nextAt",
-        "latest",
-        "definition",
-        "postsReviews",
-        "runs",
-        "allPaused"
-      ],
       "type": "object"
     },
     "AutomationWork": {
@@ -3207,7 +2973,7 @@
         },
         "automations": {
           "items": {
-            "$ref": "#/$defs/AutomationSummary"
+            "$ref": "#/$defs/HeardAutomationSummary"
           },
           "type": "array"
         },
@@ -4103,6 +3869,19 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
             },
             {
               "type": "null"
@@ -5619,6 +5398,42 @@
             }
           ]
         },
+        "checksWent": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "fixes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "pushes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["pushes", "fixes"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "conflicts": {
           "anyOf": [
             {
@@ -6058,12 +5873,65 @@
           "enum": ["changes", "branch"],
           "type": "string"
         },
+        "midway": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckoutMidway"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repository": {
           "type": "string"
+        },
+        "untracked": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "count": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "folders": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["count", "folders"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["repository", "holdup", "files", "branch", "base"],
       "type": "object"
+    },
+    "CheckoutMidway": {
+      "anyOf": [
+        {
+          "enum": ["merge", "rebase", "cherry-pick", "revert", "am"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["merge", "rebase", "cherry-pick", "revert", "am"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "CheckoutWait": {
       "anyOf": [
@@ -6084,6 +5952,29 @@
         {
           "additionalProperties": true,
           "properties": {
+            "midway": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckoutMidway"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overwrites": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "repository": {
               "type": "string"
             },
@@ -6291,6 +6182,16 @@
     "CloudAccount": {
       "additionalProperties": true,
       "properties": {
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudEnded"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "person": {
           "anyOf": [
             {
@@ -6305,13 +6206,50 @@
       "required": ["person"],
       "type": "object"
     },
-    "CloudPerson": {
+    "CloudEnded": {
       "additionalProperties": true,
       "properties": {
-        "email": {
+        "aside": {
+          "type": "boolean"
+        },
+        "at": {
           "type": "string"
         },
-        "handle": {
+        "person": {
+          "$ref": "#/$defs/CloudPerson"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "enum": ["elsewhere", "ran_out"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["elsewhere", "ran_out"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["why", "person", "at", "aside"],
+      "type": "object"
+    },
+    "CloudPasskey": {
+      "additionalProperties": true,
+      "properties": {
+        "addedAt": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
           "anyOf": [
             {
               "type": "string"
@@ -6325,8 +6263,147 @@
           "type": "string"
         }
       },
+      "required": ["id", "name", "addedAt"],
+      "type": "object"
+    },
+    "CloudPerson": {
+      "additionalProperties": true,
+      "properties": {
+        "deletion": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "dueAt": {
+                  "type": "string"
+                }
+              },
+              "required": ["dueAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "required": ["name", "email"],
       "type": "object"
+    },
+    "CloudPlace": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "here": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastSeenAt": {
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudSignInMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signedInAt": {
+          "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "enum": ["app", "browser"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["app", "browser"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["id", "via", "signedInAt", "lastSeenAt", "here"],
+      "type": "object"
+    },
+    "CloudProvider": {
+      "enum": ["github", "google", "apple"],
+      "type": "string"
+    },
+    "CloudSignInMethod": {
+      "anyOf": [
+        {
+          "enum": ["passkey", "email_code", "github", "google", "apple"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["passkey", "email_code", "github", "google", "apple"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "CloudSignInState": {
       "anyOf": [
@@ -6432,6 +6509,63 @@
           "type": "object"
         }
       ]
+    },
+    "CloudSignInWays": {
+      "additionalProperties": true,
+      "properties": {
+        "addPasskey": {
+          "type": "string"
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passkeys": {
+          "items": {
+            "$ref": "#/$defs/CloudPasskey"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "linkedAt": {
+                "type": "string"
+              },
+              "provider": {
+                "anyOf": [
+                  {
+                    "enum": ["github", "google", "apple"],
+                    "type": "string"
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "not": {
+                          "enum": ["github", "google", "apple"]
+                        }
+                      }
+                    ],
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": ["provider", "linkedAt"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["email", "passkeys", "providers", "addPasskey"],
+      "type": "object"
     },
     "CodeFile": {
       "additionalProperties": true,
@@ -8584,6 +8718,38 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NotHome"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsent", "kept"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsent", "kept"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["NoChangeToOpen"],
               "type": "string"
             },
@@ -9157,6 +9323,47 @@
                     {
                       "not": {
                         "enum": ["not_markdown", "outside", "too_large"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TableRefused"],
+              "type": "string"
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["not_table", "outside", "too_large", "broken"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["not_table", "outside", "too_large", "broken"]
                       }
                     }
                   ],
@@ -10047,6 +10254,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["RelayRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsaved", "key"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsaved", "key"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["PairingRefused"],
               "type": "string"
             },
@@ -10264,6 +10500,114 @@
                     {
                       "not": {
                         "enum": ["not_task", "length", "closed", "attachments"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CloudRefused"],
+              "type": "string"
+            },
+            "handle": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unreachable",
+                    "signed_out",
+                    "name_malformed",
+                    "handle_malformed",
+                    "handle_taken",
+                    "picture_unreadable",
+                    "picture_too_large",
+                    "confirm",
+                    "sign_in_again",
+                    "sole_owner",
+                    "gone",
+                    "another_account",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "unreachable",
+                          "signed_out",
+                          "name_malformed",
+                          "handle_malformed",
+                          "handle_taken",
+                          "picture_unreadable",
+                          "picture_too_large",
+                          "confirm",
+                          "sign_in_again",
+                          "sole_owner",
+                          "gone",
+                          "another_account",
+                          "refused"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["InstructionsRefused"],
+              "type": "string"
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["long"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["long"]
                       }
                     }
                   ],
@@ -11363,7 +11707,9 @@
                     "sandbox",
                     "disk",
                     "git",
-                    "model"
+                    "model",
+                    "on_worker",
+                    "kept_there"
                   ],
                   "type": "string"
                 },
@@ -11394,7 +11740,9 @@
                           "sandbox",
                           "disk",
                           "git",
-                          "model"
+                          "model",
+                          "on_worker",
+                          "kept_there"
                         ]
                       }
                     }
@@ -11424,6 +11772,7 @@
                       "TaskRefused",
                       "ShipRefused",
                       "CantMerge",
+                      "NotHome",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
@@ -11449,6 +11798,7 @@
                       "ProjectRefused",
                       "UnknownAgent",
                       "DocumentRefused",
+                      "TableRefused",
                       "ImageRefused",
                       "FileRefused",
                       "NoteRefused",
@@ -11482,6 +11832,7 @@
                       "DeviceRefused",
                       "ConnectionRefused",
                       "PhonesRefused",
+                      "RelayRefused",
                       "PairingRefused",
                       "ApprovalRefused",
                       "OpenElsewhere",
@@ -11490,6 +11841,8 @@
                       "WorkspaceSnapshotRefused",
                       "AgentConnectionRefused",
                       "GoalRefused",
+                      "CloudRefused",
+                      "InstructionsRefused",
                       "PresetRefused",
                       "ChangeRefused",
                       "MergeReviewRefused",
@@ -12029,6 +12382,26 @@
           ]
         },
         "project": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
           "anyOf": [
             {
               "additionalProperties": true,
@@ -12746,6 +13119,320 @@
         }
       ]
     },
+    "HeardAutomationCard": {
+      "additionalProperties": true,
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "done": {
+                  "type": "boolean"
+                },
+                "what": {
+                  "enum": ["resume", "run"],
+                  "type": "string"
+                }
+              },
+              "required": ["what", "done"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "automationId": {
+          "type": "string"
+        },
+        "definition": {
+          "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeardAutomationDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["automationId", "definition", "was", "ask", "state", "nextAt"],
+      "type": "object"
+    },
+    "HeardAutomationDefinition": {
+      "additionalProperties": true,
+      "properties": {
+        "allowEverything": {
+          "type": "boolean"
+        },
+        "late": {
+          "$ref": "#/$defs/AutomationLate"
+        },
+        "lead": {
+          "$ref": "#/$defs/AutomationStep"
+        },
+        "minutes": {
+          "$ref": "#/$defs/AutomationMinutes"
+        },
+        "name": {
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "work": {
+          "$ref": "#/$defs/AutomationWork"
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "prompt", "schedule", "zone", "lead", "work", "allowEverything", "minutes", "late"],
+      "type": "object"
+    },
+    "HeardAutomationSummary": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "latest": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "itself"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "work": {
+          "enum": ["task", "review"],
+          "type": "string"
+        }
+      },
+      "required": ["id", "projectId", "name", "prompt", "schedule", "work", "state", "pausedBy", "pauseReason", "nextAt", "latest"],
+      "type": "object"
+    },
+    "HeardAutomationView": {
+      "additionalProperties": true,
+      "properties": {
+        "allPaused": {
+          "type": "boolean"
+        },
+        "definition": {
+          "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "id": {
+          "type": "string"
+        },
+        "latest": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "itself"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postsReviews": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "work": {
+          "enum": ["task", "review"],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "prompt",
+        "schedule",
+        "work",
+        "state",
+        "pausedBy",
+        "pauseReason",
+        "nextAt",
+        "latest",
+        "definition",
+        "postsReviews",
+        "runs",
+        "allPaused"
+      ],
+      "type": "object"
+    },
     "HeardEvent": {
       "anyOf": [
         {
@@ -12990,6 +13677,17 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["CloudAccount"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["Drafting"],
               "type": "string"
             },
@@ -13044,7 +13742,18 @@
               "allOf": [
                 {
                   "not": {
-                    "enum": ["Changed", "Streaming", "Context", "Background", "Launches", "Terminals", "PlanUsage", "Drafting", "Output"]
+                    "enum": [
+                      "Changed",
+                      "Streaming",
+                      "Context",
+                      "Background",
+                      "Launches",
+                      "Terminals",
+                      "PlanUsage",
+                      "CloudAccount",
+                      "Drafting",
+                      "Output"
+                    ]
                   }
                 }
               ],
@@ -13052,6 +13761,64 @@
             }
           },
           "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
+    "HeardSchedule": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TimeOfDay"
+            },
+            "days": {
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "every": {
+              "enum": ["week"],
+              "type": "string"
+            }
+          },
+          "required": ["every", "days", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["hour"],
+              "type": "string"
+            },
+            "minute": {
+              "maximum": 59,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": ["every", "minute"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["week", "hour"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
           "type": "object"
         }
       ]
@@ -13787,6 +14554,19 @@
                           }
                         ]
                       },
+                      "instructions": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/ReviewInstructions"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "keptViews": {
                         "anyOf": [
                           {
@@ -14509,6 +15289,19 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -15174,6 +15967,24 @@
         "atOnce": {
           "$ref": "#/$defs/AgentsAtOnce"
         },
+        "behind": {
+          "anyOf": [
+            {
+              "enum": ["worker", "home"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["worker", "home"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
         "busy": {
           "type": "boolean"
         },
@@ -15534,6 +16345,47 @@
         "canRollBack"
       ],
       "type": "object"
+    },
+    "Instructions": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "changedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/InstructionsScope"
+        }
+      },
+      "required": ["scope", "body", "changedAt"],
+      "type": "object"
+    },
+    "InstructionsScope": {
+      "anyOf": [
+        {
+          "enum": ["everywhere", "project"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["everywhere", "project"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "Irreversible": {
       "additionalProperties": true,
@@ -16177,6 +17029,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands", "by"],
@@ -20094,6 +20959,16 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -20325,6 +21200,24 @@
       "maxLength": 253,
       "type": "string"
     },
+    "RelayMissed": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "name", "at"],
+      "type": "object"
+    },
     "RelayNames": {
       "items": {
         "$ref": "#/$defs/RelayHomeName"
@@ -20332,6 +21225,92 @@
       "maxItems": 8,
       "minItems": 1,
       "type": "array"
+    },
+    "RelayReach": {
+      "additionalProperties": true,
+      "properties": {
+        "missed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayMissed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/RelayReachState"
+        },
+        "switchable": {
+          "type": "boolean"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayStoppedWhy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["switchable", "on", "state"],
+      "type": "object"
+    },
+    "RelayReachState": {
+      "anyOf": [
+        {
+          "enum": ["off", "connecting", "on", "signed_out", "copied", "stopped"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["off", "connecting", "on", "signed_out", "copied", "stopped"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RelayStoppedWhy": {
+      "anyOf": [
+        {
+          "enum": ["lapsed", "removed"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["lapsed", "removed"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "RelayWorkerName": {
+      "maxLength": 253,
+      "type": "string"
     },
     "RepositoryConventions": {
       "additionalProperties": true,
@@ -20526,6 +21505,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands"],
@@ -20771,6 +21763,19 @@
         "fork": {
           "type": "boolean"
         },
+        "instructions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ReviewInstructions"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "number": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -20932,6 +21937,25 @@
     "ReviewDraftState": {
       "enum": ["pending", "posting", "posted", "failed", "uncertain", "discarded"],
       "type": "string"
+    },
+    "ReviewInstructions": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": ["repository", "path", "branch", "cut"],
+      "type": "object"
     },
     "ReviewSeverity": {
       "enum": ["blocking", "major", "minor", "nit"],
@@ -22289,6 +23313,56 @@
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
     },
+    "SetupPart": {
+      "additionalProperties": true,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/SyncedAgent"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncedAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "loads": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": ["agent", "kind", "name", "where", "why", "loads", "by"],
+      "type": "object"
+    },
     "ShipFar": {
       "enum": ["push", "ready", "merge"],
       "type": "string"
@@ -23418,6 +24492,19 @@
                 }
               ]
             },
+            "instructions": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/ReviewInstructions"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "keptViews": {
               "anyOf": [
                 {
@@ -23956,6 +25043,69 @@
     "SyncedAgent": {
       "enum": ["claude", "codex", "opencode"],
       "type": "string"
+    },
+    "TablePage": {
+      "additionalProperties": true,
+      "properties": {
+        "bytes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        },
+        "head": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TablePlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["path", "bytes", "head", "rows", "next"],
+      "type": "object"
+    },
+    "TablePlace": {
+      "additionalProperties": true,
+      "properties": {
+        "byte": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["byte", "line"],
+      "type": "object"
     },
     "TallyKind": {
       "enum": [
@@ -24542,6 +25692,19 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
             },
             {
               "type": "null"
@@ -26894,6 +28057,19 @@
                 }
               ]
             },
+            "notHome": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "nothingBuilt": {
               "anyOf": [
                 {
@@ -27387,6 +28563,16 @@
                 }
               ]
             },
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "asks": {
               "anyOf": [
                 {
@@ -27751,6 +28937,16 @@
         },
         "at": {
           "type": "string"
+        },
+        "loads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "type": "string"
@@ -28654,6 +29850,20 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
+        "relays": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RelayWorkerName"
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "serverName": {
           "type": "string"
         },
@@ -28951,6 +30161,12 @@
         {
           "additionalProperties": true,
           "properties": {
+            "for": {
+              "items": {
+                "$ref": "#/$defs/WorkerUpdateWait"
+              },
+              "type": "array"
+            },
             "state": {
               "enum": ["waiting"],
               "type": "string"
@@ -29002,6 +30218,37 @@
           "type": "object"
         }
       ]
+    },
+    "WorkerUpdateWait": {
+      "additionalProperties": true,
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "enum": ["work", "commands", "unsent"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["work", "commands", "unsent"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["taskId", "title", "why"],
+      "type": "object"
     },
     "WorksIn": {
       "enum": ["worktree", "checkout"],
@@ -29712,6 +30959,28 @@
         "type": "null"
       }
     },
+    "CancelCloudDeletion": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "CancelCloudSignIn": {
       "admin": false,
       "error": {
@@ -29814,6 +31083,48 @@
       "socket": false,
       "success": {
         "type": "null"
+      }
+    },
+    "ChangeCloudProfile": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "ChangeIssueDraft": {
@@ -30115,6 +31426,28 @@
       }
     },
     "CheckServers": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "CheckSetup": {
       "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
@@ -30438,6 +31771,35 @@
         "type": "null"
       }
     },
+    "ConfirmCloudIdentity": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "page": {
+            "type": "string"
+          }
+        },
+        "required": ["page"],
+        "type": "object"
+      }
+    },
     "ConnectCli": {
       "admin": false,
       "error": {
@@ -30542,6 +31904,46 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/ConnectionSummary"
+      }
+    },
+    "CountTableRows": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "rows": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": ["Infinity", "-Infinity", "NaN"],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": ["rows"],
+        "type": "object"
       }
     },
     "CreateBranch": {
@@ -31123,6 +32525,31 @@
         "type": "null"
       }
     },
+    "EndCloudPlace": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "placeId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "placeId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "FileIssueDraft": {
       "admin": false,
       "error": {
@@ -31281,6 +32708,32 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeFolders"
+      }
+    },
+    "FindProjects": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "named": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": ["named"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "FindServer": {
@@ -31641,6 +33094,26 @@
         "$ref": "#/$defs/CloudAccount"
       }
     },
+    "GetCloudPlaces": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/CloudPlace"
+        },
+        "type": "array"
+      }
+    },
     "GetCloudSignIn": {
       "admin": false,
       "error": {
@@ -31661,6 +33134,23 @@
       "socket": false,
       "success": {
         "$ref": "#/$defs/CloudSignInState"
+      }
+    },
+    "GetCloudSignInWays": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudSignInWays"
       }
     },
     "GetConnectGuide": {
@@ -31819,6 +33309,37 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeSnapshot"
+      }
+    },
+    "GetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/Instructions"
+        },
+        "type": "array"
       }
     },
     "GetLineComments": {
@@ -32144,6 +33665,23 @@
             "type": "null"
           }
         ]
+      }
+    },
+    "GetRelayReach": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
       }
     },
     "GetRepositories": {
@@ -34360,6 +35898,28 @@
         "$ref": "#/$defs/PlaceOutcome"
       }
     },
+    "NewRelayKey": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
+      }
+    },
     "OpenChange": {
       "admin": false,
       "error": {
@@ -34515,6 +36075,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "bringBack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
@@ -35274,6 +36844,28 @@
         "type": "null"
       }
     },
+    "PutCloudEndingAside": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "ReadBackgroundOutput": {
       "admin": false,
       "error": {
@@ -35582,6 +37174,41 @@
         "$ref": "#/$defs/PictureBytes"
       }
     },
+    "ReadTable": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TablePlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/TablePage"
+      }
+    },
     "ReadWorkerFile": {
       "admin": false,
       "error": {
@@ -35799,6 +37426,63 @@
             "type": "string"
           }
         ]
+      }
+    },
+    "RemoveCloudPasskey": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "passkeyId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "passkeyId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "RemoveCloudPicture": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "RemovePreset": {
@@ -36083,6 +37767,33 @@
         "type": "object"
       },
       "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "ReportUnreached": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "at": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "at"],
+        "type": "object"
+      },
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36683,6 +38394,45 @@
         "type": "object"
       }
     },
+    "ScheduleCloudDeletion": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "dueAt": {
+            "type": "string"
+          }
+        },
+        "required": ["dueAt"],
+        "type": "object"
+      }
+    },
     "SearchTasks": {
       "admin": false,
       "error": {
@@ -37066,6 +38816,36 @@
         "type": "null"
       }
     },
+    "SetCloudPicture": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "bodyBase64": {
+            "maxLength": 6990508,
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "mediaType": {
+            "enum": ["image/png", "image/jpeg", "image/webp"],
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "mediaType", "bodyBase64"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
+      }
+    },
     "SetCoAuthor": {
       "admin": false,
       "error": {
@@ -37181,6 +38961,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId", "body"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -37915,6 +39730,31 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "SetRelayReach": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "on"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/RelayReach"
       }
     },
     "SetRepository": {
@@ -40027,6 +41867,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "UnlinkCloudProvider": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "provider": {
+            "$ref": "#/$defs/CloudProvider"
+          }
+        },
+        "required": ["commandId", "provider"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }

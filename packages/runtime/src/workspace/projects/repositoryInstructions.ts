@@ -139,5 +139,5 @@ export const instructionsSection = (instructions: string) =>
   instructions === ''
     ? []
     : [
-        `What the project's repositories tell the agents that work in them, as their people wrote it: how the code is laid out, how the team works and what it calls things. Plan by it and brief leads by it; their agents read it too, from their worktrees. Where it says how to change code, that is for the leads: you still change none. Your role above, the project's notes and the person's word come first.\n\n${instructions}`,
+        `What the project's repositories tell the agents that work in them, as their people wrote it: how the code is laid out, how the team works and what it calls things. Plan by it and brief leads by it; their agents read it too, from their worktrees. Where it says how to change code, that is for the leads: you still change none. Your role above, the person's own instructions, the project's notes and the person's word come first.\n\n${instructions}`,
       ]

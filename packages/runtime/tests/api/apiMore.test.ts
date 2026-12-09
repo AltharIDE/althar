@@ -13,11 +13,12 @@ import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { Context, Deferred, Duration, Effect, Fiber, Layer, Logger, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../../src/api/api'
+import { logLine } from '../../src/kit/files/logFile'
 import { text } from '../../src/api/plans'
 import { type AgentEntry, Agents, type RuntimeOptions } from '../../src/store/instance/config'
 import { ClientIdentities } from '../../src/api/clients/identities'
@@ -842,8 +843,9 @@ describe('a normal task assigned to a worker', () => {
     ),
   )
 
-  it.live('sends again what wasn’t sent when the person tries again, once, after its lead couldn’t start', () =>
-    Effect.scoped(
+  it.live('sends again what wasn’t sent when the person tries again, once, after its lead couldn’t start', () => {
+    const lines: Array<string> = []
+    return Effect.scoped(
       Effect.gen(function* () {
         const { client, state, placed, read } = yield* oneAtATime()
         const task = yield* placed('Fails to start once')
@@ -869,9 +871,15 @@ describe('a normal task assigned to a worker', () => {
           after.items.filter((item) => item.kind === 'user_message' && item.content.text === 'my message not sending'),
           1,
         )
+        // The log says why each start failed, and on which worker.
+        for (const message of ['Agent could not start', 'Agent could not start again']) {
+          const line = lines.find((one) => one.includes(`message="${message}"`)) ?? ''
+          assert.include(line, 'AgentStartFailed: The worker could not start the agent.')
+          assert.include(line, 'worker=hermes-box')
+        }
       }),
-    ),
-  )
+    ).pipe(Effect.provide(Logger.layer([Logger.make((options) => void lines.push(logLine(options)))])))
+  })
 
   it.live('adds a worker as the window asks, picks its projects among the home’s, and says where the home can’t', () =>
     Effect.scoped(
@@ -887,6 +895,8 @@ describe('a normal task assigned to a worker', () => {
           serverName: 'home.althar.invalid',
           port: 6770,
           addresses: ['10.0.0.2:6770'],
+          // Its workers' names at the relay, as the window hands them to the worker it sets up.
+          relays: [`w-${'1'.repeat(32)}.eu.althar-relay.net`],
         }
         const {
           client,
@@ -1771,7 +1781,11 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           // runner-2 can't bring its work home just now: the task stays on it.
           changedOn.set(runner2, 'made-on-runner-2.txt')
           checkpointFails = true
-          assert.include((yield* Effect.flip(move('home'))).message, 'runner-2 couldn’t bring its work home just now, so it stays there.')
+          // Connected, its work there is the task's newest: it stays with it.
+          assert.include(
+            (yield* Effect.flip(move('home'))).message,
+            'runner-2 has work that hasn’t come home yet, so the task stays there with it',
+          )
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           // Its board card says where it runs too, as its plan places it.
           const cardWorker = Effect.map(
@@ -1811,6 +1825,8 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           let checkpointFails = false
           // Its folder there can't close, as where what ran in it isn't confirmed stopped: the move is refused.
           let closeFails = false
+          // Gone from the home, as where its connection dropped: known still, by its name.
+          let runner2Away = false
           const placed: Array<string | null> = []
           const unbarred: Array<string> = []
           const { client, grant, context } = yield* connected({
@@ -1825,16 +1841,24 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                   capacity,
                   readiness: offering(['small', 'large']),
                 },
-                {
-                  workerId: runner2,
-                  name: 'runner-2',
-                  providers: ['codex'],
-                  signedIn: ['codex'],
-                  busy: false,
-                  capacity,
-                  readiness: offering(['small']),
-                },
+                ...(runner2Away
+                  ? []
+                  : [
+                      {
+                        workerId: runner2,
+                        name: 'runner-2',
+                        providers: ['codex'],
+                        signedIn: ['codex'],
+                        busy: false,
+                        capacity,
+                        readiness: offering(['small']),
+                      },
+                    ]),
               ],
+              enrolled: () =>
+                runner2Away
+                  ? [{ workerId: runner2, name: 'runner-2', connected: false, busy: false, providers: ['codex'], projectIds: [] }]
+                  : null,
               checkpointWorktree: () =>
                 checkpointFails
                   ? Effect.fail(
@@ -1925,12 +1949,13 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.include(unbarred, runner2)
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           checkpointFails = true
+          runner2Away = true
           const lead: ToolAccess = { role: 'lead', projectId: project.id, threadId: task.threadId, sessionId: 'none', taskId: task.id }
           assert.match(
             yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'home', from_last_turn: true, why: 'Home.' }).pipe(
               Effect.provideContext(context),
             ),
-            /: Moved to this home: its lead carries on there\. Its work came along as its last turn on runner-2 brought it home, as asked\.$/u,
+            /: Moved to this home: its lead carries on there\. Its work came along as its last turn on runner-2 brought it home, as asked\. What it did there after that stays on runner-2\.$/u,
           )
         }),
       ),

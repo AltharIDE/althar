@@ -50,7 +50,7 @@
   nothing starts no task.
 - **Ready for the cloud without building it.** The occurrence is a record
   with an idempotency key, whoever noticed the trigger; starting its task is
-  a step of its own that could be leased to a device. Moving the clock or the
+  a step of its own that could be placed on a worker. Moving the clock or the
   webhooks to a server later swaps one part, not the model. Running agents in
   the cloud is a different product, and a separate decision.
 - **The calls are made,** at the end: the five that were the person's, and
@@ -199,7 +199,7 @@ does. The test: if no agent runs, it is a rule.
 | **2. And open at login, in the background** | Also after a restart, with nobody opening Althar | `app.setLoginItemSettings` (`SMAppService`), a switch in Settings, the "requires approval" state, starting with no window | macOS's "background item added" notice; must start quiet and light |
 | **3. A daemon that outlives Quit** | After Quit too | The runtime as a LaunchAgent, the app a client of it over a local socket (the CLI wants one too, `apps/cli/ARCHITECTURE.md`); the daemon stays the one writer | Install, upgrades in step, two lifecycles, support. Rejected for the MVP ([02](../architecture/02-desktop-runtime.md)); the runtime still leans on Electron's `net` and on main for secrets |
 | **4. Wake the Mac to run** | Asleep too, lid open or on power | A privileged LaunchDaemon, since scheduling a wake needs root (`IOPMSchedulePowerEvent`, `pmset`) | An administrator's approval and a root helper, for a laptop that still won't wake with its lid shut. Not worth it |
-| **5. A clock in the cloud, the computer's hands** | On time even with the computer off; runs when a computer is up | An Althar account, a server, leases to devices ([07](../architecture/07-persistence-security-and-cloud.md)) | A cloud product; the run still needs a computer awake |
+| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose home there keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
 | **6. Hands in the cloud too** | Always | Cloud machines, clones, secrets, pay-per-use agents | A different product (see The cloud) |
 
 **1 now, with 2 offered** the first time a scheduled automation is turned
@@ -253,6 +253,13 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   flight skips is missed, as any (call 14).
 - **Daylight saving:** a 2:30 that doesn't exist runs at 3:30 (Temporal's
   `compatible`); a 1:30 that happens twice runs once, the first time.
+- **A kind of schedule a newer Althar has:** a home sends and takes only the
+  kinds it knows, and a window of an older release reads a newer home's as
+  one it doesn't know (`HeardSchedule`), so a kind can be added. It says "A
+  newer kind of schedule", and to update it to change it, and changes
+  nothing of that automation, since each change sends the whole definition,
+  its schedule with it. Turning it on or off, running it,
+  deleting it and posting its reviews still work.
 - **The next slot comes from the last slot, not from now** (Superset
   advances from the previous `next_run_at`), so a late run doesn't drift the
   schedule.
@@ -355,11 +362,12 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   its own replies; another issue there asks for a guard against "denial of
   wallet").
 - **Webhooks need a relay we run.** A GitHub App has one webhook address,
-  so it takes a server: GitHub App webhooks to a Worker and a Durable Object
-  for each person, then a WebSocket to the desktop. GitHub says
-  `gh webhook forward` and smee.io are not for production. GitHub doesn't
-  redeliver a failed delivery (three days, by hand), so the desktop still
-  catches up by polling after a gap. Minutes become seconds; not needed for
+  so it takes a server. A project in Althar Cloud has one already: the home
+  there that holds it, which takes its webhooks. A home on the person's computer would
+  have them passed on by Althar Cloud, over a connection the home opens.
+  GitHub says `gh webhook forward` and smee.io are not for production.
+  GitHub doesn't redeliver a failed delivery (three days, by hand), so the
+  desktop still catches up by polling after a gap. Minutes become seconds; not needed for
   the first version.
 
 ## With nobody there: what a run may do
@@ -591,7 +599,7 @@ is kept now costs nothing and keeps the way open:
 | Kept now | Why it matters later |
 |---|---|
 | An occurrence is a record with an idempotency key, made by whoever noticed | A server can write occurrences in place of the computer, and dedupe still holds |
-| Starting an occurrence's task is a step of its own | It becomes a lease to a device, with a fencing token ([07](../architecture/07-persistence-security-and-cloud.md), local runner leases) |
+| Starting an occurrence's task is a step of its own | It can be placed on a worker, the person's own or one in Althar Cloud, as any task can ([ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)) |
 | Definitions hold no paths, and name their device | They can sync; the device is the runner's claim |
 | Triggers and schedules are data, with a zone | A server can evaluate them |
 | Outward steps are Althar's, through its connectors | The same in a run anywhere |
@@ -602,9 +610,12 @@ Then three steps, each a decision of its own:
    and still a catch-up by polling after a gap. It takes an Althar account
    and a service to run: operations, security, and payloads passing through
    Althar's server.
-2. **A clock in the cloud, and leases to devices.** It fires on time and
-   offers the run to whichever of the person's computers is up; with two,
-   one runs it. It still needs a computer awake.
+2. **A clock in the cloud, for projects there.** A project in Althar Cloud
+   lives in a home there that stays up, which keeps the clock and takes the
+   webhooks, so
+   it fires on time with every computer off, and runs its tasks in the
+   cloud (3). The cloud never leases a run to the person's computers
+   ([the shape](shape.md)).
 3. **Runs in the cloud.** Agents in cloud machines: a clone every run, setup
    baked into an image, secrets through a proxy, a network allowlist. Plans
    like Claude Max are for the person's own use on their own machine, so
@@ -619,7 +630,7 @@ automations, because events and always-on are free there. Factory and
 Claude Code's desktop tasks show that local works for schedules. **The
 person's roadmap (call 12):** this computer only now; the relay later, with an
 Althar account; then runs in the cloud, as a product of their own, paid per
-use, with the clock and leases coming with them. Nothing in the first
+use, with the clock coming with them for projects there. Nothing in the first
 version waits on either.
 
 ## Testing it
@@ -685,8 +696,8 @@ version waits on either.
 3. **Carrying on the open one:** the follow-up round Althar opens, for a
    change automation set to carry on its pull request (call 4).
 4. **More trackers:** Linear and GitLab triggers.
-5. **The cloud:** the relay, then runs in the cloud with the clock and
-   leases, each a product step of its own (call 12).
+5. **The cloud:** the relay, then runs in the cloud with the clock for
+   projects there, each a product step of its own (call 12).
 
 ## What was decided
 
@@ -831,5 +842,4 @@ The platform:
   [`gh webhook forward`](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing).
 - [Linear rate limits](https://linear.app/developers/rate-limiting),
   [Jira webhooks](https://developer.atlassian.com/cloud/jira/platform/webhooks/),
-  [GitLab to-dos](https://docs.gitlab.com/api/todos/),
-  [Cloudflare Durable Objects and WebSockets](https://developers.cloudflare.com/durable-objects/best-practices/websockets/).
+  [GitLab to-dos](https://docs.gitlab.com/api/todos/).

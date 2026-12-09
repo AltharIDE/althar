@@ -7,6 +7,7 @@ import { MARKED } from '../../fixtures/world/marks'
 import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../fixtures/home/plan'
 import { States, statesOn } from '../../storybook/States'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { ChromeButton } from '../ChromeButton/ChromeButton'
 import { LoadMeter } from '../LoadMeter/LoadMeter'
 import { Offline } from '../Offline/Offline'
 import { PlanGauge } from '../PlanGauge/PlanGauge'
@@ -319,6 +320,21 @@ export const WithAPage: Story = {
 }
 export const WithAPageDark: Story = { ...WithAPage, globals: { theme: 'dark' } }
 
+/** The window on one of several homes: the home leads the bar, before its tabs, as the desktop puts it there (`start`). */
+export const OnAHome: Story = {
+  args: {
+    start: <ChromeButton icon="home" label="studio" kbd="⌘⇧H" />,
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement)
+    const home = bar.getByRole('button', { name: 'studio' })
+    const nav = bar.getByRole('navigation', { name: 'Projects' })
+    // Before the tabs, in reading order.
+    await expect(home.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  },
+}
+export const OnAHomeDark: Story = { ...OnAHome, globals: { theme: 'dark' } }
+
 /** With another project to open, New project is the + menu's last item; with none, the + starts one at once. */
 export const StartingANewProject: Story = {
   args: { onNewProject: fn() },
@@ -343,6 +359,30 @@ export const NewProjectAtOnce: Story = {
 
 /* The bar needs a window's width, not a thread's: each cell takes the whole row. */
 const WINDOW_WIDE = { '--measure': '100vw' } as CSSProperties
+
+/* Every kind of tab with a × and a dot: the home's and a project's with calls waiting, and Althar's with its news. */
+const DOTTED = <Window withAlthar onCloseHome={fn()} />
+
+/**
+ * A tab's dot and its × share one place at its end: the dot at rest, turning into the × when the tab is pointed at or
+ * the × is reached by keyboard, the name where it was. Here every tab is forced into each state at once.
+ */
+export const DotIntoClose: Story = {
+  render: () => (
+    <div style={WINDOW_WIDE}>
+      <States
+        size="thread"
+        cells={[
+          { state: 'at rest', node: DOTTED },
+          { state: 'hover', node: DOTTED },
+          { state: 'focus', node: DOTTED },
+        ]}
+      />
+    </div>
+  ),
+  parameters: statesOn({ hover: 'nav li', focus: 'nav li > button:last-child', pressed: 'nav li' }),
+}
+export const DotIntoCloseDark: Story = { ...DotIntoClose, globals: { theme: 'dark' } }
 
 export const AllStates: Story = {
   render: () => (

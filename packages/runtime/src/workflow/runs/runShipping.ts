@@ -1,8 +1,9 @@
 import { namedByFindings } from '../../kit/files/findingPaths'
+import { ConnectorFailed } from '@althar/connectors'
 import type { ShipRoute } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from '../../store/artifacts/artifacts'
@@ -12,7 +13,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { ChangeSummary, Published } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { NoChangeToOpen, NotFound, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -47,6 +48,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
+import { homeFirst } from '../../store/plans/workerExecution'
 import { moveRun, newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
@@ -793,6 +795,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // What its lead did on its worker comes home first: what waits, its review and its push are all read from the home's
+        // copy, which nothing goes out of while its worker still has work it hasn't sent. A review added after reads only.
+        if (!reviewOnly) yield* provide(homeFirst(taskId))
         // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
         yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
@@ -1106,6 +1111,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const shipped = yield* Effect.exit(
         Effect.gen(function* () {
           if (reviewOnly || stays) return { went: [] as Effect.Success<ReturnType<typeof changes.shipToOpen>>, published: undefined }
+          // What its lead did on its worker since, fixing what the review found, comes home before anything goes up.
+          yield* provide(homeFirst(run.taskId))
           const accepted = yield* acceptedShip(run)
           if (accepted === undefined) return yield* new ToolRefused({ message: 'Ship has no accepted code boundary.' })
           const went = yield* changes.shipToOpen(run.taskId, only, accepted.heads)
@@ -1329,12 +1336,20 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       [] as ReadonlyArray<string>,
     )
 
+  /** How long a host may take to start a pull request's checks, from when it first refused it for them: ten minutes, as it looks every 30 seconds. */
+  const CHECKS_START_WITHIN = externalEvery * 20
+
+  /** The pull requests, by run and address, whose host refused them while their checks ran, as `mergeOne` keeps them: since when. */
+  const refusedWhileChecking = new Map<string, number>()
+
   /**
    * One pull request at a Ship's merge stop: merged, or not with why, or still waiting on its required checks; or not sent,
    * its route changed while it read the host (`rerouted`).
    */
-  const mergeOne = (run: RunRow, url: string, told: boolean) =>
-    Effect.gen(function* () {
+  const mergeOne = (run: RunRow, url: string, told: boolean) => {
+    // Refused already while its checks ran, its checks are read past its queue until they pass, and only then is it sent again.
+    const key = `${run.runId} ${url}`
+    return Effect.gen(function* () {
       const say = (title: string, severity: 'info' | 'warning' = 'warning') =>
         addItem({ projectId: run.projectId, threadId: run.threadId }, 'notice', {
           source: 'runtime',
@@ -1350,7 +1365,13 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             yield* say(`${now.name} merges once ${on} ${now.on.length === 1 ? 'passes' : 'pass'}, as ${now.target} requires.`, 'info')
           return 'waiting' as const
         })
-      const standing = yield* Effect.exit(mergeStandingOf(changes, run.taskId, url))
+      // Its checks not started a while after its host first refused it, none will: it is sent again, and a refusal said.
+      const at = yield* Clock.currentTimeMillis
+      const holds = (standing: MergeStanding) =>
+        standing.kind === 'waiting' && (standing.unstarted !== true || at - (refusedWhileChecking.get(key) ?? at) < CHECKS_START_WITHIN)
+      const standing = yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, refusedWhileChecking.has(key)))
+      // Seen green as it was sent, a refusal isn't of its checks: it is said, never sent again for them.
+      const greenWhenSent = Exit.isSuccess(standing) && standing.value.kind === 'merge' && standing.value.green === true
       if (Exit.isSuccess(standing)) {
         const now = standing.value
         if (now.kind === 'gone') return 'done' as const
@@ -1359,19 +1380,38 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           yield* say(`Not merged: ${which} failed on ${now.name}, so it stays ready for review.`)
           return 'done' as const
         }
-        if (now.kind === 'waiting') return yield* waits(now)
+        if (now.kind === 'waiting' && holds(now)) return yield* waits(now)
       }
       // To merge, or its host couldn't say: merged as it stands, as Review and merge always did, where its route still
-      // goes that far as the merge is sent. Refused while its required checks still run, it waits on them after all.
-      const merged = yield* Effect.exit(changes.mergeAsItStands(run.taskId, url, stillMerges(run)))
-      if (Exit.isSuccess(merged)) return 'done' as const
-      if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
-      if (Option.getOrUndefined(Cause.findErrorOption(merged.cause)) instanceof NotMergingNow) return 'rerouted' as const
-      const again = yield* Effect.exit(mergeStandingOf(changes, run.taskId, url))
-      if (Exit.isSuccess(again) && again.value.kind === 'waiting') return yield* waits(again.value)
-      yield* say(`Shipped, but not merged: ${summarize(merged.cause) || 'its host refused the merge.'}`)
-      return 'done' as const
-    })
+      // goes that far as the merge is sent. Refused outright while checks it is held to run or haven't started, it waits on
+      // them after all; refused as they turned green, before it read them again, it is sent once more.
+      for (let sent = 1; ; sent++) {
+        const merged = yield* Effect.exit(changes.mergeAsItStands(run.taskId, url, stillMerges(run)))
+        if (Exit.isSuccess(merged)) return 'done' as const
+        if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
+        const error = Option.getOrUndefined(Cause.findErrorOption(merged.cause))
+        if (error instanceof NotMergingNow) return 'rerouted' as const
+        // Only a host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+        const definite = (error instanceof ConnectorFailed && error.reason === 'rejected') || error instanceof ChangedSinceSeen
+        const again = definite ? yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, true)) : undefined
+        if (again !== undefined && Exit.isSuccess(again)) {
+          if (holds(again.value) && again.value.kind === 'waiting') {
+            if (!refusedWhileChecking.has(key)) refusedWhileChecking.set(key, at)
+            yield* Effect.logInfo('A Ship’s merge was refused while its checks ran: it waits on them', merged.cause)
+            return yield* waits(again.value)
+          }
+          if (again.value.kind === 'merge' && again.value.green === true && !greenWhenSent && sent === 1) {
+            yield* Effect.logInfo('A Ship’s merge was refused as its checks turned green: it is sent again', merged.cause)
+            continue
+          }
+        }
+        // What the host said, whole, for the log: its notice has its last line.
+        yield* Effect.logWarning('A Ship’s merge was refused', merged.cause)
+        yield* say(`Shipped, but not merged: ${summarize(merged.cause) || 'its host refused the merge.'}`)
+        return 'done' as const
+      }
+    }).pipe(Effect.tap((one) => Effect.sync(() => one !== 'waiting' && refusedWhileChecking.delete(key))))
+  }
 
   /**
    * A Ship waiting at its merge stop: each pull request is looked at again as often as an external wait reads its host,
@@ -1423,7 +1463,12 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                 ? Effect.interrupt
                 : Effect.andThen(Effect.logWarning('Could not wait to merge a Ship', cause), Effect.ignore(shipOver(run, attempt, over))),
             ),
-            Effect.ensuring(Effect.sync(() => mergeWakes.get(run.runId) === wake && mergeWakes.delete(run.runId))),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (mergeWakes.get(run.runId) === wake) mergeWakes.delete(run.runId)
+                for (const url of waiting) refusedWhileChecking.delete(`${run.runId} ${url}`)
+              }),
+            ),
           ),
         ),
         scope,
@@ -1472,6 +1517,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     readonly url?: string
   }) =>
     Effect.gen(function* () {
+      // What its lead did on its worker comes home first: what waits is read from the home's copy, and goes up and merges.
+      yield* provide(homeFirst(input.taskId))
       const waits = (yield* changes.aheadOfOpen(input.taskId)).length > 0 || (yield* changes.holds(input.taskId)).length > 0
       // Review and merge is a Ship all the way: its review where it has one, then merged once its required checks pass.
       if (input.how === 'review' && waits)

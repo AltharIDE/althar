@@ -97,6 +97,10 @@ const ofEnd = (ending: End) => {
       return ending.attentionId
     case 'PersonSaid':
       return ending.inputId
+    case 'AsideMade':
+      return ending.threadId
+    case 'ChangeClosed':
+      return ending.linkId
   }
 }
 

@@ -52,17 +52,19 @@ export const writePreference = (profile: string, key: string, value: unknown): P
 
 /**
  * The app's own preferences (appPreferences.ts), each as kept or where it
- * starts. A file that is there but can't be read keeps usage data and crash
- * reports off, and is written again so: the person may have turned them
- * off, and nothing else in it can be read back.
+ * starts. A file that is there but can't be read keeps usage data, crash
+ * reports and the command line off, and is written again so: the person may
+ * have turned them off, and nothing else in it can be read back. The command
+ * line, kept out where they never said, tells them how to let it in.
  */
 export const readAppPreferences = async (profile: string): Promise<AppPreferences> => {
   const { kept, damaged } = await readFileIn(profile)
   if (!damaged) return preferencesIn(kept)
   await writePreference(profile, 'usageData', false)
     .then(() => writePreference(profile, 'crashReports', false))
+    .then(() => writePreference(profile, 'commandLine', false))
     .catch(() => undefined)
-  return { ...preferencesIn(kept), usageData: false, crashReports: false }
+  return { ...preferencesIn(kept), usageData: false, crashReports: false, commandLine: false }
 }
 
 /** Keeps one of the app's preferences, refusing a value its key can't hold. */

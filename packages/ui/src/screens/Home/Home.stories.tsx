@@ -23,6 +23,7 @@ import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine, type NeedLineProps } from '../../home/NeedLine/NeedLine'
+import { OtherHomes } from '../../home/OtherHomes/OtherHomes'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -283,6 +284,49 @@ export const Busy: Story = {
 /** A quiet morning: nothing waits on you, one task runs, and the night's work is listed. */
 export const Quiet: Story = {
   args: { needs: [], running: RUNNING_QUIET, since: SINCE_QUIET, looked: 'last night, 23:40', projects: PROJECTS_QUIET },
+  render: (args) => (
+    <Window waiting={0}>
+      <Home {...args} waiting={0} />
+    </Window>
+  ),
+}
+
+/* What waits in the person's other homes, as the window on this one says it at the top. */
+const openHome = fn()
+const ELSEWHERE = (
+  <OtherHomes
+    homes={[
+      { id: 'studio', name: 'studio', icon: 'home', yours: 2 },
+      { id: 'cloud', name: 'Althar Cloud', icon: 'cloud', yours: 1 },
+      { id: 'vps', name: 'vps', icon: 'home', yours: 0 },
+    ]}
+    onOpen={openHome}
+  />
+)
+
+/** The window on one of several homes: what waits in the others is a line at the top, each a press away; a home where nothing waits isn't named. */
+export const WithOtherHomes: Story = {
+  args: { elsewhere: ELSEWHERE },
+  render: (args) => <Day {...args} />,
+  play: async ({ canvasElement }) => {
+    const line = within(within(canvasElement).getByRole('navigation', { name: 'In your other homes' }))
+    await expect(line.queryByRole('button', { name: /^vps/ })).toBeNull()
+    await userEvent.click(line.getByRole('button', { name: 'studio, 2 things need you there' }))
+    await expect(openHome).toHaveBeenCalledWith('studio')
+  },
+}
+export const WithOtherHomesDark: Story = { ...WithOtherHomes, globals: { theme: 'dark' } }
+
+/** Nothing waits on this home, and something does in another: the line is over the home at rest. */
+export const AtRestWithOtherHomes: Story = {
+  args: {
+    needs: [],
+    running: RUNNING_QUIET,
+    since: SINCE_QUIET,
+    looked: 'last night, 23:40',
+    projects: PROJECTS_QUIET,
+    elsewhere: ELSEWHERE,
+  },
   render: (args) => (
     <Window waiting={0}>
       <Home {...args} waiting={0} />

@@ -1,0 +1,172 @@
+import { status } from '@grpc/grpc-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '../../src/agentRuns/agentRuns.ts'
+import { AgentRunOutcome, AgentWorkerUpdateOutcome } from '../../src/index.ts'
+import { connect, ended, home, kinds, projectId, said as heard, send, workerId, workspaceId } from './worker.ts'
+
+/*
+ * A worker the person asks to update from its home: told at once where it is connected and between runs, else on its
+ * next stream; it says it started, has nothing newer, waits for its own work or failed, and comes back on its new
+ * release. Where it stands is said for a while after, then forgotten.
+ */
+
+const updatable = { release: '1.0.0', updatesOnRequest: true }
+const said = (call: ReturnType<typeof connect>, outcome: AgentWorkerUpdateOutcome, value: { version?: string; message?: string } = {}) =>
+  send(call, { case: 'updateState', value: { outcome, ...value } })
+
+afterEach(() => void vi.useRealTimers())
+
+describe('an update', () => {
+  it('is told to a worker connected and between runs, which comes back on its new release', () => {
+    const { pool } = home()
+    const call = connect(pool, updatable)
+    expect(pool.update(workerId)).toBe(true)
+    expect(kinds(call)).toEqual(['hello', 'update'])
+    expect(pool.updateOf(workerId)).toEqual({ state: 'started' })
+    // It can't be taken back once told, nor is a start placed on the worker meanwhile.
+    expect(pool.cancelUpdate(workerId)).toBe(false)
+    expect(pool.list(projectId)[0]).toMatchObject({ busy: true })
+    said(call, AgentWorkerUpdateOutcome.STARTED)
+    call.emit('close')
+    connect(pool, { ...updatable, release: '1.1.0' })
+    expect(pool.updateOf(workerId)).toEqual({ state: 'done', version: '1.1.0' })
+  })
+
+  it('says where the worker has nothing newer, or failed in its words or none', () => {
+    const { pool } = home()
+    const call = connect(pool, updatable)
+    pool.update(workerId)
+    said(call, AgentWorkerUpdateOutcome.CURRENT, { version: '1.0.0' })
+    expect(pool.updateOf(workerId)).toEqual({ state: 'current', version: '1.0.0' })
+    pool.update(workerId)
+    said(call, AgentWorkerUpdateOutcome.CURRENT)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'current' })
+    pool.update(workerId)
+    said(call, AgentWorkerUpdateOutcome.FAILED, { message: '  The disk is full.  ' })
+    expect(pool.updateOf(workerId)).toEqual({ state: 'failed', message: 'The disk is full.' })
+    pool.update(workerId)
+    said(call, AgentWorkerUpdateOutcome.FAILED)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'failed', message: 'Its updater stopped without saying why.' })
+    expect(ended(call)).toEqual([])
+  })
+
+  it('is asked again, sooner the first times, where the worker waits for its own work', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const restore = withWorkerUpdateTiming({ retryMs: 1_000, retryMaxMs: 1_500 })
+    try {
+      const { pool } = home()
+      const call = connect(pool, updatable)
+      pool.update(workerId)
+      said(call, AgentWorkerUpdateOutcome.WAITING)
+      expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
+      vi.advanceTimersByTime(1_000)
+      expect(kinds(call).filter((kind) => kind === 'update')).toHaveLength(2)
+      said(call, AgentWorkerUpdateOutcome.WAITING)
+      vi.advanceTimersByTime(1_499)
+      expect(kinds(call).filter((kind) => kind === 'update')).toHaveLength(2)
+      vi.advanceTimersByTime(1)
+      expect(kinds(call).filter((kind) => kind === 'update')).toHaveLength(3)
+      said(call, AgentWorkerUpdateOutcome.WAITING)
+      // Asked again by the person: now, not at its retry.
+      expect(pool.update(workerId)).toBe(true)
+      expect(kinds(call).filter((kind) => kind === 'update')).toHaveLength(4)
+    } finally {
+      restore()
+    }
+  })
+
+  it('waits for a worker’s run, its next stream, or the home’s hold on it, and is taken back until it is told', async () => {
+    const { pool } = home()
+    // Not connected: asked once it is, on what it last ran.
+    expect(pool.update(workerId, '0.9.0')).toBe(true)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'asked' })
+    expect(pool.cancelUpdate(workerId)).toBe(true)
+    expect(pool.cancelUpdate(workerId)).toBe(false)
+    expect(pool.updateOf(workerId)).toBeUndefined()
+    pool.update(workerId, '1.0.0')
+    const first = connect(pool, updatable)
+    expect(kinds(first)).toEqual(['hello', 'update'])
+    said(first, AgentWorkerUpdateOutcome.CURRENT)
+    // Back on another release than it last ran: done.
+    first.emit('close')
+    pool.update(workerId, '0.9.0')
+    connect(pool, updatable)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'done', version: '1.0.0' })
+    // Held for a task the home readies there: told once the hold is lifted.
+    const { pool: holder } = home()
+    const call = connect(holder, updatable)
+    let holding = true
+    holder.update(workerId, undefined, () => holding)
+    expect(kinds(call)).toEqual(['hello'])
+    holding = false
+    holder.retryUpdate(workerId)
+    expect(kinds(call)).toEqual(['hello', 'update'])
+  })
+
+  it('isn’t asked of a connected worker that can’t be, and fails where one connects that can’t', () => {
+    const { pool } = home()
+    const call = connect(pool, { release: '1.0.0' })
+    expect(pool.update(workerId)).toBe(false)
+    call.emit('close')
+    pool.update(workerId)
+    connect(pool, { release: '1.0.0' })
+    expect(pool.updateOf(workerId)).toEqual({ state: 'failed', message: WORKER_UPDATE_UNSUPPORTED })
+  })
+
+  it('fails where the worker began and never came back, and is forgotten a while after it ended', () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const restore = withWorkerUpdateTiming({ returnMs: 1_000, shownMs: 1_000, failedShownMs: 2_000 })
+    try {
+      const { pool } = home()
+      const call = connect(pool, updatable)
+      pool.update(workerId)
+      call.emit('close')
+      vi.advanceTimersByTime(1_001)
+      expect(pool.updateOf(workerId)).toEqual({ state: 'failed', message: WORKER_UPDATE_LOST })
+      vi.advanceTimersByTime(2_001)
+      expect(pool.updateOf(workerId)).toBeUndefined()
+      const back = connect(pool, updatable)
+      pool.update(workerId)
+      said(back, AgentWorkerUpdateOutcome.CURRENT)
+      vi.advanceTimersByTime(1_001)
+      expect(pool.updateOf(workerId)).toBeUndefined()
+    } finally {
+      restore()
+    }
+  })
+
+  it('waits for the run a worker is at, and is told on its next stream', async () => {
+    const { pool } = home()
+    const call = connect(pool, updatable)
+    void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
+    const { value } = await heard(call, 'start')
+    expect(pool.update(workerId)).toBe(true)
+    expect(kinds(call)).not.toContain('update')
+    // Held by its run, it waits, and says so: never read as being got.
+    expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
+    // The run ends its stream: the worker is told on its next.
+    send(call, { case: 'exit', value: { runId: value.runId, outcome: AgentRunOutcome.START_FAILED } })
+    expect([kinds(call).includes('update'), call.ended]).toEqual([false, true])
+    expect(kinds(connect(pool, updatable))).toEqual(['hello', 'update'])
+  })
+
+  it('ends the stream where the worker says how an update went that wasn’t asked, or says it wrongly', () => {
+    const { pool } = home()
+    const unasked = connect(pool, updatable)
+    said(unasked, AgentWorkerUpdateOutcome.CURRENT)
+    expect(ended(unasked)).toEqual([
+      { code: status.FAILED_PRECONDITION, message: 'The worker said how an update went that wasn’t asked for.' },
+    ])
+    const other = home()
+    const long = connect(other.pool, updatable)
+    other.pool.update(workerId)
+    said(long, AgentWorkerUpdateOutcome.CURRENT, { version: 'v'.repeat(65) })
+    expect(ended(long)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent an invalid update version.' }])
+    const third = home()
+    const unknown = connect(third.pool, updatable)
+    third.pool.update(workerId)
+    said(unknown, AgentWorkerUpdateOutcome.UNSPECIFIED)
+    expect(ended(unknown)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent an invalid update outcome.' }])
+  })
+})

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { FullConfig, Suite, TestCase } from '@playwright/test/reporter'
-import { describe, expect, test, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 import { startVitest } from 'vite-plus/test/node'
 
 import { type Flaky, fromRoot, titleOf } from '../../src/quarantine/flaky'
@@ -11,22 +11,28 @@ import PlaywrightReporter from '../../src/reporters/playwright'
 import {
   CAP,
   DAY,
+  day,
+  firstLine,
   GRACE_ENDS,
   held,
   type Issue,
   issueOf,
   judge,
+  keep,
   LANDED,
   lapsedOf,
   lapsesAt,
   LASTS,
+  letThrough,
   parse,
   type Quarantine,
+  read,
   skippedSpecs,
   standing,
   summary,
 } from '../../src/quarantine/quarantine'
 import FlakyReporter from '../../src/reporters/reporter'
+import { removeTreeSync } from '../../src/setup/files'
 
 const fixture = (name: string) => fromRoot(join(import.meta.dirname, '../fixtures', name))
 
@@ -158,6 +164,8 @@ describe('a Vitest run in quarantine', () => {
       provider: 'custom',
       customProviderModule: join(import.meta.dirname, '../fixtures/coverage.ts'),
       reportOnFailure: true,
+      // Not this package's own gate, which its config gives every run of its tests: each run here says its own.
+      thresholds: undefined,
     }
     expect((await run(['fails.fixture.ts'], quarantining(FAILS), { coverage })).exitCode).toBe(0)
     expect((await run(['fails.fixture.ts'], quarantining(FAILS), { coverage: { ...coverage, thresholds: { lines: 90 } } })).exitCode).toBe(
@@ -355,6 +363,159 @@ describe('which tests are quarantined', () => {
     expect(summary({ unread: 'gh: HTTP 502' }, [], repository)).toContain('every test gated in this job. gh: HTTP 502')
     expect(summary(undefined, [failed], repository)).toBe('')
   })
+
+  test('says how many, in the run’s log and the job’s summary, as one or several', () => {
+    const one: Flaky = { runner: 'vitest', ...test1, quarantined: 7 }
+    const two: Flaky = { runner: 'vitest', ...test1, name: 'another', quarantined: 8 }
+    expect(letThrough([one])).toBe(`\n1 quarantined test failed, and doesn't fail the run: ${test1.name} (#7).\n`)
+    expect(letThrough([one, two])).toBe(`\n2 quarantined tests failed, and don't fail the run: ${test1.name} (#7), another (#8).\n`)
+    const quarantine: Quarantine = {
+      issues: [
+        filed(7, titleOf(one)),
+        filed(8, titleOf(two)),
+        filed(9, titleOf({ ...test1, name: 'third' }), { labels: ['flaky', 'broken'] }),
+      ],
+      at: AT,
+    }
+    const said = summary(quarantine, [one, two], 'https://github.com/AltharIDE/althar')
+    expect(said).toContain(
+      "**1 test's quarantine has lapsed**, and it is skipped in this job: quarantined a week, or failed on its retry twice",
+    )
+    expect(said).toContain('2 tests are quarantined in all')
+  })
+
+  test('reads which tests are quarantined from the open issues, with the owners tend.ts named, and why not where it couldn’t', () => {
+    const asked: Array<ReadonlyArray<string>> = []
+    const listing = [
+      { ...filed(434, titleOf(test1)), body: 'Failed in CI.\n\n**Owner:** #1219 (Say it once) by someone <!-- owner -->' },
+      { ...filed(435, titleOf({ ...test1, name: 'another' })), body: null },
+    ]
+    const gh = (...args: ReadonlyArray<string>) => {
+      asked.push(args)
+      return `${listing.map((issue) => JSON.stringify(issue)).join('\n')}\n`
+    }
+    const before = Date.now()
+    const quarantine = read('AltharIDE/althar', gh)
+    expect(quarantine).toEqual({
+      issues: [filed(434, titleOf(test1), { owner: '#1219 (Say it once) by someone' }), filed(435, titleOf({ ...test1, name: 'another' }))],
+      at: expect.any(Number),
+    })
+    expect('at' in quarantine && quarantine.at >= before).toBe(true)
+    expect(asked).toEqual([
+      [
+        'api',
+        '--paginate',
+        'repos/AltharIDE/althar/issues?labels=flaky&state=open&per_page=100',
+        '--jq',
+        expect.stringContaining('pull_request == null'),
+      ],
+    ])
+    // What gh said, not that the command failed.
+    const failing = () => {
+      throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: HTTP 502: Bad Gateway\nmore' })
+    }
+    expect(read('AltharIDE/althar', failing)).toEqual({ unread: 'gh: HTTP 502: Bad Gateway' })
+    // Or what was thrown, where it says no more: the first line of its message, or of anything else thrown.
+    expect(firstLine(new Error('spawnSync gh ENOENT\n    at spawn'))).toBe('spawnSync gh ENOENT')
+    expect(firstLine('gh: not logged in\nRun gh auth login')).toBe('gh: not logged in')
+    // And an issue read wrong quarantines nothing.
+    expect(read('AltharIDE/althar', () => JSON.stringify({ ...filed(434, titleOf(test1)), opened: 'yesterday' }))).toEqual({
+      unread: 'it holds neither the open issues nor why they are unread',
+    })
+  })
+
+  test('reads no issue it doesn’t know, nor an owner that isn’t words', () => {
+    for (const issues of [[null], ['Flaky: x'], [{ ...filed(434, titleOf(test1)), owner: 5 }]])
+      expect(() => parse(JSON.stringify({ issues, at: AT }))).toThrow('neither the open issues nor why')
+  })
+})
+
+describe('a job’s quarantine', () => {
+  const unit = { file: 'packages/runtime/tests/models.test.ts', name: 'the models > record the process asking starts' }
+  const spec1 = { file: 'apps/desktop/e2e/local.spec.ts', name: 'works Local › asks first' }
+  let dir = ''
+  const out: Array<string> = []
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'quarantine-kept-'))
+    out.length = 0
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk))
+      return true
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    removeTreeSync(dir)
+  })
+
+  test('is kept for its later steps, which skip its lapsed specs, and said in its log', () => {
+    const env = { RUNNER_TEMP: dir, GITHUB_ENV: join(dir, 'env') }
+    const quarantine: Quarantine = {
+      issues: [filed(7, titleOf(unit), { owner: '#1219 by someone' }), filed(8, titleOf(spec1), { labels: ['flaky', 'broken'] })],
+      at: AT,
+    }
+    keep(quarantine, env)
+    const kept = join(dir, 'althar-quarantine.json')
+    expect(held(kept)).toEqual(quarantine)
+    expect(readFileSync(env.GITHUB_ENV, 'utf8')).toBe(
+      `QUARANTINE=${kept}\nQUARANTINE_SKIPPED=${skippedSpecs(quarantine)}\nQUARANTINE_LAPSED=skip\n`,
+    )
+    expect(skippedSpecs(quarantine)).not.toBe('')
+    expect(out.join('')).toBe(
+      [
+        "1 test is quarantined: they run, but don't fail this job.",
+        `  #7 ${titleOf(unit)}, until ${day(lapsesAt(filed(7, titleOf(unit))))}`,
+        "1 test's quarantine has lapsed: skipped in this job.",
+        `  #8 ${titleOf(spec1)}`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('runs its lapsed tests where it measures coverage, skipping none', () => {
+    const env = { RUNNER_TEMP: dir, GITHUB_ENV: join(dir, 'env'), LAPSED: 'run' }
+    const broken = { labels: ['flaky', 'broken'] }
+    keep(
+      {
+        issues: [
+          filed(7, titleOf(unit)),
+          filed(8, titleOf({ ...unit, name: 'another' })),
+          filed(9, titleOf(spec1), broken),
+          filed(10, titleOf({ ...spec1, name: 'more' }), broken),
+        ],
+        at: AT,
+      },
+      env,
+    )
+    expect(readFileSync(env.GITHUB_ENV, 'utf8')).toBe(
+      `QUARANTINE=${join(dir, 'althar-quarantine.json')}\nQUARANTINE_SKIPPED=\nQUARANTINE_LAPSED=run\n`,
+    )
+    expect(out.join('')).toContain("2 tests are quarantined: they run, but don't fail this job.")
+    expect(out.join('')).toContain("2 tests' quarantines have lapsed: run for their coverage, but don't fail this job.")
+  })
+
+  test('quarantines nothing, and says so, where the issues couldn’t be read or kept', () => {
+    keep({ unread: 'gh: HTTP 502' }, { RUNNER_TEMP: dir })
+    expect(held(join(dir, 'althar-quarantine.json'))).toEqual({ unread: 'gh: HTTP 502' })
+    expect(out).toEqual([
+      "::warning title=Quarantine::Couldn't read which tests are quarantined, so none is: every test gates in this job. gh: HTTP 502\n",
+    ])
+    const env = { RUNNER_TEMP: join(dir, 'missing'), GITHUB_ENV: join(dir, 'env') }
+    keep(quarantining(unit), env)
+    expect(out[1]).toMatch(/^::warning title=Quarantine::Couldn't keep which tests are quarantined, so none is: ENOENT/)
+    // Without QUARANTINE, every test of the job gates.
+    expect(existsSync(env.GITHUB_ENV)).toBe(false)
+  })
+
+  test('is kept in the temporary folder outside a job', () => {
+    // The temporary folder is this test's own, as the computer's own spelling of it names it.
+    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, dir)
+    keep({ unread: 'gh: not logged in' }, {})
+    expect(held(join(dir, 'althar-quarantine.json'))).toEqual({ unread: 'gh: not logged in' })
+  })
 })
 
 describe('a quarantine’s end', () => {
@@ -416,6 +577,14 @@ describe('a quarantine’s end', () => {
     expect(skippedSpecs(quarantining(spec1))).toBe('')
     expect(skippedSpecs(lapsing(unit))).toBe('')
     expect(skippedSpecs(undefined)).toBe('')
+  })
+
+  test('skips a spec whose title was cut short by as much as it says, and none by a title that names no test', () => {
+    const long = { file: 'apps/desktop/e2e/local.spec.ts', name: `works Local › ${'asks first, '.repeat(30)}` }
+    const grep = new RegExp(skippedSpecs(lapsing(long)))
+    expect(grep.test(`  local.spec.ts works Local ${'asks first, '.repeat(30)}`)).toBe(true)
+    expect(grep.test('  local.spec.ts works Local asks first, and goes')).toBe(false)
+    expect(skippedSpecs({ issues: [filed(7, 'Flaky: apps/desktop/e2e/local.spec.ts', { labels: ['flaky', 'broken'] })], at: AT })).toBe('')
   })
 
   test('lists the lapsed tests on every summary, with their owners, and counts only the rest against the cap', () => {

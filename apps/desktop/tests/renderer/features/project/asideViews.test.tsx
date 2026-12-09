@@ -1,12 +1,10 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardTask, type SearchDocument } from '@althar/contracts'
 
 import {
-  AskInAside,
   AsideConversation,
   AsideMoveFailed,
   AsideQuote,
@@ -15,7 +13,8 @@ import {
   useAsideMoves,
 } from '../../../../src/renderer/features/project/Asides'
 import { card, fakeClient, items, snapshot } from '../../../fixtures'
-import { withServices } from '../../../render'
+import { ServicesProvider } from '../../../../src/renderer/data/Services'
+import { servicesFor, withServices } from '../../../render'
 
 describe('the conversations above a project', () => {
   it('opens and clears recent or older asides, and keeps the open older one among the tabs', async () => {
@@ -250,7 +249,10 @@ describe('an aside’s own conversation', () => {
       getThread: vi.fn(async () => snapshot({ ...thread, task: { ...thread.task, scratch: true, request }, items: [items.you(first)] })),
     })
     const onMakeTask = vi.fn()
-    withServices(<AsideConversation threadId="th1" onBack={vi.fn()} onOpenTask={vi.fn()} onMakeTask={onMakeTask} failed={null} />, client)
+    withServices(
+      <AsideConversation threadId="th1" onBack={vi.fn()} onOpenTask={vi.fn()} onMakeTask={onMakeTask} movable failed={null} />,
+      client,
+    )
     expect(await screen.findByText(note)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Make it a task' }))
     expect(onMakeTask).toHaveBeenCalledWith('t1')
@@ -269,6 +271,7 @@ describe('an aside’s own conversation', () => {
         onBack={vi.fn()}
         onOpenTask={vi.fn()}
         onMakeTask={vi.fn()}
+        movable
         failed={<span>Last move refused</span>}
       />,
       client,
@@ -276,83 +279,26 @@ describe('an aside’s own conversation', () => {
     await screen.findByText('Last move refused')
     expect(screen.queryByRole('button', { name: 'Make it a task' })).toBeNull()
   })
-})
 
-describe('starting an aside from the coordinator’s words', () => {
-  function Conversation({ onAsk }: { onAsk: (quote: string) => void }) {
-    const root = useRef<HTMLDivElement>(null)
-    return (
-      <>
-        <div ref={root}>
-          <article>
-            <p>It retries in two places.</p>
-          </article>
-          <p>The person’s words.</p>
-        </div>
-        <article>Another conversation.</article>
-        <AskInAside within={root} onAsk={onAsk} />
-      </>
+  it('offers its move to the board only once the board has it, so the press has a card to put there', async () => {
+    const thread = snapshot()
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => snapshot({ ...thread, task: { ...thread.task, scratch: true }, items: [items.you('Why?')] })),
+    })
+    const onMakeTask = vi.fn()
+    const services = servicesFor(client)
+    const view = (movable: boolean) => (
+      <ServicesProvider value={services}>
+        <AsideConversation threadId="th1" onBack={vi.fn()} onOpenTask={vi.fn()} onMakeTask={onMakeTask} movable={movable} failed={null} />
+      </ServicesProvider>
     )
-  }
-
-  const select = (element: Element) => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    range.getBoundingClientRect = () => new DOMRect(10, 20, 200, 30)
-    const selection = document.getSelection()
-    selection?.removeAllRanges()
-    selection?.addRange(range)
-    fireEvent.mouseUp(document)
-  }
-
-  it('quotes selected agent words and clears the selection once the aside takes them', async () => {
-    const onAsk = vi.fn()
-    render(<Conversation onAsk={onAsk} />)
-    select(screen.getByText('It retries in two places.'))
-    const ask = await screen.findByRole('button', { name: 'Ask in an aside' })
-    // Pressing it keeps the selection in place until the quote has been taken.
-    expect(fireEvent.mouseDown(ask)).toBe(false)
-    expect(document.getSelection()?.toString()).toBe('It retries in two places.')
-    await userEvent.click(ask)
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith('It retries in two places.')
-    expect(document.getSelection()?.rangeCount).toBe(0)
-    expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull()
-  })
-
-  it('offers no aside for the person’s words or another conversation, and hides it on scroll or an empty selection', async () => {
-    render(<Conversation onAsk={vi.fn()} />)
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    select(screen.getByText('The person’s words.'))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull())
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    select(screen.getByText('Another conversation.'))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull())
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    fireEvent.scroll(document)
-    expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull()
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    document.getSelection()?.removeAllRanges()
-    fireEvent.keyUp(document)
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull())
-  })
-
-  it('caps a long quotation, and stops watching once the conversation closes', async () => {
-    const onAsk = vi.fn()
-    const view = render(<Conversation onAsk={onAsk} />)
-    const message = screen.getByText('It retries in two places.')
-    message.textContent = 'A'.repeat(700)
-    select(message)
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask in an aside' }))
-    expect(onAsk).toHaveBeenCalledWith(`${'A'.repeat(600)}…`)
-    select(message)
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    view.unmount()
-    fireEvent.keyUp(document)
-    expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull()
+    const { rerender } = render(view(false))
+    // Its conversation is open, and the board hasn't read it yet: no move to make.
+    expect(await screen.findByText('Why?')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Make it a task' })).toBeNull()
+    rerender(view(true))
+    await userEvent.click(screen.getByRole('button', { name: 'Make it a task' }))
+    expect(onMakeTask).toHaveBeenCalledWith('t1')
   })
 })
 
@@ -363,6 +309,11 @@ describe('an aside’s quote and a refused move', () => {
     expect(screen.getByText('The client waits.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Drop the quote' }))
     expect(onDrop).toHaveBeenCalledOnce()
+  })
+
+  it('shows a quote of code as its words, without the fences, backticks and quote marks its Markdown has', () => {
+    render(<AsideQuote quote={'Add the column to `retries`:\n\n> Twice.\n\n```\nalter table retries\n```'} onDrop={vi.fn()} />)
+    expect(screen.getByText('Add the column to retries: Twice. alter table retries')).toBeTruthy()
   })
 
   it('shows why starting failed and lets the person dismiss it', async () => {

@@ -1,6 +1,7 @@
 //! The access list Althar Cloud compiles for one home: who may act there, through which teams and grants, on which
 //! projects. The cloud signs it (`sign.rs`); the home keeps the newest one it has verified and checks every call against
-//! it, so members keep working while the cloud is out of reach, until the list expires.
+//! it, so members keep working while the cloud is out of reach, until the list expires. Althar Cloud's sync service
+//! applies the same list to calls for projects in the cloud.
 //!
 //! Ids follow the identities every client already uses: a kind's prefix, an underscore and 32 lowercase hex digits.
 
@@ -473,6 +474,24 @@ mod tests {
             refusal(|v| v["people"][0]["passkeys"] =
                 json!([{ "credentialId": "short", "publicKey": "x".repeat(16) }])),
             "people[0].passkeys[0].credentialId: not in the form it takes"
+        );
+        assert_eq!(
+            refusal(|v| v["people"][0]["passkeys"] =
+                json!([{ "credentialId": "x".repeat(16), "publicKey": "short" }])),
+            "people[0].passkeys[0].publicKey: not in the form it takes"
+        );
+        assert_eq!(
+            refusal(|v| v["teams"][1]["defaultAccess"] = json!("own")),
+            "teams[1].defaultAccess: not one it knows"
+        );
+        assert_eq!(
+            refusal(|v| v["people"][1]["projectFunctions"] =
+                json!([{ "project": "proj_1", "functions": [] }])),
+            "people[1].projectFunctions[0].project: not a proj id"
+        );
+        assert_eq!(
+            refusal(|v| v["grants"][0]["expiresAt"] = json!("tomorrow")),
+            "grants[0].expiresAt: not an instant"
         );
         assert_eq!(refusal(|v| *v = json!([])), "not an object");
     }

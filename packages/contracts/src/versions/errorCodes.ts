@@ -40,6 +40,12 @@ const MergeRefusal = OpenLiterals(
   'unknown',
 )
 
+/**
+ * Why a task's work on its worker hasn't come home, as the runtime's NotHome says it: its folder open there and its last
+ * changes not sent (`unsent`), or kept there while the worker isn't connected (`kept`).
+ */
+const NotHomeWhy = OpenLiterals(['unsent', 'kept'], 'unknown')
+
 /** Why a task has no pull request to open: at work, settled, one open, nothing new, changes not committed, or conflicts. */
 const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts'], 'unknown')
 
@@ -204,6 +210,11 @@ export const ErrorCode = OpenUnion(
       detail: Schema.String,
     }),
     /**
+     * A task's work its worker still has and hasn't sent home, so nothing of it ships, merges or is pushed, nor its folder
+     * removed, on the home's copy behind it: why, and the worker by its name.
+     */
+    Schema.Struct({ _tag: Schema.Literal('NotHome'), why: NotHomeWhy, name: Schema.String }),
+    /**
      * A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
      * release's words list; and as a home of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
      * which a client of that release says, kept for it.
@@ -293,6 +304,15 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('UnknownAgent'), agentId: Schema.String }),
     /** A document the window asked for that isn't shown: not markdown, outside the task's worktrees, or too large. */
     Schema.Struct({ _tag: Schema.Literal('DocumentRefused'), why: OpenLiterals(['not_markdown', 'outside', 'too_large'], 'unknown') }),
+    /**
+     * A table the window asked for that isn't shown: not a CSV or TSV, outside the task's worktrees, too large, or one
+     * that doesn't read as a table, from the line its row starts on (`line`).
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('TableRefused'),
+      why: OpenLiterals(['not_table', 'outside', 'too_large', 'broken'], 'unknown'),
+      line: Schema.optional(Schema.Int),
+    }),
     /** An image sent with a message that isn't sent: why, and its name, where it had one. */
     Schema.Struct({ _tag: Schema.Literal('ImageRefused'), why: ImageRefusal, name: Schema.optional(Schema.String) }),
     /** A file or folder sent with a message that isn't sent: why, and its name, where Althar knows it. */
@@ -437,6 +457,8 @@ export const ErrorCode = OpenUnion(
       _tag: Schema.Literal('PhonesRefused'),
       why: OpenLiterals(['unsaved', 'certificate', 'port_taken', 'shut_unsaved'], 'unknown'),
     }),
+    /** Reach this computer from anywhere not changed as asked: the switch, or this computer's relay key, not saved. */
+    Schema.Struct({ _tag: Schema.Literal('RelayRefused'), why: OpenLiterals(['unsaved', 'key'], 'unknown') }),
     /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the home yet. */
     Schema.Struct({ _tag: Schema.Literal('PairingRefused'), why: OpenLiterals(['code', 'too_many', 'unreachable'], 'unknown') }),
     /** An approval the home couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */
@@ -475,6 +497,40 @@ export const ErrorCode = OpenUnion(
       why: OpenLiterals(['not_task', 'length', 'closed', 'attachments'], 'unknown'),
     }),
 
+    /**
+     * Althar Cloud refused a change to the person's account, or couldn't be asked: why, and the handle its words name
+     * where it was taken. `signed_out`: this computer isn't signed in any more; `confirm`: the person proves it is them
+     * with a passkey first; `sign_in_again`: with no passkey, a sign-in from the last ten minutes is that proof;
+     * `another_account`: asked of one account, while this computer has since signed in to another, so nothing was done.
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('CloudRefused'),
+      why: OpenLiterals(
+        [
+          'unreachable',
+          'signed_out',
+          'name_malformed',
+          'handle_malformed',
+          'handle_taken',
+          'picture_unreadable',
+          'picture_too_large',
+          'confirm',
+          'sign_in_again',
+          'sole_owner',
+          'gone',
+          'another_account',
+          'refused',
+        ],
+        'unknown',
+      ),
+      handle: Schema.optional(Schema.String),
+    }),
+    /** The person's instructions not kept: longer than a set of them may be; `most` is the home's limit. */
+    Schema.Struct({
+      _tag: Schema.Literal('InstructionsRefused'),
+      why: OpenLiterals(['long'], 'unknown'),
+      most: Schema.optional(Schema.Int),
+    }),
     /** A preset not kept: no task or parts said to keep, or another preset has its name. */
     Schema.Struct({
       _tag: Schema.Literal('PresetRefused'),
@@ -737,6 +793,8 @@ export const ErrorCode = OpenUnion(
      * Where a task runs, that can't be as asked: why, as a worker's own check or the task's plan finds it, with the
      * worker by name (`name`), how many repositories and the most it takes, its free disk, the lead's model, what its
      * sandbox or agent said (`problem`), and where the home is (`home`). One whose work couldn't come home its home says.
+     * Moved to Local while it runs on a worker (`on_worker`): it moves to the home first. Its worker connected but its work
+     * not come home (`kept_there`): it stays there with it, whatever the person said of its last turn, and `problem` says why.
      */
     Schema.Struct({
       _tag: Schema.Literal('PlacementRefused'),
@@ -765,6 +823,8 @@ export const ErrorCode = OpenUnion(
           'disk',
           'git',
           'model',
+          'on_worker',
+          'kept_there',
         ],
         'unknown',
       ),

@@ -132,6 +132,7 @@ const shapesOf = (name: string): ReadonlyArray<{ readonly why?: string; readonly
  */
 const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [RegExp, string]>>>> = {
   PlacementRefused: [
+    [/^This task runs on .+\. Move it to .+ first, then to Local\.$/, 'on_worker'],
     [/^This task runs on .+\.$/, 'home'],
     [/^Reviews of pull requests run on .+\.$/, 'review'],
     [/ (needs a repository to work in|takes one repository at a time|takes up to \d+ repositories at a time)\.$/, 'repositories'],
@@ -162,6 +163,7 @@ const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [R
   ],
   RepositoryRefused: [[/^There’s a folder named .+ already\. Choose another place, or rename the project\.$/, 'taken']],
   PresetRefused: [[/^Another preset is called .+\.$/, 'name_taken']],
+  CloudRefused: [[/^@.+ is taken\.$/, 'handle_taken']],
 }
 
 /** The why a refusal's words say of a code of that name: none where they're that code's without one; undefined where they aren't that code's. */

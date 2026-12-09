@@ -10,7 +10,7 @@ import type { Accepting } from './input/admission'
 import { syncIo } from '../agents/tools/agentTools'
 import { Artifacts } from '../store/artifacts/artifacts'
 import { Background } from '../kit/background/background'
-import { bringBackFor } from '../workspace/worktrees/bringBack'
+import { foldersBackFor } from '../workspace/worktrees/local'
 import { keepComments } from '../store/threads/canvasComments'
 import { touchTask } from '../store/threads/cards'
 import { coordinatorRow, forgetItems } from '../store/threads/chatView'
@@ -31,8 +31,9 @@ import {
   type UnknownAgent,
 } from '../kit/errors/errors'
 import { Failures } from '../store/instance/failures'
-import { FollowUps, type Owed } from '../store/records/followUps'
+import { FollowUps, type Owed, type PersonSaid } from '../store/records/followUps'
 import { git } from '../kit/git/git'
+import { Connections, signedRemote } from '../connections/connections'
 import { makeInputBatches } from './input/inputBatches'
 import { Instance } from '../store/instance/instance'
 import { makeKeyedLock } from '../kit/background/keyedLock'
@@ -98,6 +99,7 @@ import {
   startIn,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
+import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
 import { type StandIn, isBack, standInOf } from './standIn'
@@ -486,6 +488,16 @@ export class Sessions extends Context.Service<
      * folder, handed the work so far. Nothing where no session is: the next starts there anyway.
      */
     moved(threadId: string, lead?: { readonly model?: string; readonly effort?: string }): Effect.Effect<void>
+    /**
+     * Holds the thread's turns while its task moves between the home and a worker, so none starts in the folder the move
+     * brings home and closes: `turn` where one runs now (the move waits for it to end), `held` where it is held now, `none`
+     * where no session holds the thread. What is said meanwhile waits; `moveDone` lets it go where the task is then.
+     */
+    holdForMove(threadId: string): Effect.Effect<'turn' | 'held' | 'none'>
+    /** A move held for (`holdForMove`) is over, made or not: what waits is taken up, where the task is now. */
+    moveDone(threadId: string): Effect.Effect<void>
+    /** The project's code host moved, as Althar saw: its coordinator's copies are fetched again (DEV-324). */
+    hostMoved(projectId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/Sessions') {
   static readonly layer: Layer.Layer<Sessions, never, Store> = Layer.effect(
@@ -604,6 +616,7 @@ export class Sessions extends Context.Service<
       // Sessions live in a scope of their own, closed only after the finalizer below has stopped each one and recorded it.
       const sessionsScope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const threads = new Map<string, Running>()
+      const threadMoves = makeThreadMoves(threads)
       // A flush that meets an idle retirement starts the last coordinator again once its lifecycle lock is free.
       const retired = new Set<string>()
       let wakeRetired: (threadId: string) => Effect.Effect<void> = () => Effect.void
@@ -961,9 +974,10 @@ export class Sessions extends Context.Service<
           // A helper works in the worktree of the change it was handed, not a reviewer's copy.
           const helped = kind?.kind === 'step' ? yield* helperThreadOf(threadId) : undefined
           if (helped !== undefined) return helped
-          // A finished task's folder that was removed comes back before an agent starts in it, and is set up again (ADR-056).
+          // A finished task's folder that was removed comes back before an agent starts in it, and is set up again (ADR-056); so
+          // does a Local task's, of a project brought back, whose checkout went back as the project was removed (DEV-108).
           if (restoreFolders && kind !== undefined && kind.kind !== 'coordinator') {
-            const back = yield* bringBackFor(threadId, instance.systemId)
+            const back = yield* foldersBackFor(threadId, instance.systemId)
             if (back !== null) yield* setups.begin(back)
           }
           if (kind?.kind === 'coordinator')
@@ -1053,6 +1067,7 @@ export class Sessions extends Context.Service<
           return {
             role: 'reviewer',
             merged: {
+              url: review.url,
               words: review.number === null ? 'the pull request' : `#${review.number}`,
               bringsBack: review.bringsBack === 'all' ? 'all' : 'major',
             },
@@ -1512,7 +1527,7 @@ export class Sessions extends Context.Service<
           Effect.catchCause((cause) => Effect.logWarning('Could not say a lead stayed as it was', cause)),
           Effect.asVoid,
         )
-      const { deliveries, freshCopies, placement, undoing } = makeSessionTurns({
+      const { deliveries, freshCopies, hostMoved, placement, undoing } = makeSessionTurns({
         get accountLimited(): SessionTurnsDependencies['accountLimited'] {
           return accountLimited
         },
@@ -1520,6 +1535,7 @@ export class Sessions extends Context.Service<
         get asideState(): SessionTurnsDependencies['asideState'] {
           return asideState
         },
+        background: yield* Background,
         betweenAgents,
         changeHeads,
         compactionIdle,
@@ -1557,6 +1573,7 @@ export class Sessions extends Context.Service<
         settleLead,
         setups,
         shownWhereRead,
+        signedIn: signedRemote(yield* Effect.serviceOption(Connections)),
         leaveOff: (running) => leaveOne(running, true),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
@@ -2177,7 +2194,7 @@ export class Sessions extends Context.Service<
           // tasks' leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own.
           const personSays = input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device')
           // What follows from it is owed with it (store/records/followUps.ts): a launch that stops before it is done leaves it to the next.
-          let owed: Owed | undefined
+          let owed: Owed<PersonSaid> | undefined
           const accepted = yield* commands
             .execute({
               envelope: input.envelope,
@@ -3796,17 +3813,8 @@ export class Sessions extends Context.Service<
           ),
         switchAgent: (input) => run(switchAgent(input)),
         leaveAgent: (agentId) => run(leaveAgent(agentId)),
-        moved: (threadId, lead) =>
-          Effect.sync(() => {
-            const running = threads.get(threadId)
-            if (running === undefined) return
-            running.moved = true
-            // A model picked for where it went is the fresh session's: a pick for its next turn here goes with it.
-            if (lead !== undefined) {
-              running.movedLead = lead
-              if (running.nextLead?.agentId === running.entry.definition.id) running.nextLead = undefined
-            }
-          }),
+        hostMoved: (projectId) => run(hostMoved(projectId)),
+        ...threadMoves,
         interrupt: (threadId, by, background = false) =>
           Effect.suspend(() => {
             const running = threads.get(threadId)

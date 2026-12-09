@@ -10,7 +10,7 @@ use std::{
     env,
     ffi::OsString,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -153,6 +153,25 @@ fn message(said: &str, result: &str) -> String {
         format!(" ({result})")
     };
     format!("Its updater stopped{how}. `journalctl --user -u {UNIT}` on the worker says why.")
+}
+
+/// Beside `signed-in` in a worker its home set up: the protocol version its home speaks itself, as its last hello said,
+/// which its updater (apps/host/src/setup/workerSetup.ts) takes no release past, so the worker never gets ahead of its
+/// home and is refused there. None where its home is older than saying it: the updater takes it to speak the worker's own.
+pub const HOME_PROTOCOL: &str = "home-protocol";
+
+/// Keeps `version`, its home's own protocol, at `path` where it changed; nothing where the home didn't say it. Not kept
+/// is no harm: its updater then holds to the worker's own version.
+pub fn keep_home_protocol(path: &Path, version: u32) {
+    if version == 0 {
+        return;
+    }
+    let said = format!("{version}\n");
+    if std::fs::read_to_string(path).ok().as_deref() != Some(said.as_str())
+        && let Err(error) = std::fs::write(path, said)
+    {
+        eprintln!("Couldn't keep the protocol its home speaks: {error}");
+    }
 }
 
 /// Where its units are: `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`.
@@ -316,7 +335,36 @@ async fn stop(tools: &Tools) -> Outcome {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{fs, path::Path};
+
+    #[test]
+    fn keeps_the_protocol_its_home_speaks_where_it_said_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(HOME_PROTOCOL);
+        // An older home says none: nothing kept, its updater holds to the worker's own.
+        keep_home_protocol(&path, 0);
+        assert!(!path.exists());
+        keep_home_protocol(&path, 2);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "2\n");
+        keep_home_protocol(&path, 0);
+        keep_home_protocol(&path, 3);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "3\n");
+    }
+
+    #[test]
+    fn speaks_the_protocol_its_release_says() {
+        // Its release's manifest says the home's package's version (apps/host's publish.ts), which its updater holds to
+        // its home's: the two are one.
+        let handshake = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packages/worker-protocol/src/handshake/handshake.ts"),
+        )
+        .unwrap();
+        assert!(handshake.contains(&format!(
+            "export const WORKER_PROTOCOL_VERSION = {}\n",
+            crate::PROTOCOL_VERSION
+        )));
+    }
 
     #[test]
     fn reads_the_units_state() {
@@ -419,10 +467,18 @@ mod tests {
             fs::write(dir.join(format!("state{i}")), state.replace(';', "\n")).unwrap();
         }
         fs::write(dir.join("journal"), journal).unwrap();
+        // Written by a process of its own: one this process held open to write could be copied into a child another test
+        // starts at that moment, held there until that child runs its program, and running the script then fails, "Text file
+        // busy".
         let script = |name: &str, body: String| {
             let path = dir.join(name);
-            fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            let written = std::process::Command::new("sh")
+                .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+                .arg(&path)
+                .arg(format!("#!/bin/sh\n{body}"))
+                .status()
+                .unwrap();
+            assert!(written.success());
             path.into_os_string()
         };
         let d = dir.display();

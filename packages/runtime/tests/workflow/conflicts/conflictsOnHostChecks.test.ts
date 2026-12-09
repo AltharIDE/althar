@@ -8,6 +8,8 @@ import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
+import { Instance } from '../../../src/store/instance/instance'
+import { Policies } from '../../../src/policy/policies'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { hosted, items, notices, turns, until } from '../../support/support'
@@ -393,7 +395,9 @@ describe('a conflict its pull request’s host reports, and the checks on its me
     const github = hostOf(bare)
     return Effect.gen(function* () {
       const { projectId, taskId, threadId } = yield* opened(working, '[lead:fix] [lead:resolve]')
-      // The lead fixed a check and committed it, for the person to push.
+      // Every push the person's, as before a lead's commits went up on their own (ADR-072): the lead fixed a check and
+      // committed it, for the person to push, not as its turn ends.
+      yield* (yield* Policies).set(projectId, { pushCommits: false }, (yield* Instance).personId)
       github.setChecks(1, FAILED)
       yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       const before = git(bare, 'rev-parse', 'althar/add-a-retry')

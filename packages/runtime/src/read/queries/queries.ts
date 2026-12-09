@@ -6,9 +6,13 @@ import type {
   CoordinatorSnapshot,
   DocumentText,
   HomeSnapshot,
+  HomeWorkers,
   LineComment,
   OutputText,
   ProjectList,
+  ProjectWorker,
+  TablePage,
+  TablePlace,
   TaskCard,
   TaskFindings,
   TaskLineComments,
@@ -23,7 +27,7 @@ import type { SqlError } from 'effect/sql'
 import type { CodeRoots } from '../../workspace/worktrees/code'
 import { Coordinator } from '../../coordinator/coordinator'
 import type { FileDiff } from '../../workspace/worktrees/diffs'
-import type { DocumentRefused, NotFound } from '../../kit/errors/errors'
+import type { DocumentRefused, NotFound, TableRefused } from '../../kit/errors/errors'
 import type { KeptLineComment } from '../../connections/codeHosts/lineComments'
 import { boardReads } from './board'
 import { cardReads } from './cards'
@@ -33,8 +37,10 @@ import { type ThreadChange, feedReads } from './feed'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
+import { linkReads } from './links'
 import { taskReads } from './tasks'
 import { threadReads } from './thread'
+import { workerReads } from './workers'
 
 /*
  * What screens show, read from the store (docs/architecture/02: queries
@@ -78,6 +84,10 @@ export class Queries extends Context.Service<
     output(threadId: string, itemId: string): Effect.Effect<OutputText, SqlError.SqlError | NotFound>
     /** A markdown document an agent in a thread wrote, as it is now in the task's worktrees. */
     document(threadId: string, path: string): Effect.Effect<DocumentText, SqlError.SqlError | NotFound | DocumentRefused>
+    /** A page of a CSV or TSV an agent in a thread handed back, as it is now: from its start, or from where the last page said the next starts. */
+    table(threadId: string, path: string, after?: TablePlace): Effect.Effect<TablePage, SqlError.SqlError | NotFound | TableRefused>
+    /** How many rows that table has past its head. */
+    tableRows(threadId: string, path: string): Effect.Effect<{ readonly rows: number }, SqlError.SqlError | NotFound | TableRefused>
     /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, as a finding may name. */
     fileDiff(taskId: string, path: string, untouched?: boolean): Effect.Effect<FileDiff, unknown>
     /** What the reviews of a task's latest run found, each where it is in the change now and what became of it. */
@@ -112,6 +122,8 @@ export class Queries extends Context.Service<
      * its card out, and the calls that wait. What the Dock's badge and the notifications go by; it works no card out.
      */
     readonly waiting: Effect.Effect<Waiting, unknown>
+    /** The projects a link names, newest first: the one whose id it is, else each with the repository it names (links.ts). */
+    projectsNamed(named: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
     /** The project's coordinator thread, with the newest `limit` items before `before`. */
     coordinator(
       projectId: string,
@@ -121,6 +133,10 @@ export class Queries extends Context.Service<
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
     /** The newest cursor in the feed. */
     readonly cursor: Effect.Effect<number, SqlError.SqlError>
+    /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
+    readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
+    /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
+    projectWorkers(projectId: string): Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
   }
 >()('@althar/runtime/Queries') {
   static readonly layer: Layer.Layer<Queries, never, Store> = Layer.effect(
@@ -141,7 +157,9 @@ export class Queries extends Context.Service<
         card: cards.card,
         ...boardReads(kit, cards),
         ...homeReads(kit, cards),
+        ...linkReads(kit),
         ...feedReads(kit),
+        ...(yield* workerReads(kit)),
       })
     }),
   )

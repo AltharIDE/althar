@@ -371,10 +371,11 @@ const code = (pass: Pass) => {
       claimed.add(node)
       moduleAt(pass, node.start + 1, node.end - 1, node.value)
     } else if (isNode(node) && node.type === 'TemplateLiteral') {
-      const [head, ...rest] = node.quasis as ReadonlyArray<Node & { readonly value: { readonly raw: string } }>
-      for (const quasi of [head, ...rest]) if (quasi !== undefined) claimed.add(quasi)
-      if (head === undefined) return
-      if (rest.length === 0) moduleAt(pass, head.start + 1, head.start + 1 + head.value.raw.length, head.value.raw)
+      // A template has a piece more than it has expressions, so one at least.
+      const quasis = node.quasis as ReadonlyArray<Node & { readonly value: { readonly raw: string } }>
+      for (const quasi of quasis) claimed.add(quasi)
+      const head = quasis[0]!
+      if (quasis.length === 1) moduleAt(pass, head.start + 1, head.start + 1 + head.value.raw.length, head.value.raw)
       else if (head.value.raw.startsWith('.')) built(node.start, head.value.raw)
     }
   }
@@ -498,7 +499,7 @@ const prose = (pass: Pass) =>
   paths(pass, 0, pass.text, basesOf(pass, ['file', 'src', 'package', 'root']), DATA.test(pass.path) ? 'data' : 'prose')
 
 const html = (pass: Pass) => {
-  for (const match of pass.text.matchAll(/\b(?:src|href)\s*=\s*(["'])([^"']+)\2/g)) {
+  for (const match of pass.text.matchAll(/\b(?:src|href)\s*=\s*(["'])([^"']+)\1/g)) {
     const value = match[2] ?? ''
     if (/^(?:[a-z]+:|#|%|\/\/)/i.test(value)) continue
     const at = (match.index ?? 0) + match[0].lastIndexOf(value)

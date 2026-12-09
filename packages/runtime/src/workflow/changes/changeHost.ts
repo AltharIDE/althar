@@ -99,6 +99,7 @@ import {
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
 import { keepSnapshot } from '../../store/records/linkSnapshots'
+import { homeFirst } from '../../store/plans/workerExecution'
 import { change, fact, timestamp } from '../../store/records/records'
 import { guardPush } from '../../policy/rules/repositoryGuard'
 import type { Sessions } from '../../sessions/sessions'
@@ -134,7 +135,7 @@ export interface ChangeHostDependencies {
     url: string | null,
     how?: { readonly force?: boolean; readonly targets?: ReadonlyArray<string> },
   ) => Effect.Effect<Askable, unknown, Store>
-  readonly baseMoved: Effect.Effect<void>
+  readonly baseMoved: (projectId: string) => Effect.Effect<void>
   readonly beginRound: (
     task: { readonly projectId: ProjectId; readonly taskId: string; readonly threadId: string },
     url: string | null,
@@ -638,6 +639,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       // When it went up, for its checks to show within `checksAppear` of: the record's own time moves with every look.
       yield* dependencies.heard(link, 'pushed', `pushed:${head}`, { sha: head })
       yield* saveSnapshot(link, { ...snapshot, headSha: head }, 'changeHost.pushedTo')
+      yield* sessions.hostMoved(link.projectId)
       // What the lead asked the person to push that went up: its request says so, and the lead hears it.
       yield* pushedAsked(link, snapshot.url, path, [seen, head], by).pipe(
         Effect.catchCause((cause) => Effect.logWarning('Could not tell the lead what was pushed', cause)),
@@ -1120,7 +1122,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (after.state === 'merged' && before.state !== 'merged') {
         yield* Effect.andThen(
           Effect.andThen(
-            Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved),
+            Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
             Effect.andThen(retargetAbove(link, before), bringInWaiting(link, before)).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not point what was stacked on a merged change elsewhere', cause)),
             ),
@@ -1236,6 +1238,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string> } = {}) =>
         new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
+      // What its lead did on its worker comes home first: merged without it, the default branch would leave it out unseen.
+      yield* homeFirst(taskId)
       // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
       // it, its tip has the task's head, which would be taken for its base, and what merged for nothing of its own to push.
       yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
@@ -1499,6 +1503,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         const [now = null] = yield* commitsOf(repository.worktree, ['HEAD'])
         if (now !== null) remotesAsked.set(`${repository.worktree} ${repository.branch}`, now)
         pushed.push({ branch: repository.branch, remote })
+        yield* sessions.hostMoved(task.projectId)
       }
       if (pushed.length === 0) return yield* new NotFound({ kind: 'remote', id: taskId })
       yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
@@ -1557,6 +1562,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           ),
         )
         pushed.push({ branch: repository.base, remote })
+        yield* sessions.hostMoved(task.projectId)
       }
       if (pushed.length > 0)
         yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
@@ -1584,8 +1590,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
       )
       const tag = asked.tag.trim().replace(/^refs\/tags\//, '')
-      const repositories = yield* sql<{ slug: string; base: string; root: string; worktree: string }>`
-            SELECT b.slug, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree
+      const repositories = yield* sql<{ slug: string; base: string; root: string; worktree: string; projectId: string }>`
+            SELECT b.slug, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.project_id
             FROM workspaces w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
@@ -1697,6 +1703,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           provide(
             // The very object read when asked, never the name again: one moved since doesn't go up in its place.
             gitWithin(60_000, repository.root, 'push', '--', remote, `${object}:refs/tags/${tag}`).pipe(
+              Effect.andThen(sessions.hostMoved(repository.projectId)),
               Effect.as(`Pushed ${tag}, on ${commit.slice(0, 8)}, to ${remote}.`),
               Effect.catchTag('GitFailed', (failed) =>
                 Effect.flatMap(tagRefused(taskId, remote, tag, failed), (why) => Effect.fail(new ActionNotPerformed({ message: why }))),
@@ -1739,6 +1746,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (decision.decision !== 'allow')
           return `${tag} wasn't pushed: ${decision.reason ?? "the person didn't allow it"}. Don't push it another way.`
         yield* gitWithin(60_000, repository.root, 'push', '--', remote, `refs/tags/${tag}:refs/tags/${tag}`)
+        yield* sessions.hostMoved(repository.projectId)
         yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'notice', {
           source: 'runtime',
           severity: 'info',

@@ -15,6 +15,7 @@ import { withRole } from '../../workspace/projects/roles'
 import { sayRules } from '../../policy/rules/ruleContext'
 import { PlanParameters } from '../../store/plans/parameters'
 import { instructionsSection, repositoryInstructions } from '../../workspace/projects/repositoryInstructions'
+import { instructionsInBrief } from '../../policy/instructions'
 import { type ItemKind, lastWithin, piecesOf, transcriptLines } from '../../store/threads/threads'
 
 /** How many of the conversation's last messages a handover brief carries word for word, and in how many characters at most. */
@@ -333,8 +334,9 @@ type Copies = ReadonlyArray<{ readonly name: string; readonly root: string; read
 
 /**
  * What a coordinator session is told after its role, from Althar's
- * records rather than the agent's memory: the project, its notes, what its
- * repositories tell agents, its open tasks and those finished last, its
+ * records rather than the agent's memory: the project, the person's own
+ * instructions, its notes, what its repositories tell agents, its open
+ * tasks and those finished last, its
  * errands, and the conversation. Every session gets it, a fresh one on
  * opening the project as much as one recovering a lost session. After
  * compaction the agent already has the conversation, so it gets the project
@@ -355,9 +357,10 @@ export const coordinatorRecord = (input: {
     // A part Althar can't read says so, and the session starts without it: its tools read the same again.
     const orSaid = <A, E, R>(part: Effect.Effect<A, E, R>, what: string, instead: A) =>
       part.pipe(Effect.catch((error) => Effect.as(Effect.logWarning(`Could not read ${what} for the coordinator's brief`, error), instead)))
-    const [overview, notes, instructions, tasks, finished, errands, said] = yield* Effect.all(
+    const [overview, persons, notes, instructions, tasks, finished, errands, said] = yield* Effect.all(
       [
         orSaid(projectOverview(input.projectId), 'the project', "Althar couldn't read the project just now: project_overview reads it."),
+        instructionsInBrief({ projectId: input.projectId }),
         notesOf(input.projectId),
         repositoryInstructions(input.copies ?? []),
         orSaid(openTasks(input.projectId, input.modelOf, input.working), 'the open tasks', {
@@ -374,6 +377,7 @@ export const coordinatorRecord = (input: {
       open: tasks.count,
       sections: [
         `The project, as project_overview gives it:\n\n${overview}`,
+        ...(persons === null ? [] : [persons]),
         notesSection(notes),
         ...instructionsSection(instructions),
         tasks.text,
