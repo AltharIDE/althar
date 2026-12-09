@@ -704,6 +704,7 @@ export const GITHUB_HOSTING: Hosting = {
   // Its auto-merge checks the head only as it is turned on: a later push by a writer leaves it on, so it merges that head.
   autoMergesAtHead: false,
   rerunsWhole: false,
+  gitSignIn: ['gh auth login', 'gh auth setup-git'],
   // An app is mentioned by its name, its login without `[bot]`: `@claude` asks `claude[bot]`.
   mentions: (body, login) => mentioned(body, login.replace(/\[bot\]$/i, '')),
   // Asked by `@claude`, `@copilot`, `@codex`, `@cursor` and the like on a pull request, these push a fix to it.

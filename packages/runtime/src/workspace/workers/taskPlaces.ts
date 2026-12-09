@@ -82,6 +82,15 @@ export const workerRefusal = (unfit: WorkerUnfit, name: string): Placement => {
       return { why: 'disk', name, freeMib: unfit.freeMib }
     case 'repositories':
       return { why: 'repositories', name, count: unfit.count, most: unfit.limit }
+    case 'fetch':
+      return {
+        why: 'fetch',
+        name,
+        repository: unfit.repository,
+        problem: unfit.problem,
+        ...(unfit.host === undefined ? {} : { host: unfit.host }),
+        ...(unfit.signIn === undefined ? {} : { signIn: unfit.signIn }),
+      }
     // Words of no worker: a lead to choose.
     case 'lead':
       return { why: 'lead' }

@@ -161,6 +161,60 @@ impl History {
         made.map(|()| Self { path })
     }
 
+    /// Fetches the project's branches from its code host into the copy, with this worker's own sign-in, and each commit
+    /// of `have` a send builds on (agent_remote.rs).
+    pub(crate) async fn fetch_remote(
+        &self,
+        url: &str,
+        have: &[String],
+        header: &str,
+    ) -> io::Result<()> {
+        crate::agent_remote::fetch(&self.path, url, have, header).await
+    }
+
+    /// Takes `head` as a send of nothing: the copy has it from the code host, and the checkout is made at it.
+    pub(crate) async fn take_head(&self, head: &str) -> io::Result<Taken> {
+        if !object_id(head) {
+            return Err(invalid("The home sent an invalid starting commit"));
+        }
+        let reference = format!("{INCOMING}{}", unique());
+        run_git(
+            &self.path,
+            &["update-ref", &reference, &format!("{head}^{{commit}}")],
+        )
+        .await
+        .map_err(|_| {
+            invalid("The worker's copy of the project lacks the commit the task starts from")
+        })?;
+        Ok(Taken {
+            reference,
+            index: None,
+        })
+    }
+
+    /// The branches of the repository at `url` as the copy last fetched them, into a checkout, as `origin`'s there: its
+    /// lead finds `origin/main` as it would after a clone. Only that repository's, never another's of the project.
+    pub(crate) async fn branches_into(&self, checkout: &Path, url: &str) -> io::Result<()> {
+        let from = format!(
+            "+{}*:refs/remotes/origin/*",
+            crate::agent_remote::host_refs(url)
+        );
+        run_git(
+            checkout,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                path_text(&self.path)?,
+                &from,
+            ],
+        )
+        .await
+        .map(drop)
+    }
+
     /// Takes in a bundle the home sent: the history the copy lacked and the task's changes.
     #[cfg(test)]
     pub(crate) async fn take(&self, bundle: &Path) -> io::Result<Taken> {
@@ -193,6 +247,21 @@ impl History {
             ));
         }
         Ok(Taken { reference, index })
+    }
+
+    /// What a send the copy took brings a checkout to, as trees: its files, and what it stages (its commit's, `head`,
+    /// where it carries nothing staged).
+    pub(crate) async fn trees_of(&self, taken: &Taken, head: &str) -> io::Result<(String, String)> {
+        let tree = |commit: &str| {
+            let commit = format!("{commit}^{{tree}}");
+            async move {
+                let tree = run_git(&self.path, &["rev-parse", "--verify", &commit]).await?;
+                Ok::<_, io::Error>(tree.trim().to_owned())
+            }
+        };
+        let files = tree(&taken.reference).await?;
+        let staged = tree(taken.index.as_deref().unwrap_or(head)).await?;
+        Ok((files, staged))
     }
 
     /// Fetches a send the copy took into a new, empty checkout, as `FETCH_HEAD`.

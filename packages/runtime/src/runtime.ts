@@ -85,6 +85,7 @@ import { MergeLine } from './coordinator/mergeLine'
 import { ToolServer } from './agents/tools/toolServer'
 import { WorktreeRepair } from './workspace/worktrees/repair'
 import { WorkerSnapshots } from './api/workerHome/workerSnapshots'
+import { WorkerFetches } from './workspace/workers/workerFetch'
 import { ApiCommands } from './api/clients/apiCommands'
 import { ClientIdentities } from './api/clients/identities'
 import { RefuseForbidden } from './store/records/records'
@@ -231,6 +232,7 @@ export const layer = (options: RuntimeLayerOptions) => {
     startupLayer('sessions', Sessions.layer),
     Launches.layer,
     WorkerSnapshots.layer,
+    WorkerFetches.layer,
   ).pipe(
     Layer.provideMerge(Fetches.layer),
     Layer.provideMerge(
