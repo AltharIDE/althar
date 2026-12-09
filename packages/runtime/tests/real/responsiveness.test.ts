@@ -38,9 +38,10 @@ const { Queries } = QueriesModule
 
 /*
  * Places among the agents at work, from `ALTHAR_PLACES` (the environment only: this is read before anything else is):
- * this computer's own number unless it says, at most Althar's 16 (kit/machine/atOnce.ts). More stands for agents at work
- * on the home's workers, whose streams come through this runtime all the same, as a team's do in the cloud: so many
- * agents may be at work at once, rather than waiting in Up next for one of the 16 places.
+ * unless it says, the test support's roomy machine's, which Althar's most at once caps at 16 (kit/machine/atOnce.ts).
+ * More stands for agents at work on the home's workers, whose streams come through this runtime all the same, as a
+ * team's do in the cloud. Places are taken as an agent starts: a run whose agents started as it seeded may give their
+ * sessions turns past them (a run of 12 agents with 4 places had 10.7 in a turn at once).
  */
 vi.mock('../../src/kit/machine/atOnce', async (original) => {
   const actual = await original<typeof AtOnce>()
@@ -346,9 +347,9 @@ const synced = (seen: ReadonlyArray<WindowStats>) =>
         reads,
         readsPerChange: reads / Math.max(1, changes),
         itemsPerChange: sum(Object.values(window.items)) / Math.max(1, changes),
-        sentKbPerMinute: watched / 1024 / minutes,
-        readKbPerMinute: answered / 1024 / minutes,
-        kbPerMinute: (watched + answered) / 1024 / minutes,
+        sentKbPerMinute: watched / 1000 / minutes,
+        readKbPerMinute: answered / 1000 / minutes,
+        kbPerMinute: (watched + answered) / 1000 / minutes,
         heard: after(window.heard),
         shown: Object.fromEntries(Object.entries(window.shown).map(([what, list]) => [what, after(list)])),
       }
@@ -377,7 +378,14 @@ const syncRows = (phase: string, sync: Synced): ReadonlyArray<Row> =>
       'KB/min',
       `${Math.round(window.sentKbPerMinute)} sent, ${Math.round(window.readKbPerMinute)} read`,
     ),
-    timed(phase, 'sync', `${window.name} change heard`, window.heard, null, 'from the change, as the feed dates it, to the window'),
+    timed(
+      phase,
+      'sync',
+      `${window.name} change heard`,
+      window.heard,
+      null,
+      'from when the change was noted (its changed_at, stamped as the ledger notes it, before its commit) to the window',
+    ),
     ...Object.entries(window.shown).map(([what, lag]) =>
       timed(
         phase,
@@ -385,7 +393,7 @@ const syncRows = (phase: string, sync: Synced): ReadonlyArray<Row> =>
         `${window.name} change shown, ${what}`,
         lag,
         null,
-        'from the change to its read answered; the plan holds 100 ms',
+        'from when the first change it shows was noted to its read answered; the plan holds 100 ms',
       ),
     ),
   ])
@@ -488,16 +496,16 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           say('objects', held)
           rows.push(
             counted('objects', 'objects', 'objects', held.objects, 'n', `${held.threads} threads, ${held.pages} pages of them`),
-            counted('objects', 'objects', 'JSON', held.jsonBytes / 1024 / 1024, 'MB'),
+            counted('objects', 'objects', 'JSON', held.jsonBytes / 1e6, 'MB'),
             counted(
               'objects',
               'objects',
               'held decoded',
-              held.heapBytes / 1024 / 1024,
+              held.heapBytes / 1e6,
               'MB',
               'the heap they take, read back from their store',
             ),
-            counted('objects', 'objects', 'their store', held.storeBytes / 1024 / 1024, 'MB'),
+            counted('objects', 'objects', 'their store', held.storeBytes / 1e6, 'MB'),
             counted('objects', 'objects', 'read through queries', held.throughQueriesMs, 'ms'),
             counted(
               'objects',
@@ -509,8 +517,8 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
             ),
             ...Object.entries(held.byKind).flatMap(([kind, one]) => [
               counted('objects', kind, 'n', one.n, 'n'),
-              counted('objects', kind, 'JSON', one.jsonBytes / 1024, 'KB', `${one.meanBytes} B each, at most ${one.maxBytes}`),
-              counted('objects', kind, 'held decoded', one.heapBytes / 1024, 'KB'),
+              counted('objects', kind, 'JSON', one.jsonBytes / 1000, 'KB', `${one.meanBytes} B each, at most ${one.maxBytes}`),
+              counted('objects', kind, 'held decoded', one.heapBytes / 1000, 'KB'),
               counted('objects', kind, 'read through queries', one.readThroughQueriesMs, 'ms'),
             ]),
           )
@@ -984,9 +992,9 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
             const streamed = window.watched.Streaming ?? { n: 0, bytes: 0 }
             const all = Object.values(window.watched)
             rows.push(counted(phase, 'fan-out', `${window.name} events`, sum(all.map((one) => one.n)) / (window.ms / 1000), '/s'))
-            rows.push(counted(phase, 'fan-out', `${window.name} KB`, sum(all.map((one) => one.bytes)) / 1024 / (window.ms / 1000), 'KB/s'))
+            rows.push(counted(phase, 'fan-out', `${window.name} KB`, sum(all.map((one) => one.bytes)) / 1000 / (window.ms / 1000), 'KB/s'))
             rows.push(counted(phase, 'fan-out', `${window.name} streaming events`, streamed.n / (window.ms / 1000), '/s'))
-            rows.push(counted(phase, 'fan-out', `${window.name} streaming KB`, streamed.bytes / 1024 / (window.ms / 1000), 'KB/s'))
+            rows.push(counted(phase, 'fan-out', `${window.name} streaming KB`, streamed.bytes / 1000 / (window.ms / 1000), 'KB/s'))
             if (window.broke !== null) rows.push(counted(phase, 'fan-out', `${window.name} broke`, 1, 'n', window.broke.slice(0, 80)))
           }
           if (amplification === undefined)
@@ -1063,6 +1071,8 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
       }).pipe(
         Effect.scoped,
         Effect.provide(runtimeWith(github)),
+        // The time, where the run counts its reads: every fiber's clock, made from this one's.
+        (effect) => (counting === undefined ? effect : counting.clock(effect)),
         // Its store goes once the runtime has closed it: hundreds of MB at the person's size.
         Effect.ensuring(Effect.sync(() => rmSync(dirname(store), { recursive: true, force: true }))),
       )

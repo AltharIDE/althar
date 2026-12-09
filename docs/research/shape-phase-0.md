@@ -12,30 +12,37 @@ nothing else at work.
 
 ## In short
 
-- **0.1 Commits.** The plan's 12,000 a second at NORMAL holds for SQLite
-  alone (13,259). Through the store's own layer a commit costs 144 µs:
+- **0.1 Commits.** SQLite alone took 13,259 a second at NORMAL, near the
+  plan's 12,000, but with the file locked exclusively, as the live writer
+  doesn't lock it; the rerun without that lock is to come. Through the
+  store, approximately as the runtime writes, a commit costs 144 µs:
   4,577 a second at NORMAL, 3,305 at FULL. With the disk busy, FULL falls
   to 570, at 20 ms p99. No commit took a second; `fullfsync` can't be
   measured here, and the bench runs on a Mac as it is.
 - **0.2 Per agent.** A scripted agent at work makes about 550 commits and
   480 change rows a minute, 70% of them `thread_item`. At 160 agents
-  each makes a third of that, as the runtime slows them. SQL for a
+  each makes a little over a quarter of what it made at 8 in the same run,
+  as the runtime slows them. SQL for a
   person's own store is below.
-- **0.3 A card's reads.** The time is the busiest, about 20 reads a card.
+- **0.3 A card's reads.** The time is the busiest, at least 20 reads a
+  card (a lower bound; the recount is to come).
   Five reads the log doesn't hold: the time, Sessions' state in memory, a
   pull request about to open, Busy's places and workers, and git. A git
-  look at 300,000 files takes 0.2 to 0.4 s a command, 0.7 s under load.
-- **0.5 A project in memory.** 8,000 to 9,000 objects: 3 to 4 MB of JSON,
-  5 to 6.5 MB of heap. Items are nearly 90% of it; a project's tasks and
-  cards are under 0.5 MB. Objects load in 27 to 59 ms; today's queries
-  take 30 s for the same.
-- **0.7 A team's size.** Today's runtime doesn't hold 160 agents on 4
-  cores, on one project or ten. It breaks the budgets at 8, and past 80
-  it makes no more progress, at about 200 commits a second. The writer
-  isn't the limit; working cards out again and the windows' reads are.
+  look at 300,000 files takes 0.2 to 0.4 s a command, 0.7 s under load;
+  the runtime runs about 0.34 a tool call of each of a look's commands.
+- **0.5 A project in memory.** The run's project is 7,920 objects: 2.67
+  MB of JSON, 4.6 MB of heap. Items are 87% of it; its tasks and cards
+  are 327 KB. Objects load in 22 ms; today's queries take 5.1 s for the
+  same, and 30 s for a project of 164 open tasks.
+- **0.7 A team's size.** On 4 cores, with the scripted agents on the
+  runtime's own thread, today's runtime breaks the budgets at 8 agents,
+  and past 80 it makes no more progress, at about 200 commits a second,
+  on one project or ten. The writer isn't the limit. How much of the
+  rest is the windows' reads and cards worked out again, and how much
+  the agents' own work on the same thread, is for the rerun to price.
 - **Sync 0.1.** A change reaches a window in about 25 ms. A screen shows
-  it 0.1 to 6 s later, as it reads the screen again. Each window sends
-  about 2.2 MB a minute of the feed, and each window up to 4 adds 3.4 s
+  it 0.1 to 6 s later, as it reads the screen again. Each window is sent
+  about 2.3 MB a minute of the feed, and each window up to 4 adds 3.4 s
   of read time a second to the runtime. At 8 windows it saturates.
 
 ## How it was run
@@ -47,12 +54,15 @@ nothing else at work.
   2,000, and a million changes. This note adds to it:
   - `ALTHAR_RAMP`: agents at work in steps (say `8,20,40,80,160`), each held
     `ALTHAR_RAMP_SECONDS`. A rename, a board and a task opened again are
-    timed once a second meanwhile, or those `ALTHAR_RAMP_PROBES` names.
+    timed at most once a second meanwhile, each after the one before
+    answered, or those `ALTHAR_RAMP_PROBES` names.
     `ALTHAR_PHASES=` (empty) runs the ramp alone.
   - `ALTHAR_PROJECTS`: projects the agents share, as evenly as they go.
-  - `ALTHAR_PLACES`: the places among agents at work. A machine gives at
-    most 16 (`MOST_AT_ONCE`), so 160 agents need it. The run lifts the cap
-    with a mock; the runtime is unchanged.
+  - `ALTHAR_PLACES`: the places among agents at work. The tests' roomy
+    machine gives 16, Althar's most (`MOST_AT_ONCE`); the run lifts the cap
+    with a mock, and the runtime is unchanged. Whether 160 agents need it
+    isn't shown: places are taken as an agent starts, and a run with 12
+    agents and 4 places had 10.7 in a turn at once.
   - `ALTHAR_COUNT_READS=1`: every read a screen makes of Sessions, Busy,
     Changes and the time, by the module that made it
     (`tests/real/cardReads.ts`).
@@ -69,6 +79,11 @@ nothing else at work.
   and named it by a count of that page, so the coordinator took a new plan
   for an old one. It now names each past every task of the project and
   finds it by its id (`tests/real/seed.ts`).
+- **Each command below gives its settings.** A setting it doesn't give
+  comes from `packages/runtime/test-results/responsiveness-run.json`, where
+  that file is, before the run's own default: remove it first.
+- **Units are decimal:** a KB is 1,000 bytes and an MB 1,000,000. The
+  one binary size, the disk load's 32 MiB, says so.
 - Neither the benches nor the runs are in CI. Each has its own Vitest
   config, as the responsiveness run already had.
 
@@ -78,15 +93,23 @@ nothing else at work.
 commit changes one thread item and writes its change, as a streamed chunk
 does. Two ways:
 
-- **SQLite alone:** node:sqlite with the store's settings (WAL,
-  `locking_mode = EXCLUSIVE`, foreign keys). Each commit is the item's
-  update, its `change_log` row and `change_log_of` row, between `BEGIN
-  IMMEDIATE` and `COMMIT`.
-- **Through the store:** the same change through `@effect/sql`'s
-  `withTransaction` and the ledger's `notify`, as the runtime writes.
+- **SQLite alone:** node:sqlite with WAL and foreign keys. Each commit is
+  the item's update, its `change_log` row and `change_log_of` row, between
+  `BEGIN IMMEDIATE` and `COMMIT`. These figures were taken with
+  `locking_mode = EXCLUSIVE`, which the runtime's live writer doesn't use:
+  only the migrations hold the file exclusively, the writer runs beside
+  the read lane's readers (`database.ts`), and the runtime's ownership is
+  a lock on `althar.sqlite.owner`. The bench now opens a reader beside the
+  writer, as the read lane does, and no exclusive lock; its rerun is to
+  come, and may be slower.
+- **Through the store:** the same change through the store's client,
+  `withTransaction` and the ledger's `notify`, with the read lane open.
+  It is near what the runtime writes, not the same: the runtime's
+  `updateItem` also encodes the item's content, reads a tool call's
+  status and records the change (`change()`). Take it as approximate.
 
 Each ran idle, and with the disk busy as the responsiveness run's load
-makes it: two processes each writing 32 MB, syncing it and starting
+makes it: two processes each writing 32 MiB, syncing it and starting
 again, without end. The last rows add a busy loop on every core.
 
 **One change a commit:**
@@ -121,18 +144,23 @@ SQLite alone in groups of 256 took 24,817 changes a second at NORMAL and
 
 **What it says:**
 
-- **The plan's 12,000 at NORMAL holds,** for SQLite alone: 13,259. Its
-  3,600 at FULL is low for SQLite alone (7,306) and right for a commit
-  through the store (3,305).
-- **The store's own layer costs more than the sync.** Through `@effect/sql`
-  and the ledger, a commit takes 144 µs to SQLite's 37 µs. That is the
-  ceiling a single writer meets first, at about 4,600 a second.
+- **SQLite alone, locked exclusively, took 13,259 a second,** near the
+  plan's 12,000. Whether that holds as the live writer locks the file is
+  for the rerun. The plan's 3,600 at FULL is close to a commit through the
+  store (3,305).
+- **A commit through the store took 144 µs, the bare statements 37 µs.**
+  The difference is the client, the ledger's statements as the store makes
+  them, Effect, and whatever the exclusive lock saved the bare case; this
+  run can't tell them apart. About 4,600 a second through the store is the
+  ceiling measured for one writer.
 - **A busy disk hurts FULL most:** 570 a second, 20 ms at p99. NORMAL keeps
   2,925. With the cores busy too, NORMAL falls to 1,703 and its longest
   commit is 89 ms.
-- **No commit took a second here.** The longest was 102 ms. The plan's "up
-  to a second" came from a Mac, with `fullfsync`, which this container
-  can't do. It is not confirmed or refuted here.
+- **No commit took a second here.** With one change a commit, the longest
+  was 102 ms (SQLite alone, NORMAL, disk and cores busy); in groups of
+  256, 131.7 ms alone and 123.7 ms through the store. The plan's "up to a
+  second" came from a Mac, with `fullfsync`, which this container can't
+  do. It is not confirmed or refuted here.
 - **Groups pay at FULL under load:** from 494 to 4,215 changes a second at
   256 a group, but each commit then takes 56 ms. Idle, groups past 64 gain
   nothing.
@@ -175,9 +203,9 @@ store's spans: a transaction that wrote, or a write outside one.
 
 | Per agent at work, a minute | |
 |---|---:|
-| Commits | 546 |
-| of them, transactions that wrote | 457 |
-| of them, writes outside a transaction | 90 |
+| Commits | 548 |
+| of them, transactions that wrote | about 457 |
+| of them, writes outside a transaction | about 90 |
 | Change log rows | 483 |
 | `thread_item` | 343 |
 | `user_input` | 55 |
@@ -188,8 +216,8 @@ store's spans: a transaction that wrote, or a write outside one.
 | `external_link` | 2 |
 
 Read-only transactions, 1,100 in the 45 seconds, are left out.
-`mutation_receipt` and some of `task` are the run's own rename, once a
-second. In all, 8 agents made 73 commits and 64 change log rows a second.
+`mutation_receipt` and some of `task` are the run's own rename, made at
+most once a second, each after the one before answered. In all, 8 agents made 73 commits and 64 change log rows a second.
 
 How the rate holds with more agents is in [0.7](#07-a-runtime-at-a-teams-size).
 
@@ -201,8 +229,9 @@ cd packages/runtime && ALTHAR_WINDOWS=1 ALTHAR_PHASES=idle ALTHAR_REPEATS=1 \
   ALTHAR_RAMP_SECONDS=45 bun run test:responsiveness
 ```
 
-The "per agent" and "store" rows of `test-results/responsiveness-run.json`
-hold it.
+The "per agent" and "store" rows of the results,
+`test-results/responsiveness.json` unless `ALTHAR_RESPONSIVENESS_OUT`
+says, hold it.
 
 ### On a person's own store
 
@@ -216,7 +245,9 @@ A dogfood store wasn't available here. A person can measure their own.
 - Or under `ALTHAR_PROFILE`, where it is set. A profile from before the
   rename has `charrette.sqlite` in `Charrette`.
 
-Althar holds the store with an exclusive lock while it runs. Quit Althar
+While Althar runs it holds an exclusive lock on `althar.sqlite.owner`,
+not on the store: the store is in WAL, and a reader can open it, as
+`sqlite3 -readonly althar.sqlite`. To read a store at rest, quit Althar
 first, or copy `althar.sqlite` and `althar.sqlite-wal` together and open
 the copy. `change_log` is never pruned, so it holds the store's whole
 history.
@@ -297,8 +328,20 @@ out a second):
 
 A thread's screen read Sessions and Changes too, under one a second each.
 
-With the machine busy as well, every read fell by half or more, as fewer
-cards were worked out (8 a second).
+With the machine busy as well (the run's load phase), 6.9 cards were
+worked out a second, against 15.2 in its idle phase and 21 in this step.
+Most reads fell with them, by half or more against the idle phase.
+`changes.aheadOfOpen` rose instead, from 1.8 a second here to 5.3.
+
+**The time's row is a lower bound.** The count takes the module from the
+stack as the read is made. A read of the time made through an effect
+(`Clock.currentTimeMillis`, `DateTime.now`, the domain's `now`) runs after
+its generator has yielded, with no module of `read/queries` on the stack,
+so it went uncounted: among them `boardProjections.ts`, `cardWatcher.ts`,
+`home.ts`, `thread.ts` and `workers.ts`. Only the direct reads of
+`standsOn.ts` and the cards' `timeNow` were counted. The count now falls
+back on the reading fiber's span, and wraps the clock for the whole
+runtime; the recount is to come.
 
 **Busy is read only for a task that waits.** A card asks for the places
 and the line only where its task waits for a place. In these runs places
@@ -312,7 +355,8 @@ Busy wasn't measured.
 --numstat` against the base, `git diff --name-only HEAD` and `git
 ls-files --others`. A read shares its looks among its cards, and a card
 kept between reads is served only after its looks are taken again and
-found the same. With 8 agents at work the runtime spawned, a second:
+found the same. With 8 agents at work, one window and the edge (sync
+0.1's one-window run, 46 seconds), the runtime spawned, a second:
 
 | Git command | A second |
 |---|---:|
@@ -320,6 +364,15 @@ found the same. With 8 agents at work the runtime spawned, a second:
 | `diff HEAD` and `ls-files` (a card's uncommitted and new files) | 3.8 each |
 | `add`, `write-tree`, `commit-tree` (a turn's checkpoint) | 2.6 each |
 | `merge-base` and `diff <base>` (a card's files) | 2.2 each |
+
+**Per tool call:** the run started 64 turns of 8 tool calls, about 512
+tool calls. It spawned `diff HEAD` and `ls-files` 176 times each, about
+0.34 a tool call; `rev-parse HEAD` 240 times, about 0.47; and a
+checkpoint's three commands 120 times each, about 1.9 a turn. A card's
+look follows a change, not a tool call, so this is a rate, not a rule.
+At 300,000 files, a look's two commands for what isn't committed (196 +
+285 ms) come to about 0.16 s of git a tool call idle, and 0.22 s under
+load.
 
 **What each git look takes on a large repository** (warm cache, 7 runs
 each, the median, then the median with the disk and every core busy, in
@@ -378,66 +431,76 @@ slower; Busy's reads, which need a task waiting to start its agent.
 **What:** the run's project read as objects: the project, its tasks, a
 card for each, every item of every thread a screen can open, and its
 notes. Each was read through today's queries, as the window reads it, and
-encoded as JSON. They were then written to a table of objects (kind, id,
+encoded as JSON. A coordinator's `task` item comes from today's read with
+its task's whole card (`cardOf`, `thread.ts`); it is held as a client
+store would hold it, naming its task, with the card counted once among
+the cards. They were then written to a table of objects (kind, id,
 revision, body), and loaded back from it five times. The heap they take
 was weighed after a forced collection, as the middle of three.
+
+**A project with 11 open tasks** (the run's own, with a million changes):
 
 | Kind | Objects | JSON | Mean | Largest | On the heap |
 |---|---:|---:|---:|---:|---:|
 | Project | 1 | 0.5 KB | 465 B | 465 B | 1.9 KB |
-| Tasks | 400 | 116 KB | 289 B | 335 B | 156 KB |
-| Cards | 400 | 212 KB | 531 B | 1.6 KB | 243 KB |
-| Items | 7,103 | 2.70 MB | 380 B | 1.7 KB | 3.96 MB |
+| Tasks | 400 | 115 KB | 289 B | 335 B | 155 KB |
+| Cards | 400 | 211 KB | 527 B | 1.6 KB | 241 KB |
+| Items | 7,079 | 2.33 MB | 329 B | 698 B | 3.56 MB |
 | Notes | 40 | 9.6 KB | 241 B | 241 B | 12 KB |
-| **All** | **7,944** | **3.03 MB** | | | **5.0 MB** |
+| **All** | **7,920** | **2.67 MB** | | | **4.6 MB** |
 
-The items are those of 27 threads: the long task's 5,000, the
-coordinator's 2,000 and the rest. 11 review threads, of one item each,
-can't be read through a task's thread and were left out. The 40 notes were
-added for the measure; the run makes none.
+The items are those of 23 threads: the long task's 5,000, the
+coordinator's 2,000, of which 678 name a task, and the rest. 11 review
+threads, of one item each, can't be read through a task's thread and were
+left out. The 40 notes were added for the measure; the run makes none.
 
-The same measure on a project with 164 open tasks rather than 15 (the
-160-agent run's, before its agents started, with 100,000 changes):
+| Load | Time |
+|---|---:|
+| Through today's queries | 5.1 s |
+| of it, the cards | 2.1 s |
+| of it, every thread's items | 3.0 s, the coordinator's 1.9 s of it |
+| From the table of objects, decoded | 22 ms (17 to 23) |
+| The table on disk | 4.2 MB |
 
-| Kind | Objects | JSON | On the heap |
-|---|---:|---:|---:|
-| Tasks | 400 | 123 KB | 170 KB |
-| Cards | 400 | 380 KB (mean 949 B) | 443 KB |
-| Items | 8,149, of 328 threads | 3.71 MB | 5.23 MB |
-| **All**, with the project and notes | **8,990** | **4.22 MB** | **6.5 MB** |
+The machine was shared with another helper's tests during this recount,
+so its times are rough.
 
-**Load time:**
-
-| Project | Through today's queries | Cards of it | Items of it | From the table of objects | The table on disk |
-|---|---:|---:|---:|---:|---:|
-| 15 open tasks | 7.3 s (counting on) | 3.1 s | 4.2 s | 27 ms (26 to 28) | 4.8 MB |
-| 164 open tasks | 30.2 s | 6.4 s | 23.8 s | 59 ms (37 to 61) | 7.7 MB |
-
-The first was read during a counting run, so its time through the
-queries is high by an unknown part. The second wasn't.
+**Before the recount,** each coordinator `task` item held its whole card.
+The figures were then 7,944 objects and 3.03 MB of JSON for this project,
+and 8,990 objects, 4.22 MB of JSON and 6.5 MB of heap for the 160-agent
+run's project, with 164 open tasks, whose cards averaged 949 B. That
+project's recount is to come, with its 0.7 rerun. Read through today's
+queries, before its agents started, it took 30.2 s (6.4 s of cards, 23.8
+s of items); from the table of objects, 59 ms.
 
 **What it says:**
 
-- **A project the size of the run's is 3 to 4 MB of JSON and 5 to 6.5 MB of
-  heap.** The heap is about 1.6 times the JSON. A phone can hold it whole;
-  so can a window, for a few projects.
-- **Items are 88 to 89% of it.** A thread's items are what a client's store
-  must bound, as the sync plan's lazy pages do. Cards, tasks and the
-  project together are 330 to 500 KB: every open card of a project fits
-  in memory on any client.
-- **An open card is about twice the size of a settled one** (949 B to 531
-  B on average): its change, its checks and its places.
-- **Loading objects is about 500 times faster than reading through
-  today's queries:** 59 ms to 30 s. The queries work every card out
-  again, with its git look, and read every thread page by page.
+- **The run's project is 2.7 MB of JSON and 4.6 MB of heap.** The heap is
+  about 1.7 times the JSON. A phone can hold it whole; so can a window, for
+  a few projects.
+- **Items are 87% of it.** A thread's items are what a client's store must
+  bound, as the sync plan's lazy pages do. Cards, tasks and the project
+  together are 327 KB: every card of a project fits in memory on any
+  client.
+- **A project with more open tasks has larger cards:** 949 B on average
+  with 164 open, against 527 B with 11: an open card carries its change,
+  its checks and its places.
+- **Loading objects is two orders of magnitude faster than reading
+  through today's queries:** 22 ms to 5.1 s here, 59 ms to 30 s for the
+  larger project. The queries work every card out again, with its git
+  look, and read every thread page by page.
 
 **Command:**
 
 ```sh
-cd packages/runtime && ALTHAR_OBJECTS=1 bun run test:responsiveness
+cd packages/runtime && ALTHAR_OBJECTS=1 ALTHAR_PHASES= ALTHAR_AGENTS=8 \
+  ALTHAR_WINDOWS=2 ALTHAR_REPEATS=1 ALTHAR_PRESSES=1 ALTHAR_SHIPS=1 \
+  ALTHAR_DONES=1 bun run test:responsiveness
 ```
 
-`ALTHAR_NOTES` (40) sets the notes it adds.
+`ALTHAR_PHASES=` stops it after the objects and a quiet read of each
+screen; it takes about a minute. `ALTHAR_NOTES` (40) sets the notes it
+adds.
 
 **Not measured:** a phone's heap (Hermes), which isn't V8's; a
 project with more than one long thread; the client store's indexes.
@@ -446,13 +509,25 @@ project with more than one long thread; the client store's indexes.
 
 **What:** 160 scripted agents, each on a task of its own, given work in
 steps of 8, 40, 80 and 160, each step held 30 seconds. Two windows and the
-edge followed the feed, and a rename was timed once a second. First on one
+edge followed the feed, and a rename was timed at most once a second. First on one
 project, then across ten in one runtime. The store was the run's, with
 100,000 changes rather than a million, to keep seeding the 160 tasks to
 about 8 minutes. The places were lifted to 170 (`ALTHAR_PLACES`).
 
 The budgets (`tests/real/budgets.ts`): a call's p95 within 100 ms, the
 event loop's p99 within 50 ms and its longest within 100 ms.
+
+The scripted agents use the in-process transport (`InProcess`): their
+timers, their streamed chunks and the writes they cause run on the
+runtime's own event loop, the one measured. Real agents run in processes
+of their own, and only their writes would land there. So the loop's and
+the calls' figures below are of the runtime and its agents together.
+
+"A change heard" and "Projects shown" are the first window's; the
+second's were within about 10% at the median. "Coordinator shown" and
+"Projects shown" include changes carried from the step before (see
+[Sync 0.1](#sync-01-the-desktops-part)), which is why they pass a step's
+30 seconds.
 
 **One project, 163 open tasks:**
 
@@ -503,10 +578,11 @@ load.
 
 **What it says:**
 
-- **Today's runtime doesn't hold 160 agents on 4 cores, on one project or
-  across ten.** It breaks the budgets at 8 agents already: the loop's p99
-  is 109 to 114 ms and a rename's p95 180 to 312 ms. With the project of
-  15 open tasks it was 70 ms and 109 ms (sync 0.1).
+- **As measured, 160 agents on 4 cores miss every budget, on one project
+  or across ten,** and so do 8: the loop's p99 is 109 to 114 ms and a
+  rename's p95 180 to 312 ms at 8. With the project of 15 open tasks it
+  was 70 ms and 109 ms (sync 0.1). The agents' own work is on the measured
+  loop, so this is an upper bound on what the runtime alone would show.
 - **It slows rather than fails.** Past about 80 agents it makes no more
   progress: about 200 commits and 235 change rows a second in all. Of 160
   agents given work, 62 to 70 are in a turn at once; each makes about a
@@ -514,7 +590,9 @@ load.
 - **The store isn't the limit.** 200 commits a second is a twentieth of
   what one writer commits through the store (0.1). The time goes to the
   runtime's one thread: working cards out again, with their git looks,
-  and the windows' reads, which wait for a store reader (the runtime
+  the windows' reads, which wait for a store reader, and the scripted
+  agents' own timers and chunks, which share it. This run can't say how
+  it divides among them (the runtime
   logged "A read waited for room on a store reader" 48 times on one
   project and 47 across ten).
 - **Open cards are what costs most.** A board of 163 open cards takes
@@ -528,6 +606,9 @@ load.
   rows are 58 to 78% of the change log at every step. A Rust writer would
   speed what isn't the bottleneck. Whether a runtime then holds 160 is for
   0.7 to measure again after 1.2.
+- **The agents' share is to be priced.** A rerun is to hold each step a
+  second time with the windows closed, and with the agents' load alone
+  on the loop; what the windows add is the difference.
 
 **Commands:**
 
@@ -558,20 +639,38 @@ each window the run counts:
 - **reads per change:** API reads it made, over the changes it heard;
 - **bytes a minute:** the feed's events it was sent, and the answers to
   its reads;
-- **heard:** from a change's commit (`change_log.changed_at`) to the
-  window hearing it;
+- **heard:** from when the change was noted (`change_log.changed_at`,
+  which the ledger stamps as it notes the change, before its commit) to
+  the window hearing it;
 - **shown:** from the first change a screen hadn't shown to the answer of
   the read that shows it. It includes the window's own pacing: it gathers
   changes for 60 ms, and reads each screen one at a time.
 
-**Per window** (the project's screen; the thread's window in brackets):
+**Per window** (the first window, on the project's screen; the reads of
+the second, on the thread, in brackets). "Heard" and "Shown: projects"
+are the slowest window's, by its median; the other columns are the
+first window's. Bytes were counted as the JSON's characters, which are
+near its bytes, as it is nearly all ASCII; the harness now counts bytes.
 
 | Windows | Reads per change | KB a minute: sent, read | Heard, median / p95 | Shown: projects | Shown: coordinator | Shown: board |
 |---:|---:|---|---|---|---|---|
-| 1 | 0.17 | 2,372, 2,484 | 25 / 99 ms | 136 / 272 ms | 1.2 / 2.2 s | 1.7 / 4.7 s |
-| 2 | 0.17 (0.05) | 2,223, 2,160 (1,124) | 26 / 118 ms | 161 / 318 ms | 1.4 / 2.5 s | 2.2 / 4.0 s |
-| 4 | 0.13 (0.05) | 2,157, 1,285 (1,097) | 27 / 93 ms | 190 / 416 ms | 1.3 / 2.9 s | 4.4 / 6.8 s |
-| 8 | 0.09 (0.03) | 1,603, 627 (979) | 47 / 223 ms | 552 / 2,047 ms | 2.7 / 8.0 s | 6.4 s |
+| 1 | 0.17 | 2,429, 2,544 | 25 / 99 ms | 136 / 272 ms | 1.2 / 2.2 s | 1.7 / 4.7 s |
+| 2 | 0.17 (0.05) | 2,276, 2,212 (1,151) | 26 / 110 ms | 161 / 287 ms | 1.4 / 2.5 s | 2.2 / 4.0 s |
+| 4 | 0.13 (0.05) | 2,209, 1,316 (1,123) | 27 / 93 ms | 190 / 390 ms | 1.3 / 2.9 s | 4.4 / 6.8 s |
+| 8 | 0.09 (0.03) | 1,642, 642 (1,002) | 47 / 191 ms | 552 / 2,044 ms | 2.7 / 8.0 s | 6.4 s, one read |
+
+At 8 windows the first window's board answered once in the 45 seconds,
+so its figure is one read. The thread's window was shown one change in
+every run, so its "shown" is one sample, and is left out.
+
+**Shown times carried across steps.** A change a screen hadn't shown when
+a step began was counted when the next step's read showed it, measured
+from the change. In these runs the ramp's one step follows the idle
+phase, which changes little, so few carried over; in 0.7's steps it lengthens the
+coordinator's and the projects' times, which is how the coordinator
+"shows" in 83 s in a 30-second step. The harness now counts only changes
+heard in the step (`tests/real/window.ts`); 0.7's rerun is to say how
+much it moved.
 
 The edge read under one read in a hundred changes, and showed the home 3
 to 6 seconds after a change.
@@ -598,11 +697,14 @@ they pass a second a second.
 - **Each window adds about 3.9 read calls a second and 3.4 s of read time
   a second,** up to 4. At 8 the runtime saturates: read time triples,
   commits fall by a quarter, and the agents slow with them.
-- **Bytes are dominated by the feed:** about 2.2 MB a minute a window,
+- **Bytes are dominated by the feed:** about 2.3 MB a minute a window,
   some 600 bytes a change, whatever the window shows. Reads add 0.6 to 2.5
   MB a minute. A store of objects would read none of this again.
 - The thread's window was on the long task, which isn't at work, so its
   "shown" is of one change. A window on a thread at work wasn't measured.
+- **"Heard" includes the commit.** It starts as the ledger notes the
+  change, before the transaction commits, so it is the commit and the
+  feed together.
 
 **Command** (for 1, 2, 4 and 8):
 

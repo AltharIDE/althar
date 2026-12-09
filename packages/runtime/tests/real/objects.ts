@@ -84,6 +84,15 @@ const wholeThread = (
     return { items, pages }
   })
 
+/**
+ * An item as a client store holds it. A coordinator's `task` item comes from its read with its task's whole card
+ * (thread.ts `cardOf`); held, it names the task, and the card is one object among the cards.
+ */
+const referenced = (item: { readonly id: string; readonly sequence: number }): unknown => {
+  const { kind, content, ...rest } = item as { readonly kind?: string; readonly content?: { readonly taskId?: string } }
+  return kind === 'task' ? { ...rest, kind, taskId: content?.taskId } : item
+}
+
 /** Notes for the project, as the coordinator keeps them, where it has none: so many, of a sentence or two each. */
 export const noted = (projectId: string, actorId: string, count: number) =>
   Effect.gen(function* () {
@@ -134,7 +143,10 @@ export const objects = (projectId: string, coordinatorThread: string) =>
     let pages = 0
     /** Threads no screen's read reads whole (a review's, a helper's): their items, left out, by how many. */
     const unread: Array<{ readonly threadId: string; readonly items: number }> = []
+    /** The coordinator's thread alone, whose read works out the card of each of its `task` items again. */
+    let coordinatorMs = 0
     for (const { threadId, n } of threads) {
+      const reading = performance.now()
       const whole = yield* Effect.option(
         wholeThread((before) =>
           threadId === coordinatorThread
@@ -146,8 +158,9 @@ export const objects = (projectId: string, coordinatorThread: string) =>
         unread.push({ threadId, items: n })
         continue
       }
+      if (threadId === coordinatorThread) coordinatorMs = since(reading)
       pages += whole.value.pages
-      for (const item of whole.value.items) made.push({ kind: 'item', id: item.id, value: item })
+      for (const item of whole.value.items) made.push({ kind: 'item', id: item.id, value: referenced(item) })
     }
     took.item = since(began)
     began = performance.now()
@@ -223,6 +236,8 @@ export const objects = (projectId: string, coordinatorThread: string) =>
         heapBytes: weigh(gc, load),
         storeBytes: statSync(file).size,
         throughQueriesMs: throughQueries,
+        coordinatorMs,
+        cardsInItems: made.filter((one) => one.kind === 'item' && (one.value as { kind?: string }).kind === 'task').length,
         fromObjectsMs: { p50: Math.round(loads[2] ?? 0), min: Math.round(loads[0] ?? 0), max: Math.round(loads.at(-1) ?? 0) },
       }
     } finally {

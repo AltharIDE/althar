@@ -29,8 +29,10 @@ import { WebCrypto } from '../support'
  * idle, and with every core and the disk busy as the responsiveness run's load makes them (the runtime's
  * tests/real/load.ts `stress`: a process spinning on each core, and two that write 32 MB and sync it, over and over).
  * Then changes are written in groups of 1, 4, 16, 64 and 256 a transaction. Each is timed twice: through SQLite alone
- * (`node:sqlite`, the statements the ledger runs), and through the store as the runtime writes (its client, the
- * ledger, Effect's transaction).
+ * (`node:sqlite`, the statements the ledger runs, with a reader open beside the writer as the store keeps one), and
+ * through the store's client, the ledger's `notify` and Effect's transaction. Neither is the runtime's own `updateItem`,
+ * which also encodes the item's content, reads a tool call's status and records the change (`change()`): the second is
+ * near it, not it.
  *
  * Settings, from the environment: `ALTHAR_COMMIT_SECONDS` a row (3), `ALTHAR_COMMIT_BATCHES` (1,4,16,64,256),
  * `ALTHAR_COMMIT_LOADS` (idle,busy), `ALTHAR_COMMIT_WAYS` (sqlite,store), `ALTHAR_STRESS` cores and disk writers (every
@@ -131,15 +133,13 @@ type Made = Effect.Success<ReturnType<typeof made>>
 /** Through SQLite alone: the statements the ledger runs for an item's change, in transactions of `batch`, for `seconds`. */
 const throughSqlite = (store: Made, pragmas: ReadonlyArray<string>, batch: number, seconds: number) => {
   const db = new DatabaseSync(store.filename)
-  // The store's own settings (database.ts, and the client's WAL and busy wait), then the mode's.
-  for (const pragma of [
-    'PRAGMA busy_timeout = 5000',
-    'PRAGMA journal_mode = WAL',
-    'PRAGMA locking_mode = EXCLUSIVE',
-    'PRAGMA foreign_keys = ON',
-    ...pragmas,
-  ])
-    db.exec(pragma)
+  // The live writer's settings (database.ts, and the client's WAL and busy wait), then the mode's. It locks the file in
+  // the normal way: only migrations hold it exclusively, and the runtime's ownership is a lock on `althar.sqlite.owner`.
+  for (const pragma of ['PRAGMA busy_timeout = 5000', 'PRAGMA journal_mode = WAL', 'PRAGMA foreign_keys = ON', ...pragmas]) db.exec(pragma)
+  // A reader open beside it, as the store's read lane keeps them (ReadLane): the WAL's index is then shared memory.
+  const reader = new DatabaseSync(store.filename, { readOnly: true })
+  reader.exec('PRAGMA query_only = ON')
+  reader.prepare('SELECT count(*) AS n FROM thread_items').get()
   const update = db.prepare('UPDATE thread_items SET content = ?, revision = revision + 1 WHERE id = ?')
   const feed = db.prepare(`
     INSERT INTO change_log (project_id, aggregate_type, aggregate_id, aggregate_revision, changed_at, checkpoint)
@@ -161,6 +161,7 @@ const throughSqlite = (store: Made, pragmas: ReadonlyArray<string>, batch: numbe
     times.push(ms(one))
   }
   const took = ms(began) / 1000
+  reader.close()
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   db.close()
   return { times, seconds: took }

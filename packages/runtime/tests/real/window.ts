@@ -130,10 +130,14 @@ export const runWindow = (
   const add = (map: Map<string, number>, key: string, by = 1) => map.set(key, (map.get(key) ?? 0) + by)
   /** At most so many of each, between two reads of its stats, so a long run holds a sample of them rather than all. */
   const MOST = 50_000
-  const showed = (what: string, since: number | undefined) => {
-    if (since === undefined) return
+  /** The newest change heard, and that as its stats were last reset: a read for a change before then is no sample of these. */
+  let latest = -1
+  let floor = -1
+  /** A read that showed the changes from `since` on, answered `at`. */
+  const showed = (what: string, since: number | undefined, at = Date.now()) => {
+    if (since === undefined || since <= floor) return
     const list = shown.get(what) ?? []
-    if (list.length < MOST) list.push([since, Date.now()])
+    if (list.length < MOST) list.push([since, at])
     shown.set(what, list)
   }
 
@@ -150,8 +154,9 @@ export const runWindow = (
     const start = performance.now()
     try {
       const answer = await call(method, payload, aside)
-      add(readBytes, what, JSON.stringify(answer ?? null).length)
-      showed(what, since)
+      const at = Date.now()
+      add(readBytes, what, Buffer.byteLength(JSON.stringify(answer ?? null)))
+      showed(what, since, at)
       return answer
     } catch {
       add(failed, what)
@@ -310,13 +315,14 @@ export const runWindow = (
     const tag = event._tag
     const was = watched.get(tag) ?? { n: 0, bytes: 0 }
     was.n += 1
-    was.bytes += JSON.stringify(event).length
+    was.bytes += Buffer.byteLength(JSON.stringify(event))
     watched.set(tag, was)
     if (tag !== 'Changed') return
     const change = event as Changed
     const type = change.aggregateType
     add(changed, type)
     if (heardAt.length < MOST) heardAt.push([change.cursor, Date.now()])
+    latest = Math.max(latest, change.cursor)
     if (setup.kind === 'edge') {
       // The edge's own read of the home (useEdge.ts `followEdge`): a burst once, never a permission the rules answered;
       // hidden, only marked, where the app's edge reads only while it is seen.
@@ -387,6 +393,7 @@ export const runWindow = (
     }
     if (reset) {
       began = performance.now()
+      floor = latest
       reads = new Map()
       items = new Map()
       marked = new Map()
