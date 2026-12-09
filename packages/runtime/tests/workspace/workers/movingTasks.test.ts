@@ -1,9 +1,19 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+
 import type { ProjectWorker } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
+import { waitFor } from '@althar/testing'
+import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
+import type { AgentWorkerPool, WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Fiber, Option } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Option, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { workerExecution } from '../../../src/api/workerHome/execution'
 import { Instance } from '../../../src/store/instance/instance'
 import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { Plans } from '../../../src/workflow/plans/plans'
@@ -13,7 +23,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
 import { notices, runtime, tick, turns, until } from '../../support/support'
-import { withOrigin } from '../../support/workerPushes'
+import { checkoutThere, withOrigin } from '../../support/workerPushes'
 
 /*
  * A task under way moving between the home and its workers (workspace/workers/taskPlaces.ts): one move of it at a time,
@@ -81,6 +91,124 @@ const fleet = () => {
   /** The next push goes, as any does unless a test says: for one after it to fail. */
   const passPush = () => pushes.push(Effect.succeed('here' as const))
   return { workers, asked, connected, holdPush, failPush, passPush, closes }
+}
+
+/**
+ * runner-1 as it really has a task's folder: a git checkout there of the task's branch (`there`), where each command runs
+ * as a process of its own, until it ends or the home stops it, the script that sends the task's work home among them. The
+ * home reaches it as it does any worker that starts agents beside its run's own (api/workerHome's execution), so whether a
+ * move's push took all of the work is the home's own count of what runs there, not a test's word. Once the first send
+ * has gone (`afterFirstSend`), what the test says happens there, before the home hears it ended.
+ */
+const workerThere = () => {
+  const asked = { opened: 0, stopped: 0, sends: 0 }
+  let projectId = ''
+  let there = ''
+  let afterFirstSend: () => Promise<void> = async () => undefined
+  const exitOf = (outcome: AgentRunOutcome): AgentRunExit => ({
+    $typeName: 'althar.worker.v1.AgentRunExit',
+    problem: '',
+    workerBusy: false,
+    runId: `war_${'7'.repeat(32)}`,
+    outcome,
+  })
+  /** A command run there, its output said as it comes, ended by the home's stop or by itself. */
+  const run = (
+    directory: string,
+    command: string,
+    output: (bytes: Uint8Array) => void,
+    then: () => Promise<void> = async () => undefined,
+  ): WorkerManagedProcess => {
+    const child = spawn('sh', ['-c', command], { cwd: join(there, directory), detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    child.stdout.on('data', (bytes: Buffer) => output(bytes))
+    child.stderr.on('data', (bytes: Buffer) => output(bytes))
+    let stopped = false
+    const exit = new Promise<AgentManagedExit>((resolve) =>
+      child.on('close', (code) => {
+        const ended: AgentManagedExit = {
+          $typeName: 'althar.worker.v1.AgentManagedExit',
+          ...(stopped ? { outcome: AgentRunOutcome.STOPPED } : { outcome: AgentRunOutcome.EXITED, exitCode: code ?? 1 }),
+        }
+        void (stopped ? Promise.resolve() : then()).then(() => resolve(ended))
+      }),
+    )
+    return {
+      exit,
+      stop: async () => {
+        stopped = true
+        if (child.exitCode === null && child.pid !== undefined) process.kill(-child.pid, 'SIGTERM')
+        await exit
+      },
+    }
+  }
+  const pool: AgentWorkerPool = {
+    connect: () => assert.fail('No transport fixture needed'),
+    connectPreview: () => assert.fail('No transport fixture needed'),
+    wantAgents: () => {},
+    relayNames: () => {},
+    homeAddresses: () => {},
+    connected: () => [],
+    openTools: () => undefined,
+    history: () => undefined,
+    remove: () => false,
+    update: () => false,
+    cancelUpdate: () => false,
+    updateOf: () => undefined,
+    refusedFor: () => undefined,
+    retryUpdate: () => undefined,
+    stopRun: () => false,
+    keepRuns: () => undefined,
+    list: () => [
+      {
+        workerId: RUNNER_1,
+        busy: false,
+        capabilities: [{ projectId, providerId: 'codex', helperAgents: true, helperSkillFiles: true, managedCommands: true }],
+      },
+    ],
+    start: async () => {
+      asked.opened += 1
+      let ended!: (exit: AgentRunExit) => void
+      const exit = new Promise<AgentRunExit>((resolve) => {
+        ended = resolve
+      })
+      let owns = true
+      return {
+        runId: `war_${'7'.repeat(32)}`,
+        workspacePath: there,
+        toolPort: 4517,
+        output: new PassThrough(),
+        exit,
+        write: async () => undefined,
+        stop: async () => {
+          asked.stopped += 1
+          owns = false
+          ended(exitOf(AgentRunOutcome.STOPPED))
+          return exitOf(AgentRunOutcome.STOPPED)
+        },
+        ownsRun: () => owns,
+        away: () => false,
+        readPatch: async () => assert.fail('Nothing of a task’s work comes home as a patch.'),
+        startCommand: async ({ directory, command, output }) => {
+          if (!command.includes('althar-sent')) return run(directory, command, output)
+          asked.sends += 1
+          return run(directory, command, output, asked.sends === 1 ? afterFirstSend : undefined)
+        },
+      }
+    },
+  }
+  return {
+    workers: workerExecution(() => pool),
+    asked,
+    /** The task's checkout there, made from the home's copy of it, for the project it is of. */
+    checkout: (worktree: string, project: string) => {
+      projectId = project
+      there = checkoutThere(worktree)
+      return there
+    },
+    afterFirstSend: (then: () => Promise<void>) => {
+      afterFirstSend = then
+    },
+  }
 }
 
 /** A task its lead (Codex) is at work on, as `description` says, on the home; its first turn begun. */
@@ -256,6 +384,69 @@ describe('a task moving between the home and its workers', () => {
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
+
+  it.live(
+    'moves a task off a worker whose command commits after the move’s first push: the same move stops it, brings that commit home, and closes the folder',
+    () => {
+      const worker = workerThere()
+      const head = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd }).toString().trim()
+      return Effect.gen(function* () {
+        const task = yield* underWay('[lead:finish]')
+        yield* between(task.threadId)
+        const sql = yield* SqlClient.SqlClient
+        const [folder] = yield* sql<{ id: string; path: string; projectId: string }>`
+          SELECT id, path, project_id FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+        assert.isDefined(folder)
+        const { path: worktree, projectId } = folder!
+        const there = worker.checkout(worktree, projectId)
+        yield* placedOn(task.taskId, RUNNER_1)
+        // A command the person ran in its folder there, which writes and commits once it is told to, and runs on.
+        const marks = mkdtempSync(join(tmpdir(), 'althar-marks-'))
+        const ran = yield* Scope.make()
+        yield* worker.workers.startCommand!({
+          workerId: RUNNER_1,
+          projectId,
+          worktree,
+          id: `proc_${'5'.repeat(32)}`,
+          directory: '',
+          command: [
+            `while [ ! -e '${marks}/go' ]; do sleep 0.05; done`,
+            "printf 'later' > later.txt",
+            'git add later.txt',
+            'git -c user.name=Worker -c user.email=worker@althar.test commit -qm Later',
+            `echo $$ > '${marks}/committed'`,
+            'exec sleep 600',
+          ].join('\n'),
+          output: () => undefined,
+          opening: Effect.succeed({ workspaceId: folder!.id, worktree, providerId: 'codex', toolPort: 3200 }),
+        }).pipe(Scope.provide(ran))
+        // It commits just as the move's first push has gone: that push took the work as it was before.
+        worker.afterFirstSend(async () => {
+          writeFileSync(join(marks, 'go'), '')
+          await waitFor(() => existsSync(join(marks, 'committed')))
+        })
+        const before = head(worktree)
+        assert.strictEqual((yield* move(task.taskId, 'home')).kind, 'placed')
+        // The move stopped it, sent the work again with nothing running there, and so brought its last commit home.
+        assert.strictEqual(worker.asked.sends, 2)
+        const last = head(there)
+        assert.notStrictEqual(last, before)
+        assert.strictEqual(head(worktree), last)
+        assert.strictEqual(readFileSync(join(worktree, 'later.txt'), 'utf8'), 'later')
+        const pid = Number(readFileSync(join(marks, 'committed'), 'utf8').trim())
+        assert.throws(() => process.kill(pid, 0))
+        // Then the folder closed there, and the task runs here.
+        yield* until(
+          Effect.sync(() => worker.asked.stopped),
+          (stopped) => stopped === 1,
+        )
+        assert.isFalse(worker.workers.holds?.({ workerId: RUNNER_1, projectId, worktree }))
+        assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+        assert.isTrue((yield* notices(task.threadId)).some((notice) => String(notice['title']).includes('stopped with the move')))
+        yield* Scope.close(ran, Exit.void)
+      }).pipe(Effect.provide(runtime(':memory:', {}, { workers: worker.workers })))
+    },
+  )
 
   it.live('holds what the person says while the task moves, and takes it up where the task is once it has', () => {
     const { workers, asked, holdPush } = fleet()
