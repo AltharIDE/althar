@@ -65,7 +65,11 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection or a short sleep of the home.',
+        text: 'Workers get a task’s code from your code host, then review it and push its branch themselves, with your sign-in lent to them.',
+      },
+      {
+        kind: 'new',
+        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection or however long the home is away.',
       },
       {
         kind: 'new',
@@ -133,6 +137,10 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
+        text: 'A merge you ask a lead or the coordinator for uses GitHub’s auto-merge where the repository allows it, and waits for required checks that haven’t started.',
+      },
+      {
+        kind: 'improved',
         text: 'A plan’s reviewer stays as planned, and Althar never picks one that’s signed out.',
       },
       {
@@ -185,7 +193,11 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A worker updates once its tasks are done, and steps back where a new release doesn’t stay up; a home keeps workers a version behind it.',
+        text: 'A worker moves to your Althar’s release once its tasks are done, or at once with Update anyway; one already on 0.4.0 needs this version of Althar.',
+      },
+      {
+        kind: 'improved',
+        text: 'The load popover shows each worker’s CPU, memory and agents.',
       },
       {
         kind: 'improved',
@@ -212,8 +224,20 @@ const WRITTEN: readonly Release[] = [
         text: 'Althar’s log says why an agent didn’t start, on a worker too.',
       },
       {
+        kind: 'improved',
+        text: 'Every compaction line says its token counts.',
+      },
+      {
         kind: 'fixed',
         text: 'Codex reviewers’ reports reach Althar again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task whose work merged on your code host settles as done, and isn’t offered a merge into a main that’s behind.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A rename that only changes a name’s case no longer fails a task on a worker.',
       },
       {
         kind: 'fixed',
