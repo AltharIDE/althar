@@ -46,7 +46,7 @@ import { commitsToShip } from '../../shared/tasks/shipping'
 import { type Choice, startOf } from '../../shared/models/models'
 import type { OutputSoFar } from '../../shared/items/handed'
 import type { Heard } from '../../shared/items/heard'
-import { isSending } from '../../shared/items/items'
+import { isSending, withHeadsOwn } from '../../shared/items/items'
 import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
 import type { Streamed } from '../../shared/thread/thread'
 import { useServices } from '../../data/Services'
@@ -437,7 +437,8 @@ export const useTask = (threadId: string): TaskModel => {
     over: (head, held) => {
       if ((head.conversationVersion ?? 1) < (held?.conversationVersion ?? 1)) return null
       if (held !== undefined && head.conversationVersion !== held.conversationVersion) return 'whole'
-      return held === undefined ? head : { ...head, items: held.items, earlier: held.earlier }
+      // The items the window holds, which the store keeps current, but the head's own, as its small change's card, as read now.
+      return held === undefined ? head : { ...head, items: withHeadsOwn(held.items, head.items), earlier: held.earlier }
     },
     whole: () => client.getThread({ threadId }),
     headOf: (snapshot) => snapshot.task,

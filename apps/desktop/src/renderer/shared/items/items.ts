@@ -109,6 +109,24 @@ export const placedInView = (view: ConversationView, sequence: number): boolean 
 export const inView = (view: ConversationView, held: ReadonlyArray<ThreadItem>, item: ThreadItem): boolean =>
   placedInView(view, item.sequence) || held.some((one) => one.id === item.id)
 
+/**
+ * Whether an item is the head's rather than the thread's: a small change's card, which the read makes from its task with
+ * each head, so it is current (read/queries/thread.ts in the runtime). The store, which holds the thread's items, never has
+ * it.
+ */
+export const ofTheHead = (item: ThreadItem): boolean => item.kind === 'small_change'
+
+/** The items held, with the head's own as a head read again has them: one it no longer has, gone. */
+export const withHeadsOwn = (held: ReadonlyArray<ThreadItem>, head: ReadonlyArray<ThreadItem>): ReadonlyArray<ThreadItem> => {
+  const own = head.filter(ofTheHead)
+  return own.length === 0 && !held.some(ofTheHead)
+    ? held
+    : mergeItems(
+        held.filter((item) => !ofTheHead(item)),
+        own,
+      )
+}
+
 /** Items by id, oldest first: what arrives replaces what was there, and the store's copy of a message, the window's. */
 export const mergeItems = (current: ReadonlyArray<ThreadItem>, incoming: ReadonlyArray<ThreadItem>): ReadonlyArray<ThreadItem> => {
   const byId = new Map(current.map((item) => [item.id, item]))

@@ -2,13 +2,14 @@ import type { ThreadItem } from '@althar/contracts'
 import { describe, expect, it } from 'vitest'
 
 import { isFinished } from '../../../../src/renderer/shared/calls/calls'
-import { mergeItems, messageMove, queuedOf, sending, unsent } from '../../../../src/renderer/shared/items/items'
+import { mergeItems, messageMove, queuedOf, sending, unsent, withHeadsOwn } from '../../../../src/renderer/shared/items/items'
 import { type Block, blocksOf } from '../../../../src/renderer/shared/thread/thread'
 import { items } from '../../../fixtures'
 
 /*
  * A thread's items as the window holds them: the person's own sends and what
- * waits its turn, and a tool call as a turn draws it.
+ * waits its turn, a small change's card, which comes with the head, and a tool
+ * call as a turn draws it.
  */
 
 const turnOf = (thread: ReadonlyArray<ThreadItem>): Extract<Block, { kind: 'turn' }> | undefined =>
@@ -77,5 +78,38 @@ describe('a tool call in a turn', () => {
       items.says('I asked which database.'),
     ])
     expect(turn?.parts.map((part) => part.kind)).toEqual(['message'])
+  })
+})
+
+describe('a small change’s card', () => {
+  /** Its card as the read makes it from its task, with the head: the store, which holds the thread's items, never has it. */
+  const card = (what: string): ThreadItem => ({
+    id: 'small-change:t1',
+    sequence: 0,
+    agentId: null,
+    createdAt: '2026-11-06T14:03:00.000Z',
+    kind: 'small_change',
+    content: {
+      taskId: 't1',
+      threadId: 'th1',
+      slug: 'the-run-menu-says-strat',
+      title: 'The Run menu says Strat',
+      lead: { agentId: 'claude-code', model: 'sonnet' },
+      skips: [],
+      steps: [{ key: 'changed', what, at: null, done: false }],
+      change: null,
+      reviewer: null,
+    },
+  })
+
+  it('is the head’s as a head read again has it, over the items the window holds, and goes where the head has none', () => {
+    const held = [card('Changing the code'), items.you('Fix the typo'), items.says('On it.')]
+    const now = withHeadsOwn(held, [card('Changed 1 line')])
+    expect(now.map((item) => item.id)).toEqual(held.map((item) => item.id))
+    expect(now[0]?.kind === 'small_change' && now[0].content.steps[0]?.what).toBe('Changed 1 line')
+    expect(withHeadsOwn(held, []).map((item) => item.kind)).toEqual(['user_message', 'agent_message'])
+    // A thread with none, as most are, is the same thread.
+    const plain = held.slice(1)
+    expect(withHeadsOwn(plain, [])).toBe(plain)
   })
 })

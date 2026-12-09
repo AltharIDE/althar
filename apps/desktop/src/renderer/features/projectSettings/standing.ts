@@ -19,7 +19,7 @@ export type Standing =
  * Althar's standing with a tracker. Where its issues name the connections
  * they are read and moved through, by those alone, as its issues go on
  * through them whoever else is signed in there: one signed out is, and one
- * removed leaves them not connected, until the same account or folder is
+ * removed leaves them not connected, until the same account or workspace is
  * connected again, which they then go through. Where they name none, by its server, as an
  * issue is read next: a connection to another server of the same product
  * doesn't count.

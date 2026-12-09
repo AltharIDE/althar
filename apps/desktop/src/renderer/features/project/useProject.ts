@@ -224,9 +224,16 @@ export const useProject = (projectId: string): ProjectModel => {
         void readWhole()
         return true
       }
-      // What moves every coordinator's head, what is connected; its cards, which move as their tasks and automations do in
-      // threads of their own, are the store's, which has them as they move.
-      if (touches(event).some((place) => place.place === 'coordinator' && place.projectId === null)) return 'head'
+      // What moves every coordinator's head, what is connected, and this one's, the project itself, as every thread of it
+      // says (its name, its rules, what it runs); its cards, which move as their tasks and automations do in threads of
+      // their own, are the store's, which has them as they move.
+      if (
+        touches(event).some(
+          (place) =>
+            (place.place === 'coordinator' && place.projectId === null) || (place.place === 'threads' && place.projectId === projectId),
+        )
+      )
+        return 'head'
       return undefined
     },
     pickStarts: false,

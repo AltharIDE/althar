@@ -11,7 +11,18 @@ import { useServices, useWatch } from '../../data/Services'
 import { caughtUp, useHeld } from '../../data/synced'
 import type { OutputSoFar } from '../items/handed'
 import type { Heard } from '../items/heard'
-import { inView, isSending, mergeItems, newestReads, queueShown, releasedReadings, sending, takenBack, unsent } from '../items/items'
+import {
+  inView,
+  isSending,
+  mergeItems,
+  newestReads,
+  ofTheHead,
+  queueShown,
+  releasedReadings,
+  sending,
+  takenBack,
+  unsent,
+} from '../items/items'
 import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../models/models'
 import type { Streamed } from '../thread/thread'
 import { type Outgoing, sentWith } from '../composer/useAttachments'
@@ -238,7 +249,8 @@ const withStored = <S extends Talk>(current: S, stored: Thread, version: number 
   // Where the part the store holds begins: before it, the store says nothing of what is gone.
   const from = view === undefined || stored.held.whole ? -Infinity : (stored.items[0]?.sequence ?? Infinity)
   const items = mergeItems(current.items, shown).flatMap((item) => {
-    if (there.has(item.id) || isSending(item.id)) return [item]
+    // The head's own, as a small change's card, are the head's to keep current: the store never has them.
+    if (there.has(item.id) || isSending(item.id) || ofTheHead(item)) return [item]
     if (item.sequence >= from) return []
     return [stored.byId.get(item.id)?.item ?? item]
   })

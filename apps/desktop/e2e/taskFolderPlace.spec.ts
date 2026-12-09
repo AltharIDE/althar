@@ -44,7 +44,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await showPanes(page, { conversation: true, board: true })
 
     await thisComputer()
-    await expect(place()).toHaveText('WorkspaceAlthar')
+    await expect(place()).toHaveText('HomeAlthar')
     await expect(
       row()
         .getByText(/(GB|TB) (free|left)$/)
@@ -84,7 +84,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await thisComputer()
     await place().click()
     await page.getByRole('menuitemradio', { name: /^~\/Althar/ }).click()
-    await expect(place()).toHaveText('WorkspaceAlthar')
+    await expect(place()).toHaveText('HomeAlthar')
     await expect(row().getByText('1 earlier folder still in ~/drive/Althar')).toBeVisible()
     await whole().screenshot({ path: 'test-results/task-folders-back.png', scale: 'css' })
   } finally {
