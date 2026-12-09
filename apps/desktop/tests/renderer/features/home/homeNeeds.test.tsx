@@ -4,13 +4,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type HomeCall, type HomeTask } from '@althar/contracts'
 
+import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { refOf } from '../../../../src/renderer/features/home/glance'
 import { HomeView } from '../../../../src/renderer/features/home/HomeView'
 import { briefOf, needLineOf, needsOf } from '../../../../src/renderer/features/home/needs'
 import { useHome } from '../../../../src/renderer/features/home/useHome'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
 import { card, change, fakeClient, home, project } from '../../../fixtures'
-import { withServices } from '../../../render'
+import { servicesFor, withServices } from '../../../render'
 
 /*
  * What the home says waits on the person where its other tests don't go: a
@@ -169,6 +170,26 @@ describe('findings a trusted review bot left held for want of rounds', () => {
     // Acknowledged on the press, before the runtime answers.
     expect(screen.getByText('Sent to the lead.')).toBeTruthy()
     await waitFor(() => expect(client.answerBotHold).toHaveBeenCalledWith({ taskId: 't1', hold: 'link-1:abc', answer: 'again' }))
+  })
+
+  it('shows the buttons again for the next hold of a task, after the first was left', async () => {
+    const needFor = (hold: string) =>
+      needsOf({
+        calls: [],
+        ready: [task({ kind: 'change', change: change({ draft: false }), botsHeld: line, botHold: hold })],
+        refs,
+        agentName,
+      })[0]!
+    const { client } = fakeClient()
+    const handlers = { onOpen: vi.fn(), onAnswer: vi.fn(), onNext: vi.fn() }
+    const services = servicesFor(client)
+    const shown = render(<ServicesProvider value={services}>{needLineOf(needFor('link-1:abc'), handlers)}</ServicesProvider>)
+    await userEvent.click(screen.getByRole('button', { name: 'Leave them' }))
+    expect(screen.getByText('Left.')).toBeTruthy()
+    // Its other pull request's hold, on the same task's line: not the first one's "Left."
+    shown.rerender(<ServicesProvider value={services}>{needLineOf(needFor('link-2:def'), handlers)}</ServicesProvider>)
+    expect(screen.queryByText('Left.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Let the lead take another' })).toBeTruthy()
   })
 
   it('offers no answer for a hold it can’t name', () => {

@@ -1849,8 +1849,8 @@ export const TaskCard = Schema.Struct({
    */
   checksBack: Schema.optional(Schema.NullOr(Schema.String)),
   /**
-   * Ready, with findings of a review bot the project trusts held back because its pull request is out of rounds
-   * (code-hosts § Review and triage bots): the one line Needs you says. Answered with AnswerBotHold.
+   * With findings of a review bot the project trusts held back because its pull request is out of rounds, in whatever phase
+   * its lead is in (code-hosts § Review and triage bots): the one line Needs you says. Answered with AnswerBotHold.
    */
   botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
   /** Which hold `botsHeld` says, for the answer to carry: refused where what waits has changed since the card was drawn. */

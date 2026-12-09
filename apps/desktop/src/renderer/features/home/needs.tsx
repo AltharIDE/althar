@@ -474,7 +474,7 @@ export function needLineOf(
             </Button>
           )
         ) : need.botHold !== undefined ? (
-          <BotHoldButtons taskId={need.botHold.taskId} hold={need.botHold.hold} />
+          <BotHoldButtons key={need.botHold.hold} taskId={need.botHold.taskId} hold={need.botHold.hold} />
         ) : need.signIn !== undefined && onSignIn !== undefined ? (
           // What puts it right, as the task's card offers first; once signed in, its task's Try again picks up where it stopped.
           <Button size="small" onClick={() => onSignIn(need.signIn ?? '')}>

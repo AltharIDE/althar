@@ -1,11 +1,13 @@
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Exit, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
 import { setPlansAndReviews } from '../../../src/policy/plansAndReviews'
+import { Policies } from '../../../src/policy/policies'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Instance } from '../../../src/store/instance/instance'
 import { HOST, hosted, turns, until } from '../../support/support'
 
 import { arrivals, ask, cards, connect, git, pushByHand, runtimeWith, tipOf } from '../../support/changesSupport'
@@ -78,7 +80,26 @@ const started = (github: FakeService, working: string) =>
         )
       })
     const idle = until(sessions.busy(threadId), (busy) => !busy)
-    return { changes, taskId, threadId, botTurns, botMessages, roundsTaken, pushed, botsHeld, holdId, look, lookedAt, settle, idle, found }
+    /** Its lead's agent stopped, as when it ended or the app restarted: the next message starts it again. */
+    const stopped = Effect.andThen(sessions.stop(threadId), until(sessions.running(threadId), Option.isNone))
+    return {
+      projectId,
+      stopped,
+      changes,
+      taskId,
+      threadId,
+      botTurns,
+      botMessages,
+      roundsTaken,
+      pushed,
+      botsHeld,
+      holdId,
+      look,
+      lookedAt,
+      settle,
+      idle,
+      found,
+    }
   })
 
 /** The lead's push the host reads: the branch's tip moves in the bare repository, as a push to a real host moves it. */
@@ -280,6 +301,120 @@ describe('the rounds a trusted review bot takes', () => {
         yield* run.idle
         yield* Effect.flip(run.changes.answerBotHold(run.taskId, hold, 'again'))
         assert.lengthOf(yield* run.botTurns, 4)
+      }),
+    )
+    return run.pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('sends the same message when its lead queued it but couldn’t start, and counts the round once it has it', () => {
+    const { github, run } = withFake((fake, working, push) =>
+      Effect.gen(function* () {
+        const run = yield* started(fake, working)
+        for (const round of [1, 2, 3]) {
+          yield* run.pushed(push)
+          run.found(BOTS[0] ?? '', `New finding ${round}.`, round)
+          yield* run.settle
+          yield* until(run.botTurns, (rows) => rows.length === round)
+        }
+        yield* run.pushed(push)
+        run.found(BOTS[0] ?? '', 'New finding 4.', 4)
+        yield* until(run.lookedAt(run.botsHeld), (held) => held !== null)
+        const hold = yield* run.holdId
+        const sql = yield* SqlClient.SqlClient
+        const queued = Effect.map(
+          sql<{ n: number }>`SELECT count(*) AS n FROM user_inputs WHERE thread_id = ${run.threadId} AND body LIKE '%New finding 4.%'`,
+          (rows) => rows[0]?.n ?? 0,
+        )
+        // Its lead can't start: the message is queued, the answer fails, and nothing is counted.
+        yield* run.stopped
+        yield* sql`UPDATE provider_sessions SET agent_id = 'missing' WHERE thread_id = ${run.threadId}`
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(run.changes.answerBotHold(run.taskId, hold, 'again'))))
+        assert.strictEqual(yield* queued, 1)
+        assert.strictEqual(yield* run.roundsTaken, 3)
+        // It can start again: the answer is the same message, never a second copy beside it.
+        yield* sql`UPDATE provider_sessions SET agent_id = 'claude-code' WHERE thread_id = ${run.threadId}`
+        yield* run.changes.answerBotHold(run.taskId, hold, 'again')
+        yield* until(run.botTurns, (rows) => rows.length === 4)
+        assert.strictEqual(yield* queued, 1)
+        assert.strictEqual(yield* run.roundsTaken, 4)
+      }),
+    )
+    return run.pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('holds what a lead couldn’t be told, uncharged, rather than losing it, and tells it once when it can', () => {
+    const { github, run } = withFake((fake, working, push) =>
+      Effect.gen(function* () {
+        const run = yield* started(fake, working)
+        const sql = yield* SqlClient.SqlClient
+        yield* run.pushed(push)
+        // Its lead can't start, with a round still to spare: what the bot found waits, uncharged.
+        yield* run.stopped
+        yield* sql`UPDATE provider_sessions SET agent_id = 'missing' WHERE thread_id = ${run.threadId}`
+        run.found(BOTS[0] ?? '', 'Cap the retries.', 3)
+        yield* until(run.lookedAt(run.botsHeld), (held) => held !== null)
+        assert.strictEqual(yield* run.roundsTaken, 0)
+        // Said again, word for word, it is the same finding: held, never lost nor sent twice.
+        run.found(BOTS[0] ?? '', 'Cap the retries.', 3)
+        yield* run.look
+        yield* sql`UPDATE provider_sessions SET agent_id = 'claude-code' WHERE thread_id = ${run.threadId}`
+        yield* run.changes.answerBotHold(run.taskId, yield* run.holdId, 'again')
+        const [sent] = yield* until(run.botTurns, (rows) => rows.length === 1)
+        assert.include(sent?.prompt ?? '', 'Cap the retries.')
+        yield* until(run.botsHeld, (held) => held === null)
+        assert.strictEqual(yield* run.roundsTaken, 1)
+        const [queued] = yield* sql<{ n: number }>`
+          SELECT count(*) AS n FROM user_inputs WHERE thread_id = ${run.threadId} AND body LIKE '%Cap the retries.%'`
+        assert.strictEqual(queued?.n, 1)
+      }),
+    )
+    return run.pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('sends nothing of a bot the project stopped trusting while its findings waited', () => {
+    const { github, run } = withFake((fake, working, push) =>
+      Effect.gen(function* () {
+        const run = yield* started(fake, working)
+        for (const round of [1, 2, 3]) {
+          yield* run.pushed(push)
+          run.found(BOTS[0] ?? '', `New finding ${round}.`, round)
+          yield* run.settle
+          yield* until(run.botTurns, (rows) => rows.length === round)
+        }
+        yield* run.pushed(push)
+        run.found(BOTS[0] ?? '', 'New finding 4.', 4)
+        yield* until(run.lookedAt(run.botsHeld), (held) => held !== null)
+        const hold = yield* run.holdId
+        // The person turns the bot off in Project Settings: what it left is no hold now, and the old answer is refused.
+        const instance = yield* Instance
+        yield* (yield* Policies).set(run.projectId, { trustedBots: [BOTS[1] ?? ''] }, instance.personId)
+        yield* until(run.botsHeld, (held) => held === null)
+        yield* Effect.flip(run.changes.answerBotHold(run.taskId, hold, 'again'))
+        yield* run.look
+        assert.lengthOf(yield* run.botTurns, 3)
+      }),
+    )
+    return run.pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('shows what waits for the person while its lead has stopped', () => {
+    const { github, run } = withFake((fake, working, push) =>
+      Effect.gen(function* () {
+        const run = yield* started(fake, working)
+        for (const round of [1, 2, 3]) {
+          yield* run.pushed(push)
+          run.found(BOTS[0] ?? '', `New finding ${round}.`, round)
+          yield* run.settle
+          yield* until(run.botTurns, (rows) => rows.length === round)
+        }
+        yield* run.pushed(push)
+        run.found(BOTS[0] ?? '', 'New finding 4.', 4)
+        yield* until(run.lookedAt(run.botsHeld), (held) => held !== null)
+        // Its lead stops, as after a failed run: the hold is on its card still, to answer from Needs you.
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE runs SET state = 'failed' WHERE task_id = ${run.taskId}`
+        const stopped = yield* until(cards(run.projectId), (all) => all.find((card) => card.taskId === run.taskId)?.phase === 'stopped')
+        assert.isNotNull(stopped.find((card) => card.taskId === run.taskId)?.botsHeld ?? null)
       }),
     )
     return run.pipe(Effect.provide(runtimeWith({ github })))

@@ -1078,8 +1078,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         ...(round?.state === 'handed_back' && phase === 'ready' ? { handedBack: round.why } : {}),
         // Its checks fail, and its lead brought them to the person, or spent its tries: why, on its card.
         ...(fixing?.why != null && phase === 'ready' ? { checksBack: fixing.why } : {}),
-        // Findings of a trusted review bot held for want of rounds wait for the person's answer.
-        ...(botHold !== null && phase === 'ready' ? { botsHeld: botHold.line, botHold: botHold.hold } : {}),
+        // Findings of a trusted review bot held for want of rounds wait for the person's answer, whatever phase its lead is in.
+        ...(botHold !== null ? { botsHeld: botHold.line, botHold: botHold.hold } : {}),
         // Conflicting, and not asked of its lead: why, beside Resolve now (ADR-030).
         ...(round?.state === 'unsent' ? { conflictUnsent: round.why } : {}),
         // Not looked at for a conflict, whatever its host says: why, beside Look again.

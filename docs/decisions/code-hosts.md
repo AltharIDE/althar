@@ -831,7 +831,14 @@ aren't trusted as a member's are (DEV-205).
   releases what the person didn't see; only the one pull request it names is
   answered. *Let the lead take another* goes to the lead first and is recorded
   after, so one the lead couldn't take stays held to answer again, and isn't
-  charged. The runtime records the hold and its release (`bot_held`,
+  charged; the message is keyed by the hold, so one queued but not started is
+  the same message when answered again, never a second copy. The same holds for
+  findings within the budget: a round is charged once the lead has them, and
+  ones it couldn't be told wait held, the line saying so, rather than being
+  lost with the look. What waits counts only bots the project trusts as it
+  stands: one turned off meanwhile has its findings ignored, and the hold shown
+  is of those that remain. The hold is the person's to answer in Needs you
+  whatever phase its task is in, a stopped lead's too. The runtime records the hold and its release (`bot_held`,
   `bot_release`), and the buttons answer at once. A message from the person to
   the lead, and any member's comment, is never counted or held. The trade-off:
   a bot that comments again at an unchanged head without a push wakes the lead
@@ -950,7 +957,7 @@ The decisions above are current. These parts of them aren't built on main:
   repository, and what puts it right, claiming only what the host said (a
   bare 403 is said as a refusal; the account's own read-only role as a role),
   with the code hosts before Try again, never git's own line.
-- 25 Nov 2026: a trusted review bot's findings take rounds from the project's review budget, and out of them wait for the person's answer in Needs you; a push is a round, so two bots on one push spend one; a finding the lead already took isn't sent again, and every trusted bot's findings go to the lead in one turn (DEV-265, [review and triage bots](#review-and-triage-bots)).
+- 25 Nov 2026: a trusted review bot's findings take rounds from the project's review budget, and out of them wait for the person's answer in Needs you; a push is a round, so two bots on one push spend one; a finding the lead already took isn't sent again, and every trusted bot's findings go to the lead in one turn; a round is charged once the lead has them, one message is one delivery however often it is asked for, a bot turned off meanwhile has its held findings ignored, and a hold is the person's to answer in Needs you whatever phase its task is in (DEV-265, [review and triage bots](#review-and-triage-bots)).
 - 20 Nov 2026: tasks can attach to and publish to a contributor's fork on
   GitHub and GitLab when the author allows maintainer edits (DEV-170).
 - 12 Nov 2026: the lead and coordinator gain complete discussion pages,

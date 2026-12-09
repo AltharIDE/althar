@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto'
 
 import type { Comment, Review } from '@althar/connectors'
+import type { ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
+
+import { trusts } from '../../connections/codeHosts/reviewerBots'
+import { Policies, trustedBotsOf } from '../../policy/policies'
 
 /*
  * The rounds a trusted review bot takes (code-hosts § Review and triage bots). A bot that reviews again on every push
@@ -90,6 +94,19 @@ export const botRoundsOf = (linkId: string) =>
         })
     }
     return { taken, grants, held, lastHead }
+  })
+
+/**
+ * Where a link's bot rounds stand now: what waits held counts only for bots the project trusts as it stands, so a bot turned
+ * off in Project Settings while its findings wait has them ignored, never sent as a trusted bot's, and the hold the person is
+ * shown, with its id, is of those that remain.
+ */
+export const botStandingOf = (link: { readonly id: string; readonly projectId: ProjectId }) =>
+  Effect.gen(function* () {
+    const standing = yield* botRoundsOf(link.id)
+    if (standing.held.length === 0) return standing
+    const trusted = trustedBotsOf((yield* (yield* Policies).current(link.projectId)).rules)
+    return { ...standing, held: standing.held.filter((one) => trusts(trusted, one.login)) }
   })
 
 /** Whether a finding was sent or left already, or waits held: the lead doesn't take it again. A key is hex, so it can't carry a wildcard. */

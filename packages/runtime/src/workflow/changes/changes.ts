@@ -36,7 +36,7 @@ import {
   couldntRead,
   listenDue,
 } from './changeRecords'
-import { botRoundsOf, heldLine, heldNames, holdIdOf } from './botRounds'
+import { botStandingOf, heldLine, heldNames, holdIdOf } from './botRounds'
 import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
@@ -1783,7 +1783,7 @@ export class Changes extends Context.Service<
             Effect.gen(function* () {
               for (const link of yield* linksOf(taskId)) {
                 if (link.listening !== 1 || (yield* decodeSnapshot(link.snapshot)).state !== 'open') continue
-                const standing = yield* botRoundsOf(link.id)
+                const standing = yield* botStandingOf(link)
                 if (standing.held.length > 0)
                   return { line: heldLine(heldNames(standing.held), standing.taken), hold: holdIdOf(link.id, standing.held) }
               }
