@@ -419,6 +419,21 @@ describe('a conversation whose screen goes to another thread while its reads are
   })
 })
 
+describe('a thread the store read before its screen’s own read landed', () => {
+  it('shows the store’s items over the read as it lands, though the store moves no more', async () => {
+    const now = snapshot({ items: [items.says('One.', 'claude-code', 'i1'), items.says('Two.', 'claude-code', 'i2')] })
+    const fake = fakeClient({ getThread: vi.fn(async () => now) })
+    const services = servicesFor(fake.client)
+    // The store reads it first, as a place the window opens on is read ahead.
+    await act(() => services.synced.readAhead({ of: 'items', threadId: 'th1' }))
+    // The screen's own read was begun before Two, and lands after.
+    vi.mocked(fake.client.getThread).mockImplementation(async () => ({ ...now, items: [now.items[0]!] }))
+    const wrapper = ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider>
+    const view = renderHook(() => useTask('th1'), { wrapper })
+    await waitFor(() => expect(view.result.current.snapshot?.items.map((item) => item.id)).toEqual(['i1', 'i2']))
+  })
+})
+
 describe('a task’s thread rewritten while what it reads is out, as the coordinator’s is', () => {
   /** The window holds the thread as an undo rewrote it, the same items in it: what was read before is of another thread. */
   const rewritten = (view: ReturnType<typeof movingTask>, thread: ThreadSnapshot) =>

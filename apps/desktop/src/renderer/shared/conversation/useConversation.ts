@@ -375,6 +375,13 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
       if (!waiting(threadId)) showItems()
     })
   }, [synced, threadId, showItems, waiting])
+  // And as a read of the thread lands with the items it read: the store may have read them on since, and move no more to
+  // say so. Not as the window marks its copy itself, as a message its lead never took goes back in the queue: that copy
+  // has the store's items already, and the mark over them. Written only where the store's move it, so once.
+  const fetching = thread.isFetching
+  useLayoutEffect(() => {
+    if (!fetching && !waiting(threadId)) showItems()
+  }, [fetching, threadId, showItems, waiting])
 
   // What the agent was last picked to, until the thread says it: a pick made before the last one was taken goes from there.
   const lastPick = useRef<Choice | null>(null)
