@@ -155,6 +155,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       connectionId: `wcn_${'4'.repeat(32)}`,
       moreDetached: false,
       takesNamedRelease: false,
+      bringsHome: false,
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],

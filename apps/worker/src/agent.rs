@@ -48,7 +48,7 @@ use crate::{
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet, valid_folder},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
-    cleanup::forget_run,
+    cleanup::{forget_run, holds_folder},
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
     home_addresses::HomeAddresses,
@@ -2134,6 +2134,23 @@ async fn resume_pages(
 
 /// Takes up on this stream a run kept going since its home's last stream for it ended. One that ended meanwhile, or that
 /// isn't kept here, says how it ended, as a reconciliation does.
+/// What a run this worker no longer holds, as after it restarted, says as its home asks to take it up: stopped, unless
+/// its checkout is still here. Then its end isn't confirmed, so the checkout stays, and its home reconciles the run on
+/// the next stream, what it holds coming home before it goes (`AgentRunReconcile.checkouts`).
+async fn not_held(
+    config: &AgentConfig,
+    journal: &DiagnosticJournal,
+    run_id: &str,
+) -> Result<AgentRunOutcome, Failure> {
+    Ok(
+        if stopped_by_journal(journal, run_id).await? && !holds_folder(&config.root, run_id) {
+            AgentRunOutcome::Stopped
+        } else {
+            AgentRunOutcome::Unconfirmed
+        },
+    )
+}
+
 async fn resume_run(
     slot: &mut Slot,
     config: &AgentConfig,
@@ -2146,27 +2163,11 @@ async fn resume_run(
         let Some(_serving) = slots.serve(run_id) else {
             return Err(invalid("Another stream serves this run").into());
         };
-        let stopped = stopped_by_journal(journal, run_id).await?;
-        return Ok((
-            if stopped {
-                AgentRunOutcome::Stopped
-            } else {
-                AgentRunOutcome::Unconfirmed
-            },
-            None,
-        ));
+        return Ok((not_held(config, journal, run_id).await?, None));
     };
     let (unit, kept) = kept.reclaim().await;
     let Some(unit) = unit else {
-        let stopped = stopped_by_journal(journal, run_id).await?;
-        return Ok((
-            if stopped {
-                AgentRunOutcome::Stopped
-            } else {
-                AgentRunOutcome::Unconfirmed
-            },
-            None,
-        ));
+        return Ok((not_held(config, journal, run_id).await?, None));
     };
     serve_run(
         slot,

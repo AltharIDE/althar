@@ -794,6 +794,11 @@ export const makeAgentWorkerPool = (
   }
   const keepsMore = new Set<string>()
   /**
+   * Runs a worker of version 2 was asked to take up and no longer holds, as after it restarted, though it keeps their
+   * folder, so their end isn't confirmed: reconciled on its next stream, what their folder holds brought home first.
+   */
+  const unheld = new Set<string>()
+  /**
    * Gives what a worker may still be at, and no stream of it holds, to its streams waiting for work: a run it kept going
    * and the home wants, taken up; any other, reconciled. One it kept waits while nothing here takes kept runs yet.
    */
@@ -806,6 +811,11 @@ export const makeAgentWorkerPool = (
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
       if (waiting === undefined) return
+      if (unheld.delete(owed.runId)) {
+        waiting.reconcile(owed, kept?.bringHome?.(workerId, owed.runId))
+        theirs.add(owed.runId)
+        continue
+      }
       // From version 2 a worker's runs are its own, and its hello names those it kept as it said it: one its stream let go
       // of just after isn't named, and may be kept all the same. Each is asked for as one named is, and the worker says
       // whether it has it, taking it up or saying how it ended (apps/worker's resume_run); only an older worker's hello is
@@ -2284,6 +2294,9 @@ export const makeAgentWorkerPool = (
           call.end()
           return
         }
+        // Asked to take up one it no longer holds, its folder kept: reconciled on its next stream (`unheld`).
+        if (speaks >= 2 && exit.outcome === AgentRunOutcome.UNCONFIRMED && current.resumed && current.phase === 'starting')
+          unheld.add(exit.runId)
         if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
