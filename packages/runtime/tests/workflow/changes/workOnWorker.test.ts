@@ -8,6 +8,7 @@ import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
+import { gitOutcome } from '../../../src/kit/git/git'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
 import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -172,11 +173,18 @@ describe('a task on a worker that keeps its folder', () => {
       // What the lead committed there since its pull request opened: it comes home, then goes up from there.
       const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
       yield* ship(taskId)
+      // Ship's run publishes it, after Ship has answered: the branch there, and Althar's own ref of what it pushed, as for a
+      // push from here.
+      yield* until(
+        Effect.map(gitOutcome(path, 'rev-parse', '--verify', '--quiet', `refs/althar/pushed/${branch}`), (pushed) => [
+          git(bare, 'rev-parse', branch),
+          pushed.stdout,
+        ]),
+        ([there, pushed]) => there === retry && pushed === retry,
+        'the branch pushed, and kept as pushed',
+      )
       // Asked of the worker the task is on, from its folder there: the address as it is, and no sign-in, as a file has none.
       assert.deepStrictEqual(worker.pushes, [{ workerId, projectId, worktree: path, url: address, commit: retry, branch }])
-      assert.strictEqual(git(bare, 'rev-parse', branch), retry)
-      // Althar keeps what it pushed, as for a push from here.
-      assert.strictEqual(git(path, 'rev-parse', `refs/althar/pushed/${branch}`), retry)
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 
