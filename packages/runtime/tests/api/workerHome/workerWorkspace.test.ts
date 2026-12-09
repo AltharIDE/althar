@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -176,6 +176,106 @@ it.live('sends a worker that keeps the history only what its copy lacks, and it 
       const fresh = mkdtempSync(join(tmpdir(), 'althar-worker-fresh-'))
       execFileSync('git', ['init', '-q', '--bare', fresh])
       assert.isTrue(Exit.isFailure(yield* Effect.exit(git(fresh, 'fetch', '--no-tags', secondBundle, 'refs/althar/worker-snapshot'))))
+    }),
+  ),
+)
+
+// On a disk that doesn't tell cases apart, as a Mac's by default, a patch put on the files refused this ("Services.tsx:
+// already exists in working directory"), and the worker's work never came home.
+it.live('lands a rename that changes only a name’s case, as a merge on the worker brings it, with what else it changed', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = repository()
+      writeFileSync(join(home, 'services.tsx'), 'export const services = 1\n')
+      commitAll(home, 'Services, in lower case')
+      const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
+      // The worker's checkout: what the home sent, then main merged in, which renamed the file by its case alone.
+      const worker = mkdtempSync(join(tmpdir(), 'althar-worker-case-'))
+      execFileSync('git', ['clone', '-q', '--', home, worker])
+      execFileSync('git', ['mv', 'services.tsx', 'Services.tsx'], { cwd: worker })
+      writeFileSync(join(worker, 'Services.tsx'), 'export const services = 2\n')
+      commitAll(worker, 'Merge main: Services, in upper case')
+      writeFileSync(join(worker, 'draft.txt'), 'Uncommitted work\n')
+      const head = yield* git(worker, 'rev-parse', 'HEAD')
+      yield* git(worker, 'update-ref', 'refs/althar/worker-head', head)
+      const received = join(home, '.git', 'received.bundle')
+      yield* git(worker, 'bundle', 'create', received, 'refs/althar/worker-head', '^' + source.head)
+      const tree = yield* treeOf(worker)
+      const patch = execFileSync('git', ['diff', '--binary', source.tree, tree], { cwd: worker })
+      const staged = yield* git(home, 'ls-files', '--stage')
+
+      const landed = yield* acceptWorkerPatch(home, source, { head, tree, patch, commits: readFileSync(received) })
+      assert.strictEqual(landed, tree)
+      assert.strictEqual(yield* git(home, 'rev-parse', 'HEAD'), head)
+      const names = readdirSync(home)
+      assert.include(names, 'Services.tsx')
+      assert.notInclude(names, 'services.tsx')
+      assert.strictEqual(readFileSync(join(home, 'Services.tsx'), 'utf8'), 'export const services = 2\n')
+      assert.strictEqual(readFileSync(join(home, 'draft.txt'), 'utf8'), 'Uncommitted work\n')
+      // The home's staging follows its new commit, as the worker's does, with nothing else in it.
+      assert.notStrictEqual(yield* git(home, 'ls-files', '--stage'), staged)
+      assert.strictEqual(yield* git(home, 'status', '--porcelain'), '?? draft.txt')
+    }),
+  ),
+)
+
+// A Linux worker can hold two files whose names differ only by case; a Mac's disk can't keep them apart.
+it.live('refuses, before writing anything, two files whose names differ only by case where the home’s disk folds case', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = repository()
+      const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
+      const worker = mkdtempSync(join(tmpdir(), 'althar-worker-fold-'))
+      execFileSync('git', ['clone', '-q', '--', home, worker])
+      // Made as a worker on a disk that tells cases apart has it: by Git alone, so it reads the same on any disk.
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: worker, input: 'one\n' }).toString().trim()
+      for (const name of ['notes.md', 'NOTES.md'])
+        execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${name}`], { cwd: worker })
+      const tree = execFileSync('git', ['write-tree'], { cwd: worker }).toString().trim()
+      const patch = execFileSync('git', ['diff', '--binary', source.tree, tree], { cwd: worker })
+      const folds = (() => {
+        try {
+          return execFileSync('git', ['config', '--bool', 'core.ignorecase'], { cwd: home }).toString().trim() === 'true'
+        } catch {
+          return false
+        }
+      })()
+      const landing = yield* Effect.exit(acceptWorkerPatch(home, source, { head: source.head, tree, patch, commits: Buffer.alloc(0) }))
+      if (folds) {
+        assert.isTrue(Exit.isFailure(landing))
+        const refused = yield* Effect.flip(acceptWorkerPatch(home, source, { head: source.head, tree, patch, commits: Buffer.alloc(0) }))
+        assert.include(refused.reason, 'differ only by case, NOTES.md and notes.md')
+        assert.strictEqual(yield* treeOf(home), source.tree)
+      } else assert.isTrue(Exit.isSuccess(landing))
+    }),
+  ),
+)
+
+it.live('lands nothing where the home changed a file it lands on in the moment between, and says what changed', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = repository()
+      writeFileSync(join(home, 'a.txt'), 'one\n')
+      commitAll(home, 'A file')
+      const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
+      const worker = mkdtempSync(join(tmpdir(), 'althar-worker-race-'))
+      execFileSync('git', ['clone', '-q', '--', home, worker])
+      writeFileSync(join(worker, 'a.txt'), 'two\n')
+      writeFileSync(join(worker, 'b.txt'), 'new\n')
+      const tree = yield* treeOf(worker)
+      const patch = execFileSync('git', ['diff', '--binary', source.tree, tree], { cwd: worker })
+      // Changed on the home once the landing has read it: the files it would write are checked, and none is written.
+      let reads = 0
+      const owns = () => {
+        if (++reads === 2) writeFileSync(join(home, 'a.txt'), 'the home’s\n')
+        return true
+      }
+      const refused = yield* Effect.flip(
+        acceptWorkerPatch(home, source, { head: source.head, tree, patch, commits: Buffer.alloc(0) }, owns),
+      )
+      assert.include(refused.reason, 'checkout changed on the home (a.txt)')
+      assert.strictEqual(readFileSync(join(home, 'a.txt'), 'utf8'), 'the home’s\n')
+      assert.isFalse(existsSync(join(home, 'b.txt')))
     }),
   ),
 )

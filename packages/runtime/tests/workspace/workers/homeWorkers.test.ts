@@ -1,11 +1,13 @@
 import { assert, describe, it } from '@effect/vitest'
 import { AgentStartFailed } from '@althar/provider-adapters'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import type { ProjectId } from '@althar/domain'
 
 import type { WorkerLoad } from '../../../src/workflow/busy/busy'
 import { homeWorkers, offlineWorkers } from '../../../src/workspace/workers/homeWorkers'
+import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import type { WorkerAdmin, WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
@@ -175,6 +177,75 @@ describe('a worker that runs tasks side by side, as Settings › Computers lists
       assert.isFalse(none?.busy)
       assert.isTrue(none?.inUse, 'the folder it keeps open keeps it from being taken out')
       assert.isTrue((yield* listed([first.taskId, second.taskId], true))?.busy, 'at its number, it is full')
+    }).pipe(Effect.provide(runtime(':memory:'))),
+  )
+})
+
+describe('a worker’s update, as the window reads it', () => {
+  it.effect('says what of the home’s an update that waits waits for, each task by its title', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const sql = yield* SqlClient.SqlClient
+      const { deviceId } = yield* Instance
+      const [binding] = yield* sql<{ id: string }>`SELECT id FROM repository_bindings WHERE project_id = ${project.projectId} LIMIT 1`
+      // Each task with its folder here, at a worktree of its own.
+      const task = (title: string, path: string, at: number) =>
+        Effect.gen(function* () {
+          const made = yield* projects.createTask({
+            envelope: yield* Runtime.envelope('task.create', { title }),
+            projectId: project.projectId as ProjectId,
+            title,
+            description: title,
+            draft: true,
+          })
+          yield* sql`
+            INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at)
+            VALUES (${`ws_${String(at).repeat(32)}`}, ${project.projectId}, ${made.taskId}, ${binding?.id ?? ''}, ${deviceId}, 'write', ${path},
+              'main', ${`althar/${at}`}, 'ready', '2026-12-06T21:00:00.000Z')`
+          return made
+        })
+      const serving = yield* task('A worker’s row shows its load', '/worktrees/load', 1)
+      const stuck = yield* task('Resolve the conflict', '/worktrees/conflict', 2)
+      const listed = yield* homeWorkers(
+        platform(() => [
+          {
+            workerId: 'hermes-box',
+            connected: true,
+            sideBySide: true,
+            busy: true,
+            updating: true,
+            update: { state: 'waiting' },
+            updateWaitsFor: [
+              { worktree: '/worktrees/load', why: 'commands' },
+              { worktree: '/worktrees/conflict', why: 'unsent' },
+              // A folder of a task this home no longer has says nothing.
+              { worktree: '/worktrees/gone', why: 'work' },
+            ],
+            providers: ['codex'],
+            projectIds: [],
+          },
+          {
+            workerId: 'athena',
+            connected: true,
+            sideBySide: true,
+            busy: true,
+            updating: true,
+            // It said it waits for something of its own: nothing of the home's to name.
+            update: { state: 'waiting' },
+            providers: ['codex'],
+            projectIds: [],
+          },
+        ]),
+      )
+      assert.deepStrictEqual(listed.workers[0]?.update, {
+        state: 'waiting',
+        for: [
+          { taskId: serving.taskId, title: 'A worker’s row shows its load', why: 'commands' },
+          { taskId: stuck.taskId, title: 'Resolve the conflict', why: 'unsent' },
+        ],
+      })
+      assert.deepStrictEqual(listed.workers[1]?.update, { state: 'waiting' })
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
 })

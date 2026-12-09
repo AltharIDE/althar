@@ -99,6 +99,7 @@ import {
   startIn,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
+import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
 import { type StandIn, isBack, standInOf } from './standIn'
@@ -487,6 +488,14 @@ export class Sessions extends Context.Service<
      * folder, handed the work so far. Nothing where no session is: the next starts there anyway.
      */
     moved(threadId: string, lead?: { readonly model?: string; readonly effort?: string }): Effect.Effect<void>
+    /**
+     * Holds the thread's turns while its task moves between the home and a worker, so none starts in the folder the move
+     * brings home and closes: `turn` where one runs now (the move waits for it to end), `held` where it is held now, `none`
+     * where no session holds the thread. What is said meanwhile waits; `moveDone` lets it go where the task is then.
+     */
+    holdForMove(threadId: string): Effect.Effect<'turn' | 'held' | 'none'>
+    /** A move held for (`holdForMove`) is over, made or not: what waits is taken up, where the task is now. */
+    moveDone(threadId: string): Effect.Effect<void>
     /** The project's code host moved, as Althar saw: its coordinator's copies are fetched again (DEV-324). */
     hostMoved(projectId: string): Effect.Effect<void>
   }
@@ -607,6 +616,7 @@ export class Sessions extends Context.Service<
       // Sessions live in a scope of their own, closed only after the finalizer below has stopped each one and recorded it.
       const sessionsScope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const threads = new Map<string, Running>()
+      const threadMoves = makeThreadMoves(threads)
       // A flush that meets an idle retirement starts the last coordinator again once its lifecycle lock is free.
       const retired = new Set<string>()
       let wakeRetired: (threadId: string) => Effect.Effect<void> = () => Effect.void
@@ -3804,17 +3814,7 @@ export class Sessions extends Context.Service<
         switchAgent: (input) => run(switchAgent(input)),
         leaveAgent: (agentId) => run(leaveAgent(agentId)),
         hostMoved: (projectId) => run(hostMoved(projectId)),
-        moved: (threadId, lead) =>
-          Effect.sync(() => {
-            const running = threads.get(threadId)
-            if (running === undefined) return
-            running.moved = true
-            // A model picked for where it went is the fresh session's: a pick for its next turn here goes with it.
-            if (lead !== undefined) {
-              running.movedLead = lead
-              if (running.nextLead?.agentId === running.entry.definition.id) running.nextLead = undefined
-            }
-          }),
+        ...threadMoves,
         interrupt: (threadId, by, background = false) =>
           Effect.suspend(() => {
             const running = threads.get(threadId)

@@ -863,8 +863,26 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'PlacementRefused', why: 'repositories', name: 'Builder', count: 4, most: 3 },
     said: 'Builder takes up to 3 repositories at a time.',
   },
+  {
+    code: { _tag: 'PlacementRefused', why: 'on_worker', name: 'Builder' },
+    said: 'This task runs on Builder. Move it to the home first, then to Local.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'on_worker', name: 'Builder', home: 'this Mac' },
+    said: 'This task runs on Builder. Move it to this Mac first, then to Local.',
+  },
+  {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'kept_there',
+      name: 'Builder',
+      problem: 'This task’s checkout changed on the home (README.md).',
+    },
+    said: 'Builder has work that hasn’t come home yet, so the task stays there with it: This task’s checkout changed on the home (README.md).',
+  },
   ...byWhy(
     {
+      kept_there: 'Builder has work that hasn’t come home yet, so the task stays there with it. Try the move again in a moment.',
       not_brought_home:
         'Builder couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.',
       close_failed: undefined,
