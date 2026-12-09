@@ -86,8 +86,24 @@ describe('a worker’s update', () => {
       line: 'Something still runs on it.',
       end: { kind: 'press', label: 'Update anyway' },
     })
-    // Only once its updater runs is it being got.
-    expect(workerUpdateOf(worker({ update: { state: 'started' } }), '0.4.0')).toEqual({ state: 'running', to: '0.4.0', step: 'getting' })
+  })
+
+  // Told as it connected, its home says started before its updater has looked whether anything runs there, and nothing
+  // says when it gets the release: it says the update starts, never "Getting", and waits with a way past once it answers.
+  it('follows an update told as its worker connects through its updater’s waiting, never saying it is being got', () => {
+    const row = (update: HomeWorker['update']) =>
+      workersRow(
+        fleetUpdate([{ id: 'a', name: 'hermes-box', update: workerUpdateOf(worker({ update }), '0.4.0') }]),
+        1,
+        vi.fn(),
+        vi.fn(),
+        vi.fn(),
+      )
+    const told = row({ state: 'started' })
+    expect(told).toMatchObject({ tone: 'running', line: 'Starting the update to 0.4.0', end: { kind: 'steps', at: 0 } })
+    const waiting = row({ state: 'waiting' })
+    expect(waiting).toMatchObject({ title: 'hermes-box updates once it’s free', end: { kind: 'press', label: 'Update anyway' } })
+    for (const one of [row({ state: 'asked' }), told, waiting]) expect(JSON.stringify(one)).not.toMatch(/Getting/u)
   })
 
   it('follows what its home says of an update asked for', () => {
@@ -220,7 +236,7 @@ describe('the rows', () => {
       end: { kind: 'copy', command: WORKER_UPDATE_COMMAND },
     })
     expect(
-      workersRow(fleetUpdate([{ id: 'a', name: 'a', update: { state: 'running', to: '0.3.0', step: 'getting' } }]), 1, onUpdate, vi.fn()),
+      workersRow(fleetUpdate([{ id: 'a', name: 'a', update: { state: 'running', to: '0.3.0', step: 'starting' } }]), 1, onUpdate, vi.fn()),
     ).toMatchObject({ tone: 'running', end: { kind: 'steps', at: 0 }, hides: false })
     expect(workersRow(null, 0, onUpdate, vi.fn())).toBeNull()
   })

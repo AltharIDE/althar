@@ -27,10 +27,10 @@ export type WorkerUpdateView =
   /** Asked while it's offline: it updates once it connects. */
   | { readonly state: 'whenOnline'; readonly to: string }
   /**
-   * Its updater runs: getting the release while it's connected, restarting once it drops; with a note where something
+   * Told to update: starting while it's connected (nothing says when it gets the release), restarting once it drops; with a note where something
    * pressed meanwhile couldn't be done, such as a Cancel too late.
    */
-  | { readonly state: 'running'; readonly to: string; readonly step: 'getting' | 'restarting'; readonly note?: string | undefined }
+  | { readonly state: 'running'; readonly to: string; readonly step: 'starting' | 'restarting'; readonly note?: string | undefined }
   | { readonly state: 'done'; readonly version: string }
   | { readonly state: 'failed'; readonly to: string; readonly message: string }
 
@@ -57,7 +57,7 @@ export const WORKER_UPDATE_COMMAND = 'systemctl --user start althar-worker-updat
 export interface WorkerUpdateText {
   /** What a worker's update is now, in a few words: under where it stands, and in the load popover. */
   short: Record<Exclude<WorkerUpdateView['state'], 'running'>, (to: string) => string>
-  step: { getting: (to: string) => string; restarting: (name: string) => string }
+  step: { starting: (to: string) => string; restarting: (name: string) => string }
   /** Its big word while its updater runs, where Free or At work would be. */
   updating: string
   release: string
@@ -116,7 +116,7 @@ export const workerUpdateText: WorkerUpdateText = {
     done: (to) => `Updated to ${to}`,
     failed: () => 'Couldn’t update',
   },
-  step: { getting: (to) => `Getting ${to}`, restarting: (name) => `Restarting ${name}` },
+  step: { starting: (to) => `Starting the update to ${to}`, restarting: (name) => `Restarting ${name}` },
   updating: 'Updating',
   release: 'Release',
   out: (version) => `${version} is out`,
@@ -242,7 +242,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
   ].join(' · ')
   const single = all.length === 1 ? (all[0] ?? null) : null
   const ids = (some: readonly UpdatingWorker[]) => some.map((one) => one.id)
-  const steps = (name: string) => [t.step.getting(newest), t.step.restarting(name)]
+  const steps = (name: string) => [t.step.starting(newest), t.step.restarting(name)]
 
   if (single !== null) {
     const update = single.update!
@@ -301,8 +301,8 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
           state: 'running',
           one: single,
           title: t.running.one(name),
-          line: update.note ?? (update.step === 'getting' ? t.step.getting(update.to) : t.step.restarting(name)),
-          step: { at: update.step === 'getting' ? 0 : 1, names: steps(name) },
+          line: update.note ?? (update.step === 'starting' ? t.step.starting(update.to) : t.step.restarting(name)),
+          step: { at: update.step === 'starting' ? 0 : 1, names: steps(name) },
           ids: [],
           byHand: false,
         }
@@ -404,6 +404,6 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
 export const shortUpdate = (update: WorkerUpdateView | undefined, name: string, text: Partial<WorkerUpdateText> = {}) => {
   const t = { ...workerUpdateText, ...text }
   if (update === undefined) return null
-  if (update.state === 'running') return update.step === 'getting' ? t.step.getting(update.to) : t.step.restarting(name)
+  if (update.state === 'running') return update.step === 'starting' ? t.step.starting(update.to) : t.step.restarting(name)
   return t.short[update.state](update.state === 'done' ? update.version : update.to)
 }

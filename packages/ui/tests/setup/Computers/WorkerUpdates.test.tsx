@@ -59,7 +59,7 @@ describe('the fleet’s update, said', () => {
       state: 'running',
       title: 'Updating hermes-box',
       line: 'Restarting hermes-box',
-      step: { at: 1, names: ['Getting 0.3.0', 'Restarting hermes-box'] },
+      step: { at: 1, names: ['Starting the update to 0.3.0', 'Restarting hermes-box'] },
     })
     expect(fleetUpdate([hermes({ state: 'done', version: '0.3.0' })])).toMatchObject({ state: 'done', title: 'hermes-box is on 0.3.0' })
     expect(fleetUpdate([hermes({ state: 'failed', to: '0.3.0', message: 'No space left on device' })])).toMatchObject({
@@ -103,7 +103,7 @@ describe('the fleet’s update, said', () => {
       ids: ['a', 'b'],
     })
     const mixed = [
-      worker('a', { state: 'running', to: '0.3.0', step: 'getting' }),
+      worker('a', { state: 'running', to: '0.3.0', step: 'starting' }),
       worker('b', { state: 'done', version: '0.3.0' }),
       worker('c', { state: 'afterTask', to: '0.3.0' }, refresh),
       worker('d', { state: 'failed', to: '0.3.0', message: 'x' }),
@@ -135,7 +135,7 @@ describe('the fleet’s update, said', () => {
 
   it('says a worker’s update in a few words, under where it stands', () => {
     expect(shortUpdate({ state: 'offer', to: '0.3.0' }, 'x')).toBe('Can update to 0.3.0')
-    expect(shortUpdate({ state: 'running', to: '0.3.0', step: 'getting' }, 'x')).toBe('Getting 0.3.0')
+    expect(shortUpdate({ state: 'running', to: '0.3.0', step: 'starting' }, 'x')).toBe('Starting the update to 0.3.0')
     expect(shortUpdate({ state: 'done', version: '0.3.0' }, 'x')).toBe('Updated to 0.3.0')
     expect(shortUpdate(undefined, 'x')).toBeNull()
   })
@@ -181,10 +181,10 @@ describe('the fleet’s update, said', () => {
       ids: ['wrk_hermes', 'wrk_second'],
       press: 'Try again',
     })
-    const update = { state: 'running', to: '0.3.0', step: 'getting', note: 'Verifying the bundle' } as const
+    const update = { state: 'running', to: '0.3.0', step: 'starting', note: 'Verifying the bundle' } as const
     expect(fleetUpdate([hermes(update)])).toMatchObject({
       line: 'Verifying the bundle',
-      step: { at: 0, names: ['Getting 0.3.0', 'Restarting hermes-box'] },
+      step: { at: 0, names: ['Starting the update to 0.3.0', 'Restarting hermes-box'] },
     })
     expect(fleetUpdate([hermes(update), waiting])).toMatchObject({
       state: 'running',
@@ -286,7 +286,7 @@ describe('Computers, with updates', () => {
   })
 
   it('says Updating where Free would be while its updater runs, and its release beside the newest, opened out', () => {
-    computers([{ ...WORKER_FREE, release: '0.2.2', update: { state: 'running', to: '0.3.0', step: 'getting' } }], WORKER_FREE.id)
+    computers([{ ...WORKER_FREE, release: '0.2.2', update: { state: 'running', to: '0.3.0', step: 'starting' } }], WORKER_FREE.id)
     expect(screen.getByText('Updating', { selector: 'span' })).toBeTruthy()
     expect(screen.queryByText('Free')).toBeNull()
     expect(screen.getByText('0.2.2')).toBeTruthy()

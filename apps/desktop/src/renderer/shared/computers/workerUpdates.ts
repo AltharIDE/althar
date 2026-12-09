@@ -162,11 +162,13 @@ export const workerUpdateOf = (
           ? { state: 'afterTask', to, ...anyway, ...(tasksOf(worker).length === 0 ? { busy: true } : {}) }
           : { state: 'afterTask', to, ...anyway, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
-      // Its updater restarts it: gone from its home meanwhile.
+      // Told: its updater looks whether anything runs there, then gets the release and restarts it, gone from its home
+      // meanwhile. Nothing says when it gets the release, so it says only that the update starts: one that finds work
+      // there answers waiting, and says so.
       return {
         state: 'running',
         to,
-        step: worker.connected ? 'getting' : 'restarting',
+        step: worker.connected ? 'starting' : 'restarting',
         ...(cancelRefused === undefined ? {} : { note: cancelRefused }),
       }
     case 'done':

@@ -48,7 +48,7 @@ describe('a fleet’s update, said once', () => {
       state: 'waiting',
       title: 'ada updates when it connects',
     })
-    expect(fleetUpdate([worker('ada', { state: 'running', to: '2', step: 'getting', note: 'Cancel was too late' })])).toMatchObject({
+    expect(fleetUpdate([worker('ada', { state: 'running', to: '2', step: 'starting', note: 'Cancel was too late' })])).toMatchObject({
       line: 'Cancel was too late',
       step: { at: 0 },
     })
@@ -77,7 +77,7 @@ describe('a fleet’s update, said once', () => {
     })
     expect(
       fleetUpdate([
-        worker('ada', { state: 'running', to: '2', step: 'getting' }),
+        worker('ada', { state: 'running', to: '2', step: 'starting' }),
         worker('bea', { state: 'done', version: '2' }),
         worker('cy', { state: 'failed', to: '2', message: 'no' }),
         worker('dee', { state: 'afterTask', to: '2' }),
@@ -131,7 +131,7 @@ describe('a fleet’s update, said once', () => {
   })
 
   it('says one worker’s update in a few words under where it stands', () => {
-    expect(shortUpdate({ state: 'running', to: '2', step: 'getting' }, 'ada')).toBe('Getting 2')
+    expect(shortUpdate({ state: 'running', to: '2', step: 'starting' }, 'ada')).toBe('Starting the update to 2')
     expect(shortUpdate({ state: 'running', to: '2', step: 'restarting' }, 'ada')).toBe('Restarting ada')
     expect(shortUpdate({ state: 'offer', to: '2' }, 'ada')).toBe('Can update to 2')
     expect(shortUpdate({ state: 'done', version: '2' }, 'ada')).toBe('Updated to 2')
