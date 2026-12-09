@@ -56,7 +56,7 @@ const cards = (projectId: string) =>
 const heldAt = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${taskId}`
+    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${taskId}`
     return row?.heldAt ?? null
   })
 
@@ -90,9 +90,9 @@ const opened = (working: string, markers = '[review:pass]', ends?: 'none') =>
     const card = ready ?? assert.fail('no card')
     yield* idle(card.threadId)
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const [turns] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM turn_deliveries WHERE thread_id = ${card.threadId}`
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', turns: turns?.n ?? 0 }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', turns: turns?.n ?? 0 }
   })
 
 const BRANCH = 'althar/add-a-retry'
@@ -153,15 +153,15 @@ describe('a Ship publishes its accepted boundary', () => {
         const later = git(task.path, 'rev-parse', 'HEAD^{tree}')
         reads = true
         yield* done(task.taskId)
-        const [workspace] = yield* sql<{ id: string; branch: string }>`SELECT id, branch FROM workspaces WHERE task_id = ${task.taskId}`
-        const branch = workspace?.branch ?? ''
+        const [folder] = yield* sql<{ id: string; branch: string }>`SELECT id, branch FROM folders WHERE task_id = ${task.taskId}`
+        const branch = folder?.branch ?? ''
         assert.strictEqual(git(bare, 'rev-parse', `${branch}^{tree}`), reviewed)
         assert.strictEqual(git(task.path, 'rev-parse', 'HEAD^{tree}'), later)
         assert.isNotNull(yield* heldAt(task.taskId))
         assert.lengthOf(github.changes, mode === 'next pull request' ? 2 : mode === 'branch only' ? 0 : 1)
         const [last] = yield* sql<{
           head: string
-        }>`SELECT json_extract(parameters, ${`$.ships.heads."${workspace?.id ?? ''}"`}) AS head FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`
+        }>`SELECT json_extract(parameters, ${`$.ships.heads."${folder?.id ?? ''}"`}) AS head FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`
         assert.strictEqual(git(task.path, 'rev-parse', `${last?.head ?? ''}^{tree}`), reviewed)
       }).pipe(Effect.provide(withHost(github, held)))
     })
@@ -192,7 +192,7 @@ describe('a Ship publishes its accepted boundary', () => {
     }).pipe(Effect.provide(withHost(github)))
   })
 
-  it.live('does not include a new workspace added after the Ship admitted its work', () => {
+  it.live('does not include a new folder added after the Ship admitted its work', () => {
     const { working, bare, github } = onGitHub()
     let reads = true
     const held: Holds = { open: () => undefined, opened: (marker) => marker === '[review:slowly]' && reads }
@@ -212,7 +212,7 @@ describe('a Ship publishes its accepted boundary', () => {
         .toString()
         .trim()
       assert.strictEqual(absent, '')
-      assert.isTrue((yield* (yield* Changes).unshipped(task.taskId)).some((one) => one.workspaceId === other.workspaceId))
+      assert.isTrue((yield* (yield* Changes).unshipped(task.taskId)).some((one) => one.folderId === other.folderId))
     }).pipe(Effect.provide(withHost(github, held)))
   })
 
@@ -277,7 +277,7 @@ describe('a Ship publishes its accepted boundary', () => {
       const head = git(task.path, 'rev-parse', 'HEAD')
       const accepted = git(task.path, 'rev-parse', 'HEAD^{tree}')
       commitIn(task.path, 'later.txt', 'Attached work for the next Ship')
-      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
       const [run] = yield* sql<{
         id: string
       }>`SELECT id FROM runs WHERE task_id = ${task.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
@@ -288,7 +288,7 @@ describe('a Ship publishes its accepted boundary', () => {
         runId: run?.id ?? '',
         end: 'draft',
         ships: true,
-        heads: { [workspace?.id ?? '']: head },
+        heads: { [folder?.id ?? '']: head },
       })
       assert.strictEqual(git(bare, 'rev-parse', 'external-change^{tree}'), accepted)
       assert.notStrictEqual(git(task.path, 'rev-parse', 'HEAD^{tree}'), accepted)
@@ -348,7 +348,7 @@ describe('a Ship publishes its accepted boundary', () => {
       assert.strictEqual(git(bare, 'rev-parse', `${BRANCH}^{tree}`), work)
       // What the review read is that commit's work: nothing of Althar's folder in it.
       const [read] = yield* sql<{ treeSha: string }>`
-        SELECT s.tree_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+        SELECT s.tree_sha FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
         JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
         WHERE r.task_id = ${task.taskId} AND n.node_key = 'review' ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
       assert.strictEqual(read?.treeSha, work)
@@ -393,8 +393,8 @@ describe('a Ship publishes its accepted boundary', () => {
         'What review round 1 reads',
       )
       assert.include(git(task.path, 'ls-tree', '-r', '--name-only', old), '.althar/shots/welcome.png')
-      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
-      yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.snapshots.${workspace?.id ?? ''}`}, ${old})
+      const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.snapshots.${folder?.id ?? ''}`}, ${old})
         WHERE task_id = ${task.taskId} AND plan_id IS NULL AND json_extract(parameters, '$.ships.snapshots') IS NOT NULL`
       const work = git(task.path, 'rev-parse', 'HEAD^{tree}')
       yield* (yield* Runs).answerStuck({

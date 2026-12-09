@@ -316,7 +316,7 @@ export const reveal = async (page: Page, what: Locator) => {
   }).toPass({ timeout: budget.medium })
 }
 
-/** Althar's own windows shown now, by their ids: a home's window parked behind another isn't (main/windows/windowPlaces.ts). */
+/** Althar's own windows shown now, by their ids: a workspace's window parked behind another isn't (main/windows/windowPlaces.ts). */
 export const shownWindows = (electronApp: ElectronApplication) =>
   electronApp.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
@@ -392,7 +392,7 @@ export const pickLayout = async (page: Page, name: LayoutItem) => {
   await expect(moreMenu(page)).toHaveCount(0)
 }
 
-/** The project's home with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
+/** The project's workspace with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
 export const showPanes = async (page: Page, want: { conversation: boolean; board: boolean }) => {
   const panes = [['Conversation', want.conversation] as const, ['Board', want.board] as const]
   for (const [name, on] of [...panes.filter(([, on]) => on), ...panes.filter(([, on]) => !on)]) {
@@ -406,7 +406,7 @@ export const showPanes = async (page: Page, want: { conversation: boolean; board
   await expectPanes(page, want)
 }
 
-/** The home's panes showing are these, as ⋯ says. */
+/** The workspace's panes showing are these, as ⋯ says. */
 export const expectPanes = async (page: Page, shown: { conversation: boolean; board: boolean }) => {
   await openLayout(page)
   await expect(layoutItem(page, 'Conversation')).toHaveAttribute('aria-checked', String(shown.conversation))
@@ -529,7 +529,7 @@ export const projectSettings = async (page: Page, section: 'General' | 'Code and
 }
 
 /**
- * From the project's settings back to its work: home, its conversation with its coordinator alone, as from anywhere in the
+ * From the project's settings back to its work: workspace, its conversation with its coordinator alone, as from anywhere in the
  * project; ⋯ picks only what isn't so already.
  */
 export const backToWork = (page: Page) => showPanes(page, { conversation: true, board: false })

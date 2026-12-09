@@ -216,8 +216,8 @@ nothing and says so, as a second press would.
 
 - **Discarding deletes nothing.** It abandons the task: the task's plan is
   declined, its calls are withdrawn and its agents stop, while its worktree
-  and branch stay. The folder goes only as workspace clean-up allows
-  ([workspaces-and-runs.md](workspaces-and-runs.md)).
+  and branch stay. The folder goes only as folder clean-up allows
+  ([folders-and-runs.md](folders-and-runs.md)).
 - **Done is for a task that isn't a change.** A change is done when its
   pull request merges ([tasks.md](tasks.md#needs-you-and-settling)). **Keep
   for later is for any task** with no pull request of its own open: a

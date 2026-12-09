@@ -23,7 +23,7 @@ import {
 } from '@althar/ui/thread'
 
 import { type Services, useServices } from '../../data/Services'
-import { openOnHome, text as openInText, useEditorList } from './OpenIn'
+import { openOnWorkspace, text as openInText, useEditorList } from './OpenIn'
 import { ago } from '../words/time'
 import { usePreferences } from '../window/usePreferences'
 import { CODE_FRESH, codeKeys, foundRead, placeRead, useImagesFollow } from './finds'
@@ -61,8 +61,8 @@ export const whereOf = (place: CodePlace | undefined, found: FoundCode): CodeWhe
 }
 
 /**
- * Opens a thread's file in an editor here at a line: by this computer's own runtime, or, on another computer's home, where
- * the home says it is, over SSH. Whether it opened.
+ * Opens a thread's file in an editor here at a line: by this computer's own runtime, or, on another computer's workspace, where
+ * the workspace says it is, over SSH. Whether it opened.
  */
 export const openCodeIn = (
   services: Pick<Services, 'client' | 'host'>,
@@ -72,7 +72,7 @@ export const openCodeIn = (
     ? services.client.openCode(at)
     : services.client
         .placeOfCode({ threadId: at.threadId, path: at.path })
-        .then((place) => openOnHome(services, at.editor, place, at.line))
+        .then((place) => openOnWorkspace(services, at.editor, place, at.line))
         .catch(() => false)
 
 /** The editors here, the one files open in, and opening a thread's file in one, which then becomes the one. */

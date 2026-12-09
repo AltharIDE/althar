@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Readable } from 'node:stream'
 
-import { ApiError, errorWords, type FeedPosition, refusedAs } from '@althar/contracts'
+import { ApiError, errorWords, type FeedPosition, type FeedPositions, refusedAs } from '@althar/contracts'
 import { apiClient, inspectSshHost, openLocalConnection, openSshConnection, transportError } from '@althar/transport-node'
 import { Effect, Stream } from 'effect'
 
@@ -28,7 +28,7 @@ export const attachmentFailure = (error: unknown) =>
 
 export const attachedSession = (
   api: AttachedApi,
-  homeId: string,
+  workspaceId: string,
   selection: Extract<AttachmentOptions, { command: 'attach' }>['selection'],
   io: AttachmentIO,
 ) =>
@@ -50,29 +50,44 @@ export const attachedSession = (
     }
     yield* io.write(`Thread: ${terminalText(threadId)}\n${ATTACH_USAGE}\n`)
     const out = attachmentPrinter()
-    let position: FeedPosition
+    /** Where the attachment stands in each of the workspace's logs: watched again from there. */
+    const places = new Map<string, FeedPosition>()
     const refresh = Effect.gen(function* () {
       const snapshot = yield* api.GetThread({ threadId, limit: 100 })
-      if (snapshot.position === undefined || snapshot.position.homeId !== homeId)
-        return yield* transportError('HomeMismatch', 'The thread did not return a position belonging to this home.')
+      if (snapshot.positions === undefined || snapshot.positions.workspaceId !== workspaceId)
+        return yield* transportError('HomeMismatch', 'The thread did not return positions belonging to this workspace.')
       yield* io.write(out.snapshot(snapshot))
-      return snapshot.position
+      return snapshot.positions
     })
-    position = yield* refresh
+    const from = (positions: FeedPositions) =>
+      Effect.sync(() => {
+        places.clear()
+        for (const place of positions.logs) places.set(place.log, place)
+      })
+    yield* from(yield* refresh)
     if (start !== undefined) yield* api.StartSession({ threadId, ...start })
     const watch = Effect.gen(function* () {
       let refreshed = false
       for (;;) {
-        const failure = yield* api.WatchFrom({ position }).pipe(
+        const failure = yield* api.WatchFrom({ positions: { workspaceId, logs: [...places.values()] } }).pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
               refreshed = false
               if (event._tag === 'Streaming' && event.threadId === threadId) yield* io.write(out.streaming(event))
+              // A log the workspace can't go on with from where this stood: anything of the thread may have been missed there.
+              if (event._tag === 'SnapshotRequired') {
+                if (event.position === null) places.delete(event.log)
+                else places.set(event.log, event.position)
+                yield* refresh
+              }
               if (event._tag === 'Changed') {
-                if (event.checkpoint === undefined)
-                  return yield* transportError('ConnectionClosed', 'The host omitted its durable feed checkpoint.')
-                position = { homeId, cursor: event.cursor, checkpoint: event.checkpoint }
-                if (event.threadId === threadId || event.projectId !== null) yield* refresh
+                const held = places.get(event.log)
+                if (held !== undefined && event.sequence <= held.sequence) return
+                places.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
+                // One past the next went on without this watch, as a restart would say. A log it held no place in begins
+                // here: a project made meanwhile, from its start, or an archived one's, which the workspace only follows.
+                const skipped = held !== undefined && event.sequence > held.sequence + 1
+                if (event.threadId === threadId || event.projectId !== null || skipped) yield* refresh
               }
             }),
           ),
@@ -81,10 +96,10 @@ export const attachedSession = (
         if (refusedAs(failure, 'SnapshotRequired') && !refreshed) {
           refreshed = true
           yield* io.write('\n[Feed changed; reading a fresh snapshot]\n')
-          position = yield* refresh
+          yield* from(yield* refresh)
         } else
           return yield* Effect.fail(
-            failure ?? transportError('ConnectionClosed', 'The home disconnected. Its work continues; reattach with --thread.'),
+            failure ?? transportError('ConnectionClosed', 'The workspace disconnected. Its work continues; reattach with --thread.'),
           )
       }
     })
@@ -149,22 +164,33 @@ export const attachedSession = (
 
 export const attachedClient = (target: AttachmentTarget) =>
   Effect.gen(function* () {
-    if (target.kind === 'local') return yield* apiClient(yield* openLocalConnection(target.profile, target.homeId))
-    if (target.homeId === undefined)
-      return yield* transportError('HomeMismatch', 'Verify the remote home ID before opening its connection.')
-    return yield* apiClient(yield* openSshConnection({ ...target.ssh, homeId: target.homeId }))
+    if (target.kind === 'local') return yield* apiClient(yield* openLocalConnection(target.profile, target.workspaceId))
+    if (target.workspaceId === undefined)
+      return yield* transportError('HomeMismatch', 'Verify the remote workspace ID before opening its connection.')
+    return yield* apiClient(yield* openSshConnection({ ...target.ssh, workspaceId: target.workspaceId }))
+  })
+
+/**
+ * What `--json` prints: the workspace's id under the key every release printed it by, `homeId`, as `althar-host status
+ * --json` keeps it, since scripts read it.
+ */
+const printed = (value: unknown) =>
+  JSON.stringify(value, (_key, field: unknown) => {
+    if (typeof field !== 'object' || field === null || Array.isArray(field) || !('workspaceId' in field)) return field
+    const { workspaceId, ...rest } = field as { readonly workspaceId: unknown }
+    return { homeId: workspaceId, ...rest }
   })
 
 export const runAttachment = (options: AttachmentOptions, io: AttachmentIO) =>
   Effect.scoped(
     Effect.gen(function* () {
       const target = options.target
-      if (options.command === 'inspect' && target.kind === 'ssh' && target.homeId === undefined) {
+      if (options.command === 'inspect' && target.kind === 'ssh' && target.workspaceId === undefined) {
         const status = yield* inspectSshHost(target.ssh)
         yield* io.write(
           options.json
-            ? `${JSON.stringify(status)}\n`
-            : `Home: ${status.homeId}\nHost: ${status.hostDeviceId}\nVersion: ${terminalText(status.version)} (API ${status.apiVersion})\nUse this verified home with attach.\n`,
+            ? `${printed(status)}\n`
+            : `Workspace: ${status.workspaceId}\nHost: ${status.hostDeviceId}\nVersion: ${terminalText(status.version)} (API ${status.apiVersion})\nUse this verified workspace with attach.\n`,
         )
         return
       }
@@ -173,9 +199,9 @@ export const runAttachment = (options: AttachmentOptions, io: AttachmentIO) =>
         const projects = yield* api.ListProjects()
         yield* io.write(
           options.json
-            ? `${JSON.stringify({ info, projects })}\n`
-            : `Home: ${info.identity.homeId}\n${projects.projects.map((project) => `${project.id}: ${terminalText(project.name)}`).join('\n')}\n`,
+            ? `${printed({ info, projects })}\n`
+            : `Workspace: ${info.identity.workspaceId}\n${projects.projects.map((project) => `${project.id}: ${terminalText(project.name)}`).join('\n')}\n`,
         )
-      } else yield* attachedSession(api, info.identity.homeId, options.selection, io)
+      } else yield* attachedSession(api, info.identity.workspaceId, options.selection, io)
     }),
   )

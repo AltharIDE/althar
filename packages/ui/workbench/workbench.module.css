@@ -217,17 +217,17 @@
   font-size: 12.5px;
   color: var(--t-2);
 }
-.everyHome {
+.everyWorkspace {
   display: flex;
   height: 100%;
   min-height: 0;
 }
-.homeWithout {
+.workspaceWithout {
   flex: 1;
   min-width: 0;
 }
 /* B lists the projects by computer itself, beside the Home's calls */
-.homeWithout > aside {
+.workspaceWithout > aside {
   display: none;
 }
 .byComputer {

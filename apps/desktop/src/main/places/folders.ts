@@ -15,11 +15,11 @@ import { answer, answerLocal } from '../ipc/ipc'
  * people keep code (@althar/runtime/repositories), for the first screen and
  * a new project to offer, each by an id. Main tells the runtime the folder
  * (`allow`), and hands the window the grant the runtime gave; a window on
- * another computer's home gets none of this computer's.
+ * another computer's workspace gets none of this computer's.
  */
 
 export interface FoldersOptions {
-  /** Whether a window's home, by its web contents' id, is this computer's. */
+  /** Whether a window's workspace, by its web contents' id, is this computer's. */
   readonly onThisComputer: (id: number) => boolean
   /** Tells the runtime a folder the person chose, and returns the grant the window opens it by. */
   readonly allow: (path: string) => Promise<string | null>
@@ -99,7 +99,7 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
 
   // The repositories where people keep code on this computer, for the first screen and a new project: each by an id, never by its path.
   answerLocal(onThisComputer, 'althar:find-repositories', async () => {
-    // The end-to-end tests give a home of their own, so what the tester keeps isn't offered.
+    // The end-to-end tests give a workspace of their own, so what the tester keeps isn't offered.
     const home = process.env.ALTHAR_CODE_HOME || homedir()
     const found = await findRepositories(placesFor(home, process.platform))
     return forWindow(found, home, foundHere.idOf)

@@ -10,7 +10,7 @@ import { SqlClient } from 'effect/sql'
 import * as Database from '../../src/database/database'
 import { ForeignKeyViolations } from '../../src/database/database'
 import { idOf, migrations } from '../../src/migrations'
-import { seed } from '../fixtures'
+import { seed, seedRun } from '../fixtures'
 import { InMemory, WebCrypto } from '../support'
 
 /** A column or constraint of a table, and the comments written above it. */
@@ -111,11 +111,12 @@ describe('schema', () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // Ordinary tables: a full-text index is a virtual table, with shadow tables of SQLite's own making.
-      const tables = yield* sql<{ name: string; sql: string }>`
-        SELECT m.name, m.sql FROM sqlite_schema m JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name
+      const tables = yield* sql<{ name: string; strict: number }>`
+        SELECT m.name, l.strict FROM sqlite_schema m JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name
         WHERE l.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name <> 'schema_migrations'`
       assert.isAbove(tables.length, 80)
-      for (const table of tables) assert.isTrue(table.sql.endsWith(') STRICT'), `${table.name} is not STRICT`)
+      // As SQLite reads the table's options, so one made WITHOUT ROWID too is STRICT as well.
+      for (const table of tables) assert.strictEqual(table.strict, 1, `${table.name} is not STRICT`)
     }).pipe(Effect.provide(InMemory)),
   )
 
@@ -323,7 +324,7 @@ describe('schema', () => {
             yield* sql`INSERT INTO tasks ${sql.insert({ id: taskId, projectId, title: slug, slug, state: 'open', createdByActorId: actorId, createdAt })}`
             yield* sql`INSERT INTO threads ${sql.insert({ id: threadId, projectId, kind: 'task', taskId, createdAt })}`
             yield* sql`INSERT INTO workspaces ${sql.insert({
-              id: yield* newId(Ids.workspace),
+              id: yield* newId(Ids.folder),
               projectId,
               taskId,
               bindingId,
@@ -346,7 +347,7 @@ describe('schema', () => {
         )
         const read = Effect.flatMap(
           SqlClient.SqlClient,
-          (sql) => sql<{ taskId: string; setup: string | null }>`SELECT task_id, setup FROM workspaces`,
+          (sql) => sql<{ taskId: string; setup: string | null }>`SELECT task_id, setup FROM folders`,
         )
         const after = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
         const setupOf = (taskId: string | undefined) => after.find((row) => row.taskId === taskId)?.setup ?? null
@@ -375,7 +376,7 @@ describe('schema', () => {
           const taskId = yield* newId(Ids.task)
           yield* sql`INSERT INTO tasks ${sql.insert({ id: taskId, projectId, title: 'Retry', slug: 'retry', state: 'open', createdByActorId: actorId, createdAt })}`
           yield* sql`INSERT INTO workspaces ${sql.insert({
-            id: yield* newId(Ids.workspace),
+            id: yield* newId(Ids.folder),
             projectId,
             taskId,
             bindingId,
@@ -390,7 +391,7 @@ describe('schema', () => {
           return createdAt
         }).pipe(Effect.provide(WebCrypto))
         const createdAt = yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
-        const read = Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ branchedAt: string | null }>`SELECT branched_at FROM workspaces`)
+        const read = Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ branchedAt: string | null }>`SELECT branched_at FROM folders`)
         const after = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
         assert.deepStrictEqual(after, [{ branchedAt: createdAt }])
       }),
@@ -491,9 +492,9 @@ describe('schema', () => {
           yield* sql`INSERT INTO repository_bindings ${sql.insert({ id: bindingId, projectId, slug: 'meridian', role: 'other', displayName: 'meridian', createdAt })}`
           const taskId = yield* newId(Ids.task)
           yield* sql`INSERT INTO tasks ${sql.insert({ id: taskId, projectId, title: 'Retry', slug: 'retry', state: 'open', createdByActorId: actorId, createdAt })}`
-          const workspaceId = yield* newId(Ids.workspace)
+          const folderId = yield* newId(Ids.folder)
           yield* sql`INSERT INTO workspaces ${sql.insert({
-            id: workspaceId,
+            id: folderId,
             projectId,
             taskId,
             bindingId,
@@ -505,24 +506,24 @@ describe('schema', () => {
             state: 'ready',
             createdAt,
           })}`
-          return { workspaceId, createdAt }
+          return { folderId, createdAt }
         }).pipe(Effect.provide(WebCrypto))
-        const { workspaceId, createdAt } = yield* Effect.provide(
+        const { folderId, createdAt } = yield* Effect.provide(
           made,
           Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })),
         )
         const read = Effect.flatMap(
           SqlClient.SqlClient,
-          (sql) => sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE id = ${workspaceId}`,
+          (sql) => sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE id = ${folderId}`,
         )
         // Made before, it holds nothing: its commits go up as they did.
         assert.deepStrictEqual(yield* Effect.provide(read, Layer.fresh(Database.layer({ filename }))), [{ heldAt: null }])
         const held = Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          yield* sql`UPDATE workspaces SET held_at = ${createdAt} WHERE id = ${workspaceId}`
+          yield* sql`UPDATE folders SET held_at = ${createdAt} WHERE id = ${folderId}`
           const kept = yield* read
           // A hold is when it began, as every time in the store is.
-          const loose = yield* succeeds(sql`UPDATE workspaces SET held_at = 'soon' WHERE id = ${workspaceId}`)
+          const loose = yield* succeeds(sql`UPDATE folders SET held_at = 'soon' WHERE id = ${folderId}`)
           return { kept, loose }
         })
         const { kept, loose } = yield* Effect.provide(held, Layer.fresh(Database.layer({ filename })))
@@ -774,6 +775,172 @@ describe('schema', () => {
           assert.deepInclude(empty, { changes: [], kept: [], history: [], links: [], steps: [] })
         }),
       ),
+  )
+
+  it.effect('numbers each change of a store from before logs in its log, in the order of its cursor, and each after it next', () =>
+    withFile((filename) =>
+      Effect.gen(function* () {
+        const before = migrations.findIndex((migration) => migration.key === '0121_logs')
+        // The changes, by project ('' for none) and kind, in the order they were made: two projects and the home's own.
+        const history = [
+          ['a', 'project'],
+          ['a', 'task'],
+          ['', 'connection'],
+          ['b', 'project'],
+          ['a', 'thread_item'],
+          ['b', 'task'],
+          ['', 'skill'],
+          ['a', 'project'],
+          ['b', 'thread_item'],
+          ['', 'setting'],
+        ] as const
+        const made = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const { projectId, actorId, createdAt } = yield* seed
+          const other = yield* newId(Ids.project)
+          yield* sql`INSERT INTO projects ${sql.insert({ id: other, name: 'Harbor', slug: 'harbor', createdByActorId: actorId, createdAt })}`
+          const ids = { a: projectId, b: other, '': null }
+          for (const [index, [project, kind]] of history.entries())
+            yield* sql`INSERT INTO change_log ${sql.insert({
+              projectId: ids[project],
+              aggregateType: kind,
+              aggregateId: ids[project] ?? `${kind}-${index}`,
+              aggregateRevision: 1,
+              changedAt: createdAt,
+            })}`
+          return ids
+        }).pipe(Effect.provide(WebCrypto))
+        const ids = yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
+        const read = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const places = () =>
+            sql<{
+              log: string
+              sequence: number
+              cursor: number
+            }>`SELECT log, sequence, cursor FROM change_log_places ORDER BY log, sequence`
+          const migrated = yield* places()
+          // One more for each log, a project's own change on its project's alone: each the one after its log's last.
+          for (const [project, kind] of [
+            ['b', 'project'],
+            ['', 'connection'],
+            ['a', 'task'],
+          ] as const)
+            yield* sql`INSERT INTO change_log ${sql.insert({
+              projectId: ids[project],
+              aggregateType: kind,
+              aggregateId: ids[project] ?? 'conn',
+              aggregateRevision: 2,
+              changedAt: '2026-12-09T01:00:00.000Z',
+            })}`
+          // A change rolled back takes its place with it.
+          yield* Effect.ignore(
+            sql.withTransaction(
+              Effect.andThen(
+                sql`INSERT INTO change_log ${sql.insert({ projectId: ids.a, aggregateType: 'task', aggregateId: 'x', aggregateRevision: 1, changedAt: '2026-12-09T01:00:00.000Z' })}`,
+                Effect.fail('rolled back'),
+              ),
+            ),
+          )
+          // Two changes can't take one place in the workspace's log, as SQLite's UNIQUE would let null keys.
+          const twice = yield* succeeds(sql`INSERT INTO change_log_places (log, sequence, cursor) VALUES ('', 1, 99)`)
+          // A log's last place is found by its key, as each change takes the one after it.
+          const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT max(sequence) FROM change_log_places WHERE log = ''`
+          return { migrated, after: yield* places(), twice, plan: plan.map((step) => step.detail).join('\n') }
+        })
+        const { migrated, after, twice, plan } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+        const [a, b] = [ids.a, ids.b]
+        assert.deepStrictEqual(
+          migrated,
+          [
+            { log: '', sequence: 1, cursor: 3 },
+            { log: '', sequence: 2, cursor: 7 },
+            { log: '', sequence: 3, cursor: 10 },
+            { log: a, sequence: 1, cursor: 1 },
+            { log: a, sequence: 2, cursor: 2 },
+            { log: a, sequence: 3, cursor: 5 },
+            { log: a, sequence: 4, cursor: 8 },
+            { log: b, sequence: 1, cursor: 4 },
+            { log: b, sequence: 2, cursor: 6 },
+            { log: b, sequence: 3, cursor: 9 },
+          ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)),
+        )
+        assert.deepStrictEqual(
+          after.filter((place) => !migrated.some((was) => was.log === place.log && was.sequence === place.sequence)),
+          [
+            { log: '', sequence: 4, cursor: 12 },
+            { log: a, sequence: 5, cursor: 13 },
+            { log: b, sequence: 4, cursor: 11 },
+          ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)),
+        )
+        assert.isFalse(twice)
+        assert.match(plan, /SEARCH change_log_places USING COVERING INDEX change_log_places_in_log/)
+      }),
+    ),
+  )
+
+  it.effect('carries what a plan, a run and a preset offered said in the words before 0.13 over to its own', () =>
+    withFile((filename) =>
+      Effect.gen(function* () {
+        const before = migrations.findIndex((migration) => migration.key.endsWith('_folders_and_workspaces'))
+        const moving = { to: 'home', why: 'Moves to this home once its lead’s turn ends.' }
+        // The parts a project was offered as a preset, kept as JSON.stringify wrote them then: compared as a string.
+        const offered = (folder: string) =>
+          `{"${folder}":"worktree","checked":"none","end":"none","shelf":"board","lead":"codex/large","reviewer":null,"brief":"Say \\"workspace\\": no."}`
+        const made = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const { projectId, actorId, createdAt, taskId, runId, versionId } = yield* seedRun
+          const planId = yield* newId(Ids.taskPlan)
+          yield* sql`INSERT INTO task_plans ${sql.insert({
+            id: planId,
+            projectId,
+            taskId,
+            workflowVersionId: versionId,
+            parameters: JSON.stringify({ homeOnly: true, movingTo: moving }),
+            proposedByActorId: actorId,
+            state: 'accepted',
+            proposedAt: createdAt,
+          })}`
+          yield* sql`UPDATE runs SET parameters = ${JSON.stringify({ here: true, homeOnly: false, movingTo: { to: 'wrk_1', why: 'Waits.' } })} WHERE id = ${runId}`
+          yield* sql`INSERT INTO record_events ${sql.insert({
+            id: yield* newId(Ids.recordEvent),
+            projectId,
+            aggregateType: 'project',
+            aggregateId: projectId,
+            aggregateRevision: 1,
+            type: 'project.preset_offered',
+            payload: JSON.stringify({ signature: offered('workspace'), name: 'Fix', taskId }),
+            actorId,
+            occurredAt: createdAt,
+          })}`
+          return { planId, runId }
+        }).pipe(Effect.provide(WebCrypto))
+        const { planId, runId } = yield* Effect.provide(
+          made,
+          Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })),
+        )
+        const read = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [plan] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
+          const [run] = yield* sql<{ parameters: string }>`SELECT parameters FROM runs WHERE id = ${runId}`
+          const [event] = yield* sql<{ payload: string }>`SELECT payload FROM record_events WHERE type = 'project.preset_offered'`
+          return {
+            plan: JSON.parse(plan!.parameters) as unknown,
+            run: JSON.parse(run!.parameters) as unknown,
+            event: JSON.parse(event!.payload) as unknown,
+          }
+        })
+        const { plan, run, event } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+        // Whether it runs only on the workspace, a boolean still; where its move waits to go, and what it says meanwhile.
+        assert.deepStrictEqual(plan, {
+          workspaceOnly: true,
+          movingTo: { to: 'workspace', why: 'Moves to this workspace once its lead’s turn ends.' },
+        })
+        assert.deepStrictEqual(run, { here: true, workspaceOnly: false, movingTo: { to: 'wrk_1', why: 'Waits.' } })
+        // The parts as they are written now, key for key, so the same parts aren't offered again; a brief's words stay.
+        assert.deepStrictEqual(event, { signature: offered('folder'), name: 'Fix', taskId: (event as { taskId: string }).taskId })
+      }),
+    ),
   )
 
   it.effect('refuses to open a database whose rows point at nothing', () =>

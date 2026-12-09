@@ -348,7 +348,7 @@ describe('a review whose copy of the work can’t be made', () => {
         draft: true,
       })
       // Where its reviewer's copy goes is a folder git doesn't know: the copy can't be made there.
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
       const path = worktree?.path ?? ''
       mkdirSync(join(dirname(dirname(path)), '.review', basename(dirname(path)), basename(path)), { recursive: true })
       const planId = yield* plans.propose({

@@ -80,7 +80,7 @@ export const startComputerUse = ({ here, runtime, windows, quitting }: ComputerU
   return {
     /** Stops every session, saying why. */
     stop: connection.stop,
-    /** Answers Althar's own window on this computer's home, once the app is ready, and stops every session on what ends it. */
+    /** Answers Althar's own window on this computer's workspace, once the app is ready, and stops every session on what ends it. */
     ready: (mineLocal: Windows['mineLocal']) => {
       handleComputerWindow(computers, mineLocal)
       powerMonitor.on('lock-screen', () => connection.stop('The screen locked.'))

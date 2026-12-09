@@ -24,7 +24,7 @@ export type Attached =
       /** A PNG, JPEG, GIF or WebP copied in the file manager and pasted: its bytes, read as an image would be dropped. */
       readonly picture?: { readonly type: string; readonly data: Uint8Array }
     }
-  /** `elsewhere`: the window is on another computer's home, which files and folders don't reach yet; pictures do. */
+  /** `elsewhere`: the window is on another computer's workspace, which files and folders don't reach yet; pictures do. */
   | { readonly ok: false; readonly name: string; readonly why: 'too_large' | 'too_many_files' | 'unreadable' | 'elsewhere' }
 
 const MB = 1024 * 1024
@@ -33,7 +33,7 @@ export const text = {
   tooLarge: (name: string) => `${name} is larger than ${MESSAGE_FILES.bytes / MB} MB, so it can’t be sent.`,
   tooManyFiles: (name: string) => `${name} holds more than ${MESSAGE_FILES.entries.toLocaleString('en')} files, so it can’t be sent.`,
   unreadable: (name: string) => `Althar couldn’t read ${name}.`,
-  elsewhere: (name: string) => `${name} wasn’t added: a message to a home on another computer carries pictures, not files, for now.`,
+  elsewhere: (name: string) => `${name} wasn’t added: a message to a workspace on another computer carries pictures, not files, for now.`,
   tooMany: `A message can carry at most ${MESSAGE_FILES.count} files and folders.`,
   /** A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue. */
   noRoom: `Its files don’t fit beside these: a message can carry at most ${MESSAGE_FILES.count} files and folders. Remove some first.`,

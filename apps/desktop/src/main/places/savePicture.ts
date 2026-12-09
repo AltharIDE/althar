@@ -12,8 +12,8 @@ import { pictureAsked } from './pictureAddress'
  * A picture in a thread saved on this computer (a screenshot the person sent,
  * one a lead showed): its full-size original, as the window draws it, by its
  * address (althar-picture://shot/<digest>). Main reads it through the
- * window's own session, so a window on another home has it as it draws it,
- * from what it fetched of that home's pictures. A picture the window holds
+ * window's own session, so a window on another workspace has it as it draws it,
+ * from what it fetched of that workspace's pictures. A picture the window holds
  * itself, with nothing kept behind it (the latest frame of a task's use of
  * this computer), comes as its own bytes, a `data:image/…;base64` address,
  * and is saved as it is. The save dialog opens in

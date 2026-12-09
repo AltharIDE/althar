@@ -1,21 +1,21 @@
-import { type QueryClient, useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { QueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 
-import type { BoardSnapshot, BoardTask } from '@althar/contracts'
+import { ApiError, type BoardSnapshot, type BoardTask, type CardObject } from '@althar/contracts'
 
-import { type Client, messageOf } from '../../data/client'
-import { keys, reads } from '../../data/reads'
+import { useStoredBoard } from '../../data/boards'
+import { type Client, messageOf, newCommandId } from '../../data/client'
+import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { markArrived } from './arrived'
 import { type WorkActions, useWorkActions } from './useWorkActions'
 
 /*
- * A project's board: every task it hasn't settled, the most recently
- * settled, and every call that waits on the person, as the runtime reads them
- * in one go. The window keeps it, and reads it again whenever something it
- * shows changes (`BOARD`, in the window's feed). From it the person answers
- * calls, accepts a pull request by merging it, or sends the work back to its
- * lead with a note.
+ * A project's board: every task it hasn't settled, its settled ones newest
+ * first, as many as the person has asked for, and every call that waits on the
+ * person, as the window's store holds them (data/boards.ts), current with the
+ * workspace. From it the person answers calls, accepts a pull request by merging
+ * it, or sends the work back to its lead with a note.
  */
 
 /**
@@ -38,7 +38,7 @@ export const readHeadsAhead = (client: Client, cache: QueryClient, board: BoardS
 }
 
 export interface BoardModel extends WorkActions {
-  /** The board as read, with the older settled tasks the person asked for added to its tasks. */
+  /** The board as the store holds it, the person's presses over it. */
   readonly board: BoardSnapshot | null
   /** Whether settled tasks remain that the board hasn't loaded. */
   readonly moreSettled: boolean
@@ -65,88 +65,43 @@ export interface LineActions {
   readonly failed: string | null
 }
 
-/** A task started anyway, as shown from the press until a read says so: at work, out of Up next. */
-const startedOf = (task: BoardTask): BoardTask => ({ ...task, queued: null, inLine: false, continues: false })
+/** A task started anyway, as shown from the press until the workspace says so: at work, out of Up next. */
+const startedOf = (card: CardObject): CardObject =>
+  card.task === null ? card : { ...card, task: { ...card.task, queued: null, inLine: false, continues: false } }
 
-/** Settled tasks, most recent first. */
-const recentFirst = (a: BoardTask, b: BoardTask) => (b.settledAt ?? '').localeCompare(a.settledAt ?? '') || b.taskId.localeCompare(a.taskId)
+/** Start anyway answered that nothing of the task waited any more: its press goes back at once, as one the workspace refused. */
+const NOTHING_WAITED = new ApiError({ reason: 'NothingWaited', message: 'Nothing of it waited any more.' })
 
 export const useBoard = (projectId: string): BoardModel => {
-  const { client, cache } = useServices()
-  const read = useQuery(reads(client).board(projectId))
-  // A press's card stays busy until the board is read again after its answer: begun then, whatever was under way.
-  const readAgain = useCallback(
-    () =>
-      cache
-        .refetchQueries({ queryKey: keys.board(projectId), exact: true })
-        .then(() => cache.getQueryData<BoardSnapshot>(keys.board(projectId))?.tasks),
-    [cache, projectId],
-  )
-  const actions = useWorkActions(read.data?.tasks ?? null, readAgain)
-  // Every settled task this project's board has shown, by id: settled work doesn't change, so what was shown stays as the snapshot moves on.
-  const kept = useRef<{ projectId: string; tasks: Map<string, BoardTask> }>({ projectId, tasks: new Map() })
-  const [loaded, setLoaded] = useState(0)
-  const loading = useRef(false)
+  const { client, cache, synced } = useServices()
+  const { board, settled, error } = useStoredBoard(projectId)
+  const actions = useWorkActions(board?.tasks ?? null)
   const [olderError, setOlderError] = useState<string | null>(null)
   const [lineFailed, setLineFailed] = useState<string | null>(null)
-  // The tasks started anyway, shown at work from the press until a read has them no longer waiting.
-  const [anyway, setAnyway] = useState<ReadonlySet<string>>(new Set())
+  const loading = useRef(false)
   const lined = (go: () => Promise<void>) => {
     setLineFailed(null)
-    return go().catch((error: unknown) => {
-      setLineFailed(messageOf(error))
-      throw error
+    return go().catch((failure: unknown) => {
+      setLineFailed(messageOf(failure))
+      throw failure
     })
   }
-  const snapshot = read.data ?? null
-  const begun = snapshot === null ? [] : [...anyway].filter((id) => snapshot.tasks.find((task) => task.taskId === id)?.queued == null)
-  if (begun.length > 0) setAnyway((now) => new Set([...now].filter((id) => !begun.includes(id))))
-  const unstart = (taskId: string) =>
-    setAnyway((now) => {
-      const next = new Set(now)
-      next.delete(taskId)
-      return next
-    })
-  const readBoard = useMemo(() => {
-    if (snapshot === null) return null
-    if (kept.current.projectId !== projectId) kept.current = { projectId, tasks: new Map() }
-    const have = new Set(snapshot.tasks.map((task) => task.taskId))
-    for (const task of snapshot.tasks) if (task.phase === 'settled') kept.current.tasks.set(task.taskId, task)
-    // A task the snapshot has again (reopened) is its own.
-    const more = [...kept.current.tasks.values()].filter((task) => !have.has(task.taskId))
-    return more.length === 0 ? snapshot : { ...snapshot, tasks: [...snapshot.tasks, ...more] }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `loaded` says pages were added to `kept`
-  }, [snapshot, projectId, loaded])
-  // The board as the person's presses left it: a card Done or kept for later moved at once. Older pages go by the board as read.
-  const { over } = actions
-  const board = useMemo(
-    () =>
-      readBoard === null
-        ? null
-        : {
-            ...readBoard,
-            tasks: over(readBoard.tasks).map((task) => (anyway.has(task.taskId) && task.queued !== null ? startedOf(task) : task)),
-          },
-    [readBoard, over, anyway],
-  )
-  const settled = readBoard?.tasks.filter((task) => task.phase === 'settled').toSorted(recentFirst) ?? []
-  const oldest = settled.at(-1)
+  const shownSettled = board?.tasks.filter((task) => task.phase === 'settled').length ?? 0
   const showOlder = () => {
-    if (oldest?.settledAt == null || loading.current) return
+    if (loading.current || settled.whole) return
     loading.current = true
     setOlderError(null)
-    client.getOlderSettled(projectId, oldest.settledAt, oldest.taskId).then(
-      (page) => {
+    const before = new Set(board?.tasks.map((task) => task.taskId))
+    synced.older({ of: 'settled', projectId }).then(
+      () => {
         loading.current = false
-        if (kept.current.projectId !== projectId) return
-        for (const task of page) kept.current.tasks.set(task.taskId, task)
         // Older work shown, not work settling now: nothing moves into Settled for it.
-        markArrived(page.map((task) => task.taskId))
-        setLoaded((n) => n + 1)
+        const now = synced.screens.board(projectId).getSnapshot().settled
+        markArrived(now.flatMap((card) => (card.task === null || before.has(card.id) ? [] : [card.id])))
       },
-      (error: unknown) => {
+      (failure: unknown) => {
         loading.current = false
-        setOlderError(messageOf(error))
+        setOlderError(messageOf(failure))
       },
     )
   }
@@ -154,7 +109,7 @@ export const useBoard = (projectId: string): BoardModel => {
   return {
     ...actions,
     board,
-    moreSettled: readBoard !== null && settled.length < readBoard.settledTotal,
+    moreSettled: board !== null && !settled.whole && shownSettled < board.settledTotal,
     // oxlint-disable-next-line althar/press-at-once -- A read, not a press: older work shows as it comes (showOlder).
     showOlder,
     olderError,
@@ -163,15 +118,25 @@ export const useBoard = (projectId: string): BoardModel => {
       oldestFirst: () => void lined(() => client.lineOldestFirst({ projectId })).catch(() => undefined),
       // Stopping its lead's turn between turns lets go of the one that waits (`Interrupt`).
       cancelTurn: (threadId) => void lined(() => client.interrupt({ threadId })).catch(() => undefined),
+      // At work from the press, held over its card in the store until the workspace says so; back where the runtime refuses it.
       startAnyway: (taskId) => {
-        setAnyway((now) => new Set(now).add(taskId))
-        void lined(async () => {
-          // Nothing of it waited any more: it shows as the board reads it.
-          if (!(await client.startAnyway({ taskId }))) unstart(taskId)
-        }).catch(() => unstart(taskId))
+        const commandId = newCommandId()
+        void lined(() =>
+          synced
+            .press(
+              { commandId, edits: [{ kind: 'card', id: taskId, to: (card) => (card?.kind === 'card' ? startedOf(card) : null) }] },
+              async () => {
+                // Nothing of it waited any more: it shows as the board has it.
+                if (!(await client.startAnyway({ commandId, taskId }))) throw NOTHING_WAITED
+              },
+            )
+            .catch((failure: unknown) => {
+              if (failure !== NOTHING_WAITED) throw failure
+            }),
+        ).catch(() => undefined)
       },
       failed: lineFailed,
     },
-    error: actions.error ?? (read.error === null ? null : messageOf(read.error)),
+    error: actions.error ?? error,
   }
 }

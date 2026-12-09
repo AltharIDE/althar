@@ -33,7 +33,7 @@ const kept = (task: string, once: string): MergingRow => ({ key: task, label: ta
 const FOUR: ReadonlyArray<MergingRow> = [
   pull(1224, 'Plan card offers Runs on during its countdown too', 'merged'),
   pull(1226, 'Keep for later shelves a task without losing it', 'merging'),
-  pull(1222, 'A home’s whole experience reviewed and made good', 'queued'),
+  pull(1222, 'A workspace’s whole experience reviewed and made good', 'queued'),
   kept('Workers readiness', 'once its checks pass'),
 ]
 const SENT_BACK: ReadonlyArray<MergingRow> = [
@@ -42,9 +42,9 @@ const SENT_BACK: ReadonlyArray<MergingRow> = [
     1226,
     'Keep for later shelves a task without losing it',
     'sent_back',
-    'the queue’s end-to-end checks failed in homes.spec.ts. Its lead is fixing it.',
+    'the queue’s end-to-end checks failed in workspaces.spec.ts. Its lead is fixing it.',
   ),
-  pull(1222, 'A home’s whole experience reviewed and made good', 'merging'),
+  pull(1222, 'A workspace’s whole experience reviewed and made good', 'merging'),
 ]
 const SITE: RunningProcess = { id: 'site', name: 'Site dev server', command: 'bun run dev', url: 'localhost:5173', since: '41m' }
 
@@ -105,7 +105,7 @@ export const SentBackOpened: Story = {
   play: async ({ canvasElement }) => {
     const edge = within(canvasElement)
     await userEvent.click(edge.getByRole('button', { name: /^Merging:/ }))
-    await expect(edge.getByText('The queue’s end-to-end checks failed in homes.spec.ts. Its lead is fixing it.')).toBeVisible()
+    await expect(edge.getByText('The queue’s end-to-end checks failed in workspaces.spec.ts. Its lead is fixing it.')).toBeVisible()
   },
 }
 

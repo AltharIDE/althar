@@ -3,7 +3,7 @@ import type { FinderQuery, SearchDocument, SearchDocuments } from '@althar/contr
 import type { Client } from '../../data/client'
 
 export const catalogKey = ['searchDocuments'] as const
-const oldHomes = new WeakSet<Client>()
+const oldWorkspaces = new WeakSet<Client>()
 const freshness = 30_000
 
 const olderCatalog = (client: Client, cache: QueryClient, first?: SearchDocuments) =>
@@ -31,12 +31,12 @@ export const catalogRead = (client: Client, input: FinderQuery, enabled = true) 
     enabled,
     queryFn: async ({ signal, client: cache }) => {
       let first: SearchDocuments | undefined
-      if (!oldHomes.has(client)) {
+      if (!oldWorkspaces.has(client)) {
         first = await client.getSearchDocuments(undefined, { ...input, text: input.text.slice(0, 500) }, signal)
         if (first.indexed === true) return { documents: first.documents, indexing: first.indexing === true }
-        oldHomes.add(client)
+        oldWorkspaces.add(client)
       }
-      // An older home supplies one shared catalog while the palette is in use.
+      // An older workspace supplies one shared catalog while the palette is in use.
       const documents = await olderCatalog(client, cache, first)
       signal.throwIfAborted()
       return {

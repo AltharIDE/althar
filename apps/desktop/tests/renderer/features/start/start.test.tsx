@@ -3,7 +3,15 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { type AccountSignInState, type AgentStatus, ApiError, type ProjectSummary, SOCKET_CALLS, type Status } from '@althar/contracts'
+import {
+  API_VERSION,
+  type AccountSignInState,
+  type AgentStatus,
+  ApiError,
+  type ProjectSummary,
+  SOCKET_CALLS,
+  type Status,
+} from '@althar/contracts'
 import { RuntimeState } from '@althar/ui/foundations'
 
 import { type Host, useServices } from '../../../../src/renderer/data/Services'
@@ -23,7 +31,7 @@ import {
   connectionList,
   fakeClient,
   fakeHost,
-  onLinuxHome,
+  onLinuxWorkspace,
   project,
   remoteConnection,
   streamed,
@@ -31,11 +39,11 @@ import {
   withoutOpenCode,
 } from '../../../fixtures'
 import { withServices } from '../../../render'
-import { foldersOnHome } from '../../../../src/renderer/data/homeConnection'
+import { foldersOnWorkspace } from '../../../../src/renderer/data/workspaceConnection'
 import { draftsOf } from '../../../../src/renderer/features/newProject/draft'
 import { openTheProject, seenTheTour, toTheProject } from '../../../welcome'
 
-function Home({ start, onProject }: { start: StartModel; onProject: (id: string) => void }) {
+function Workspace({ start, onProject }: { start: StartModel; onProject: (id: string) => void }) {
   return <HomeView model={useHome()} start={start} onProject={onProject} onTalk={vi.fn()} onTask={vi.fn()} />
 }
 
@@ -47,7 +55,7 @@ function Start({ onProject, onNew = () => {} }: { onProject: (id: string) => voi
       accounts={useAccountSignIn(start)}
       onProject={onProject}
       onNew={onNew}
-      home={() => <Home start={start} onProject={onProject} />}
+      home={() => <Workspace start={start} onProject={onProject} />}
     />
   )
 }
@@ -62,7 +70,7 @@ function Settings() {
 const codexWith = (...accounts: AgentStatus['accounts']) => withWays([], ...accounts)
 
 const withWays = (ways: AgentStatus['ways'], ...accounts: AgentStatus['accounts']) => {
-  let now: Status = { apiVersion: 1, appVersion: '0.0.0', agents: [{ ...agents[1]!, ways, accounts }] }
+  let now: Status = { apiVersion: API_VERSION, appVersion: '0.0.0', agents: [{ ...agents[1]!, ways, accounts }] }
   return {
     status: vi.fn(async () => now),
     /** What the next read says. */
@@ -132,7 +140,7 @@ describe('accounts in settings', () => {
 
   it('offers no second account for an agent whose sign-in every folder shares', async () => {
     const one: Status = {
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: [{ ...agents[1]!, accounts: [usual('acc_usual', 'signed_in')], addsAccounts: false }],
     }
@@ -510,7 +518,7 @@ describe('accounts in settings', () => {
 })
 
 describe('the start', () => {
-  it('shows the home once there are projects, and opens one', async () => {
+  it('shows the workspace once there are projects, and opens one', async () => {
     const onProject = vi.fn()
     const { client, emit, watching } = fakeClient()
     withServices(<Start onProject={onProject} />, client)
@@ -549,10 +557,11 @@ describe('the start', () => {
     withServices(<Start onProject={onProject} />, client, fakeHost())
     await toTheProject()
     await userEvent.click(await screen.findByRole('button', { name: /Choose a folder/ }))
+    const read = vi.mocked(client.listProjects).mock.calls.length
     await userEvent.click(await screen.findByRole('button', { name: /Make the project/ }))
     // The projects are read again with it in them, and the welcome stays: where its code is, then a tracker.
     const hosts = await screen.findByRole('list', { name: 'Code hosts' })
-    await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(client.listProjects).mock.calls.length).toBeGreaterThan(read))
     expect(within(hosts).getByText('GitHub')).toBeTruthy()
     expect(within(hosts).getByText(/kestrel’s code is here/)).toBeTruthy()
     expect(within(hosts).queryByText('Linear')).toBeNull()
@@ -567,7 +576,7 @@ describe('the start', () => {
     expect(await screen.findByRole('list', { name: 'Trackers' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Open kestrel' }))
     expect(onProject).toHaveBeenCalledWith('p1')
-    // Over, the window shows the home it now has.
+    // Over, the window shows the workspace it now has.
     expect(await screen.findByRole('complementary', { name: 'Projects' })).toBeTruthy()
   })
 
@@ -587,7 +596,7 @@ describe('the start', () => {
     const { client } = fakeClient({
       listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
       status: vi.fn(async () => ({
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: '0.0.0',
         agents: withoutOpenCode.map((agent) =>
           agent.id === 'opencode' ? { ...agent, download: { size: '45 MB', installing, pinned: null } } : agent,
@@ -979,25 +988,25 @@ describe('the start', () => {
   })
 })
 
-it('welcomes an empty remote home with what it found there, and goes into New project the way chosen', async () => {
+it('welcomes an empty remote workspace with what it found there, and goes into New project the way chosen', async () => {
   const { client } = fakeClient({ connection: remoteConnection(), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
   const host = fakeHost()
   const onNew = vi.fn()
-  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnHome(host, client))
+  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnWorkspace(host, client))
   expect(await screen.findByRole('heading', { name: /^This is / })).not.toBeNull()
   expect(await screen.findByText('Ubuntu 24.04.1 LTS')).not.toBeNull()
   expect(screen.queryByRole('button', { name: /Choose a folder/ })).toBeNull()
   expect(host.pickFolder).not.toHaveBeenCalled()
   expect(host.findRepositories).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: 'Skip the tour' }))
-  expect(await screen.findByText('2 repositories found on this home')).not.toBeNull()
+  expect(await screen.findByText('2 repositories found on this workspace')).not.toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Start empty' }))
   expect(onNew).toHaveBeenCalledOnce()
   expect(draftsOf(client).get()?.way).toBe('new')
 })
 
-it('signs an agent in on an empty remote home and connects a code host there, each over its welcome, and clones this Mac’s projects there', async () => {
-  const linux = onLinuxHome('runner-1')
+it('signs an agent in on an empty remote workspace and connects a code host there, each over its welcome, and clones this Mac’s projects there', async () => {
+  const linux = onLinuxWorkspace('runner-1')
   const local = {
     live: true,
     list: [
@@ -1011,9 +1020,9 @@ it('signs an agent in on an empty remote home and connects a code host there, ea
       },
     ],
   }
-  const homes = {
-    ...linux.homes,
-    overview: vi.fn(async () => ({ ...(await linux.homes.overview()), projects: { local } })),
+  const workspaces = {
+    ...linux.workspaces,
+    overview: vi.fn(async () => ({ ...(await linux.workspaces.overview()), projects: { local } })),
   }
   const signedOut = agents.map((agent) =>
     agent.id === 'claude-code'
@@ -1023,12 +1032,12 @@ it('signs an agent in on an empty remote home and connects a code host there, ea
   const { client } = fakeClient({
     connection: linux.connection,
     listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
-    status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.2.1', agents: signedOut })),
+    status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.2.1', agents: signedOut })),
     listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })),
   })
-  const host = { ...fakeHost(), homes } as unknown as Host
+  const host = { ...fakeHost(), workspaces } as unknown as Host
   const onNew = vi.fn()
-  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnHome(host, client))
+  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnWorkspace(host, client))
   await userEvent.click(await screen.findByRole('button', { name: 'Skip the tour' }))
   // Signed out there: its sign-in opens over the welcome, its ways in first.
   await userEvent.click(await screen.findByRole('button', { name: 'Sign Claude Code in on runner-1' }))
@@ -1047,8 +1056,8 @@ it('signs an agent in on an empty remote home and connects a code host there, ea
   expect(draftsOf(client).get()?.way).toBe('clone')
 })
 
-it('welcomes a home too old to sign its agents in or connect a code host from here with its ways in, and its update for those', async () => {
-  const linux = onLinuxHome('runner-1')
+it('welcomes a workspace too old to sign its agents in or connect a code host from here with its ways in, and its update for those', async () => {
+  const linux = onLinuxWorkspace('runner-1')
   const older = SOCKET_CALLS.filter((call) => call !== 'StartAccountSignIn' && call !== 'ConnectToken')
   const { client } = fakeClient({
     connection: { ...linux.connection, calls: older },
@@ -1056,7 +1065,11 @@ it('welcomes a home too old to sign its agents in or connect a code host from he
     listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })),
   })
   const onNew = vi.fn()
-  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnHome({ ...fakeHost(), homes: linux.homes } as Host, client))
+  withServices(
+    <Start onProject={() => {}} onNew={onNew} />,
+    client,
+    foldersOnWorkspace({ ...fakeHost(), workspaces: linux.workspaces } as Host, client),
+  )
   await userEvent.click(await screen.findByRole('button', { name: 'Skip the tour' }))
   expect(await screen.findByText('Update runner-1 to sign its agents in and connect GitHub or GitLab from here.')).not.toBeNull()
   expect(screen.queryByRole('button', { name: /^Sign .* in on runner-1$/ })).toBeNull()
@@ -1066,27 +1079,27 @@ it('welcomes a home too old to sign its agents in or connect a code host from he
   expect(onNew).toHaveBeenCalledOnce()
 })
 
-it('asks a home from before windows made projects there, on a launcher of its own, to update there: its command folded away, and Check again', async () => {
+it('asks a workspace from before windows made projects there, on a launcher of its own, to update there: its command folded away, and Check again', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
   // Installed somewhere of its own: its launcher and profile saved for it, as the connection runs them.
   const runner = {
     id: 'h1',
     name: 'runner-1',
-    homeId: `home_${'1'.repeat(32)}`,
+    workspaceId: `home_${'1'.repeat(32)}`,
     ssh: { target: 'althar@runner-1', launcher: '/opt/althar/launcher', profile: '/srv/althar' },
   }
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: () => () => {},
     reconnect: vi.fn(async () => {}),
     update: vi.fn(async () => ({ state: 'applied' })),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
   const copied = vi.fn(async () => {})
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: copied }, configurable: true })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
-  // No tour: the home can't say what it is.
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
+  // No tour: the workspace can't say what it is.
   expect(await screen.findByRole('heading', { name: 'Welcome to runner-1' })).not.toBeNull()
   expect(screen.getByText(/runner-1 runs an older Althar. Once it’s updated/)).not.toBeNull()
   expect(screen.queryByRole('list', { name: 'Ways in' })).toBeNull()
@@ -1097,21 +1110,21 @@ it('asks a home from before windows made projects there, on a launcher of its ow
   await userEvent.click(screen.getByRole('button', { name: 'Copy the update command' }))
   expect(copied).toHaveBeenCalledWith(`sh '/opt/althar/launcher' update --apply --wait --profile '/srv/althar'`)
   await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
-  expect(homes.reconnect).toHaveBeenCalledOnce()
-  expect(homes.update).not.toHaveBeenCalled()
-  expect(client.findHomeFolders).not.toHaveBeenCalled()
+  expect(workspaces.reconnect).toHaveBeenCalledOnce()
+  expect(workspaces.update).not.toHaveBeenCalled()
+  expect(client.findWorkspaceFolders).not.toHaveBeenCalled()
   expect(client.getMachine).not.toHaveBeenCalled()
 })
 
-it('updates an older home reached over SSH in one press, each step as it stands, and reconnects onto the ways in', async () => {
+it('updates an older workspace reached over SSH in one press, each step as it stands, and reconnects onto the ways in', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
   const listeners = new Set<(state: unknown) => void>()
   const tell = (state: unknown) => listeners.forEach((listener) => listener(state))
   let done: (value: unknown) => void = () => {}
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: (listener: (state: unknown) => void) => {
       listeners.add(listener)
       return () => void listeners.delete(listener)
@@ -1119,56 +1132,56 @@ it('updates an older home reached over SSH in one press, each step as it stands,
     reconnect: vi.fn(async () => {}),
     update: vi.fn(() => new Promise((resolve) => (done = resolve))),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
   await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
   // At once, where the press was.
   expect(screen.getByText('Getting the new release')).not.toBeNull()
-  expect(homes.update).toHaveBeenCalledOnce()
+  expect(workspaces.update).toHaveBeenCalledOnce()
   expect(screen.queryByRole('button', { name: /yourself/ })).toBeNull()
-  // The home restarts into it: the window's connection drops meanwhile.
-  act(() => tell({ current: { kind: 'ssh', home: runner }, connection: 'disconnected', problem: 'The home disconnected.' }))
+  // The workspace restarts into it: the window's connection drops meanwhile.
+  act(() => tell({ current: { kind: 'ssh', workspace: runner }, connection: 'disconnected', problem: 'The workspace disconnected.' }))
   expect(await screen.findByText('Restarting runner-1')).not.toBeNull()
   act(() => done({ state: 'applied', version: '0.42.0' }))
-  await waitFor(() => expect(homes.reconnect).toHaveBeenCalledOnce())
+  await waitFor(() => expect(workspaces.reconnect).toHaveBeenCalledOnce())
   // Reconnected, it opens on the ways in rather than the tour.
   expect(window.localStorage.getItem('althar.homeToured')).toBe('1')
 })
 
-it('asks once, at the press, before an update that moves the home’s data, and goes only for the release accepted', async () => {
+it('asks once, at the press, before an update that moves the workspace’s data, and goes only for the release accepted', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: () => () => {},
     reconnect: vi.fn(async () => {}),
     updateCheck: vi.fn(async () => ({ from: '0.1.0', to: '0.2.0', change: 'data' })),
     update: vi.fn(() => new Promise(() => {})),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
-  await waitFor(() => expect(homes.updateCheck).toHaveBeenCalledOnce())
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
+  await waitFor(() => expect(workspaces.updateCheck).toHaveBeenCalledOnce())
   await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
   // Asked at once, nothing run yet.
   expect(screen.getByText('Update runner-1 to 0.2.0?')).not.toBeNull()
   expect(screen.getByText('Its data moves to a new format, with a snapshot kept. runner-1 can’t go back to 0.1.0 after.')).not.toBeNull()
-  expect(homes.update).not.toHaveBeenCalled()
+  expect(workspaces.update).not.toHaveBeenCalled()
   // Not now: back where it was.
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(homes.update).not.toHaveBeenCalled()
+  expect(workspaces.update).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
   await userEvent.click(screen.getByRole('button', { name: 'Update' }))
-  expect(homes.update).toHaveBeenCalledExactlyOnceWith('0.2.0')
+  expect(workspaces.update).toHaveBeenCalledExactlyOnceWith('0.2.0')
   expect(screen.getByText('Getting the new release')).not.toBeNull()
 })
 
-it('asks where the update learned only on the press that it moves the home’s data', async () => {
+it('asks where the update learned only on the press that it moves the workspace’s data', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: () => () => {},
     reconnect: vi.fn(async () => {}),
     update: vi
@@ -1176,23 +1189,23 @@ it('asks where the update learned only on the press that it moves the home’s d
       .mockResolvedValueOnce({ state: 'confirm', check: { from: '0.1.0', to: '0.2.0', change: 'data' } })
       .mockResolvedValueOnce({ state: 'applied', version: '0.2.0' }),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
   await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
   expect(await screen.findByText('Update runner-1 to 0.2.0?')).not.toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Update' }))
-  expect(homes.update).toHaveBeenLastCalledWith('0.2.0')
-  await waitFor(() => expect(homes.reconnect).toHaveBeenCalledOnce())
+  expect(workspaces.update).toHaveBeenLastCalledWith('0.2.0')
+  await waitFor(() => expect(workspaces.reconnect).toHaveBeenCalledOnce())
 })
 
-it('offers Reconnect where an update failed after the home dropped the window’s connection', async () => {
+it('offers Reconnect where an update failed after the workspace dropped the window’s connection', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
   const listeners = new Set<(state: unknown) => void>()
   let fail: (error: Error) => void = () => {}
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: (listener: (state: unknown) => void) => {
       listeners.add(listener)
       return () => void listeners.delete(listener)
@@ -1200,29 +1213,29 @@ it('offers Reconnect where an update failed after the home dropped the window’
     reconnect: vi.fn(async () => {}),
     update: vi.fn(() => new Promise((_, reject) => (fail = reject))),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
   await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
-  act(() => listeners.forEach((listener) => listener({ current: { kind: 'ssh', home: runner }, connection: 'disconnected' })))
+  act(() => listeners.forEach((listener) => listener({ current: { kind: 'ssh', workspace: runner }, connection: 'disconnected' })))
   act(() => fail(new Error('The new host did not become ready.')))
   await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
-  expect(homes.reconnect).toHaveBeenCalledOnce()
+  expect(workspaces.reconnect).toHaveBeenCalledOnce()
 })
 
-it('says why an older home couldn’t update, with Try again and its command folded away', async () => {
+it('says why an older workspace couldn’t update, with Try again and its command folded away', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: () => () => {},
     reconnect: vi.fn(async () => {}),
     update: vi.fn(async () => {
-      throw new Error("Error invoking remote method 'althar:homes-update': Error: There’s no newer Althar for runner-1 yet.")
+      throw new Error("Error invoking remote method 'althar:workspaces-update': Error: There’s no newer Althar for runner-1 yet.")
     }),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
   await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
   expect(await screen.findByText('There’s no newer Althar for runner-1 yet.')).not.toBeNull()
   expect(screen.getByText('Couldn’t update runner-1')).not.toBeNull()
@@ -1230,25 +1243,25 @@ it('says why an older home couldn’t update, with Try again and its command fol
   expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Update it on runner-1 yourself' })).not.toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-  expect(homes.update).toHaveBeenCalledTimes(2)
-  expect(homes.reconnect).not.toHaveBeenCalled()
+  expect(workspaces.update).toHaveBeenCalledTimes(2)
+  expect(workspaces.reconnect).not.toHaveBeenCalled()
 })
 
-it('doesn’t offer an older home an update no release would help: says none is out yet, and Check again looks anew', async () => {
+it('doesn’t offer an older workspace an update no release would help: says none is out yet, and Check again looks anew', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'hermes-box' } }
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'hermes-box' } }
   // The only host release out is 0.1.0, from before projects were made from a window; then 0.2.0 comes out.
   const release = vi.fn().mockResolvedValueOnce({ newest: '0.1.0' }).mockResolvedValueOnce({ newest: '0.2.0' })
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: () => () => {},
     reconnect: vi.fn(async () => {}),
     update: vi.fn(async () => ({ state: 'applied' })),
     release,
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
   expect(await screen.findByText('No newer release yet')).not.toBeNull()
   expect(screen.getByText('runner-1 runs an Althar host from before projects could be made from here.')).not.toBeNull()
   expect(screen.getByText('The next Althar host release brings it. Once it’s out, update runner-1 here.')).not.toBeNull()
@@ -1260,28 +1273,28 @@ it('doesn’t offer an older home an update no release would help: says none is 
   expect(release).toHaveBeenLastCalledWith(true)
   const update = await screen.findByRole('button', { name: 'Update runner-1' })
   // Looking again isn't reconnecting: nothing on the home changed.
-  expect(homes.reconnect).not.toHaveBeenCalled()
+  expect(workspaces.reconnect).not.toHaveBeenCalled()
   await userEvent.click(update)
-  expect(homes.update).toHaveBeenCalledOnce()
+  expect(workspaces.update).toHaveBeenCalledOnce()
 })
 
 it('offers the update where the newest release can’t be found out, which says itself how it went', async () => {
   window.localStorage.clear()
   const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
-  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'hermes-box' } }
-  const homes = {
-    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+  const runner = { id: 'h1', name: 'runner-1', workspaceId: `home_${'1'.repeat(32)}`, ssh: { target: 'hermes-box' } }
+  const workspaces = {
+    state: async () => ({ current: { kind: 'ssh', workspace: runner }, connection: 'connected' }),
     onState: () => () => {},
     reconnect: vi.fn(async () => {}),
     update: vi.fn(async () => {
-      throw new Error("Error invoking remote method 'althar:homes-update': Error: runner-1’s DNS didn’t answer for api.github.com.")
+      throw new Error("Error invoking remote method 'althar:workspaces-update': Error: runner-1’s DNS didn’t answer for api.github.com.")
     }),
     release: vi.fn(async () => {
       throw new Error('Couldn’t find out the newest host release.')
     }),
   }
-  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  const host = fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(host, client))
   await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
   expect(await screen.findByText('runner-1’s DNS didn’t answer for api.github.com.')).not.toBeNull()
 })
@@ -1291,12 +1304,12 @@ it('says it couldn’t look on the home where finding its folders failed, rather
   const { client } = fakeClient({
     connection: remoteConnection(),
     listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
-    findHomeFolders: vi.fn(async () => {
-      throw new Error('The home disconnected.')
+    findWorkspaceFolders: vi.fn(async () => {
+      throw new Error('The workspace disconnected.')
     }),
   })
-  withServices(<Start onProject={() => {}} />, client, foldersOnHome(fakeHost(), client))
+  withServices(<Start onProject={() => {}} />, client, foldersOnWorkspace(fakeHost(), client))
   await userEvent.click(await screen.findByRole('button', { name: 'Skip the tour' }))
-  expect(await screen.findByText('Couldn’t look on this home just now')).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'A folder on this home' })).not.toBeNull()
+  expect(await screen.findByText('Couldn’t look on this workspace just now')).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'A folder on this workspace' })).not.toBeNull()
 })

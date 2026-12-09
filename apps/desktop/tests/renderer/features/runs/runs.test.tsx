@@ -599,7 +599,7 @@ describe('what the Run button says of each', () => {
     ).toEqual({ state: 'unfetched', why: 'offline', since: '1m ago' })
   })
 
-  it('names a picked script after itself, or with its package for a workspace’s', () => {
+  it('names a picked script after itself, or with its package for a folder’s', () => {
     expect(nameOf(scripts[1]!, true)).toBe('Test watch')
     expect(nameOf(scripts[2]!, false)).toBe('Storybook · ui')
   })

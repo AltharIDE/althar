@@ -203,7 +203,7 @@ export type SessionNamer = (session: { readonly agentId: string; readonly model:
  */
 export const reviewRecordOf = (input: {
   readonly runId: string
-  readonly workspaceId: string
+  readonly folderId: string
   readonly cwd: string
   readonly end: string
   readonly named: SessionNamer
@@ -220,7 +220,7 @@ export const reviewRecordOf = (input: {
       snapshot: string | null
     }>`
       SELECT n.iteration AS round, a.ended_at, s.agent_id, s.model,
-        (SELECT w.commit_sha FROM workspace_snapshots w WHERE w.node_attempt_id = a.id AND w.workspace_id = ${input.workspaceId} LIMIT 1) AS snapshot
+        (SELECT w.commit_sha FROM folder_snapshots w WHERE w.node_attempt_id = a.id AND w.folder_id = ${input.folderId} LIMIT 1) AS snapshot
       FROM workflow_executions e JOIN nodes n ON n.execution_id = e.id AND n.node_key = 'review'
       JOIN node_attempts a ON a.node_id = n.id LEFT JOIN provider_sessions s ON s.id = a.provider_session_id
       WHERE e.run_id = ${input.runId} AND a.state = 'succeeded' AND json_extract(a.output, '$.verdict') IS NOT NULL

@@ -558,8 +558,8 @@ export const moveTo = async (client: Client, threadId: string, current: Choice, 
 export type PickOn = Pick<ProjectWorker, 'providers' | 'signedIn' | 'readiness'>
 
 /**
- * What a worker offers (ADR-103), from what its own check said: of the home's agents, those it has, signed in there where it
- * says, each with the models it offers there, in its order, with what the home knows of the same model (its efforts, its
+ * What a worker offers (ADR-103), from what its own check said: of the workspace's agents, those it has, signed in there where it
+ * says, each with the models it offers there, in its order, with what the workspace knows of the same model (its efforts, its
  * description) where it knows it. An agent whose models the worker hasn't said offers only its own default, which is what
  * a run there starts on: never the home's list, which the worker may not have.
  */

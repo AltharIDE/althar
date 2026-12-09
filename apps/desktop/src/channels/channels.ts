@@ -1,8 +1,24 @@
 import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
-import type { HostReleaseNews, OwnSkill, PairingInfo, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
+import type {
+  CheckedWorkspace,
+  WorkspaceProject,
+  WorkspaceSetup,
+  WorkspacesOverview,
+  WorkspaceState,
+  WorkspaceUpdateCheck,
+  WorkspaceUpdated,
+} from '../workspaces/workspaces'
+import type {
+  HostReleaseNews,
+  OwnSkill,
+  PairingInfo,
+  RemoteWorkspace,
+  ServerHere,
+  SetupAction,
+  SshWorkspaceTarget,
+} from '../workspaces/workspaces'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
 import type { FeatureFlag, FeatureFlags, FeaturesHanded } from '../main/preferences/featureFlags'
 import type { Rect, Viewport } from '../main/browser/devices'
@@ -21,8 +37,8 @@ import type { WelcomeMilestone, WindowAction, WindowError } from '../renderer/da
 import type { Attached } from '../renderer/shared/items/files'
 import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { StartupStage } from '../startup/startup'
-import type { WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
-import type { WorkerSignInEvent } from '../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../workspaces/workers'
+import type { WorkerSignInEvent } from '../workspaces/workers'
 
 /*
  * Every channel between the window and the main process, one entry each: its
@@ -38,10 +54,10 @@ import type { WorkerSignInEvent } from '../homes/workers'
 
 /** What the window asks of the main process, and what main answers (`invoke`, `handle`). */
 export interface Asks {
-  // Adding a worker over SSH, from Settings › Computers (homes/workerMain.ts).
+  // Adding a worker over SSH, from Settings › Computers (workspaces/workerMain.ts).
   'althar:workers-release': (fresh: boolean) => WorkerReleaseState
   'althar:workers-setup': () => WorkerSetup | null
-  'althar:workers-set-up': (target: SshHomeTarget, here: boolean) => void
+  'althar:workers-set-up': (target: SshWorkspaceTarget, here: boolean) => void
   'althar:workers-setup-act': (action: WorkerSetupAction) => void
   'althar:workers-agents': (ssh: string) => WorkerCheck['agents']
   'althar:workers-check': (ssh: string) => WorkerCheck['sandbox'] | null
@@ -49,51 +65,51 @@ export interface Asks {
   'althar:workers-sign-in': (ssh: string, agent: string, way: 'browser' | 'device') => void
   'althar:workers-sign-in-act': (action: { readonly paste: string } | { readonly cancel: true }) => void
 
-  // Homes, and the window's own (homes/main.ts).
-  'althar:homes-state': () => HomeState
-  'althar:homes-list': () => ReadonlyArray<RemoteHome>
-  'althar:homes-pairing-info': (code: string) => PairingInfo
-  'althar:homes-pair': (code: string, name: string) => void
-  'althar:homes-answer-permission': (answer: PermissionApproval) => void
-  'althar:homes-enroll-approval-key': () => void
-  'althar:homes-overview': () => HomesOverview
-  'althar:homes-inspect': (target: SshHomeTarget) => CheckedHome
-  'althar:homes-connect': (checkId: string, name: string) => void
-  'althar:homes-save': (checkId: string, name: string) => void
-  /** A home's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
-  /** A home, in the place of the window that asks, or `apart` in a window of its own (main/windows/windows.ts). */
-  'althar:homes-open': (id: string, projectId?: string, fresh?: boolean, apart?: boolean) => void
-  'althar:homes-rename': (id: string, name: string) => void
-  // The window's home's relay names, as it said them connecting: kept with it, to reach it from anywhere.
-  'althar:homes-relays': (names: ReadonlyArray<string>) => void
-  'althar:homes-change': (id: string, checkId: string) => void
-  'althar:homes-forget': (id: string) => void
-  'althar:homes-restore': (id: string) => void
-  'althar:homes-cancel': () => void
-  'althar:homes-setup': () => HomeSetup | null
-  'althar:homes-set-up': (target: SshHomeTarget) => void
-  'althar:homes-setup-act': (action: SetupAction) => void
-  'althar:homes-reconnect': () => void
-  'althar:homes-update': (accept?: string) => HomeUpdated
-  'althar:homes-update-check': () => HomeUpdateCheck
-  'althar:homes-release': (fresh: boolean) => HostReleaseNews
+  // Workspaces, and the window's own (workspaces/main.ts).
+  'althar:workspaces-state': () => WorkspaceState
+  'althar:workspaces-list': () => ReadonlyArray<RemoteWorkspace>
+  'althar:workspaces-pairing-info': (code: string) => PairingInfo
+  'althar:workspaces-pair': (code: string, name: string) => void
+  'althar:workspaces-answer-permission': (answer: PermissionApproval) => void
+  'althar:workspaces-enroll-approval-key': () => void
+  'althar:workspaces-overview': () => WorkspacesOverview
+  'althar:workspaces-inspect': (target: SshWorkspaceTarget) => CheckedWorkspace
+  'althar:workspaces-connect': (checkId: string, name: string) => void
+  'althar:workspaces-save': (checkId: string, name: string) => void
+  /** A workspace's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
+  /** A workspace, in the place of the window that asks, or `apart` in a window of its own (main/windows/windows.ts). */
+  'althar:workspaces-open': (id: string, projectId?: string, fresh?: boolean, apart?: boolean) => void
+  'althar:workspaces-rename': (id: string, name: string) => void
+  // The window's workspace's relay names, as it said them connecting: kept with it, to reach it from anywhere.
+  'althar:workspaces-relays': (names: ReadonlyArray<string>) => void
+  'althar:workspaces-change': (id: string, checkId: string) => void
+  'althar:workspaces-forget': (id: string) => void
+  'althar:workspaces-restore': (id: string) => void
+  'althar:workspaces-cancel': () => void
+  'althar:workspaces-setup': () => WorkspaceSetup | null
+  'althar:workspaces-set-up': (target: SshWorkspaceTarget) => void
+  'althar:workspaces-setup-act': (action: SetupAction) => void
+  'althar:workspaces-reconnect': () => void
+  'althar:workspaces-update': (accept?: string) => WorkspaceUpdated
+  'althar:workspaces-update-check': () => WorkspaceUpdateCheck
+  'althar:workspaces-release': (fresh: boolean) => HostReleaseNews
   /**
    * This computer's own MCP servers, by name and the variables each reads, and the skills the person added here from
-   * GitHub, for a window on another home to offer there; main adds the servers itself, once the person says so in a
-   * dialog of the system's (homes/servers.ts), and says what went wrong with any, or that they said no.
+   * GitHub, for a window on another workspace to offer there; main adds the servers itself, once the person says so in a
+   * dialog of the system's (workspaces/servers.ts), and says what went wrong with any, or that they said no.
    */
-  'althar:homes-this-computer-servers': () => ReadonlyArray<ServerHere>
-  'althar:homes-add-this-computer-servers': (
+  'althar:workspaces-this-computer-servers': () => ReadonlyArray<ServerHere>
+  'althar:workspaces-add-this-computer-servers': (
     names: ReadonlyArray<string>,
     agents: ReadonlyArray<SyncedAgent>,
   ) => { readonly cancelled?: boolean; readonly failed: ReadonlyArray<string> }
-  'althar:homes-this-computer-skills': () => ReadonlyArray<OwnSkill>
+  'althar:workspaces-this-computer-skills': () => ReadonlyArray<OwnSkill>
   /**
-   * This computer's editors that open a folder over SSH, for a window on a home reached over SSH; none otherwise. Opening
-   * one on a place on the home (`PlaceInTask`, `PlaceOfCode`) at a line, through the home's SSH: whether it went.
+   * This computer's editors that open a folder over SSH, for a window on a workspace reached over SSH; none otherwise. Opening
+   * one on a place on the home (`PlaceInTask`, `PlaceOfCode`) at a line, through the workspace's SSH: whether it went.
    */
-  'althar:homes-editors': () => ReadonlyArray<{ readonly id: string; readonly name: string }>
-  'althar:homes-open-in-editor': (editor: string, folder: string, file: string | null, line: number | null) => boolean
+  'althar:workspaces-editors': () => ReadonlyArray<{ readonly id: string; readonly name: string }>
+  'althar:workspaces-open-in-editor': (editor: string, folder: string, file: string | null, line: number | null) => boolean
 
   // The window itself.
   'althar:maximized': () => boolean
@@ -213,7 +229,7 @@ export interface Says {
   'althar:window': (action: WindowAction) => void
   /** A terminal's paste key: the clipboard pasted where the window's focus is. */
   'althar:paste': () => void
-  'althar:homes-report': (projects: ReadonlyArray<HomeProject>) => void
+  'althar:workspaces-report': (projects: ReadonlyArray<WorkspaceProject>) => void
   // From the edge's pages: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
   'althar:edge-drawn': (rect: Rect) => void
   'althar:edge-size': (height: number) => void
@@ -236,7 +252,7 @@ export interface Says {
 
 /** What the main process tells the window (`webContents.send`, `on`). */
 export interface Tells {
-  /** The window's port to its runtime, local or a home's, in the message's ports: once each page load. */
+  /** The window's port to its runtime, local or a workspace's, in the message's ports: once each page load. */
   'althar:port': () => void
   'althar:startup-stage': (stage: StartupStage) => void
   /** A store the runtime can't serve, in place of a port. */
@@ -264,13 +280,13 @@ export interface Tells {
   'althar:page-opened': (owner: string) => void
   'althar:page-closed': (owner: string) => void
   'althar:canvas-ground': (threadId: string, news: CanvasGroundNews) => void
-  // Homes: the window's own, Manage homes asked from the menu, and every home as it changes.
-  'althar:home-state': (state: HomeState) => void
-  'althar:homes-open': () => void
-  'althar:homes-overview': (overview: HomesOverview) => void
-  'althar:homes-project': (projectId: string) => void
-  'althar:homes-new-project': () => void
-  'althar:home-setup': (setup: HomeSetup | null) => void
+  // Workspaces: the window's own, Manage workspaces asked from the menu, and every workspace as it changes.
+  'althar:workspace-state': (state: WorkspaceState) => void
+  'althar:workspaces-open': () => void
+  'althar:workspaces-overview': (overview: WorkspacesOverview) => void
+  'althar:workspaces-project': (projectId: string) => void
+  'althar:workspaces-new-project': () => void
+  'althar:workspace-setup': (setup: WorkspaceSetup | null) => void
   'althar:worker-setup': (setup: WorkerSetup | null) => void
   'althar:worker-sign-in': (event: WorkerSignInEvent) => void
 }

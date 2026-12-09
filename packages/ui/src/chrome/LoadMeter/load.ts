@@ -75,18 +75,18 @@ export interface LoadAgents {
   /** Why fewer, while it is. */
   why: AgentsWhy | null
   waiting: number
-  /** Besides `busy`, the agents at work on the home's workers: they take none of this computer's places. */
+  /** Besides `busy`, the agents at work on the workspace's workers: they take none of this computer's places. */
   onWorkers?: number | undefined
 }
 
 /**
- * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
+ * Where one of the workspace's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
  * for one (its own check found its agents' sandbox, or every agent signed in there, can't start), out of memory or disk
  * space, or not connected.
  */
 export type WorkerState = 'working' | 'free' | 'unready' | 'full' | 'offline'
 
-/** One of the home's workers, as the peek lists it under the home's own readings. */
+/** One of the workspace's workers, as the peek lists it under the workspace's own readings. */
 export interface LoadWorker {
   id: string
   /** As the person knows it: Linux worker 3f9a2c. */

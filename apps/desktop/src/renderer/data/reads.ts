@@ -2,7 +2,6 @@ import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstac
 
 import type { CoordinatorSnapshot, TablePlace, ThreadSnapshot } from '@althar/contracts'
 
-import { mergeItems, settled } from '../shared/items/items'
 import { canCall, type Client } from './client'
 import { readModelsAgain } from './models'
 
@@ -23,7 +22,6 @@ export const keys = {
   places: ['places'] as const,
   /** The home's workers, as they stand (`useWorkers`). */
   workers: ['workers'] as const,
-  board: (projectId: string) => ['board', projectId] as const,
   coordinator: (projectId: string) => ['coordinator', projectId] as const,
   thread: (threadId: string) => ['thread', threadId] as const,
   /** A task's head alone, as the board stood at `version` (`headVersion`): what the dock shows of a ready task. */
@@ -111,22 +109,16 @@ export const makeQueryClient = () =>
   })
 
 /**
- * A thread read again keeps the earlier pages already read, as long as the
- * new page meets them and nothing in them could have moved since: a tool
- * call still running, a message still queued, a task not yet settled. One
- * that doesn't meet them (many items came since), or whose earlier pages
- * hold something unsettled, starts over from the new page, and "Show
- * earlier" reads the rest again.
+ * A thread read again over what the window holds of it: its head as read, and the items it holds, which are the store's
+ * once a screen shows it (shared/conversation), and the window's copies of what is on their way. The conversation
+ * rewritten since (cleared, opened, restored or forgotten, or undone), the items held are of another thread: the read's
+ * own stand, until the store reads the new one.
  */
 export const continued = <S extends ThreadSnapshot | CoordinatorSnapshot>(was: S | undefined, fresh: S): S => {
-  const first = fresh.items[0]
-  const last = was?.items.at(-1)
-  if (was === undefined || first === undefined || last === undefined || first.sequence > last.sequence + 1) return fresh
-  if (was.items.some((item) => item.sequence < first.sequence && !settled(item))) return fresh
-  // The view was cleared, opened or restored, or the conversation forgotten, since the pages held were read: they are of another thread.
+  if (was === undefined) return fresh
   if ('view' in was && 'view' in fresh && was.view.version !== fresh.view.version) return fresh
   if ('conversationVersion' in was && 'conversationVersion' in fresh && was.conversationVersion !== fresh.conversationVersion) return fresh
-  return { ...fresh, items: mergeItems(was.items, fresh.items), earlier: was.earlier }
+  return { ...fresh, items: was.items, earlier: was.earlier }
 }
 
 /*
@@ -157,8 +149,6 @@ export const reads = (client: Client) => ({
         return client.getHome({ ...(since === undefined ? {} : { since }), cached: true })
       },
     }),
-  board: (projectId: string) =>
-    queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),
@@ -169,8 +159,14 @@ export const reads = (client: Client) => ({
   thread: (threadId: string) =>
     queryOptions({
       queryKey: keys.thread(threadId),
-      queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread({ threadId })),
+      queryFn: async ({ client: cache }) => {
+        const was = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
+        if (was === undefined) return client.getThread({ threadId })
+        // Held already, its items are the store's, kept over it as it moves: only its head is read again, and the thread
+        // whole where it was rewritten since, as its items held are of another thread.
+        const head = await client.getThread({ threadId, limit: 0 })
+        return head.conversationVersion === was.conversationVersion ? continued(was, head) : client.getThread({ threadId })
+      },
       gcTime: 10 * 60_000,
     }),
   head: (threadId: string, version: string) =>
@@ -328,7 +324,6 @@ export type Read = EnsureQueryDataOptions<any, any, any, any>
 export const projectReads = (read: Reads, projectId: string): ReadonlyArray<Read> => [
   read.projects(),
   read.coordinator(projectId),
-  read.board(projectId),
   // What the window's home keeps from it isn't asked: the screens that would show it say so instead.
   ...(read.allows('GetProjectRules') ? [read.rules(projectId)] : []),
   read.connections(),

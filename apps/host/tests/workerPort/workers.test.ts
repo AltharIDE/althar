@@ -36,7 +36,7 @@ it.live('provisions a scoped listener and durable worker enrollment through loca
       yield* Effect.sync(() => execFileSync('git', ['init', '--quiet', checkout]))
       yield* command('init', '--project', checkout, '--json')
       const {
-        homeId,
+        homeId: workspaceId,
         projects: [projectId],
       } = last<{ homeId: string; projects: [string] }>()
       const credentials = ['--worker-ca', certificates('home-ca.pem'), '--tls-certificate', certificates('home.pem')]
@@ -90,7 +90,7 @@ it.live('provisions a scoped listener and durable worker enrollment through loca
       assert.throws(() => parseOptions(['revoke-worker', '--worker-id', workerId, '--project-id', 'invalid'], {}, root))
       yield* command('revoke-worker', '--worker-id', workerId, '--project-id', projectId, '--json')
       assert.deepStrictEqual(last<{ projectId: string; workerId: string; revoked: boolean }>(), { projectId, workerId, revoked: true })
-      const revoked = yield* Effect.promise(() => openWorkerStore(profile, homeId))
+      const revoked = yield* Effect.promise(() => openWorkerStore(profile, workspaceId))
       try {
         assert.isFalse(revoked.agents.permits(workerId, projectId))
       } finally {
@@ -99,7 +99,7 @@ it.live('provisions a scoped listener and durable worker enrollment through loca
       yield* assign(projectId)
       const foreign = yield* Effect.flip(projectRun(`proj_${'f'.repeat(32)}`))
       assert.strictEqual(foreign._tag, 'HostError')
-      if (foreign._tag === 'HostError') assert.include(foreign.message, 'registered on this home')
+      if (foreign._tag === 'HostError') assert.include(foreign.message, 'registered on this workspace')
       yield* projectRun()
       const queuedProject = last().attemptId ?? ''
       yield* command('worker-cancel', '--attempt-id', queuedProject)
@@ -110,7 +110,7 @@ it.live('provisions a scoped listener and durable worker enrollment through loca
       const attemptId = last().attemptId ?? ''
       yield* command('worker-result', '--attempt-id', attemptId)
       assert.include(output.at(-1) ?? '', 'queued')
-      const store = yield* Effect.promise(() => openWorkerStore(profile, homeId))
+      const store = yield* Effect.promise(() => openWorkerStore(profile, workspaceId))
       try {
         assert.isTrue(store.agents.permits(workerId, projectId))
         const offer = store.next(workerId)
@@ -226,7 +226,7 @@ it.live('provisions a scoped listener and durable worker enrollment through loca
   ),
 )
 
-it.live('validates operator relay links and keeps the home ready when the gateway is away', () =>
+it.live('validates operator relay links and keeps the workspace ready when the gateway is away', () =>
   Effect.scoped(
     Effect.gen(function* () {
       const root = temporary()

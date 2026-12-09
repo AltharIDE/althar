@@ -71,7 +71,7 @@ export class AgentCatalog extends Context.Service<
           Effect.sync(() => {
             if (workers.enrolled?.()?.some((worker) => worker.connected) !== true) return
             workers.wantAgents?.(agents.list.flatMap(({ definition }) => (isInstalled(installs, definition) ? [definition.id] : [])))
-          }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read which agents the home has', cause))),
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read which agents the workspace has', cause))),
           { first: 'now' },
         )
       const instance = yield* Instance

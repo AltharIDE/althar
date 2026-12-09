@@ -49,7 +49,7 @@ export const taskRoute = createRoute({
   path: '/threads/$threadId',
   component: Task,
   pendingComponent: ThreadPending,
-  // A coordinator's thread, as a question it asks opens from the home, a notification or the edge, is its project's conversation.
+  // A coordinator's thread, as a question it asks opens from the workspace, a notification or the edge, is its project's conversation.
   // One the window holds as a task's is none, and goes on at once. Which project's it is, is read from the projects held: a
   // project's coordinator keeps its thread for good. Only with none held yet does the window wait for them first.
   beforeLoad: async ({ context: { client, cache }, params: { threadId } }) => {
@@ -60,6 +60,9 @@ export const taskRoute = createRoute({
       throw redirect({ to: '/projects/$projectId', params: { projectId: project.id }, search: { room: Room.Talk } })
   },
   // The thread and the agents, so it shows whole from the first frame; one the window holds shows at once, and is read again behind it.
-  loader: ({ context: { client, cache }, params: { threadId } }) =>
-    readFirst(...threadReads(reads(client), threadId).map((options) => opening(client, cache, threadId, options))),
+  loader: ({ context: { client, cache, synced }, params: { threadId } }) =>
+    readFirst(
+      ...threadReads(reads(client), threadId).map((options) => opening(client, cache, threadId, options)),
+      synced.opening({ of: 'items', threadId }),
+    ),
 })

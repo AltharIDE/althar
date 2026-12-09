@@ -11,7 +11,7 @@ const unavailable = 'This preview isn’t answering. Check in Althar that its ru
 
 const escaped = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
 
-/** Why a preview didn't open, in a line: the home's words where it answered, else that it isn't answering. */
+/** Why a preview didn't open, in a line: the workspace's words where it answered, else that it isn't answering. */
 export const reasonOf = (error: unknown): string => (error instanceof ApiError ? errorWords(error) : unavailable)
 
 /** A page of one line, in place of a blank window, saying why the preview didn't open. */
@@ -40,8 +40,8 @@ const leaving = (status: number, sent: string | undefined, kept: string | null) 
   return `The app sent this preview on to ${where === undefined || where === '' ? 'another site' : where}, which a preview doesn’t open. Open it in your browser instead.`
 }
 
-/** Whether the home answered for its own release: one without the socket calls, older, reads a page whole instead. */
-const answered = (error: unknown) => error instanceof ApiError && error.code?._tag !== 'HomeLacks'
+/** Whether the workspace answered for its own release: one without the socket calls, older, reads a page whole instead. */
+const answered = (error: unknown) => error instanceof ApiError && error.code?._tag !== 'WorkspaceLacks'
 const REMOTE_ORIGIN = 'http://localhost'
 const API_ORIGIN = new URL(REMOTE_ORIGIN)
 const HOPS = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']
@@ -68,7 +68,7 @@ const linkFor = (value: string, origin: string) => {
 export const workerPreviewLoopback = async (
   connect: (signal: AbortSignal) => Promise<Duplex>,
   signal: AbortSignal,
-  olderHome?: (path: string, method: 'GET' | 'HEAD', signal: AbortSignal) => Promise<WorkerPreviewResponse>,
+  olderWorkspace?: (path: string, method: 'GET' | 'HEAD', signal: AbortSignal) => Promise<WorkerPreviewResponse>,
   { answerWithin = ANSWER_WITHIN }: { readonly answerWithin?: number } = {},
 ) => {
   signal.throwIfAborted()
@@ -108,8 +108,8 @@ export const workerPreviewLoopback = async (
     const localSignal = AbortSignal.any([signal, controller.signal])
     void (async () => {
       const socket = await connect(localSignal).catch(async (error: unknown) => {
-        if (olderHome === undefined || answered(error) || (method !== 'GET' && method !== 'HEAD')) throw error
-        const cached = await olderHome(incoming.url ?? '/', method, localSignal)
+        if (olderWorkspace === undefined || answered(error) || (method !== 'GET' && method !== 'HEAD')) throw error
+        const cached = await olderWorkspace(incoming.url ?? '/', method, localSignal)
         const location = cached.location === null ? null : linkFor(cached.location, origin)
         const away = leaving(cached.status, cached.location ?? undefined, location)
         if (away !== null) {

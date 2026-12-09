@@ -34,7 +34,7 @@ saw came from screens starting empty, not from slow reads.
 
 - **Reads go out of date by change, never by age.** The window watches the
   runtime's change feed once, for every screen. A change reads again every
-  whole read it touches that shows; one off screen (a board, the home, the
+  whole read it touches that shows; one off screen (a board, the workspace, the
   projects) is marked, and read as the person goes back, behind what was
   read before, which shows at once. A change to a thread only marks it out
   of date; the screen showing it reads what changed, in one call for a
@@ -48,7 +48,7 @@ saw came from screens starting empty, not from slow reads.
   runtime works a task's card out again as anything of the task changes,
   whatever kind of record it is, and says `card` on the feed only where it
   came out different, and of a project's own calls (its coordinator's
-  questions) as a card of the project. Boards, the home and the coordinator's cards read
+  questions) as a card of the project. Boards, the workspace and the coordinator's cards read
   again on that, so they keep up with a task as its view does, with no list
   of kinds to keep; a task's header and its card say where it stands from
   one reading (`taskStatusOf`).
@@ -116,7 +116,7 @@ where people keep code. Each is read as it is added, and what reading found
   back rather than what came back, which the board and the conversation
   show (DEV-108). A project made on purpose comes back only where the window
   says it does (`bringBack`), which it sends only where it said so: an
-  earlier release's window, on a newer home, gets the new project it asked
+  earlier release's window, on a newer workspace, gets the new project it asked
   for, as it always did.
 - **The draft is the window's, for this launch,** never stored. Closing the
   tab or Escape makes nothing; once made, the tab becomes the project's.
@@ -643,7 +643,7 @@ code. The only thing dictation fetches is its model.
   thread it was said in, or into the composer on screen.
 - **Unless the cursor is in a composer's field, the shortcut is the window's.**
   With it there, the words land in that composer; anywhere else, a composer on
-  screen or none (the home, a board, the settings, a page, a task's outputs),
+  screen or none (the workspace, a board, the settings, a page, a task's outputs),
   it listens in a thread of its own, carried from the first word, whose pill
   says "Not placed yet". Written, the person places it (the search box in a
   choosing mode: a project, for its coordinator, or a task, an aside among
@@ -809,7 +809,7 @@ way of what is done often. The tokens and their values are in
 A delivered task message with a complete checkpoint offers **Undo from here**. The person confirms the prompt and the scope: that message and everything after it leave the conversation, and the files touched by those turns return to their contents before the first turn. Prompts and attachments return beside any unsent draft. Messages delivered together are one turn, so the action belongs to the first message of that batch.
 
 - File boundaries are captured immediately before delivery and after the turn ends, including shell writes, untracked files and commits. Private Git refs keep those trees without moving HEAD, a branch or the person's index. Ignored files and external actions are outside this boundary. Existing commits stay in history; restored contents appear as local changes.
-- Undo needs the task's own worktrees, with its plan, helpers and background commands stopped. Local checkouts, shared folders and turns without complete checkpoints do not support it. All workspaces are checked before any file changes. Overlapping later edits, affected staged files, a moved folder or branch, links and submodules refuse the entire undo. Unrelated manual edits, including those between turns, stay.
+- Undo needs the task's own worktrees, with its plan, helpers and background commands stopped. Local checkouts, shared folders and turns without complete checkpoints do not support it. All folders are checked before any file changes. Overlapping later edits, affected staged files, a moved folder or branch, links and submodules refuse the entire undo. Unrelated manual edits, including those between turns, stay.
 - A prepared recovery journal and private recovery refs precede file writes. Conversation changes, the command receipt and the completed journal commit together. An interrupted attempt restores its saved originals before another session starts; recovery preserves unexpected later manual edits and stays pending for an explicit retry.
 - Undone items and deliveries remain as audit records, omitted from the visible transcript, search and future agent context. The idle provider session ends; the next message starts a fresh session with the retained transcript. A conversation version makes every window discard removed pages and streamed content. Retrying a successful command reads its original receipt.
 
@@ -818,7 +818,7 @@ A delivered task message with a complete checkpoint offers **Undo from here**. T
 ## Althar's own tab
 
 After an update, what changed shows in the window, not only on the site.
-Althar has a tab of its own beside the home's, kept like a project's, with
+Althar has a tab of its own beside the workspace's, kept like a project's, with
 two views: What's new and Coming next (`/althar`, `features/news`).
 
 - **It arrives quietly.** The window opens where it was. Althar's tab has a
@@ -850,64 +850,64 @@ A slash at the start of a composer opens its commands on the composer's top edge
 
 Each screen offers what it can already do with a press, at the moment, and does it as that press does: nothing new happens through a command that couldn't happen without it. A task's composer (an aside's and an artifact's chat are tasks) offers `/goal`, `/model`, `/compact`, `/interrupt` while its lead works, `/ship` while it is held for Ship, `/done` and `/keep` where it finished, `/change` where it can be made one, `/board` or `/scratch` for a chat, `/run` where it has a worktree, and `/rename`. The coordinator's offers `/aside` (its words the aside's first), `/model`, `/compact`, `/interrupt`, `/clear`, and `/goal`, which says the objective to the coordinator for a task toward it ([A goal is a task's](coordinator.md#a-goal-is-a-tasks)). A slash that names none of them is sent as words, as is any slash inside ordinary words. The kit's `Composer` takes the commands as data (`commands`), and draws, filters and does them; the screens build them (`shared/composer/composerCommands.ts`).
 
-## Homes in one window
+## Workspaces in one window
 
-A person with several homes (this computer, another computer, a server, a
+A person with several workspaces (this computer, another computer, a server, a
 WSL distro) moves between them in the window they're in, rather than in a
-window for each. Projects in Althar Cloud aren't one more home here: the
+window for each. Projects in Althar Cloud aren't one more workspace here: the
 window reaches them through Althar Cloud, an organization at a time
-([the shape](../plans/shape.md)). The person found a window per home a poor
+([the shape](../plans/shape.md)). The person found a window per workspace a poor
 way to work and asked to swap in place. Of three directions prototyped
-(switching the window, Home as every home's, one window holding every home),
-they picked switching the window, with what waits in the other homes said on
+(switching the window, Home as every workspace's, one window holding every workspace),
+they picked switching the window, with what waits in the other workspaces said on
 Home.
 
-- **The home leads the bar.** Where the window has another home to go to, the
-  home it's on is the first thing in its bar, before its tabs: its glyph and
+- **The workspace leads the bar.** Where the window has another workspace to go to, the
+  workspace it's on is the first thing in its bar, before its tabs: its glyph and
   name, a dropped connection said in it with Reconnect beside it, and a violet
-  dot while something waits on the person in another home. With one home the
+  dot while something waits on the person in another workspace. With one workspace the
   bar is as before, the plug at its end for connecting the first.
-- **Its menu goes to another home where the window is.** The menu (Computers,
-  ⌘⇧H or Ctrl+Shift+H) lists every home with how many calls wait there, else
+- **Its menu goes to another workspace where the window is.** The menu (Computers,
+  ⌘⇧H or Ctrl+Shift+H) lists every workspace with how many calls wait there, else
   how many tasks run there, else when it was last opened. Picking one shows
   at once: the menu closes and the chip names where the window is going
-  until the home's window has come.
-- **Each home keeps its own window underneath.** The home's window takes the
+  until the workspace's window has come.
+- **Each workspace keeps its own window underneath.** The workspace's window takes the
   place of the one the person was in, at its size and where it was,
   maximized or full screen as it was, and the window it was on is parked:
   hidden, still on its home and connected, its tabs, drafts and scroll as they
-  were, so going back is as quick. Each home keeps its storage partition,
-  connection and cache apart, as before; one page holding every home would
-  have had to give that up. Closing the window closes every home parked
-  behind it; a home's window that can't connect offers Go back instead, which
-  gives the place back to the window it came from. A home's new window takes
+  were, so going back is as quick. Each workspace keeps its storage partition,
+  connection and cache apart, as before; one page holding every workspace would
+  have had to give that up. Closing the window closes every workspace parked
+  behind it; a workspace's window that can't connect offers Go back instead, which
+  gives the place back to the window it came from. A workspace's new window takes
   the place once it has drawn, so the place never shows an empty page, and
   only while it's still the person's latest pick there: one overtaken by a
   quicker pick waits parked, drawn, and Go back returns to where the person
-  was, never to a home they didn't stay on. On macOS, a window taking a
+  was, never to a workspace they didn't stay on. On macOS, a window taking a
   full-screen window's place goes full screen, and the one it replaced leaves
   full screen before it hides, as a hidden window can't leave its own space,
   unless the person has come back to it by then.
 - **Two side by side is still a press away.** Picked with ⌘, Ctrl or Shift
-  held, or with Open in a new window in Manage homes, a home opens in a window
+  held, or with Open in a new window in Manage workspaces, a workspace opens in a window
   of its own beside this one.
-- **What waits elsewhere is on Home.** Over Home, a line names each other home
+- **What waits elsewhere is on Home.** Over Home, a line names each other workspace
   where something waits on the person, with how many, each a press from going
-  there. The counts are what main hears from the windows on those homes,
-  parked ones included, so a home no window is on says nothing until it's
+  there. The counts are what main hears from the windows on those workspaces,
+  parked ones included, so a workspace no window is on says nothing until it's
   opened.
-- **Connecting a home goes there.** Connecting or pairing a home from a window
+- **Connecting a workspace goes there.** Connecting or pairing a workspace from a window
   takes that window to it, on its welcome.
 - **A notification goes where its thread is.** One on this computer's thread
   brings a window on this computer forward, a parked one taking its place
-  back; one on a home's thread, that home's. A second launch of Althar brings
-  forward the window as it is, on whichever home it's on.
+  back; one on a workspace's thread, that workspace's. A second launch of Althar brings
+  forward the window as it is, on whichever workspace it's on.
 
 ## A link drafts a task
 
 A link can open Althar on a project with a task written in its composer, waiting for the person to send it: from an issue, a README, a chat or a script, `althar://new?project=acme/api&text=Fix%20the%20flaky%20checkout%20test`. It is the phone app's scheme and shape, but the phone doesn't follow all of it yet: its `/new` screen reads only `project`, and only as an id, so a link by id opens its new task on that project, while the link's words, and a project named by its repository, wait for the phone to read the link with `draftLinkIn` and ask `FindProjects` as the desktop does.
 
-- **The project is named by its id or by a repository's path on its code host.** `project=proj_…` is what Althar's own links give, as the phone's do. `project=acme/api`, `github.com/acme/api`, or its address there is what a person writing a link knows. The home finds it (`FindProjects`, `read/queries/links.ts`) by the remotes it keeps for each repository, the project's own and a fork's, in any case, and on the host where the link names one. A folder's name or a project's name is never enough: two checkouts of one repository are two projects, and a name says nothing outside this computer. Where the repository is in several projects, the window asks which, newest first.
+- **The project is named by its id or by a repository's path on its code host.** `project=proj_…` is what Althar's own links give, as the phone's do. `project=acme/api`, `github.com/acme/api`, or its address there is what a person writing a link knows. The workspace finds it (`FindProjects`, `read/queries/links.ts`) by the remotes it keeps for each repository, the project's own and a fork's, in any case, and on the host where the link names one. A folder's name or a project's name is never enough: two checkouts of one repository are two projects, and a name says nothing outside this computer. Where the repository is in several projects, the window asks which, newest first.
 - **A link only drafts.** It comes from anywhere, so nothing in it is sent, started or changed: its words go under what the project's composer already holds, a blank line between, never over it, and once where the same link is opened again; the project opens on its coordinator's conversation, over any aside open there, with the composer taking the focus and the window brought forward. The person reads it and sends it, or doesn't. A link with no words just opens the project.
 - **Main reads it, the window follows it.** Main reads the link as it reads anything from outside (contracts' `draftLinkIn`): only `althar://new`, its text at most 8,000 characters and the whole link at most 128 KB, invisible formatting characters (bidirectional overrides, zero-width spaces) taken out of its text and its project, and hands the window a plain draft, or why it can't be followed. A longer task is refused, not cut short: half a request drafted reads as the whole. So is a task that starts as a composer's command does (`/model haiku`, `/clear`, a lone `/word`), which Enter would do rather than send; a path that only starts with a slash (`/api/users returns 500`) is words. The window says each refusal over itself in plain words: a project Althar hasn't, with New project; a link that names no project, says too much or starts with a command; or that Althar couldn't look, with Try again, the dialog staying up, Try again busy, while it looks again.
 - **On every desktop, running or not.** macOS hands a link to the app (`open-url`), as it starts too; Windows and Linux start Althar with it among its arguments, or hand a second launch's to the first (`second-instance`). Links that come as Althar starts wait for its first window. The Mac app's Info.plist and the Linux packages' desktop files name the scheme as they are built (`protocols` in `scripts/package.ts`, `MimeType` in the Flatpak's desktop file); Windows' installer names it as Althar installs and takes it away as it uninstalls (`resources/installer.nsh`), and the packaged app names it too as it starts, for an install from before. The phone's pairing link (`althar://pair`) isn't one of these: handed to Althar, by a second launch or by macOS, it only brings the window forward.
@@ -926,7 +926,7 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 22 Nov 2026: Althar's own tab shows what's new after an update, and what's coming next, from the site's notes and roadmap; the version line opens it in the window ([Althar's own tab](#althars-own-tab)).
 - 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
 - 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.
-- 7 Dec 2026: homes switch in place: the home a window is on leads its bar, its menu takes the window to another home where it is, each home's window parked behind the one shown, and Home names the other homes where something waits ([Homes in one window](#homes-in-one-window)).
+- 7 Dec 2026: workspaces switch in place: the workspace a window is on leads its bar, its menu takes the window to another workspace where it is, each workspace's window parked behind the one shown, and Home names the other workspaces where something waits ([Workspaces in one window](#workspaces-in-one-window)).
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).

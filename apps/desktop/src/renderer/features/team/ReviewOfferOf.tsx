@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { ReviewOffer } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
-import { reads } from '../../data/reads'
+import { useStoredBoard } from '../../data/boards'
 import { useServices } from '../../data/Services'
 import { useModelNames } from '../../shared/models/modelNames'
 import type { Offer } from '../../shared/thread/thread'
@@ -18,13 +17,13 @@ import type { Offer } from '../../shared/thread/thread'
  * go through.
  */
 export function ReviewOfferOf({ offer, ask }: { offer: Extract<Offer, { kind: 'review' }>; ask?: string }) {
-  const { client, cache } = useServices()
+  const { client } = useServices()
   const named = useModelNames()
   // What the person answered, by the offer as it stood then: shown until the card no longer has that offer, or it failed.
   const [answered, setAnswered] = useState<{ readonly offer: unknown; readonly who: string | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const board = useQuery(reads(client).board(offer.projectId))
-  const work = board.data?.tasks.find((one) => one.taskId === offer.taskId)
+  const { board } = useStoredBoard(offer.projectId)
+  const work = board?.tasks.find((one) => one.taskId === offer.taskId)
   if (work === undefined || work.plan === null) return null
   const standing = work.reviewOffer
   if (answered !== null && standing !== undefined && answered.offer !== standing) setAnswered(null)
@@ -44,13 +43,11 @@ export function ReviewOfferOf({ offer, ask }: { offer: Extract<Offer, { kind: 'r
   const act = (who: string | null, go: () => Promise<void>) => {
     setError(null)
     setAnswered({ offer: standing, who })
-    go().then(
-      () => void cache.invalidateQueries({ queryKey: ['board'] }),
-      (failure: unknown) => {
-        setAnswered(null)
-        setError(messageOf(failure))
-      },
-    )
+    // The card's answer shows until the store's card no longer has the offer: its change, as it arrives.
+    go().catch((failure: unknown) => {
+      setAnswered(null)
+      setError(messageOf(failure))
+    })
   }
   const steps = [standing]
   return (

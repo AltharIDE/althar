@@ -253,14 +253,14 @@ describe('the tools, as agents call them', () => {
       assert.strictEqual(yield* callTool(lead, 'reply_on_pull_request', { body: 'On it.', thread_id: null }), 'Replied on PR #1.')
 
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
       // Pushing is the person's: the lead has no tool for it.
       assert.match(yield* callTool(lead, 'publish_changes', {}), /^Althar has no tool called publish_changes/)
-      writeFileSync(join(workspace?.path ?? '', 'loose.txt'), 'not committed\n')
-      execFileSync('git', ['add', '-A'], { cwd: workspace?.path })
-      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-qm', 'Loose'], { cwd: workspace?.path })
+      writeFileSync(join(folder?.path ?? '', 'loose.txt'), 'not committed\n')
+      execFileSync('git', ['add', '-A'], { cwd: folder?.path })
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-qm', 'Loose'], { cwd: folder?.path })
       const changes = yield* Changes
-      yield* changes.push(taskId, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace?.path }).toString().trim())
+      yield* changes.push(taskId, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder?.path }).toString().trim())
 
       // Publishing asked the host for news at once; once that's done, the next read is the tool's.
       yield* Effect.sleep('500 millis')

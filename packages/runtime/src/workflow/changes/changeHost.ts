@@ -98,7 +98,7 @@ import {
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
 import { keepSnapshot } from '../../store/records/linkSnapshots'
-import { homeFirst, pushTaskTo } from '../../workspace/workers/workerPush'
+import { backFirst, pushTaskTo } from '../../workspace/workers/workerPush'
 import { change, fact, timestamp } from '../../store/records/records'
 import { guardPush } from '../../policy/rules/repositoryGuard'
 import type { Sessions } from '../../sessions/sessions'
@@ -290,7 +290,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const sql = yield* SqlClient.SqlClient
       const rows = yield* sql<{ url: string; id: string; bindingId: string; branch: string; toward: string | null }>`
             SELECT c.pull_request_url AS url, w.id, w.binding_id, w.branch, w.toward FROM repository_changes c
-            JOIN workspaces w ON w.id = c.workspace_id WHERE w.task_id = ${taskId} AND c.pull_request_url IS NOT NULL`
+            JOIN folders w ON w.id = c.folder_id WHERE w.task_id = ${taskId} AND c.pull_request_url IS NOT NULL`
       const depthOf = (url: string) => {
         let depth = 0
         let at = rows.find((row) => row.url === url)
@@ -316,7 +316,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const worktreeOf = (taskId: string, url: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{
+      const [folder] = yield* sql<{
         id: string
         path: string
         branch: string
@@ -328,15 +328,15 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       }>`
             SELECT w.id, w.path, w.branch, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, w.base_commit,
               (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id, w.held_at,
-              EXISTS (SELECT 1 FROM workspaces s WHERE s.task_id = w.task_id AND s.binding_id = w.binding_id AND s.branch = w.toward
+              EXISTS (SELECT 1 FROM folders s WHERE s.task_id = w.task_id AND s.binding_id = w.binding_id AND s.branch = w.toward
                 AND s.id <> w.id AND s.reviewing IS NULL) AS stacked
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
-            ORDER BY w.id = (SELECT c.workspace_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1) DESC,
+            ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1) DESC,
               b.created_at, b.rowid
             LIMIT 1`
-      if (workspace === undefined) return undefined
-      const { stacked, ...rest } = workspace
+      if (folder === undefined) return undefined
+      const { stacked, ...rest } = folder
       // Held by what waits beneath it, it goes up only with the Ship that ships that too.
       if (rest.heldAt !== null || stacked !== 1) return rest
       return { ...rest, heldAt: yield* heldBelow(taskId, rest) }
@@ -585,18 +585,18 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const pushingTo = (taskId: string, url?: string) =>
     Effect.gen(function* () {
       const { link, snapshot, host, repository } = yield* current(taskId, url)
-      const workspace = yield* worktreeOf(taskId, snapshot.url)
-      if (workspace === undefined) return yield* new NotFound({ kind: 'task’s worktree', id: taskId })
+      const folder = yield* worktreeOf(taskId, snapshot.url)
+      if (folder === undefined) return yield* new NotFound({ kind: 'task’s worktree', id: taskId })
       // A pull request from a fork into the repository it was forked from takes its commits on the fork.
-      const own = yield* branchRepositoryOf(taskId, host, repository, workspace.path, {
+      const own = yield* branchRepositoryOf(taskId, host, repository, folder.path, {
         ...snapshot,
-        source: sourceOf(snapshot, workspace.branch),
+        source: sourceOf(snapshot, folder.branch),
       })
       const pushTarget = yield* host.pushTarget(own)
       return {
         link,
         snapshot,
-        workspace,
+        folder,
         pushTarget,
         sent: yield* sentTo(link.projectId, snapshot.url),
         destination: { host, repository, own },
@@ -662,29 +662,29 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const push = (taskId: string, seen: string, url?: string, by: 'person' | 'althar' | 'ship' = 'person') =>
     Effect.gen(function* () {
       if (by !== 'ship') yield* dependencies.holdBeforePush(taskId)
-      const { link, snapshot, workspace, pushTarget, sent, destination } = yield* pushingTo(taskId, url)
-      if (workspace.heldAt !== null && by !== 'ship') return yield* new ShipRefused({ taskId, why: 'held' })
+      const { link, snapshot, folder, pushTarget, sent, destination } = yield* pushingTo(taskId, url)
+      if (folder.heldAt !== null && by !== 'ship') return yield* new ShipRefused({ taskId, why: 'held' })
       // Onto the pull request's own branch, which for one attached to the task may be called otherwise (ADR-052).
-      const onto = sourceOf(snapshot, workspace.branch)
-      const tip = yield* tipBeforePush(taskId, snapshot, workspace.path, pushTarget, onto, destination)
-      const { head, settle } = yield* credited(workspace.path, workspace.branch, seen, [snapshot.headSha, sent, tip])
+      const onto = sourceOf(snapshot, folder.branch)
+      const tip = yield* tipBeforePush(taskId, snapshot, folder.path, pushTarget, onto, destination)
+      const { head, settle } = yield* credited(folder.path, folder.branch, seen, [snapshot.headSha, sent, tip])
       // What Althar last pushed before what it last saw: a pull request read before that push is behind it.
-      yield* stillOnHead(taskId, snapshot.url, workspace.path, seen, head, tip, [sent, snapshot.headSha])
+      yield* stillOnHead(taskId, snapshot.url, folder.path, seen, head, tip, [sent, snapshot.headSha])
       yield* guardPush({
         projectId: link.projectId,
         taskId,
         remote: nameOf(snapshot),
-        cwd: workspace.path,
-        base: workspace.baseCommit,
-        ref: workspace.base,
+        cwd: folder.path,
+        base: folder.baseCommit,
+        ref: folder.base,
         head,
       })
       // Refused, it says why in a sentence, not git's hint: the pull request has commits the branch doesn't.
       yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
-        pushTaskTo(taskId, workspace.path, target, workspace.branch, head, undefined, onto),
+        pushTaskTo(taskId, folder.path, target, folder.branch, head, undefined, onto),
       ).pipe(Effect.catchTag('GitFailed', (failed) => refusal(taskId, nameOf(snapshot), failed)))
       yield* settle
-      return yield* pushedTo(taskId, link, snapshot, workspace.path, seen, head, by === 'althar' ? 'althar' : 'person')
+      return yield* pushedTo(taskId, link, snapshot, folder.path, seen, head, by === 'althar' ? 'althar' : 'person')
     })
 
   /**
@@ -701,23 +701,23 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     Effect.gen(function* () {
       if (!/^[0-9a-f]{40,64}$/.test(replaces)) return yield* new ChangedSinceSeen({ taskId })
       const sql = yield* SqlClient.SqlClient
-      const { link, snapshot, workspace, pushTarget, sent } = yield* pushingTo(taskId, url)
+      const { link, snapshot, folder, pushTarget, sent } = yield* pushingTo(taskId, url)
       const where = nameOf(snapshot)
       if (snapshot.maintainerEdit === true) return yield* new PushRefused({ taskId, why: 'contributor_force_push', remote: where })
       const { rules } = yield* (yield* Policies).current(link.projectId)
       if (ruleSetOf(rules).never.includes('force-push')) return yield* new PushRefused({ taskId, why: 'never', remote: where })
-      const { head, settle } = yield* credited(workspace.path, workspace.branch, seen, [replaces, sent])
-      yield* stillOnHead(taskId, snapshot.url, workspace.path, seen, head, null, [replaces, sent])
+      const { head, settle } = yield* credited(folder.path, folder.branch, seen, [replaces, sent])
+      yield* stillOnHead(taskId, snapshot.url, folder.path, seen, head, null, [replaces, sent])
       yield* guardPush({
         projectId: link.projectId,
         taskId,
         remote: where,
-        cwd: workspace.path,
-        base: workspace.baseCommit,
-        ref: workspace.base,
+        cwd: folder.path,
+        base: folder.baseCommit,
+        ref: folder.base,
         head,
       })
-      yield* pushTaskTo(taskId, workspace.path, pushTarget, workspace.branch, head, replaces, sourceOf(snapshot, workspace.branch)).pipe(
+      yield* pushTaskTo(taskId, folder.path, pushTarget, folder.branch, head, replaces, sourceOf(snapshot, folder.branch)).pipe(
         Effect.catchTag('GitFailed', (failed) =>
           /\(stale info\)/i.test(failed.stderr)
             ? Effect.fail(new PushRefused({ taskId, why: 'moved', remote: where }))
@@ -740,12 +740,12 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           })
         }),
       )
-      yield* addItem({ projectId: link.projectId, threadId: workspace.threadId }, 'notice', {
+      yield* addItem({ projectId: link.projectId, threadId: folder.threadId }, 'notice', {
         source: 'runtime',
         severity: 'info',
         title: `Force-pushed to ${where}.`,
       })
-      return yield* pushedTo(taskId, link, snapshot, workspace.path, seen, head)
+      return yield* pushedTo(taskId, link, snapshot, folder.path, seen, head)
     })
 
   /**
@@ -757,29 +757,29 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    */
   const mergeNote = (taskId: string, url?: string) =>
     Effect.gen(function* () {
-      const { snapshot, workspace, pushTarget, sent } = yield* pushingTo(taskId, url)
-      const onto = sourceOf(snapshot, workspace.branch)
+      const { snapshot, folder, pushTarget, sent } = yield* pushingTo(taskId, url)
+      const onto = sourceOf(snapshot, folder.branch)
       const ref = `refs/althar/pull-request/${onto}`
       // Where it can't be fetched, git's own words say why.
       const head = yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
-        fetchedInto(workspace.path, target, onto, ref),
+        fetchedInto(folder.path, target, onto, ref),
       )
       const where = nameOf(snapshot)
       const short = head.slice(0, 12)
-      const rewritten = head === sent && !(yield* onHead(workspace.path, head))
+      const rewritten = head === sent && !(yield* onHead(folder.path, head))
       // A hard reset loses what isn't committed: the note has it committed, and the backup checked, before any reset.
-      const left = rewritten ? yield* uncommittedFiles(workspace.path).pipe(Effect.orElseSucceed(() => [])) : []
-      const saved = `${workspace.branch}-rewritten`
+      const left = rewritten ? yield* uncommittedFiles(folder.path).pipe(Effect.orElseSucceed(() => [])) : []
+      const saved = `${folder.branch}-rewritten`
       const note = rewritten
         ? [
-            `Your branch ${workspace.branch} was rewritten after it was pushed, so ${where} won't take a plain push of it: its commits are no longer under yours. ${where} is at ${short}. Put your work back on top of it, keeping your fixes, in this order:`,
+            `Your branch ${folder.branch} was rewritten after it was pushed, so ${where} won't take a plain push of it: its commits are no longer under yours. ${where} is at ${short}. Put your work back on top of it, keeping your fixes, in this order:`,
             `1. Commit everything not committed yet, so the reset below can't lose it${left.length === 0 ? '' : ` (not committed now: ${left.join(', ')})`}. \`git status --short\` must then print nothing.`,
             `2. Save where you are with \`git branch ${saved}\` (another name, if that one is taken, used below in its place), and check \`git rev-parse ${saved} HEAD\` prints the same commit twice.`,
-            `3. Only once both hold: reset to the pull request's head with \`git reset --hard ${head}\`, and merge ${workspace.base} into it with \`git merge ${workspace.base}\`.`,
+            `3. Only once both hold: reset to the pull request's head with \`git reset --hard ${head}\`, and merge ${folder.base} into it with \`git merge ${folder.base}\`.`,
             `4. Bring in each change of ${saved} that isn't there yet as new commits: \`git diff HEAD ${saved}\` shows what differs.`,
             `Merge, never rebase, amend or squash commits that are pushed. Run the checks, commit, and say so: Althar pushes it as a plain push. Keep ${saved} until it has.`,
           ].join('\n')
-        : `${where} has commits your branch ${workspace.branch} doesn't: someone pushed to it, such as with the host's "Update branch". Althar fetched them here as ${ref}, at ${short}. Merge them into your branch with \`git merge ${head}\`, settle any conflict so both sides' changes hold, run the checks, and commit the merge. Merge, never rebase. Then say so: Althar pushes it as a plain push.`
+        : `${where} has commits your branch ${folder.branch} doesn't: someone pushed to it, such as with the host's "Update branch". Althar fetched them here as ${ref}, at ${short}. Merge them into your branch with \`git merge ${head}\`, settle any conflict so both sides' changes hold, run the checks, and commit the merge. Merge, never rebase. Then say so: Althar pushes it as a plain push.`
       return { note, head }
     })
 
@@ -825,9 +825,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       // Stacked on another of the task's changes, the one below merges first, as it stands, and this goes into what it went
       // into once it has (a task is a conversation plus parts, "Merge on a stacked change offers the whole stack").
       const [below] = yield* sql<{ url: string }>`
-            SELECT l.url FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
-            JOIN workspaces a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
-            JOIN repository_changes ac ON ac.workspace_id = a.id AND ac.pull_request_url = ${snapshot.url}
+            SELECT l.url FROM repository_changes c JOIN folders w ON w.id = c.folder_id
+            JOIN folders a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
+            JOIN repository_changes ac ON ac.folder_id = a.id AND ac.pull_request_url = ${snapshot.url}
             JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
             WHERE w.task_id = ${taskId} AND l.state = 'open'
             ORDER BY l.created_at DESC LIMIT 1`
@@ -931,8 +931,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [waits] = yield* sql<{ name: string | null; branch: string }>`
-            SELECT o.name, o.branch FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
-            JOIN workspaces o ON o.id = w.waits_for
+            SELECT o.name, o.branch FROM repository_changes c JOIN folders w ON w.id = c.folder_id
+            JOIN folders o ON o.id = w.waits_for
             WHERE c.pull_request_url = ${url} AND w.task_id = ${taskId} AND w.waits_for IS NOT NULL LIMIT 1`
       return waits === undefined ? null : (waits.name ?? waits.branch)
     })
@@ -952,9 +952,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const sql = yield* SqlClient.SqlClient
       const [one] = yield* sql<{ projectId: ProjectId; threadId: string | null; name: string | null; branch: string; changes: number }>`
             SELECT w.project_id, t.id AS thread_id, w.name, w.branch,
-              (SELECT count(DISTINCT coalesce(o.name, '')) FROM workspaces o WHERE o.task_id = w.task_id AND o.access = 'write'
+              (SELECT count(DISTINCT coalesce(o.name, '')) FROM folders o WHERE o.task_id = w.task_id AND o.access = 'write'
                 AND o.reviewing IS NULL AND o.state IN ('ready', 'away')) AS changes
-            FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+            FROM repository_changes c JOIN folders w ON w.id = c.folder_id
             LEFT JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
             WHERE c.pull_request_url = ${merged.url} AND w.task_id = ${link.taskId} LIMIT 1`
       if (one === undefined || one.changes < 2) return
@@ -974,19 +974,19 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         branch: string
         toward: string | null
       }>`
-            SELECT w.id, w.project_id, w.path, w.name, w.branch, w.toward FROM workspaces w
+            SELECT w.id, w.project_id, w.path, w.name, w.branch, w.toward FROM folders w
             WHERE w.task_id = ${link.taskId} AND w.waits_for IN (
-              SELECT c.workspace_id FROM repository_changes c WHERE c.pull_request_url = ${merged.url})`
+              SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${merged.url})`
       for (const one of waiting) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', one.id, { waitsFor: null })
+            const revision = yield* change('folders', one.id, { waitsFor: null })
             yield* fact({
               projectId: one.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: one.id,
               revision,
-              type: 'workspace.wait_over',
+              type: 'folder.wait_over',
               payload: { merged: merged.url },
               actorId: instance.systemId,
             })
@@ -1029,7 +1029,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   /**
    * Once a change's pull request merges, each change of the task stacked
    * on it goes into what the merged one went into (a task is a
-   * conversation plus parts, "Starting and splitting"): its workspace
+   * conversation plus parts, "Starting and splitting"): its folder
    * works toward that from here, and its open pull request, which went
    * into the merged one's branch, is pointed there on its host, said in
    * the thread. One its host won't point elsewhere is said too, and the
@@ -1039,24 +1039,24 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [below] = yield* sql<{ id: string; bindingId: string; branch: string; toward: string | null }>`
-            SELECT w.id, w.binding_id, w.branch, w.toward FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+            SELECT w.id, w.binding_id, w.branch, w.toward FROM repository_changes c JOIN folders w ON w.id = c.folder_id
             WHERE c.pull_request_url = ${merged.url} AND w.task_id = ${link.taskId} ORDER BY c.created_at DESC LIMIT 1`
       if (below === undefined) return
       const into = merged.target ?? below.toward
       const above = yield* sql<{ id: string; projectId: ProjectId }>`
-            SELECT id, project_id FROM workspaces
+            SELECT id, project_id FROM folders
             WHERE task_id = ${link.taskId} AND binding_id = ${below.bindingId} AND toward = ${below.branch} AND reviewing IS NULL
               AND state <> 'cleaned' AND id <> ${below.id}`
       for (const one of above) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', one.id, { toward: below.toward })
+            const revision = yield* change('folders', one.id, { toward: below.toward })
             yield* fact({
               projectId: one.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: one.id,
               revision,
-              type: 'workspace.toward_set',
+              type: 'folder.toward_set',
               payload: { toward: below.toward, below: merged.url },
               actorId: instance.systemId,
             })
@@ -1065,7 +1065,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (into == null) continue
         const [open] = yield* sql<{ url: string }>`
               SELECT l.url FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
-              WHERE c.workspace_id = ${one.id} AND l.state = 'open'
+              WHERE c.folder_id = ${one.id} AND l.state = 'open'
                 AND json_extract(l.snapshot, '$.target') = ${below.branch}
               ORDER BY l.created_at DESC LIMIT 1`
         if (open === undefined) continue
@@ -1202,8 +1202,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       SqlClient.SqlClient,
       (sql) => sql<HereRow>`
             SELECT b.slug, b.display_name AS name, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.branch,
-              EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
-            FROM workspaces w
+              EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
@@ -1241,8 +1241,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string> } = {}) =>
         new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
-      // What its lead did on its worker comes home first: merged without it, the default branch would leave it out unseen.
-      yield* homeFirst(taskId)
+      // What its lead did on its worker comes back first: merged without it, the default branch would leave it out unseen.
+      yield* backFirst(taskId)
       // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
       // it, its tip has the task's head, which would be taken for its base, and what merged for nothing of its own to push.
       yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
@@ -1400,11 +1400,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         changeTarget: ChangeTarget | null
       }>`
             SELECT coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.branch, b.change_target
-            FROM workspaces w
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL)`
+              AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)`
       const asked = yield* Effect.forEach(
         repositories,
         (repository) =>
@@ -1464,11 +1464,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       }>`
             SELECT b.slug, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.branch, w.base_commit,
               b.remote_fingerprints AS remotes, b.change_target
-            FROM workspaces w
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)
             ORDER BY b.created_at, b.rowid`
       const pushed: Array<{ branch: string; remote: string }> = []
       for (const repository of repositories) {
@@ -1528,11 +1528,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const repositories = yield* sql<{ base: string; root: string; worktree: string; baseCommit: string | null; remotes: string }>`
             SELECT coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.base_commit,
               b.remote_fingerprints AS remotes
-            FROM workspaces w
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL)`
+              AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)`
       const pushed: Array<{ branch: string; remote: string }> = []
       for (const repository of repositories) {
         // Only where the task's own work merged: a repository it left alone isn't its to push, whatever its branch holds.
@@ -1595,7 +1595,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const tag = asked.tag.trim().replace(/^refs\/tags\//, '')
       const repositories = yield* sql<{ slug: string; base: string; root: string; worktree: string; projectId: string }>`
             SELECT b.slug, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.project_id
-            FROM workspaces w
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
@@ -2073,7 +2073,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         const seen = Option.getOrUndefined(yield* Effect.option(decodeSnapshot(link.snapshot)))
         if (seen === undefined || seen.state !== 'open' || link.connectionId === null) continue
         const [where] = yield* sql<{ slug: string; path: string }>`
-              SELECT b.slug, w.path FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+              SELECT b.slug, w.path FROM repository_changes c JOIN folders w ON w.id = c.folder_id
               JOIN repository_bindings b ON b.id = w.binding_id
               WHERE c.pull_request_url = ${seen.url} AND w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} LIMIT 1`
         const text = where === undefined ? undefined : given[where.slug]

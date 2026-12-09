@@ -11,7 +11,7 @@ import { author, repository } from '../tests/repository'
 import { chooseFolder, launch, openMadeProject, shown, still, toFirstProject } from './support'
 
 /*
- * Moving to Althar from other tools (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"), in the
+ * Moving to Althar from other tools (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"), in the
  * built app: a repository Conductor and Orca made worktrees of, with Conductor's setup, and Claude Code's conversations
  * in it and in Conductor's worktree. The welcome's step after the project's shows a tile a tool, nothing taken; one
  * opens to pick inside; what is taken comes in as the welcome goes on: Conductor's worktree a task held Up next, in its

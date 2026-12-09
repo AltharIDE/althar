@@ -1,9 +1,8 @@
 import { AlwaysScope, PermissionApproval, plainTitle, type ClientIdentity, codedError } from '@althar/contracts'
-import { canonicalJson, sha256Hex } from '@althar/persistence-sqlite'
 import { Clock, Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { ApiCommands } from './apiCommands'
+import { ApiCommands, requestDigest } from './apiCommands'
 import { CurrentClient, senderOf } from '../../store/instance/clientContext'
 import { ClientIdentities } from './identities'
 import { Instance } from '../../store/instance/instance'
@@ -37,7 +36,10 @@ export const networkPermissionApprovals = (origin: URL, credentials: ApprovalCre
     const identities = yield* ClientIdentities
     const permissions = yield* Permissions
     const commands = yield* ApiCommands
-    const approvals = yield* Effect.try({ try: () => makePermissionApprovals(origin, instance.homeId, credentials), catch: unavailable })
+    const approvals = yield* Effect.try({
+      try: () => makePermissionApprovals(origin, instance.workspaceId, credentials),
+      catch: unavailable,
+    })
     const keys = approvalKeyEnrollment(origin, credentials)
 
     const begin = (identity: ClientIdentity, input: unknown) =>
@@ -106,7 +108,7 @@ export const networkPermissionApprovals = (origin: URL, credentials: ApprovalCre
         if (state === 'refused') return { state: 'refused' as const }
         if (state === 'open') return { state: 'pending' as const }
         const { commandId, ...payload } = action
-        const digest = sha256Hex(canonicalJson({ method: approveMethod, identity, payload }))
+        const digest = requestDigest(approveMethod, identity, payload)
         const [receipt] = yield* sql<{ state: string; requestDigest: string }>`
           SELECT state, request_digest FROM api_commands
           WHERE actor_id = ${identity.actorId} AND device_id = ${identity.deviceId}

@@ -1,0 +1,57 @@
+import { TitleBar } from '@althar/ui/chrome'
+import { Icon } from '@althar/ui/foundations'
+import { Button, Problem } from '@althar/ui/primitives'
+
+import type { WorkspacesHost, RemoteWorkspace } from '../../../workspaces/workspaces'
+import type { Host } from '../../data/Services'
+import { useHostChrome } from '../../shared/window/useWindowChrome'
+import { Chip } from './WorkspaceConnections'
+import { Working } from './ConnectWorkspace'
+import s from './Workspaces.module.css'
+
+/*
+ * A workspace's window before it first connects: the workspace's name and host, and
+ * how it is going; where it couldn't connect, why, with Try again, or Go back
+ * to the window it took the place of (closing it where it opened apart). The
+ * workspace leads its bar, as it does once the window is open.
+ */
+export function WorkspaceOpening({
+  host,
+  workspaces,
+  workspace,
+  problem,
+}: {
+  host: Host
+  workspaces: WorkspacesHost
+  workspace: RemoteWorkspace
+  problem: string | null
+}) {
+  const chrome = useHostChrome(host)
+  return (
+    <div className={s.opening}>
+      <TitleBar {...chrome} end={<Chip workspaces={workspaces} />}>
+        <Chip workspaces={workspaces} place="start" />
+      </TitleBar>
+      <main className={s.openingBody}>
+        <Icon name={problem === null ? 'home' : 'unlinked'} size={28} className={s.openingGlyph} />
+        <h1 className={s.openingName}>{workspace.name}</h1>
+        <span className={s.target}>{workspace.ssh?.target ?? workspace.https?.origin ?? ''}</span>
+        <div className={s.openingState}>
+          {problem === null ? (
+            <Working>{workspace.https === undefined ? 'Connecting over SSH…' : 'Connecting securely…'}</Working>
+          ) : (
+            <>
+              <Problem size="small">{problem}</Problem>
+              <span className={s.openingActions}>
+                <Button onClick={() => host.window('back')}>Go back</Button>
+                <Button variant="signal" onClick={() => void workspaces.reconnect().catch(() => undefined)}>
+                  Try again
+                </Button>
+              </span>
+            </>
+          )}
+        </div>
+      </main>
+    </div>
+  )
+}

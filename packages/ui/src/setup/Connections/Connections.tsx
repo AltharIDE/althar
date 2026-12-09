@@ -11,8 +11,9 @@ import s from './Connections.module.css'
  * you are signed in as there, or the one press that connects it. Connecting
  * is a walk of its own (ConnectCard), which the consumer opens: Connect for
  * a service, Sign in again for a connection whose sign-in stopped working,
- * Add a server for a company's own, and Add a workspace for another of a
- * service whose sign-in reaches one, once the service has a connection.
+ * Add a server for a company's own, and Add another Linear workspace (the
+ * service's name in it) for another of a service whose sign-in reaches one,
+ * once the service has a connection.
  * A service's connections sit in one soft group under its name, a row
  * each: where it reaches, who it signs in as, and its own Disconnect.
  */
@@ -50,7 +51,8 @@ export interface ConnectionsText {
   connect: string
   signInAgain: string
   addServer: string
-  addWorkspace: string
+  /** Another of the service's own workspaces, named with it, so it isn't read as Althar's: Add another Linear workspace. */
+  addWorkspace: (service: string) => string
   disconnect: string
   /** Disconnect's name for a screen reader, saying which it disconnects: Disconnect Blushh. */
   disconnectOne: (which: string) => string
@@ -64,7 +66,7 @@ export const connectionsText: ConnectionsText = {
   connect: 'Connect',
   signInAgain: 'Sign in again',
   addServer: 'Add a server',
-  addWorkspace: 'Add a workspace',
+  addWorkspace: (service) => `Add another ${service} workspace`,
   disconnect: 'Disconnect',
   disconnectOne: (which) => `Disconnect ${which}`,
   signInAgainTo: (which) => `Sign in again to ${which}`,
@@ -151,7 +153,7 @@ export function Connections({
               {mine.length > 0 && service.selfHosted !== true && service.workspaces === true && onAddWorkspace !== undefined && (
                 <span className={s.actions}>
                   <ActionButton icon="plus" flush="end" onClick={() => onAddWorkspace(service.id)}>
-                    {t.addWorkspace}
+                    {t.addWorkspace(service.name)}
                   </ActionButton>
                 </span>
               )}

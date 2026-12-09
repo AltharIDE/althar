@@ -92,8 +92,8 @@ for (const stopping of ['interrupt', 'stop task'] as const) {
             })
             yield* plans.start(planId, instance.personId)
             yield* until(sessions.running(task.threadId), (on) => Option.isSome(on) && on.value.turnRunning)
-            const [workspace] = yield* sql<{ id: string; path: string }>`SELECT id, path FROM workspaces WHERE task_id = ${task.taskId}`
-            const path = workspace?.path ?? assert.fail('no worktree')
+            const [folder] = yield* sql<{ id: string; path: string }>`SELECT id, path FROM folders WHERE task_id = ${task.taskId}`
+            const path = folder?.path ?? assert.fail('no worktree')
             const accepted = commit(path, 'accepted.txt')
             const request = { envelope: yield* Runtime.envelope('task.ship', {}), taskId: task.taskId }
             const refused = yield* Effect.flip(runs.ship(request))
@@ -147,12 +147,12 @@ for (const stopping of ['interrupt', 'stop task'] as const) {
             )
             assert.strictEqual(states[0]?.planId, planId)
             assert.isNull(states[1]?.planId)
-            assert.strictEqual(JSON.parse(states[1]?.parameters ?? '{}').ships.heads[workspace?.id ?? ''], accepted)
+            assert.strictEqual(JSON.parse(states[1]?.parameters ?? '{}').ships.heads[folder?.id ?? ''], accepted)
             assert.strictEqual(git(bare, 'show', 'althar/the-stopped-change:accepted.txt'), 'accepted.txt')
             if (reviewed) {
               const absent = execFileSync('git', ['ls-tree', '--name-only', 'althar/the-stopped-change'], { cwd: bare }).toString()
               assert.notInclude(absent, 'later.txt')
-              const [hold] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${task.taskId}`
+              const [hold] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${task.taskId}`
               assert.isNotNull(hold?.heldAt)
               const [plan] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
               assert.isFalse(JSON.parse(plan?.parameters ?? '{}').steps.find((step: { key: string }) => step.key === 'review').skipped)

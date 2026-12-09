@@ -89,7 +89,7 @@ const runsOf = (taskId: string) =>
 const heldAt = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${taskId}`
+    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${taskId}`
     return row?.heldAt ?? null
   })
 
@@ -97,20 +97,20 @@ const otherDeviceHold = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const device = `dev_${'e'.repeat(32)}`
-    const workspace = `ws_${'e'.repeat(32)}`
+    const folder = `ws_${'e'.repeat(32)}`
     const held = '2020-01-01T00:00:00.000Z'
     yield* sql`INSERT INTO devices (id, name, created_at) VALUES (${device}, 'Other device', ${held})`
     yield* sql`
-      INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, held_at)
-      SELECT ${workspace}, project_id, task_id, binding_id, ${device}, access, path, base_ref, base_commit, branch, state, created_at, ${held}
-      FROM workspaces WHERE task_id = ${taskId} LIMIT 1`
-    return { workspace, held }
+      INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, held_at)
+      SELECT ${folder}, project_id, task_id, binding_id, ${device}, access, path, base_ref, base_commit, branch, state, created_at, ${held}
+      FROM folders WHERE task_id = ${taskId} LIMIT 1`
+    return { folder, held }
   })
 
-const holdOn = (workspace: string) =>
+const holdOn = (folder: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE id = ${workspace}`
+    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE id = ${folder}`
     return row?.heldAt
   })
 
@@ -167,9 +167,9 @@ const opened = (working: string, markers = '[review:pass]', ends?: 'none') =>
     const card = ready ?? assert.fail('no card')
     yield* idle(card.threadId)
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const [turns] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM turn_deliveries WHERE thread_id = ${card.threadId}`
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', turns: turns?.n ?? 0 }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', turns: turns?.n ?? 0 }
   })
 
 const BRANCH = 'althar/add-a-retry'
@@ -297,7 +297,7 @@ describe('talking to a lead once its plan is done', () => {
       )
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), git(task.path, 'log', '-1', '--format=%s', tweak))
       yield* until(heldAt(task.taskId), (at) => at === null)
-      assert.strictEqual(yield* holdOn(other.workspace), other.held)
+      assert.strictEqual(yield* holdOn(other.folder), other.held)
       const all = yield* runsOf(task.taskId)
       assert.deepStrictEqual(
         all.map((run) => [run.state, run.planId === null, JSON.parse(run.parameters).ships !== undefined]),
@@ -561,7 +561,7 @@ describe('talking to a lead once its plan is done', () => {
         )
         const [{ base } = { base: '' }] = yield* sql<{
           base: string
-        }>`SELECT base_commit AS base FROM workspaces WHERE task_id = ${task.taskId}`
+        }>`SELECT base_commit AS base FROM folders WHERE task_id = ${task.taskId}`
         assert.include(brief?.body, 'Review all of it')
         assert.include(brief?.body, `git diff ${base.slice(0, 12)}`)
         assert.notInclude(brief?.body, `git diff ${reviewed.slice(0, 12)}`)
@@ -577,7 +577,7 @@ describe('talking to a lead once its plan is done', () => {
         const [card] = yield* until(cards(task.projectId), (all) => all[0]?.held === undefined && all[0]?.phase === 'ready')
         assert.strictEqual(card?.change?.number, 1)
         // All along in the one worktree, where the lab page still is, and none of it in what went up.
-        const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+        const worktrees = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND access = 'write'`
         assert.deepStrictEqual(
           worktrees.map((one) => one.path),
           [task.path],
@@ -600,7 +600,7 @@ describe('talking to a lead once its plan is done', () => {
       writeFileSync(join(task.path, 'flat.md'), 'A flatter panel.\n')
       git(task.path, 'add', '-A')
       git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Try a flatter panel')
-      yield* sql`UPDATE workspaces SET held_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = NULL WHERE task_id = ${task.taskId}`
       const head = git(task.path, 'rev-parse', 'HEAD')
       assert.match(
         yield* callTool(lead, 'push_task', { head, why: 'trying it' }),
@@ -666,7 +666,7 @@ describe('talking to a lead once its plan is done', () => {
       )
       const [{ base } = { base: '' }] = yield* sql<{
         base: string
-      }>`SELECT base_commit AS base FROM workspaces WHERE task_id = ${task.taskId}`
+      }>`SELECT base_commit AS base FROM folders WHERE task_id = ${task.taskId}`
       assert.include(brief?.body, `git diff ${base.slice(0, 12)}`)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -1393,7 +1393,7 @@ describe('a merge of main into the task’s branch after its pull request opened
       git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'merge', '-q', '--no-edit', 'origin/main')
       // Held as Althar held #773's merge: main's commits taken for the person's by hand.
       const at = new Date().toISOString()
-      yield* sql`UPDATE workspaces SET held_at = ${at} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${at} WHERE task_id = ${task.taskId}`
       const [held] = yield* until(cards(task.projectId), (all) => all[0]?.held !== undefined)
       assert.strictEqual(held?.held?.commits, 3)
 
@@ -1413,30 +1413,30 @@ describe('a merge of main into the task’s branch after its pull request opened
 })
 
 describe('releasing holds', () => {
-  it.live('releases only the selected local writable workspace', () => {
+  it.live('releases only the selected local writable folder', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working)
       yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
       yield* until(heldAt(task.taskId), (at) => at !== null)
-      const [local] = yield* sql<{ id: string; heldAt: string }>`SELECT id, held_at FROM workspaces WHERE task_id = ${task.taskId}`
+      const [local] = yield* sql<{ id: string; heldAt: string }>`SELECT id, held_at FROM folders WHERE task_id = ${task.taskId}`
       const other = yield* otherDeviceHold(task.taskId)
       const selected = `ws_${'a'.repeat(32)}`
       const readOnly = `ws_${'b'.repeat(32)}`
       yield* sql`
-        INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, held_at, reviewing)
+        INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, held_at, reviewing)
         SELECT ${selected}, project_id, task_id, binding_id, device_id, 'write', path, base_ref, base_commit, branch || '-other', state, created_at, held_at, NULL
-        FROM workspaces WHERE id = ${local!.id}`
+        FROM folders WHERE id = ${local!.id}`
       yield* sql`
-        INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, held_at, reviewing)
+        INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, held_at, reviewing)
         SELECT ${readOnly}, project_id, task_id, binding_id, device_id, 'read', path, base_ref, base_commit, branch, state, created_at, held_at, 'https://example.test/review/1'
-        FROM workspaces WHERE id = ${local!.id}`
+        FROM folders WHERE id = ${local!.id}`
 
-      yield* (yield* Changes).releaseHolds(task.taskId, 'shipped', [selected, other.workspace, readOnly])
+      yield* (yield* Changes).releaseHolds(task.taskId, 'shipped', [selected, other.folder, readOnly])
       assert.isNull(yield* holdOn(selected))
       assert.strictEqual(yield* holdOn(local!.id), local!.heldAt)
-      assert.strictEqual(yield* holdOn(other.workspace), other.held)
+      assert.strictEqual(yield* holdOn(other.folder), other.held)
       assert.strictEqual(yield* holdOn(readOnly), local!.heldAt)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -1446,14 +1446,14 @@ describe('releasing holds', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working)
-      const [local] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const [local] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
       const accepted = git(task.path, 'rev-parse', 'HEAD')
       yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
       yield* until(heldAt(task.taskId), (at) => at !== null)
       const current = git(task.path, 'rev-parse', 'HEAD')
       const changes = yield* Changes
       // Simulate a hold released before the accepted boundary is reconciled.
-      yield* sql`UPDATE workspaces SET held_at = NULL WHERE id = ${local!.id}`
+      yield* sql`UPDATE folders SET held_at = NULL WHERE id = ${local!.id}`
       yield* changes.releaseHolds(task.taskId, 'shipped', [local!.id], { [local!.id]: accepted })
       const held = yield* holdOn(local!.id)
       assert.isNotNull(held)
@@ -1475,7 +1475,7 @@ describe('releasing holds', () => {
       const other = yield* otherDeviceHold(task.taskId)
       yield* (yield* Changes).releaseHolds(task.taskId, 'left')
       assert.isNull(yield* heldAt(task.taskId))
-      assert.strictEqual(yield* holdOn(other.workspace), other.held)
+      assert.strictEqual(yield* holdOn(other.folder), other.held)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })
@@ -1505,7 +1505,7 @@ describe('Merge, with commits not shipped', () => {
         [[1, 'merge']],
       )
       assert.isNull(yield* heldAt(task.taskId))
-      assert.strictEqual(yield* holdOn(other.workspace), other.held)
+      assert.strictEqual(yield* holdOn(other.folder), other.held)
       assert.lengthOf(yield* runsOf(task.taskId), 1)
       // Reviewed after the merge, in the task, from what the plan's review read: only the tweak.
       const [owed] = yield* until(

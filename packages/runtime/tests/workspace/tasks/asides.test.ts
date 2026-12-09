@@ -103,17 +103,17 @@ describe('an aside opened with +', () => {
           steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
           chat: true,
         })
-        const workspaces = yield* store(
-          sqlOf((sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${aside.id} ORDER BY path`),
+        const folders = yield* store(
+          sqlOf((sql) => sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${aside.id} ORDER BY path`),
         )
-        assert.lengthOf(workspaces, 2)
+        assert.lengthOf(folders, 2)
         yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.items.some((item) => item.kind === 'agent_message'))
         const [turn] = yield* store(
           sqlOf((sql) => sql<{ prompt: string }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${aside.threadId}`),
         )
-        for (const workspace of workspaces) {
-          assert.isTrue(existsSync(join(workspace.path, 'README.md')))
-          assert.include(turn?.prompt ?? '', workspace.path)
+        for (const folder of folders) {
+          assert.isTrue(existsSync(join(folder.path, 'README.md')))
+          assert.include(turn?.prompt ?? '', folder.path)
         }
       }),
     ),
@@ -294,7 +294,7 @@ describe('an aside opened with +', () => {
             runs.some((run) => run.state === 'succeeded'),
           )
           const copy = () =>
-            store(sqlOf((sql) => sql<{ setup: string | null; path: string }>`SELECT setup, path FROM workspaces WHERE task_id = ${taskId}`))
+            store(sqlOf((sql) => sql<{ setup: string | null; path: string }>`SELECT setup, path FROM folders WHERE task_id = ${taskId}`))
           // Asked as a turn asks, and as a folder brought back asks: nothing of it is set up, and nothing ran in it.
           yield* store(Effect.flatMap(Setups, (setups) => setups.ready(taskId)))
           const [made] = yield* copy()
@@ -456,7 +456,7 @@ describe('an aside opened with +', () => {
         const said = yield* store(callTool(lead, 'install_dependencies', {}))
         assert.include(said, 'it went through')
         assert.isUndefined((yield* card)?.scratch)
-        const [copy] = yield* store(sqlOf((sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`))
+        const [copy] = yield* store(sqlOf((sql) => sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`))
         assert.isTrue(existsSync(join(copy?.path ?? '', 'installed.txt')))
         // A task now, it has nothing to ask the person to press.
         assert.include(

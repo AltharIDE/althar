@@ -644,8 +644,8 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { context } = yield* connected()
         for (const [version, words] of [
-          [API_VERSION + 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
-          [API_VERSION - 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+          [API_VERSION + 1, 'This workspace runs an older Althar than this one. Update Althar on the workspace, then connect again.'],
+          [API_VERSION - 1, 'This workspace runs a newer Althar than this one. Update this one, then connect again.'],
         ] as const) {
           // Through the runtime's own middleware, as a window or a phone of that version meets it.
           const channel = new MessageChannel()
@@ -678,8 +678,8 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
-        assert.strictEqual(status.apiVersion, 1)
-        // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
+        assert.strictEqual(status.apiVersion, API_VERSION)
+        // What the workspace has it says to every client, a window too, so one of a newer release makes none it lacks.
         assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
@@ -711,7 +711,7 @@ describe('the API', () => {
           listed.projects.map((summary) => [summary.id, summary.tasks]),
           [[project.id, 1]],
         )
-        // The home has the project; left, it reads what the loop did from then.
+        // The workspace has the project; left, it reads what the loop did from then.
         const firstLook = yield* client.GetHome({})
         assert.deepStrictEqual([firstLook.looked, firstLook.projects.map((summary) => summary.id)], [null, [project.id]])
         yield* client.LeftHome({ commandId: commandId() })
@@ -729,12 +729,14 @@ describe('the API', () => {
           [['say-hello', null, null, null]],
         )
 
-        // Watching from the list's cursor: what changed since, each change with its thread when it has one.
+        // Watching from where the list left each log: what changed since, each change with its thread when it has one.
+        const listedAt = listed.positions
+        assert.isDefined(listedAt)
         const changed = yield* Effect.forkChild(
           Stream.runCollect(
             Stream.take(
               Stream.filter(
-                client.Watch({ since: listed.cursor }),
+                client.WatchFrom({ positions: listedAt }),
                 (event) => event._tag === 'Changed' && event.threadId === task.threadId,
               ),
               1,
@@ -1068,11 +1070,12 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
-        const { cursor } = yield* client.ListProjects()
+        const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
         // What the watch hears changed, as it hears it.
         const heard = yield* Queue.unbounded<string>()
         yield* Effect.forkChild(
-          Stream.runForEach(client.Watch({ since: cursor }), (event) =>
+          Stream.runForEach(client.WatchFrom({ positions }), (event) =>
             event._tag === 'Changed' ? Queue.offer(heard, event.aggregateId) : Effect.void,
           ),
         )
@@ -2341,17 +2344,21 @@ describe('a project’s menu, through the API', () => {
 
         // Its mark is drawn in the ink the person picks, which stays; the drawing, from its id, is the same.
         const other = named?.ink === 'rose' ? 'umber' : 'rose'
-        const { cursor } = yield* client.ListProjects()
+        const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
         yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: other })
         const inked = (yield* client.ListProjects()).projects.find((summary) => summary.id === project.id)
         assert.deepStrictEqual([inked?.ink, inked?.name], [other, 'Refunds v2'])
-        // Every window hears the project changed, and reads it again.
-        const heard = yield* Stream.runHead(
-          Stream.filter(client.Watch({ since: cursor }), (event) => event._tag === 'Changed' && event.aggregateType === 'project'),
+        // Every window that lists the project hears it changed, on its own log, which the list holds a place in, and reads it again.
+        const heard = yield* Stream.runCollect(
+          Stream.take(
+            Stream.filter(client.WatchFrom({ positions }), (event) => event._tag === 'Changed' && event.aggregateType === 'project'),
+            1,
+          ),
         )
         assert.deepStrictEqual(
-          Option.map(heard, (event) => (event._tag === 'Changed' ? [event.aggregateId, event.projectId] : [])),
-          Option.some([project.id, project.id]),
+          heard.map((event) => (event._tag === 'Changed' ? [event.log, event.aggregateId, event.projectId] : [])),
+          [[project.id, project.id, project.id]],
         )
         assert.strictEqual(
           (yield* Effect.flip(client.SetProjectInk({ commandId: commandId(), projectId: 'project_gone', ink: 'teal' }))).message,
@@ -3484,7 +3491,7 @@ describe('the coordinator, through the API', () => {
         const task = yield* client.StartTask({
           commandId: commandId(),
           projectId: project.id,
-          title: 'Nobody home',
+          title: 'Nobody workspace',
           steps: [{ key: 'implement', agentId: 'missing', model: null, skipped: false }],
         })
         const waiting = yield* until(client.GetThread({ threadId: task.threadId }), (thread) => thread.attention.length === 1)
@@ -3497,7 +3504,7 @@ describe('the coordinator, through the API', () => {
         const board = yield* client.GetBoard({ projectId: project.id })
         assert.deepStrictEqual(
           board.calls.map((waits) => [waits.id, waits.kind, waits.taskTitle, waits.threadId]),
-          [[call?.id ?? '', 'stuck', 'Nobody home', task.threadId]],
+          [[call?.id ?? '', 'stuck', 'Nobody workspace', task.threadId]],
         )
         assert.deepInclude(board.tasks[0], { taskId: task.id, phase: 'waiting', state: 'open', changed: null })
         const answering = { commandId: commandId(), attentionId: call?.id ?? '', answer: { kind: 'retry' as const, agentId: 'codex' } }
@@ -4405,6 +4412,48 @@ describe('the skills page', () => {
       }),
     ),
   )
+
+  // What serves every project is on the workspace's log, which every client holds, and on no project's.
+  it.live('puts a connection, an agent’s account, a skill and a setting of no project on the workspace’s log alone', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const {
+          client,
+          grant,
+          store: record,
+        } = yield* connected({
+          skills: yield* Effect.promise(store),
+          connectors: fakeConnectors({ github: makeFakeService() }),
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        yield* client.ConnectToken({ commandId: commandId(), product: 'github', webUrl: HOST, token: 'ghp_x' })
+        yield* client.AddAccount({ commandId: commandId(), agentId: 'codex', name: 'work' })
+        yield* client.SetToolRoles({ commandId: commandId(), kind: 'skill', name: 'alpha', roles: ['lead'], projectId: null })
+        yield* client.SetInstructions({ commandId: commandId(), body: 'Keep it short.' })
+        // A project's own setting, by contrast, is on its log.
+        yield* client.SetInstructions({ commandId: commandId(), projectId: project.id, body: 'Keep it shorter.' })
+        const changes = yield* record(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ type: string; projectId: string | null; places: number; log: string }>`
+              SELECT c.aggregate_type AS type, c.project_id, count(p.cursor) AS places, min(p.log) AS log
+              FROM change_log c JOIN change_log_places p ON p.cursor = c.cursor
+              WHERE c.aggregate_type IN ('connection', 'agent_account', 'skill', 'setting') GROUP BY c.cursor`,
+          ),
+        )
+        // Each in one log: its project's, or the workspace's where it has none.
+        for (const change of changes) assert.deepStrictEqual([change.places, change.log], [1, change.projectId ?? ''], change.type)
+        assert.includeMembers(
+          changes.filter((change) => change.log === '').map((change) => change.type),
+          ['connection', 'agent_account', 'skill', 'setting'],
+        )
+        assert.deepStrictEqual(
+          changes.filter((change) => change.log !== '').map((change) => [change.type, change.log]),
+          [['setting', project.id]],
+        )
+      }),
+    ),
+  )
 })
 
 describe('connection authority', () => {
@@ -4748,9 +4797,9 @@ describe('a project set up where it starts, through the API', () => {
 })
 
 describe('terminals, through the API', () => {
-  // A home's window reaches it over SSH, with a socket's authority, or paired; either opens the home's own shell there.
+  // A workspace's window reaches it over SSH, with a socket's authority, or paired; either opens the home's own shell there.
   for (const sender of [{ kind: 'paired_device', deviceId: 'phone-1' }, { kind: 'socket' }] as const) {
-    it.live(`open in a ${sender.kind === 'socket' ? 'home’s window over SSH' : 'paired window'}, run what is typed, and close`, () =>
+    it.live(`open in a ${sender.kind === 'socket' ? 'workspace’s window over SSH' : 'paired window'}, run what is typed, and close`, () =>
       Effect.scoped(
         Effect.gen(function* () {
           const { client, context } = yield* connected({ sender })

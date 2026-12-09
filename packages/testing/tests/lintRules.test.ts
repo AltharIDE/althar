@@ -249,8 +249,10 @@ const BUSY = `  const busy = useCallback(async (mark, taskId, act, to) => {
     set(true)
     setError(null)
     setFailed(({ [taskId]: _, ...rest }) => rest)
-    if (to !== undefined) setMoved((now) => new Map([...now, [taskId, to]]))
-    try { await act(); return true } catch (failure) { fail(failure); return false } finally { set(false) }
+    const commandId = newCommandId()
+    let moving
+    if (to !== undefined) moving = synced.press({ commandId, edits: [{ kind: 'card', id: taskId, to: (card) => ({ ...card, to }) }] }, () => act(commandId))
+    try { await (moving ?? act(commandId)); return true } catch (failure) { fail(failure); return false } finally { set(false) }
   }, [])`
 
 /** A view model, which reads what it needs and returns `model`. */
@@ -279,6 +281,11 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
     viewModel(
       `{ set: (on) => void press({ show, send: () => client.set(on), back: read }) }`,
       `  const press = usePress()\n  const show = () => cache.setQueryData(key, on)`,
+    ),
+    // A press on the window's store shows its edits before its send goes, awaited or not.
+    viewModel(
+      `{ clear: async (taskId) => { const commandId = newCommandId(); await synced.press({ commandId, edits: [{ kind: 'card', id: taskId, to: () => null }] }, () => client.clear({ commandId, taskId })); close() } }`,
+      `  const { synced } = useServices()`,
     ),
     // A function that shows only what it is given, given something to show, past marking its press under way.
     viewModel(
@@ -321,7 +328,7 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
       ),
       errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'cleanUp', handler: 'removing', how: '.then' } }],
     },
-    // Behind null until it is read, and in a part spread in where the home allows it.
+    // Behind null until it is read, and in a part spread in where the workspace allows it.
     {
       code: viewModel(`read === undefined ? null : { ...(allowed ? { pause: () => client.pause(id).finally(read) } : {}) }`),
       errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'pause', how: '.finally' } }],
@@ -348,6 +355,13 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
     // Nor does one given nothing to show.
     {
       code: viewModel(`{ remove: () => void press({ send: () => client.remove(id), back: fail }) }`, `  const press = usePress()`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    {
+      code: viewModel(
+        `{ remove: async () => { await synced.press({ commandId, edits: [] }, () => client.remove({ commandId, id })); close() } }`,
+        `  const { synced } = useServices()`,
+      ),
       errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
     },
     // A model behind a check, or said to be of a type, and one returned as the hook is written.
@@ -642,9 +656,9 @@ check(ts, 'no-future-dates', noFutureDates, {
 check(ts, 'calls-in-areas', callsInAreas, {
   valid: [
     // The contract's protocol/api.ts merges the areas' groups, and the runtime's spreads their handlers.
-    `export const Api = HomeApi.merge(DevicesApi, ThreadsApi)`,
-    `const handlers = { ...areas.home, ...areas.threads } satisfies ApiHandlers`,
-    `function* compose(kit) { return { home: yield* homeHandlers(kit), threads: yield* threadsHandlers(kit) } }`,
+    `export const Api = WorkspaceApi.merge(DevicesApi, ThreadsApi)`,
+    `const handlers = { ...areas.workspace, ...areas.threads } satisfies ApiHandlers`,
+    `function* compose(kit) { return { workspace: yield* workspaceHandlers(kit), threads: yield* threadsHandlers(kit) } }`,
     `const all = merged satisfies ApiHandlers`,
     // A call elsewhere is no RPC.
     `function* read(api, threadId) { return yield* api.call(threadId) }`,
@@ -655,7 +669,7 @@ check(ts, 'calls-in-areas', callsInAreas, {
     { code: `const Planted = Rpc.make('Planted', { success: Schema.String })`, errors: [{ messageId: 'defined' }] },
     { code: `export const PlantedApi = RpcGroup.make(Planted)`, errors: [{ messageId: 'defined' }] },
     {
-      code: `const handlers = { ...areas.home, Planted: () => Effect.void } satisfies ApiHandlers`,
+      code: `const handlers = { ...areas.workspace, Planted: () => Effect.void } satisfies ApiHandlers`,
       errors: [{ messageId: 'handled' }],
     },
     {
@@ -844,7 +858,7 @@ check(ts, 'no-agent-ids', noAgentIds, {
     `if (provider === 'openai') week()`,
     `if (credential.provider === 'opencode-go') go()`,
     `const { codex } = places`,
-    `const home = places.claude`,
+    `const workspace = places.claude`,
     // A model's name, a program's path and a call's name: a start, a regex, another case.
     `if (model.startsWith('claude-')) anthropic()`,
     `const openAi = /\\b(gpt[- ]|codex\\b|o[1-9]\\b)/.test(name)`,
@@ -1200,7 +1214,7 @@ check(ts, 'structure', structure, {
       ],
     },
     {
-      filename: at('packages/runtime/src/api/home.ts'),
+      filename: at('packages/runtime/src/api/workspace.ts'),
       code: 'export {}',
       errors: [
         { messageId: 'crowded', data: { folder: 'packages/runtime/src/api', count: 31, cap: 30, table: 'packages/runtime/layers.js' } },

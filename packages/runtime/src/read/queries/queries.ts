@@ -1,15 +1,22 @@
 import type {
   BoardSnapshot,
   CodeFound,
+  CollectionAsk,
+  CollectionChanges,
+  CollectionNotFound,
+  CollectionRange,
   CodePlace,
   CodeText,
   CoordinatorSnapshot,
   DocumentText,
+  FeedObject,
   HomeSnapshot,
-  HomeWorkers,
+  WorkspaceWorkers,
   LineComment,
+  ObjectsWanted,
   OutputText,
   ProjectList,
+  ProjectSummary,
   ProjectWorker,
   TablePage,
   TablePlace,
@@ -21,7 +28,7 @@ import type {
   ThreadItem,
   ThreadSnapshot,
 } from '@althar/contracts'
-import { Context, Effect, Layer } from 'effect'
+import { Context, Effect, Layer, type Scope } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import type { CodeRoots } from '../../workspace/worktrees/code'
@@ -33,13 +40,15 @@ import { boardReads } from './board'
 import { cardReads } from './cards'
 import { watchCards } from './cardWatcher'
 import { codeReads } from './code'
-import { type ThreadChange, feedReads } from './feed'
+import { collectionReads } from './collections'
+import { type LogHead, type LogPlace, type ThreadChange, feedReads } from './feed'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
 import { linkReads } from './links'
+import { objectReads } from './objects'
 import { taskReads } from './tasks'
-import { threadReads } from './thread'
+import { type LookedAt, threadReads } from './thread'
 import { workerReads } from './workers'
 
 /*
@@ -48,9 +57,11 @@ import { workerReads } from './workers'
  * one watcher that keeps the board's cards (cardWatcher.ts): nothing
  * else here writes or starts anything.
  *
- * Each read says the change-feed cursor it read at, taken before the rows: a
- * client that watches from there sees every change after, and at worst one
- * it already has.
+ * Each read says the change-feed cursor it read at, taken before the rows,
+ * and a read a client watches from says where each log stood then
+ * (`positionsAt`, as api/kit.ts's `positioned` adds it): a client that
+ * watches from there sees every change after, and at worst one it already
+ * has.
  *
  * What a screen reads runs on the store's readers (`onReaders` in
  * kit.ts), off the thread that answers the person, and so does the
@@ -70,6 +81,10 @@ export class Queries extends Context.Service<
   Queries,
   {
     projects: Effect.Effect<ProjectList, SqlError.SqlError>
+    /** One project as the projects list it, and how many tasks it settled; none where it is archived or gone. */
+    projectListed(
+      projectId: string,
+    ): Effect.Effect<{ readonly project: ProjectSummary; readonly settledTotal: number } | undefined, SqlError.SqlError>
     tasks(projectId: string): Effect.Effect<TaskList, SqlError.SqlError>
     task(taskId: string): Effect.Effect<TaskSummary, SqlError.SqlError | NotFound>
     /** The thread, with the newest `limit` items before `before`; `fresh` reads the files its task changed from git, whatever is kept. */
@@ -78,6 +93,11 @@ export class Queries extends Context.Service<
       page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
     ): Effect.Effect<ThreadSnapshot, SqlError.SqlError | NotFound>
     item(threadId: string, itemId: string): Effect.Effect<ThreadItem, SqlError.SqlError | NotFound>
+    /**
+     * A place someone may look at, as who looks is told it: a thread, with its project, its task where it is one's, and
+     * whose it is where it is a coordinator's; or a project alone. None where it is gone or its project archived.
+     */
+    lookedAt(place: { readonly projectId?: string; readonly threadId?: string }): Effect.Effect<LookedAt | undefined, SqlError.SqlError>
     /** One item as a window reads it, by id: null for one the thread keeps for Althar and never shows. */
     shown(threadId: string, itemId: string): Effect.Effect<ThreadItem | null, SqlError.SqlError | NotFound>
     /** What a command in a thread printed, as kept when it ended. */
@@ -115,7 +135,7 @@ export class Queries extends Context.Service<
     board(projectId: string, cached?: boolean): Effect.Effect<BoardSnapshot, unknown>
     /** The next page of a project's settled tasks, as cards: the ones settled before `before` (`taskId` breaking a tie), most recent first. */
     olderSettled(projectId: string, before: string, taskId: string): Effect.Effect<ReadonlyArray<BoardSnapshot['tasks'][number]>, unknown>
-    /** The home: every project, and across them what waits on the person, what runs, and what the loop did since `since` or they last left it. */
+    /** The workspace: every project, and across them what waits on the person, what runs, and what the loop did since `since` or they last left it. */
     home(since?: string, deviceId?: string, cached?: boolean): Effect.Effect<HomeSnapshot, unknown>
     /**
      * What waits on the person, across every project not archived: each task the home shows, as the card watcher last worked
@@ -129,12 +149,40 @@ export class Queries extends Context.Service<
       projectId: string,
       page?: { readonly before?: number; readonly limit?: number },
     ): Effect.Effect<CoordinatorSnapshot, unknown>
-    /** Changes after `cursor`, oldest first, each with its thread. */
+    /** The `limit` changes after `cursor`, oldest first, each with its place in its log and its thread. */
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
+    /** Every log of the workspace's, its own and each project's, as it stands now. */
+    readonly logs: Effect.Effect<ReadonlyArray<LogHead>, SqlError.SqlError>
+    /** The change at a place in a log, if the log has one there. */
+    place(
+      log: string,
+      sequence: number,
+    ): Effect.Effect<{ readonly cursor: number; readonly checkpoint: string } | undefined, SqlError.SqlError>
+    /** Where each log a client may see stood at `cursor`, and whether its change is there: what a read says it read at. */
+    positionsAt(cursor: number): Effect.Effect<{ readonly found: boolean; readonly places: ReadonlyArray<LogPlace> }, SqlError.SqlError>
     /** The newest cursor in the feed. */
     readonly cursor: Effect.Effect<number, SqlError.SqlError>
-    /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
-    readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
+    /**
+     * What a watch's batch of changes moved of the objects it asked for (objects.ts), made once on the readers however
+     * many watch: by the cursor of the change each goes with, the last of the batch that moved it.
+     */
+    objectsFor(changes: ReadonlyArray<ThreadChange>, wanted: ObjectsWanted): Effect.Effect<ReadonlyMap<number, ReadonlyArray<FeedObject>>>
+    /**
+     * Collections a client asks for, each read as the feed makes its members (collections.ts), at one place in the workspace's
+     * order: in the order asked.
+     */
+    collections(
+      asks: ReadonlyArray<CollectionAsk>,
+    ): Effect.Effect<
+      { readonly cursor: number; readonly collections: ReadonlyArray<CollectionRange | CollectionChanges | CollectionNotFound> },
+      unknown
+    >
+    /** While the scope is open, a watch asks for these kinds of object: what no watch asks for is neither kept nor made. */
+    askingObjects(wanted: ObjectsWanted): Effect.Effect<void, never, Scope.Scope>
+    /** When the clock alone moves a task's card next, as its card was last worked out: null where nothing it read turns on time. */
+    turnsAt(taskId: string): Effect.Effect<number | null>
+    /** The workspace's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
+    readonly workers: Effect.Effect<WorkspaceWorkers, SqlError.SqlError>
     /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
     projectWorkers(projectId: string): Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
   }
@@ -144,7 +192,11 @@ export class Queries extends Context.Service<
     Effect.gen(function* () {
       const kit = yield* queriesKit
       const cards = cardReads(kit)
-      yield* watchCards(kit, cards)
+      const items = itemReads(kit, cards)
+      const home = homeReads(kit, cards)
+      // What the feed sends a watch that asks for objects: the cards as the watcher works them out, and what reads make.
+      const objects = objectReads(kit, cards, { shown: items.shown, projectListed: home.projectListed })
+      yield* watchCards(kit, cards, objects)
 
       // The coordinator's list_tasks and read_task say how each task's pull request stands, from the same reads as the card.
       yield* (yield* Coordinator).reading((taskId) => kit.run(kit.pullRequestsOf(taskId)).pipe(Effect.orElseSucceed(() => undefined)))
@@ -152,11 +204,15 @@ export class Queries extends Context.Service<
       return Queries.of({
         ...taskReads(kit),
         ...threadReads(kit, cards),
-        ...itemReads(kit, cards),
+        ...items,
         ...codeReads(kit),
         card: cards.card,
         ...boardReads(kit, cards),
-        ...homeReads(kit, cards),
+        ...home,
+        objectsFor: objects.objectsFor,
+        askingObjects: objects.asking,
+        ...collectionReads(kit, cards, { shown: items.shown, projects: home.projects }),
+        turnsAt: (taskId) => Effect.sync(() => cards.turnsAt(taskId)),
         ...linkReads(kit),
         ...feedReads(kit),
         ...(yield* workerReads(kit)),

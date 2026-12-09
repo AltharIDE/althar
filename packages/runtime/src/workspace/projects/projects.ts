@@ -86,7 +86,7 @@ import { newTask } from '../../store/records/taskStates'
  * with no branch until its lead changes the repository (`workspace/worktrees/firstWrite.ts`).
  *
  * Git runs outside the store's transactions: the facts are read first, and a
- * task's worktree is added after the task is committed, its workspace marked
+ * task's worktree is added after the task is committed, its folder marked
  * ready or failed once git has finished. Once they are all there, Althar
  * starts setting them up, before the task's lead starts (`workspace/launches/setups.ts`).
  */
@@ -216,7 +216,7 @@ export const CreatedTask = Schema.Struct({
   taskId: Schema.String,
   slug: Schema.String,
   threadId: Schema.String,
-  workspaceId: Schema.String,
+  folderId: Schema.String,
   worktree: Schema.String,
   branch: Schema.String,
 })
@@ -421,7 +421,7 @@ type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom
 
 /** A change started in a task: its name, branch, worktree, and what it works toward. */
 export interface StartedChange {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly name: string
   readonly branch: string
   readonly path: string
@@ -894,7 +894,7 @@ export class Projects extends Context.Service<
           }>`
             SELECT w.id, w.project_id, p.slug AS project_slug, k.slug AS task_slug, w.binding_id, b.slug, b.display_name AS repository_name,
               w.path, w.branch, w.name, w.toward, b.default_base_ref AS base, b.change_target, l.path AS repository, w.kind
-            FROM workspaces w JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
+            FROM folders w JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.reviewing IS NULL
@@ -967,14 +967,14 @@ export class Projects extends Context.Service<
           if (own.some((one) => one.branch === planned))
             return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'branch_taken', branch: planned })
           // Beside the task's others, in its folder, named for the change.
-          const folder = join(dirname(first.path), `${where.slug}-${slugify(name, 'change')}`)
-          const made = yield* prepareWorktree(where.repository, base, { worktree: folder, branch: planned }, remote)
-          const workspaceId = yield* newId(Ids.workspace)
+          const worktree = join(dirname(first.path), `${where.slug}-${slugify(name, 'change')}`)
+          const made = yield* prepareWorktree(where.repository, base, { worktree, branch: planned }, remote)
+          const folderId = yield* newId(Ids.folder)
           const at = yield* timestamp
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              yield* sql`INSERT INTO workspaces ${sql.insert({
-                id: workspaceId,
+              yield* sql`INSERT INTO folders ${sql.insert({
+                id: folderId,
                 projectId: where.projectId,
                 taskId: input.taskId,
                 bindingId: where.bindingId,
@@ -994,10 +994,10 @@ export class Projects extends Context.Service<
               })}`
               yield* fact({
                 projectId: where.projectId,
-                aggregateType: 'workspace',
-                aggregateId: workspaceId,
+                aggregateType: 'folder',
+                aggregateId: folderId,
                 revision: 1,
-                type: 'workspace.change_started',
+                type: 'folder.change_started',
                 payload: { name, branch: made.branch, toward, on: below?.id ?? null, waitsFor: waited?.id ?? null },
                 actorId: input.actorId,
               })
@@ -1007,7 +1007,7 @@ export class Projects extends Context.Service<
           yield* (yield* Setups).begin(input.taskId)
           const into = toward === null ? (base ?? 'main') : toward
           return {
-            workspaceId,
+            folderId,
             name,
             branch: made.branch,
             path: made.worktree,
@@ -1154,7 +1154,7 @@ export class Projects extends Context.Service<
               const branch = branchFor(rule, { key: input.issueKey ?? null, slug })
               // A worktree for each repository it changes, side by side in the task's folder (ADR-006); Local, its checkout,
               // waiting to be taken (ADR-091).
-              const workspaces: Array<{ id: string; worktree: string; branch: string }> = []
+              const folders: Array<{ id: string; worktree: string; branch: string }> = []
               // One place for all of the task's repositories, read once: a change of place while this runs can't split them.
               const root = config.worktreeRoot
               for (const binding of chosen) {
@@ -1166,10 +1166,10 @@ export class Projects extends Context.Service<
                   access: 'write',
                   baseRef: binding.base,
                 })}`
-                const workspaceId = yield* newId(Ids.workspace)
+                const folderId = yield* newId(Ids.folder)
                 const worktree = local ? binding.repository : join(root, first.projectSlug, slug, binding.slug)
-                yield* sql`INSERT INTO workspaces ${sql.insert({
-                  id: workspaceId,
+                yield* sql`INSERT INTO folders ${sql.insert({
+                  id: folderId,
                   projectId: first.projectId,
                   taskId,
                   bindingId: binding.id,
@@ -1185,7 +1185,7 @@ export class Projects extends Context.Service<
                   ...(plain ? {} : { branchedAt: createdAt }),
                   ...(local ? { kind: 'checkout' } : {}),
                 })}`
-                workspaces.push({ id: workspaceId, worktree, branch })
+                folders.push({ id: folderId, worktree, branch })
               }
               yield* fact({
                 projectId: first.projectId,
@@ -1213,8 +1213,8 @@ export class Projects extends Context.Service<
               // A task started by hand shows in the coordinator's thread as its card; a draft's card comes with its plan, or
               // with it, where it is the coordinator's.
               if (input.draft !== true || input.card === true) yield* postCard(first.projectId, taskId)
-              const [made] = workspaces
-              return { taskId, slug, threadId, workspaceId: made?.id ?? '', worktree: made?.worktree ?? '', branch: made?.branch ?? '' }
+              const [made] = folders
+              return { taskId, slug, threadId, folderId: made?.id ?? '', worktree: made?.worktree ?? '', branch: made?.branch ?? '' }
             }),
           })
 
@@ -1228,37 +1228,37 @@ export class Projects extends Context.Service<
             kind: string | null
             toward: string | null
           }>`
-            SELECT w.id, w.binding_id, w.state, w.path, w.branch, w.kind, w.toward FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            SELECT w.id, w.binding_id, w.state, w.path, w.branch, w.kind, w.toward FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${created.taskId} AND w.device_id = ${instance.deviceId} ORDER BY b.created_at, b.rowid`
           const ready: Array<{ worktree: string; branch: string }> = []
-          for (const workspace of planned) {
-            if (workspace.state === 'ready') {
-              ready.push({ worktree: workspace.path, branch: workspace.branch })
+          for (const folder of planned) {
+            if (folder.state === 'ready') {
+              ready.push({ worktree: folder.path, branch: folder.branch })
               continue
             }
-            const binding = bindings.find((candidate) => candidate.id === workspace.bindingId) ?? first
-            const { remote, base } = yield* startOf({ ...binding, toward: workspace.toward })
+            const binding = bindings.find((candidate) => candidate.id === folder.bindingId) ?? first
+            const { remote, base } = yield* startOf({ ...binding, toward: folder.toward })
             // Merging here and looking for conflicts here go by the branch it works toward, as by the default branch.
-            if (workspace.toward !== null) yield* towardHere(binding.repository, workspace.toward, remote)
+            if (folder.toward !== null) yield* towardHere(binding.repository, folder.toward, remote)
             // Named as the repository's docs say, where the person has no rule: read now, from where the task starts.
             const docs = rule === null ? (yield* conventionsOnBase(binding.repository, base, remote)).branch : null
-            const branch = docs === null ? workspace.branch : branchFor(docs.pattern, { key: input.issueKey ?? null, slug: created.slug })
+            const branch = docs === null ? folder.branch : branchFor(docs.pattern, { key: input.issueKey ?? null, slug: created.slug })
             // Local, nothing is made now: its checkout is taken as its plan starts, on the branch named now.
-            if (workspace.kind === 'checkout') {
-              if (branch !== workspace.branch) yield* change('workspaces', workspace.id, { branch })
-              ready.push({ worktree: workspace.path, branch })
+            if (folder.kind === 'checkout') {
+              if (branch !== folder.branch) yield* change('folders', folder.id, { branch })
+              ready.push({ worktree: folder.path, branch })
               continue
             }
             const prepared = yield* Effect.exit(
               // An aside's, made as + is pressed, doesn't wait on the network: it is a copy to read, from the remote as last fetched.
-              prepareWorktree(binding.repository, base, { worktree: workspace.path, branch }, remote, plain, input.shelf !== 'scratch'),
+              prepareWorktree(binding.repository, base, { worktree: folder.path, branch }, remote, plain, input.shelf !== 'scratch'),
             )
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 const done = prepared._tag === 'Success'
                 const revision = yield* change(
-                  'workspaces',
-                  workspace.id,
+                  'folders',
+                  folder.id,
                   done
                     ? {
                         state: 'ready',
@@ -1271,11 +1271,11 @@ export class Projects extends Context.Service<
                 )
                 yield* fact({
                   projectId: binding.projectId,
-                  aggregateType: 'workspace',
-                  aggregateId: workspace.id,
+                  aggregateType: 'folder',
+                  aggregateId: folder.id,
                   revision,
-                  type: done ? 'workspace.ready' : 'workspace.failed',
-                  payload: done ? prepared.value : { path: workspace.path },
+                  type: done ? 'folder.ready' : 'folder.failed',
+                  payload: done ? prepared.value : { path: folder.path },
                   actorId: instance.systemId,
                 })
               }),
@@ -1348,7 +1348,7 @@ export class Projects extends Context.Service<
           }>`
             SELECT b.id, b.display_name AS name, l.path, b.folder, b.role, b.change_target, b.upstream_offer_at, b.remote_fingerprints AS remotes,
               b.recorded_setup, b.default_base_ref AS base, b.work_toward,
-              (SELECT count(DISTINCT w.task_id) FROM workspaces w JOIN tasks k ON k.id = w.task_id
+              (SELECT count(DISTINCT w.task_id) FROM folders w JOIN tasks k ON k.id = w.task_id
                 WHERE w.binding_id = b.id AND k.state NOT IN ('done', 'abandoned')) AS tasks
             FROM repository_bindings b
             LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}

@@ -318,7 +318,7 @@ describe('the first task in Up next, with no agent at work on this computer', ()
       enrolled: () => [{ workerId, name: 'dev-vm', connected: true, busy: false, sideBySide: true, providers: ['codex'], projectIds: [] }],
       open: (request) =>
         Effect.gen(function* () {
-          readied.push(request.workspaceId)
+          readied.push(request.folderId)
           const transport = yield* fakeWorker(workerPath)
           return { path: workerPath, toolPort: request.toolPort, transport, checkpoint: Effect.void }
         }),

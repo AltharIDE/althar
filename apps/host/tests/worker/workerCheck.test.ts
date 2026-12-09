@@ -237,7 +237,7 @@ describe('its agents, started once', () => {
       { id: 'codex', name: 'Codex', signedIn: true, started: false, message: 'Not signed in.', models: [] },
       { id: 'opencode', name: 'OpenCode', signedIn: false, models: [] },
     ])
-    // An agent that couldn't start is said too: the home keeps work from it there, with why.
+    // An agent that couldn't start is said too: the workspace keeps work from it there, with why.
     expect(readFileSync(join(folder, 'readiness'), 'utf8')).toBe(
       'observed\t1000\nsandbox\tstarts\nmodel\tclaude-code\topus\tClaude Opus 5.5\nagent\tclaude-code\tstarts\nagent\tcodex\tfails\tNot signed in.\n',
     )

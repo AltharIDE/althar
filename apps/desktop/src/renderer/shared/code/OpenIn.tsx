@@ -13,8 +13,8 @@ import { usePreferences } from '../window/usePreferences'
  * line: the one Settings says files open in (the first found until one is
  * chosen), or another from its menu, which becomes the one they open in.
  * The system's file manager (Finder, File Explorer, Files) shows the file.
- * In a window on another computer's home, the editors here that open a
- * folder over SSH open the home's own, where the home says it is
+ * In a window on another computer's workspace, the editors here that open a
+ * folder over SSH open the workspace's own, where the workspace says it is
  * (`PlaceInTask`, `PlaceOfCode`), through the SSH the window reaches it by.
  */
 
@@ -35,18 +35,18 @@ export interface Editors {
 type Found = ReadonlyArray<{ readonly id: string; readonly name: string }>
 
 /**
- * The editors here: this computer's own, or, in a window on another's home, those here that open its files over SSH; none
- * on a home too old to say where they are.
+ * The editors here: this computer's own, or, in a window on another's workspace, those here that open its files over SSH; none
+ * on a workspace too old to say where they are.
  */
 const editorsOf = ({ client, host }: Pick<Services, 'client' | 'host'>): Promise<Found> =>
   client.connection === undefined
     ? client.listEditors()
     : canCall(client, 'PlaceInTask')
-      ? (host.homes?.editors?.() ?? Promise.resolve([]))
+      ? (host.workspaces?.editors?.() ?? Promise.resolve([]))
       : Promise.resolve([])
 
-/** Opens a place on another computer's home in an editor here, at a line: whether it opened. */
-export const openOnHome = async (
+/** Opens a place on another computer's workspace in an editor here, at a line: whether it opened. */
+export const openOnWorkspace = async (
   { host }: Pick<Services, 'host'>,
   editor: string,
   place: EditorPlace | null,
@@ -54,7 +54,7 @@ export const openOnHome = async (
 ): Promise<boolean> =>
   place === null
     ? false
-    : ((await host.homes?.openInEditor?.(editor, place.folder, place.file, place.file === null ? null : (line ?? null))) ?? false)
+    : ((await host.workspaces?.openInEditor?.(editor, place.folder, place.file, place.file === null ? null : (line ?? null))) ?? false)
 
 /** The editors found here, read once for the window; none until they are. */
 export const useEditorList = (): Editors['editors'] => {
@@ -106,7 +106,7 @@ export const useEditors = (taskId: string): Editors => {
     if (client.connection !== undefined) {
       void client
         .placeInTask({ taskId, ...(at.path === undefined ? {} : { path: at.path }) })
-        .then((place) => openOnHome(services, editor, place, at.line))
+        .then((place) => openOnWorkspace(services, editor, place, at.line))
         .catch(() => false)
       return
     }

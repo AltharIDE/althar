@@ -13,7 +13,7 @@ const kind = <const B extends string>(prefix: string, brand: Parameters<typeof S
 })
 
 export const Ids = {
-  home: kind('home', 'HomeId'),
+  workspace: kind('home', 'WorkspaceId'),
   device: kind('dev', 'DeviceId'),
   actor: kind('act', 'ActorId'),
   project: kind('proj', 'ProjectId'),
@@ -29,8 +29,8 @@ export const Ids = {
   run: kind('run', 'RunId'),
   runAttempt: kind('ratt', 'RunAttemptId'),
   runtimeInstance: kind('rt', 'RuntimeInstanceId'),
-  workspace: kind('ws', 'WorkspaceId'),
-  workspaceSnapshot: kind('snap', 'WorkspaceSnapshotId'),
+  folder: kind('ws', 'FolderId'),
+  folderSnapshot: kind('snap', 'FolderSnapshotId'),
   workflowDefinition: kind('wdef', 'WorkflowDefinitionId'),
   workflowVersion: kind('wver', 'WorkflowVersionId'),
   workflowExecution: kind('wexe', 'WorkflowExecutionId'),
@@ -73,8 +73,8 @@ export const Ids = {
 
 export type IdKind = keyof typeof Ids
 
-export const HomeId = Ids.home.schema
-export type HomeId = typeof HomeId.Type
+export const WorkspaceId = Ids.workspace.schema
+export type WorkspaceId = typeof WorkspaceId.Type
 export const DeviceId = Ids.device.schema
 export type DeviceId = typeof DeviceId.Type
 export const ActorId = Ids.actor.schema
@@ -99,10 +99,10 @@ export const RunAttemptId = Ids.runAttempt.schema
 export type RunAttemptId = typeof RunAttemptId.Type
 export const RuntimeInstanceId = Ids.runtimeInstance.schema
 export type RuntimeInstanceId = typeof RuntimeInstanceId.Type
-export const WorkspaceId = Ids.workspace.schema
-export type WorkspaceId = typeof WorkspaceId.Type
-export const WorkspaceSnapshotId = Ids.workspaceSnapshot.schema
-export type WorkspaceSnapshotId = typeof WorkspaceSnapshotId.Type
+export const FolderId = Ids.folder.schema
+export type FolderId = typeof FolderId.Type
+export const FolderSnapshotId = Ids.folderSnapshot.schema
+export type FolderSnapshotId = typeof FolderSnapshotId.Type
 export const WorkflowDefinitionId = Ids.workflowDefinition.schema
 export type WorkflowDefinitionId = typeof WorkflowDefinitionId.Type
 export const WorkflowVersionId = Ids.workflowVersion.schema

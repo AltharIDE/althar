@@ -181,7 +181,7 @@ export interface DraftStore {
 
 /** What making it will do, worked out from the draft and what is connected: the repository put on a host, and where its issues go. */
 export interface DraftPlan {
-  /** The one repository only on this computer, put on a host where `home` says; null where it stays here. */
+  /** The one repository only on this computer, put on a host where `workspace` says; null where it stays here. */
   readonly publish: {
     readonly connectionId: string
     /** Null while where it can go is read: Create reads it, and waits. */
@@ -470,7 +470,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       const name = at?.name.trim() ?? ''
       if (at === null || name === '' || at.fresh !== null) return
       const key = begin(at.id, {})
-      // Asking where it goes can fail too, on another computer's home: it's said, and Create isn't held by it.
+      // Asking where it goes can fail too, on another computer's workspace: it's said, and Create isn't held by it.
       try {
         const grant = await host.pickPlace(name)
         // Cancelled: nothing to say.

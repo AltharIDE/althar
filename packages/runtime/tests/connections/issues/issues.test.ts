@@ -187,9 +187,10 @@ describe('an issue', () => {
         ['applied', 'PR #1 opened', [{ field: 'status', to: 'In Review' }]],
       )
       assert.strictEqual((yield* tracker.issue('MER-231')).status.name, 'In Review')
-      // Merged on the host, the task settles, and its issue is closed as done at once: its line is in the coordinator's thread.
+      // Merged on the host, the task settles, and its issue is closed as done at once: its line is in the coordinator's thread,
+      // shown as it applies and then as it applied.
       github.mergeByHand(1)
-      const [done] = yield* until(changesIn(threadId), (all) => all.length > 0)
+      const [done] = yield* until(changesIn(threadId), ([one]) => one !== undefined && one.state !== 'pending' && one.state !== 'applying')
       assert.deepStrictEqual([done?.state, done?.note], ['applied', 'PR #1 merged'])
       assert.deepStrictEqual(done?.issues[0]?.changes, [{ field: 'close', to: null }])
       assert.strictEqual((yield* tracker.issue('MER-231')).status.category, 'done')

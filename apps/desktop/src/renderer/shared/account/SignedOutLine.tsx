@@ -8,7 +8,7 @@ import { canCall } from '../../data/client'
 import { usePress } from '../../data/press'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { useHomeName } from '../words/homeName'
+import { useWorkspaceName } from '../words/workspaceName'
 import { CLOUD_SIGN_IN } from './useCloudSignIn'
 
 /**
@@ -18,10 +18,10 @@ import { CLOUD_SIGN_IN } from './useCloudSignIn'
  */
 export function SignedOutLine() {
   const { client } = useServices()
-  const home = useHomeName()
+  const workspace = useWorkspaceName()
   const navigate = useNavigate()
   const press = usePress()
-  const own = !home.remote && canCall(client, 'GetCloudAccount')
+  const own = !workspace.remote && canCall(client, 'GetCloudAccount')
   const account = useQuery({ ...reads(client).cloudAccount(), enabled: own }).data
   const [aside, setAside] = useState(false)
   const ended = own && account?.person === null ? account.ended : undefined

@@ -87,7 +87,7 @@ export const boardCardText: BoardCardText = {
   artifact: 'Artifact',
 }
 
-/** The worker a card's task runs on, where it isn't the home: its name, and whether it is offline now. */
+/** The worker a card's task runs on, where it isn't the workspace: its name, and whether it is offline now. */
 export interface BoardRunsOn {
   name: string
   offline?: boolean
@@ -160,7 +160,7 @@ export type BoardCardProps = RootProps<
     /** A mark for each of its several changes, beside the count, in the task's order. */
     marks?: ReadonlyArray<BoardChangeMark>
     /**
-     * The worker its task runs on (ADR-103), where it isn't the home: a small tag on the card's top edge, in the gap above
+     * The worker its task runs on (ADR-103), where it isn't the workspace: a small tag on the card's top edge, in the gap above
      * it, shown as the card is hovered or has the focus (always where nothing hovers), so a board at rest looks the same
      * wherever its tasks run. Offline, a warm glyph and the word say so. Nothing in the card moves as it shows.
      */

@@ -55,8 +55,8 @@ export const TerminalChunk = Schema.Union([
 export type TerminalChunk = typeof TerminalChunk.Type
 
 /**
- * Where a task's file is on its home, as a window on another computer opens it in an editor of its own: the folder the
- * editor opens, and the file in it where one was asked for and is there; paths on the home.
+ * Where a task's file is on its workspace, as a window on another computer opens it in an editor of its own: the folder the
+ * editor opens, and the file in it where one was asked for and is there; paths on the workspace.
  */
 export const EditorPlace = Schema.Struct({ folder: Schema.String, file: Schema.NullOr(Schema.String) })
 export type EditorPlace = typeof EditorPlace.Type
@@ -91,7 +91,7 @@ export const LaunchesApi = RpcGroup.make(
   ),
   /**
    * Where OpenInEditor would open a task's folder, and one of its files where a path is given, without opening it: for a
-   * window on another computer, which opens it in its own editor. Null where the task's folder isn't on the home.
+   * window on another computer, which opens it in its own editor. Null where the task's folder isn't on the workspace.
    */
   call('PlaceInTask', { taskId: Schema.String, path: Schema.optional(Schema.String) }, Schema.NullOr(EditorPlace), {
     socket: true,

@@ -1,9 +1,9 @@
-import type { WindowHome } from '../../homes/homes'
+import type { WindowWorkspace } from '../../workspaces/workspaces'
 
-export const homePartition = (home: WindowHome): string | undefined => {
-  if (home.kind === 'local') return undefined
-  if (!/^home_[0-9a-f]{32}$/.test(home.home.homeId)) throw new Error('This home identity is invalid.')
-  return `persist:althar-home-${home.home.homeId}`
+export const workspacePartition = (workspace: WindowWorkspace): string | undefined => {
+  if (workspace.kind === 'local') return undefined
+  if (!/^home_[0-9a-f]{32}$/.test(workspace.workspace.workspaceId)) throw new Error('This workspace identity is invalid.')
+  return `persist:althar-home-${workspace.workspace.workspaceId}`
 }
 /** What a permission is asked for, as Electron says it: a request names its media types, a check its one. */
 export interface PermissionAsked {
@@ -12,11 +12,11 @@ export interface PermissionAsked {
 }
 
 /**
- * What a home's window may ask its session for, as this computer's own window may: to write the clipboard, so copying
+ * What a workspace's window may ask its session for, as this computer's own window may: to write the clipboard, so copying
  * its terminal's selection or a message works there too, and the microphone for audio alone, as dictation turns speech
- * into words on this computer before anything reaches the home. Never to read the clipboard, a camera or anything else.
+ * into words on this computer before anything reaches the workspace. Never to read the clipboard, a camera or anything else.
  */
-export const homeWindowAllows = (permission: string, asked: PermissionAsked = {}): boolean =>
+export const workspaceWindowAllows = (permission: string, asked: PermissionAsked = {}): boolean =>
   permission === 'clipboard-sanitized-write' ||
   (permission === 'media' &&
     (asked.mediaTypes !== undefined

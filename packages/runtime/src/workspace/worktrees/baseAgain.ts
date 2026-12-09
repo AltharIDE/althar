@@ -103,7 +103,7 @@ const short = (commit: string) => commit.slice(0, 7)
 
 /** What finding a worktree's base again did: its repository's name, where it was and is now, toward what. */
 export interface FoundAgain {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly name: string
   readonly was: string
   readonly base: string
@@ -128,8 +128,8 @@ export const findBasesAgain = (
       SELECT w.id, w.project_id, t.id AS thread_id, w.path, w.base_commit, w.base_ref, coalesce(w.toward, b.default_base_ref) AS toward,
         b.change_target,
         b.display_name AS name,
-        (SELECT count(*) FROM workspaces o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.access = 'write') AS repositories
-      FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        (SELECT count(*) FROM folders o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.access = 'write') AS repositories
+      FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       LEFT JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
       WHERE w.device_id = ${where.deviceId} AND w.access = 'write' AND w.state = 'ready' AND w.base_commit IS NOT NULL
         AND w.branched_at IS NOT NULL AND w.reviewing IS NULL AND (${where.taskId ?? null} IS NULL OR w.task_id = ${where.taskId ?? null})`
@@ -138,13 +138,13 @@ export const findBasesAgain = (
       if (!(yield* there(row.path))) continue
       const found = yield* baseFoundAgain(row.path, row, options.always === true)
       if (found === undefined) continue
-      const revision = yield* change('workspaces', row.id, { baseCommit: found.base })
+      const revision = yield* change('folders', row.id, { baseCommit: found.base })
       yield* fact({
         projectId: row.projectId,
-        aggregateType: 'workspace',
+        aggregateType: 'folder',
         aggregateId: row.id,
         revision,
-        type: 'workspace.base_found_again',
+        type: 'folder.base_found_again',
         payload: { was: row.baseCommit, base: found.base, toward: found.toward, gone: found.gone },
         actorId,
       })
@@ -157,7 +157,7 @@ export const findBasesAgain = (
             ? `${which}The commit this task started from, ${short(row.baseCommit)}, is gone from the repository, as after a history rewrite: it starts from ${short(found.base)} now, where its branch meets ${found.toward}.`
             : `${which}This task starts from ${short(found.base)} now, where its branch meets ${found.toward}, in place of ${short(row.baseCommit)}; its branch is as it was.`,
         })
-      moved.push({ workspaceId: row.id, name: row.name, was: row.baseCommit, base: found.base, toward: found.toward })
+      moved.push({ folderId: row.id, name: row.name, was: row.baseCommit, base: found.base, toward: found.toward })
     }
     return moved
   })

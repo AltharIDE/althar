@@ -1,6 +1,7 @@
 import { Ids, newId, type ActorId, type ProjectId } from '@althar/domain'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { Ledger } from '@althar/persistence-sqlite'
 
 import { ChangeRefused, NotFound } from '../../kit/errors/errors'
 import type { ModelPick, PresetModels, ReviewerPick } from './presetModels'
@@ -22,7 +23,7 @@ import { thisDevice } from '../../store/words/device'
 
 /** A preset's parts: where it works, Checked by and when, how it ends, where it sits, its lead and reviewer, and a brief. */
 export const PresetParts = Schema.Struct({
-  workspace: Schema.Literals(['copy', 'worktree', 'local']),
+  folder: Schema.Literals(['copy', 'worktree', 'local']),
   /** When its own work is reviewed: before it ships, after it merges, or not at all. */
   checked: Schema.Literals(['before', 'after', 'none']),
   /**
@@ -67,28 +68,28 @@ export const BUILT_IN: ReadonlyArray<Preset> = [
     name: 'Chat',
     builtin: true,
     projectId: null,
-    parts: { workspace: 'copy', checked: 'none', end: 'none', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
+    parts: { folder: 'copy', checked: 'none', end: 'none', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
   },
   {
     id: 'builtin:change',
     name: 'Change',
     builtin: true,
     projectId: null,
-    parts: { workspace: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
+    parts: { folder: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
   },
   {
     id: 'builtin:small-change',
     name: 'Small change',
     builtin: true,
     projectId: null,
-    parts: { workspace: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
+    parts: { folder: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
   },
   {
     id: 'builtin:review',
     name: 'Review a PR',
     builtin: true,
     projectId: null,
-    parts: { workspace: 'copy', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '', reviews: true },
+    parts: { folder: 'copy', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '', reviews: true },
   },
   {
     id: 'builtin:prototype',
@@ -96,7 +97,7 @@ export const BUILT_IN: ReadonlyArray<Preset> = [
     builtin: true,
     projectId: null,
     parts: {
-      workspace: 'worktree',
+      folder: 'worktree',
       checked: 'none',
       end: 'none',
       shelf: 'board',
@@ -150,6 +151,23 @@ export const builtInPresets = Effect.gen(function* () {
   })
 })
 
+/** A preset's write and what it says on the feed, in one transaction: none lands unsaid, nor is said unwritten. */
+const written = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(effect))
+
+/**
+ * A preset kept, changed or removed: said on the log of the project it is kept to, else on the workspace's own (docs/research/
+ * what-spans-projects.md), so every client lists what the person has. Nothing counts them: each is the first.
+ */
+const presetChanged = (id: string, projectId: string | null) =>
+  Effect.gen(function* () {
+    yield* (yield* Ledger).notify({
+      ...(projectId === null ? {} : { projectId: projectId as ProjectId }),
+      aggregateType: 'preset',
+      aggregateId: id,
+      aggregateRevision: 1,
+    })
+  })
+
 /**
  * Tunes a built-in preset as the person's own, from Settings or on their word to the coordinator or a lead: its lead and
  * reviewer (`agent/model`), their efforts, and its brief. Only what differs from the built-in is kept; nothing differing,
@@ -171,13 +189,15 @@ export const tunePreset = (id: string, tuning: PresetTuning) =>
     }
     if (Object.keys(kept).length === 0) {
       yield* sql`DELETE FROM preset_tunings WHERE preset_id = ${preset.id}`
+      yield* presetChanged(preset.id, null)
       return preset
     }
     yield* sql`
       INSERT INTO preset_tunings ${sql.insert({ presetId: preset.id, parts: JSON.stringify(kept), updatedAt: yield* timestamp })}
       ON CONFLICT (preset_id) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at`
+    yield* presetChanged(preset.id, null)
     return tunedOf(preset, kept)
-  })
+  }).pipe(written)
 
 /** Takes a built-in preset back to its default, the person's tuning gone. */
 export const resetPreset = (id: string) =>
@@ -186,8 +206,9 @@ export const resetPreset = (id: string) =>
     const preset = BUILT_IN.find((one) => one.id === id || one.name.toLowerCase() === id.trim().toLowerCase())
     if (preset === undefined) return yield* new NotFound({ kind: 'preset', id })
     yield* sql`DELETE FROM preset_tunings WHERE preset_id = ${preset.id}`
+    yield* presetChanged(preset.id, null)
     return preset
-  })
+  }).pipe(written)
 
 /**
  * The presets the person has in a project: the built-in ones, then their own, those kept to the project included. With no
@@ -245,7 +266,10 @@ export const editPreset = (input: {
       UPDATE presets SET name = ${name === '' ? 'Preset' : name}, parts = ${JSON.stringify(input.parts)}, project_id = ${projectId},
         updated_at = ${yield* timestamp}
       WHERE id = ${input.id}`
-  })
+    // Kept to a project or taken from one, the log it leaves hears it too.
+    yield* presetChanged(input.id, projectId)
+    if (row.projectId !== projectId) yield* presetChanged(input.id, row.projectId)
+  }).pipe(written)
 
 /**
  * The parts of a plan, as a preset holds them. Its ending goes in only where the person chose it (`endChosen`); a plan that
@@ -274,7 +298,7 @@ export const partsOfPlan = (
   const review = parameters.steps.find((step) => step.key === 'review')
   const named = (step: typeof lead) => (step === undefined ? null : `${step.agentId}/${step.model ?? 'default'}`)
   return {
-    workspace: parameters.reads === true || parameters.here === true ? 'copy' : parameters.worksIn === 'checkout' ? 'local' : 'worktree',
+    folder: parameters.reads === true || parameters.here === true ? 'copy' : parameters.worksIn === 'checkout' ? 'local' : 'worktree',
     checked:
       review === undefined || (review.skipped && parameters.reviewAfterMerge !== true)
         ? 'none'
@@ -301,7 +325,7 @@ export const partsOfPlan = (
 
 /** Whether a preset's parts and a plan's are alike: where it works, how it's checked and ends, where it sits, and its kind. */
 const alike = (a: PresetParts, b: PresetParts) =>
-  a.workspace === b.workspace &&
+  a.folder === b.folder &&
   a.checked === b.checked &&
   (a.end === undefined || b.end === undefined || a.end === b.end) &&
   a.shelf === b.shelf &&
@@ -360,7 +384,7 @@ export const savePreset = (input: {
     }
     const id = yield* newId(Ids.artifact)
     const at = yield* timestamp
-    yield* sql`
+    const [saved] = yield* sql<{ id: string }>`
       INSERT INTO presets ${sql.insert({
         id: `pst_${id.slice(4)}`,
         name,
@@ -370,11 +394,13 @@ export const savePreset = (input: {
         createdAt: at,
         updatedAt: at,
       })}
-      ON CONFLICT (coalesce(project_id, ''), lower(name)) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at`
+      ON CONFLICT (coalesce(project_id, ''), lower(name)) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at
+      RETURNING id`
+    if (saved !== undefined) yield* presetChanged(saved.id, input.projectId)
     // Kept from a task, its card, which may have offered it, says so.
     if (input.fromTaskId !== null) yield* touchCard(input.fromTaskId)
     return { name }
-  })
+  }).pipe(written)
 
 /** A task's parts, as Save as preset takes them: its plan's, where it sits, and the first lines of its brief. */
 export const partsOfTask = (taskId: string) =>
@@ -399,11 +425,13 @@ export const partsOfTask = (taskId: string) =>
 export const removePreset = (id: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [from] = yield* sql<{ fromTaskId: string | null }>`SELECT from_task_id FROM presets WHERE id = ${id} AND builtin = 0`
+    const [from] = yield* sql<{ fromTaskId: string | null; projectId: string | null }>`
+      SELECT from_task_id, project_id FROM presets WHERE id = ${id} AND builtin = 0`
     yield* sql`DELETE FROM presets WHERE id = ${id} AND builtin = 0`
+    if (from !== undefined) yield* presetChanged(id, from.projectId)
     // Kept from a task's offer, its card offers it again.
     if (from?.fromTaskId != null) yield* touchCard(from.fromTaskId)
-  })
+  }).pipe(written)
 
 /** How many plans of the person's own, among their last few, must be alike before a preset is offered for them. */
 export const OFFER_AFTER = 3
@@ -412,7 +440,7 @@ const OFFER_WITHIN = 6
 /** A name for parts in plain words: how they differ from Change, the plain task, two things at most. */
 export const plainName = (parts: PresetParts) => {
   const said = [
-    parts.workspace === 'local' ? 'Local' : parts.workspace === 'copy' ? 'In a copy' : null,
+    parts.folder === 'local' ? 'Local' : parts.folder === 'copy' ? 'In a copy' : null,
     parts.checked === 'none' ? 'no review' : parts.checked === 'after' ? 'reviewed after merge' : null,
     parts.end === 'ready' ? 'ready PR' : parts.end === 'none' ? 'no PR' : parts.end === 'here' ? 'not pushed' : null,
   ].filter((one) => one !== null)
@@ -424,7 +452,7 @@ export const plainName = (parts: PresetParts) => {
 const nearly = (preset: Preset, parts: PresetParts) => {
   const q = preset.parts
   if (
-    q.workspace !== parts.workspace ||
+    q.folder !== parts.folder ||
     q.shelf !== parts.shelf ||
     (q.reviews ?? false) !== (parts.reviews ?? false) ||
     (q.lead !== null && parts.lead !== null && q.lead !== parts.lead)
@@ -582,7 +610,7 @@ const whoOf = (named: string, models?: Omit<PresetModels, 'named' | 'reviewerFor
  */
 export const describe = (parts: PresetParts, models?: Omit<PresetModels, 'named' | 'reviewerFor'>) =>
   [
-    parts.workspace === 'copy' ? 'a copy' : parts.workspace === 'local' ? 'Local' : 'a worktree',
+    parts.folder === 'copy' ? 'a copy' : parts.folder === 'local' ? 'Local' : 'a worktree',
     parts.checked === 'none' ? 'no review' : parts.checked === 'after' ? 'reviewed after it merges' : 'reviewed before it ships',
     parts.end === undefined
       ? 'ends as the project says'
@@ -728,8 +756,8 @@ export const planFromPreset = <P extends PresetPlan>(
       : before.reviewerNote !== undefined && before.reviewerNote.agentId === picked?.agentId && before.reviewerNote.model === picked.model
         ? { reviewerNote: before.reviewerNote }
         : {}),
-    ...(parts.workspace === 'copy'
+    ...(parts.folder === 'copy'
       ? { here: true }
-      : { ...(ending === 'here' ? { here: true } : {}), worksIn: parts.workspace === 'local' ? 'checkout' : 'worktree' }),
+      : { ...(ending === 'here' ? { here: true } : {}), worksIn: parts.folder === 'local' ? 'checkout' : 'worktree' }),
   } as unknown as P
 }

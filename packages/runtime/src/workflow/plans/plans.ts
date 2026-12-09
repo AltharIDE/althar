@@ -11,7 +11,7 @@ import { backoff, keptGoing } from '../../store/instance/failures'
 import type { Accounts } from '../../agents/accounts/accounts'
 import { Busy } from '../busy/busy'
 import { type Agents, RuntimeConfig } from '../../store/instance/config'
-import { withLoads } from '../../workspace/workers/homeWorkers'
+import { withLoads } from '../../workspace/workers/workspaceWorkers'
 import { placementRefused, planRefusal, workerRefusalOf, type Placement } from '../../workspace/workers/taskPlaces'
 import type { Installs } from '../../agents/installs/installs'
 import type { Limits } from '../../agents/accounts/limits'
@@ -35,7 +35,7 @@ import type { PlanStep, TaskEnd, TaskEnding } from '../../store/plans/parameters
 import { blockedIn } from '../../workspace/tasks/waits'
 import { beforeFirstStep } from '../runs/runRecords'
 import { rewritePlacement } from '../../workspace/workers/taskPlaces'
-import { homeOnlyOf, workerRequirementsOf } from '../../agents/installs/workerRequirements'
+import { workspaceOnlyOf, workerRequirementsOf } from '../../agents/installs/workerRequirements'
 
 /*
  * A task's plan before it runs (docs/architecture/04): its steps and who does
@@ -90,8 +90,8 @@ export class Plans extends Context.Service<
       readonly held?: boolean
       /** Nothing of it leaves this Mac when it is done, whatever the project's host (`PlanParameters.here`). */
       readonly here?: boolean
-      /** Whether it runs only on this home, where that isn't as `here` says (`PlanParameters.homeOnly`). */
-      readonly homeOnly?: boolean
+      /** Whether it runs only on this workspace, where that isn't as `here` says (`PlanParameters.workspaceOnly`). */
+      readonly workspaceOnly?: boolean
       /** A review of someone else's pull request, its one step its lead (`PlanParameters.reads`). */
       readonly reads?: boolean
       /**
@@ -109,7 +109,7 @@ export class Plans extends Context.Service<
       /** What the proposing call was, as the coordinator made it: kept with the plan through the person's changes, so a repeat of the call is known for one (`Coordinator.propose`). */
       readonly proposal?: string
       /**
-       * Where it runs once it starts, as `place` chooses it: a worker by its id, or `auto` for any free one; null for the home.
+       * Where it runs once it starts, as `place` chooses it: a worker by its id, or `auto` for any free one; null for the workspace.
        * Left out, a plan it replaces keeps where it was placed. One counting down that the place can't take now is held.
        */
       readonly runsOn?: string | null
@@ -128,7 +128,7 @@ export class Plans extends Context.Service<
     hold(planId: string, actorId: ActorId): Effect.Effect<boolean, unknown>
     /**
      * Where a plan not yet begun runs (ADR-103), chosen as it counts down or is held: a worker by its id, any free worker
-     * (`auto`), or null for the home. Its countdown starts it there, as Start does without a worker of its own. One counting
+     * (`auto`), or null for the workspace. Its countdown starts it there, as Start does without a worker of its own. One counting
      * down that the chosen place can't take now is held, so it waits for the person rather than failing as its time comes.
      * Whether it was held. With `chosenAt`, when the person chose it, a choice older than the one the plan has changes nothing,
      * so choices that reach it out of order leave the latest. Started here, its first step still waiting for room, a worker
@@ -246,7 +246,7 @@ export class Plans extends Context.Service<
           end?: TaskEnd | null
           endChosen?: boolean
           here?: boolean
-          homeOnly?: boolean
+          workspaceOnly?: boolean
           aside?: boolean
           reads?: boolean
           worksIn?: WorksIn
@@ -256,7 +256,7 @@ export class Plans extends Context.Service<
           reviewAfterMerge?: boolean
           smallChange?: boolean
           workerId?: string
-          /** Where it runs, chosen before it starts (`place`): a worker's id or `auto`; absent for the home. */
+          /** Where it runs, chosen before it starts (`place`): a worker's id or `auto`; absent for the workspace. */
           runsOn?: string
           /** When the person chose `runsOn`, as their window said (`place`). */
           runsOnChosenAt?: number
@@ -323,7 +323,7 @@ export class Plans extends Context.Service<
                       end: input.end === 'here' ? null : (input.end ?? null),
                       ...(input.endChosen === true ? { endChosen: true } : {}),
                       ...(input.here === true || input.end === 'here' ? { here: true } : {}),
-                      ...(input.homeOnly === undefined ? {} : { homeOnly: input.homeOnly }),
+                      ...(input.workspaceOnly === undefined ? {} : { workspaceOnly: input.workspaceOnly }),
                       ...(input.aside === true ? { aside: true } : {}),
                       ...(input.reads === true ? { reads: true } : {}),
                       ...(input.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
@@ -406,11 +406,11 @@ export class Plans extends Context.Service<
           const parameters = workerId === undefined ? kept : { ...kept, runsOn: workerId }
           if (workerId === undefined) {
             // A plan brought back to Hold may still hold its previous acceptance's placement.
-            const { workerId: previous, ...atHome } = parameters
-            return previous === undefined && runsOn === undefined ? {} : { parameters: JSON.stringify(atHome) }
+            const { workerId: previous, ...onWorkspace } = parameters
+            return previous === undefined && runsOn === undefined ? {} : { parameters: JSON.stringify(onWorkspace) }
           }
           const requirements = yield* workerRequirementsOf(plan.taskId, {
-            homeOnly: homeOnlyOf(parameters),
+            workspaceOnly: workspaceOnlyOf(parameters),
             readOnly: parameters.reads === true,
           })
           // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
@@ -650,7 +650,7 @@ export class Plans extends Context.Service<
             }),
           )
           if (typeof moved === 'string') return moved
-          const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${moved.taskId} AND access = 'write'`
+          const folders = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${moved.taskId} AND access = 'write'`
           config.workers?.placed?.({ worktrees: folders.map((folder) => folder.path), workerId: moved.workerId })
           yield* touchCard(moved.taskId)
           yield* busy.wake
@@ -745,7 +745,7 @@ export class Plans extends Context.Service<
                     ? { endChosen: true }
                     : {}),
                   ...(here ? { here: true } : {}),
-                  ...(before.homeOnly === undefined ? {} : { homeOnly: before.homeOnly }),
+                  ...(before.workspaceOnly === undefined ? {} : { workspaceOnly: before.workspaceOnly }),
                   ...(before.aside === true ? { aside: true } : {}),
                   ...(before.reads === true ? { reads: true } : {}),
                   ...(where === undefined ? {} : { worksIn: where }),

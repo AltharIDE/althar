@@ -76,7 +76,7 @@ const windowAt = (path: string, overrides: Parameters<typeof fakeClient>[0] = {}
   const router = createRouter({
     routeTree: rootRoute.addChildren([homeRoute, projectRoute, taskRoute, appSettingsRoute]),
     history: createMemoryHistory({ initialEntries: [path] }),
-    context: { client: fake.client, cache: services.cache },
+    context: { client: fake.client, cache: services.cache, synced: services.synced },
   })
   render(
     <ServicesProvider value={services}>
@@ -384,11 +384,12 @@ describe('a project’s settings', () => {
     const general = sheet('General')
     expect(general.getByRole('radio', { name: 'Teal' })).toHaveProperty('ariaChecked', 'true')
     expect(general.getByRole('radio', { name: 'Clay, Halyard’s' })).toBeTruthy()
+    const read = vi.mocked(client.listProjects).mock.calls.length
     await userEvent.click(general.getByRole('radio', { name: 'Rose' }))
     expect(inkOf('kestrel')).toBe('rose')
     await waitFor(() => expect(client.setProjectInk).toHaveBeenCalledWith({ projectId: 'p1', ink: 'rose' }))
     // The projects are read again, so the tabs and the home draw it in its new ink too.
-    await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(client.listProjects).mock.calls.length).toBeGreaterThan(read))
     expect(inkOf('kestrel')).toBe('rose')
   })
 
@@ -758,7 +759,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(sheet('Notes').getAllByRole('listitem')).toHaveLength(1))
   })
 
-  it('offers Remove on another computer’s home as on this one, and none on a home too old to take it from here', async () => {
+  it('offers Remove on another computer’s workspace as on this one, and none on a workspace too old to take it from here', async () => {
     windowAt('/projects/p1', { connection: remoteConnection() })
     await waitFor(() => expect(tabNamed('kestrel')).toBeTruthy())
     expect((await openSettings()).getByRole('button', { name: 'Remove from Althar…' })).toBeTruthy()

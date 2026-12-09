@@ -10,6 +10,7 @@ import { connect, receivePort } from './data/client'
 import { follow } from './data/feed'
 import { makeQueryClient } from './data/reads'
 import { ServicesProvider } from './data/Services'
+import { startSync } from './data/synced'
 import { EdgeView, type EdgePlaceShown } from './features/edge/EdgeView'
 import { edgeKey, edgeRead, followEdge, useEdge } from './features/edge/useEdge'
 import { followScheme } from './shared/window/scheme'
@@ -38,9 +39,13 @@ function Edge() {
 const open = async () => {
   const client = await connect(await receivePort())
   const cache = makeQueryClient()
-  // Watched from where the first read was: nothing after it is missed.
-  const first = await cache.fetchQuery(edgeRead(client)).catch(() => null)
-  const feed = follow(client, cache, first?.cursor)
+  // Its store watches from where it first read, the projects, held while the edge is: what is read after is followed. The
+  // feed hears the workspace's logs only as a store does (data/feed.ts), so the edge has one: it follows no thread, and the
+  // project a change comes with keeps the projects it holds current without reading them again.
+  const synced = await startSync(client.workspace)
+  await synced.hold({ of: 'projects' })
+  await cache.fetchQuery(edgeRead(client)).catch(() => null)
+  const feed = follow(client, cache, synced)
   followEdge(feed, cache, client.behind)
   // The menu bar's sheet is kept hidden between clicks: shown, it reads again, whatever it heard meanwhile.
   document.addEventListener('visibilitychange', () => {
@@ -50,7 +55,7 @@ const open = async () => {
   if (element === null) throw new Error('The page has no #root')
   createRoot(element).render(
     <StrictMode>
-      <ServicesProvider value={{ client, host: window.althar, cache, feed }}>
+      <ServicesProvider value={{ client, host: window.althar, cache, feed, synced }}>
         <Edge />
       </ServicesProvider>
     </StrictMode>,

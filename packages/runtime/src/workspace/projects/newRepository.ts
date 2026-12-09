@@ -56,7 +56,7 @@ export const placeRepository = (parent: string, name: string): Effect.Effect<Pla
 export const makeRepository = (parent: string, name: string): Effect.Effect<Placed, RepositoryRefused | GitFailed> =>
   Effect.gen(function* () {
     const placed = yield* placeRepository(parent, name)
-    // The place itself is made where it isn't there yet, as a home's first place for projects is.
+    // The place itself is made where it isn't there yet, as a workspace's first place for projects is.
     yield* Effect.sync(() => mkdirSync(dirname(placed.path), { recursive: true }))
     yield* landWhole(
       placed.path,

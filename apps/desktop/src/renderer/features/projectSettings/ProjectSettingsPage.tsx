@@ -4,7 +4,7 @@ import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contra
 import { RemoveProject } from '@althar/ui/chrome'
 import { SettingsLayout, SettingsNav } from '@althar/ui/setup'
 
-import { LAST_WITHOUT_INSTRUCTIONS } from '../../../homes/homes'
+import { LAST_WITHOUT_INSTRUCTIONS } from '../../../workspaces/workspaces'
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { shortFolder } from '../../shared/words/folders'
@@ -13,7 +13,7 @@ import type { ConnectionsModel } from '../connections/useConnections'
 import type { Tracker } from '../project/front'
 import { RulesSection } from '../rules/RulesSection'
 import { ChangedBy } from '../settings/setting/ChangedBy'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { type RulesModel, useRules } from '../rules/useRules'
 import { CodeSection } from './CodeSection'
 import { GeneralSection } from './GeneralSection'
@@ -42,8 +42,8 @@ export const text = {
 }
 
 /**
- * Each section, where a window on another computer's home can't show it: what isn't shown, and what still holds there.
- * Where it is shown but can't be changed from here, it says so in one line of its own (HomeHolds).
+ * Each section, where a window on another computer's workspace can't show it: what isn't shown, and what still holds there.
+ * Where it is shown but can't be changed from here, it says so in one line of its own (WorkspaceHolds).
  */
 export const unshown = {
   general: { icon: 'gear', title: (home: string) => `This project’s name stays on ${home} for now`, line: farText('it') },
@@ -135,7 +135,7 @@ export function ProjectSettingsPage({
               )}
               value={section}
               onChange={onSection}
-              // Removed only where the home lets this window: another computer's home keeps its projects' removal to itself.
+              // Removed only where the workspace lets this window: another computer's workspace keeps its projects' removal to itself.
               {...(canCall(client, 'RemoveProject')
                 ? { action: { title: text.remove, icon: 'close' as const, danger: true, onSelect: model.askRemove } }
                 : {})}
@@ -203,27 +203,27 @@ function SectionBody({
   switch (section) {
     case 'general':
       return (
-        <HomeHolds changes={['RenameProject', 'SetProjectInk']} unshown={unshown.general}>
+        <WorkspaceHolds changes={['RenameProject', 'SetProjectInk']} unshown={unshown.general}>
           <GeneralSection model={model} seed={projectId} />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'tasks':
       return (
-        <HomeHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.tasks}>
+        <WorkspaceHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.tasks}>
           <TasksSection model={model} seed={projectId} rulesModel={rules} repositories={repositories} onCode={() => onSection('code')} />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'code':
       return <CodeSection projectId={projectId} trackers={trackers} list={list} onConnect={onConnect} onManage={onConnections} />
     case 'rules':
       return (
-        <HomeHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.rules}>
+        <WorkspaceHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.rules}>
           <RulesSection model={rules} />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'running':
       return (
-        <HomeHolds changes={['KeepRunnable', 'DropRunnable', 'OrderRunnables', 'SetRepository']} unshown={unshown.running}>
+        <WorkspaceHolds changes={['KeepRunnable', 'DropRunnable', 'OrderRunnables', 'SetRepository']} unshown={unshown.running}>
           <RunningSection
             projectId={projectId}
             project={model.name ?? ''}
@@ -233,11 +233,11 @@ function SectionBody({
             {...(model.rules === null ? {} : { worksIn: model.rules.worksIn })}
             onWorksIn={() => onSection('tasks')}
           />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'instructions':
       return (
-        <HomeHolds
+        <WorkspaceHolds
           reads={['GetInstructions']}
           changes={['SetInstructions']}
           unshown={unshown.instructions}
@@ -249,13 +249,13 @@ function SectionBody({
             headingLevel={HEADING.part}
             {...(onInstructions === undefined ? {} : { onEverywhere: onInstructions })}
           />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'notes':
       return (
-        <HomeHolds reads={['GetProjectNotes']} changes={['EditProjectNote', 'DropProjectNote']} unshown={unshown.notes}>
+        <WorkspaceHolds reads={['GetProjectNotes']} changes={['EditProjectNote', 'DropProjectNote']} unshown={unshown.notes}>
           <NotesSection model={model} />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
   }
 }

@@ -1,7 +1,7 @@
 import type { Agent } from '../../workspace/elsewhere/conversations'
 
 /*
- * The tools whose conversations Althar brings in (workflow/tasks/elsewhere.ts, docs/decisions/workspaces-and-runs.md, "Bringing in
+ * The tools whose conversations Althar brings in (workflow/tasks/elsewhere.ts, docs/decisions/folders-and-runs.md, "Bringing in
  * other tools' work"), each as it runs and keeps them, so the parts that read one ask it rather than its name.
  */
 

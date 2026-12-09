@@ -24,7 +24,7 @@ import {
 import { clientProtocol, emitterPort, serverProtocol } from '../../src/protocol/transport'
 
 /*
- * A client built before a home it reads: what the home says that the client
+ * A client built before a workspace it reads: what the workspace says that the client
  * doesn't know yet takes its fallback, or is left out, and the rest of the
  * answer reads as before.
  */
@@ -36,7 +36,7 @@ const notice = (role?: string) => ({
   content: { source: 'runtime', severity: 'info', title: 'Context compacted', description: null, ...(role === undefined ? {} : { role }) },
 })
 const said = { ...base, id: 'i2', sequence: 2, kind: 'agent_message', content: { text: 'Done.', pictures: [], files: [] } }
-/** An item of a kind a newer home has: a poll the agent put to the person. */
+/** An item of a kind a newer workspace has: a poll the agent put to the person. */
 const poll = { ...base, id: 'i3', sequence: 3, kind: 'poll', content: { question: 'Ship it?' } }
 
 const call = (kind: string) => ({
@@ -111,7 +111,7 @@ describe('a client of an older version', () => {
     )
   })
 
-  it('leaves out of the home what the loop did of a kind it doesn’t know, and hears a streamed kind it doesn’t know as unknown', () => {
+  it('leaves out of the workspace what the loop did of a kind it doesn’t know, and hears a streamed kind it doesn’t know as unknown', () => {
     const events = Schema.decodeUnknownSync(HomeSnapshot.fields.events)([
       { kind: 'weather', id: 'e1', at: '2026-11-20T09:00:00.000Z', projectId: 'p1' },
     ])
@@ -129,7 +129,7 @@ describe('a client of an older version', () => {
   })
 
   it('takes a failure for a reason it doesn’t know, which is words already', () => {
-    const failure = Schema.decodeUnknownSync(ApiError)({ _tag: 'ApiError', reason: 'QuotaReached', message: 'The home is full.' })
+    const failure = Schema.decodeUnknownSync(ApiError)({ _tag: 'ApiError', reason: 'QuotaReached', message: 'The workspace is full.' })
     assert.strictEqual(failure.reason, 'QuotaReached')
   })
 
@@ -153,21 +153,31 @@ describe('a client of an older version', () => {
     assert.deepStrictEqual(Schema.decodeUnknownSync(HeardAttention)({ ...nudge, kind: 'ready' }), { ...nudge, kind: 'ready' })
   })
 
-  it.live('hears a newer home’s watch over a port, the events it knows and not the one it doesn’t', () =>
+  it.live('hears a newer workspace’s watch over a port, the events it knows and not the one it doesn’t', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        // The home's API has a type of event more than the client's.
+        // The workspace's API has a type of event more than the client's.
         const Weather = Schema.Struct({ _tag: Schema.Literal('Weather'), sky: Schema.String })
         const Newer = RpcGroup.make(
           Rpc.make('Watch', {
-            payload: { since: Schema.optional(Schema.Number), deltas: Schema.optional(Schema.Boolean) },
+            payload: { deltas: Schema.optional(Schema.Boolean) },
             success: Schema.Union([...WatchEvent.members, Weather]),
             error: ApiError,
             stream: true,
           }),
         )
         const changed = (cursor: number) =>
-          ({ _tag: 'Changed', cursor, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' }) as const
+          ({
+            _tag: 'Changed',
+            cursor,
+            log: `proj_${'1'.repeat(32)}`,
+            sequence: cursor,
+            checkpoint: String(cursor).repeat(32),
+            aggregateType: 'task',
+            aggregateId: 't1',
+            projectId: `proj_${'1'.repeat(32)}`,
+            threadId: 'th1',
+          }) as const
         const channel = new MessageChannel()
         yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
         yield* Effect.forkScoped(
@@ -197,7 +207,7 @@ describe('a client of an older version', () => {
   )
 })
 
-describe('a home', () => {
+describe('a workspace', () => {
   it('sends only what its contract lists, never a fallback', () => {
     const Role = OpenLiterals(['aside', 'relayed'], 'unknown')
     assert.strictEqual(Schema.encodeUnknownSync(Role)('aside'), 'aside')

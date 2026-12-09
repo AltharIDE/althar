@@ -28,7 +28,7 @@ import {
 /*
  * How a git command runs in a folder: where it is the document portal's FUSE
  * mount (inside a Flatpak), name the repository explicitly and use the stable
- * app home as cwd; everywhere else the process starts in the folder itself.
+ * app workspace as cwd; everywhere else the process starts in the folder itself.
  */
 
 describe('git in a folder', () => {

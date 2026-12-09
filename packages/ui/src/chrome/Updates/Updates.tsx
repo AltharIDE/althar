@@ -17,8 +17,8 @@ import s from './Updates.module.css'
  * place of a line each: a download glyph, a dot on it while something can
  * update, turning while something does, the problem mark where something
  * didn't; nothing at all while everything is on its newest. It opens to a
- * row each: Althar on this computer, the home the window is on where that's
- * another computer, and the home's workers, the most urgent first. Each row
+ * row each: Althar on this computer, the workspace the window is on where that's
+ * another computer, and the workspace's workers, the most urgent first. Each row
  * can be put aside until its next release, with its × on hover; with none
  * left, the glyph goes, and says for a moment where they still are.
  *
@@ -26,8 +26,8 @@ import s from './Updates.module.css'
  * its end. It only draws.
  */
 
-/** What a row is of: Althar on this computer, the window's home, the home's workers. */
-export type UpdateKind = 'app' | 'home' | 'workers'
+/** What a row is of: Althar on this computer, the window's workspace, the workspace's workers. */
+export type UpdateKind = 'app' | 'workspace' | 'workers'
 
 /** Where a row stands: what can update, what waits or needs nothing (quiet), what runs, what's asked first, what stopped, what's done. */
 export type UpdateTone = 'offer' | 'quiet' | 'running' | 'asking' | 'failed' | 'done'
@@ -83,12 +83,12 @@ export const updatesText: UpdatesText = {
 
 const urgency: Record<UpdateTone, number> = { asking: 0, failed: 1, running: 2, offer: 3, quiet: 4, done: 5 }
 
-/** The rows, most urgent first: asked first, what failed, what runs, what can update; Althar, then its home, then its workers. */
-const kinds: Record<UpdateKind, number> = { app: 0, home: 1, workers: 2 }
+/** The rows, most urgent first: asked first, what failed, what runs, what can update; Althar, then its workspace, then its workers. */
+const kinds: Record<UpdateKind, number> = { app: 0, workspace: 1, workers: 2 }
 export const orderUpdates = (rows: readonly UpdateRow[]): UpdateRow[] =>
   [...rows].sort((a, b) => urgency[a.tone] - urgency[b.tone] || kinds[a.kind] - kinds[b.kind])
 
-const tiles: Record<Exclude<UpdateKind, 'app'>, IconName> = { home: 'house', workers: 'worker' }
+const tiles: Record<Exclude<UpdateKind, 'app'>, IconName> = { workspace: 'house', workers: 'worker' }
 
 function End({ end, t }: { end: UpdateEnd; t: UpdatesText }) {
   switch (end.kind) {

@@ -16,8 +16,8 @@ import {
   relayRefused,
   snapshotRequired,
   workersOff,
-  workspaceSnapshotRefused,
-} from './homeWords'
+  folderSnapshotRefused,
+} from './workspaceWords'
 import {
   accountRefused,
   changesClosed,
@@ -57,27 +57,27 @@ import {
 
 /*
  * What a client says went wrong, from the code it was sent (versions/errorCodes.ts), in the interface's words
- * (docs/glossary.md, DESIGN.md). Made where it is shown, never read from the home: a window or a command line says
- * an error in the words of its own release, whatever release its home is. The window (its client's `messageOf`) and
- * the command line say an error through `errorWords`. A home fills an error's `message` from `codeWords` too, for
+ * (docs/glossary.md, DESIGN.md). Made where it is shown, never read from the workspace: a window or a command line says
+ * an error in the words of its own release, whatever release its workspace is. The window (its client's `messageOf`) and
+ * the command line say an error through `errorWords`. A workspace fills an error's `message` from `codeWords` too, for
  * clients already released, which show it as it is, and for its agents, so all of them read one sentence. A code a
- * client doesn't know, or a fact of one that it doesn't, it says by the home's message.
+ * client doesn't know, or a fact of one that it doesn't, it says by the workspace's message.
  */
 
-/** What a client says of an error it has no words for, where its home sent none either, as no home of Althar's does. */
+/** What a client says of an error it has no words for, where its workspace sent none either, as no workspace of Althar's does. */
 const UNSAID = 'Althar couldn’t do that.'
 
 /**
- * What a client says of a home of another major version than its own: which of the two runs the older Althar, and so
- * which to update. A home that says the client's own version and refuses it all the same is of two releases itself,
+ * What a client says of a workspace of another major version than its own: which of the two runs the older Althar, and so
+ * which to update. A workspace that says the client's own version and refuses it all the same is of two releases itself,
  * as an SSH host whose runtime another release left running.
  */
 export const versionWords = (homeVersion: number, clientVersion: number): string =>
   homeVersion === clientVersion
-    ? 'This home’s host and its runtime are different releases of Althar. Update Althar on the home, then connect again.'
+    ? 'This workspace’s host and its runtime are different releases of Althar. Update Althar on the workspace, then connect again.'
     : homeVersion > clientVersion
-      ? 'This home runs a newer Althar than this one. Update this one, then connect again.'
-      : 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'
+      ? 'This workspace runs a newer Althar than this one. Update this one, then connect again.'
+      : 'This workspace runs an older Althar than this one. Update Althar on the workspace, then connect again.'
 
 /** A size as the interface says it: 2.3 GB, 14 GB, 640 MB, under 1 MB. */
 const bytesWords = (bytes: number) => {
@@ -112,18 +112,18 @@ const gone = {
 /** The tools that may hold a conversation brought into a thread, by the name the person knows them by. */
 const elsewhere = { claude_code: 'Claude Code', codex: 'Codex' } as const
 
-/** What isn't there any more that is said its own way: what a home's workers and windows elsewhere ask of it, by its name where it has one. */
+/** What isn't there any more that is said its own way: what a workspace's workers and windows elsewhere ask of it, by its name where it has one. */
 const goneOwnWay = {
   remote: () => 'Its repositories have no remote to push to. Add one with git, then push again.',
   offered_model: () =>
     'No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.',
-  worker: () => 'This home has no such worker.',
-  project_here: () => 'That project isn’t on this home.',
+  worker: () => 'This workspace has no such worker.',
+  project_here: () => 'That project isn’t in this workspace.',
   worker_file: () => 'This worker file is unavailable.',
   task_file: (name: string) => `The task has no file at ${name}.`,
   terminal: (name: string) => `No terminal ${name}.`,
   picture: () => 'This picture isn’t kept here.',
-  snapshot: () => 'This workspace snapshot is unavailable.',
+  snapshot: () => 'This folder snapshot is unavailable.',
   preview: () => 'This worker preview connection is unavailable.',
 } as const
 
@@ -160,7 +160,7 @@ type Merge = Extract<ErrorCode, { readonly _tag: 'CantMerge' }>
 
 /**
  * Why a task won't merge here, by why: in a few words, a couple of files by name. Where its default branch isn't on
- * the home, the home says so itself, naming its computer as only it can (`missing`).
+ * the workspace, the workspace says so itself, naming its computer as only it can (`missing`).
  */
 const cantMerge = {
   pull_request: () => 'The task has a pull request: merge it there.',
@@ -190,9 +190,9 @@ const asSaid = (said: string | undefined) => {
 }
 
 /** Why a task's work on its worker didn't reach its code host, by why, with the worker by its name and what git said there. */
-const notHome = {
-  // A home of the release before, which copied a task's work home.
-  unsent: (name: string) => `${name} hasn’t sent the task’s last work home yet. Try again in a moment.`,
+const notInWorkspace = {
+  // A workspace of the release before, which copied a task's work back.
+  unsent: (name: string) => `${name} hasn’t sent the task’s last work back yet. Try again in a moment.`,
   kept: (name: string) => `${name} isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.`,
   old: (name: string) => `${name} runs an older release that can’t send the task’s work here. Update it in Settings › Computers.`,
   sign_in: (name: string, said?: string) =>
@@ -212,34 +212,34 @@ const noChangeToOpen = {
     `It conflicts with the default branch${files === '' ? '' : `, in ${files}`}. Ask the lead to merge the default branch in, then open the pull request again.`,
 } as const
 
-/** What a client says of a code: undefined for one it doesn't know, or a fact of one it doesn't, which the home's message says. */
+/** What a client says of a code: undefined for one it doesn't know, or a fact of one it doesn't, which the workspace's message says. */
 export const codeWords = (code: ErrorCode): string | undefined => {
   switch (code._tag) {
     case 'ApiVersionMismatch':
       return code.clientVersion === undefined
         ? `This client didn’t say which API version it speaks; this runtime serves version ${code.runtimeVersion}.`
         : versionWords(code.runtimeVersion, code.clientVersion)
-    case 'HomeLacks':
-      return 'This home runs an older Althar, without this yet. Update Althar on the home to use it.'
-    case 'HomeKeeps':
-      return 'This home doesn’t take that from a window on another computer yet.'
+    case 'WorkspaceLacks':
+      return 'This workspace runs an older Althar, without this yet. Update Althar on the workspace to use it.'
+    case 'WorkspaceKeeps':
+      return 'This workspace doesn’t take that from a window on another computer yet.'
     case 'PersonRequired':
       return code.why === 'socket'
-        ? 'This home doesn’t take that from this connection yet.'
+        ? 'This workspace doesn’t take that from this connection yet.'
         : code.why === 'trackers'
           ? 'Connect or remove a tracker in the person’s own window.'
           : undefined
     case 'Forbidden':
       return code.why === 'admin'
-        ? 'Pair and remove devices from a window over SSH, or on the home itself.'
+        ? 'Pair and remove devices from a window over SSH, or on the workspace itself.'
         : code.why === 'goals'
-          ? 'Set goals from Althar’s window on the home itself.'
+          ? 'Set goals from Althar’s window on the workspace itself.'
           : code.why === 'network'
-            ? 'This home’s HTTPS access is set on its host: run althar-host configure-network there.'
+            ? 'This workspace’s HTTPS access is set on its host: run althar-host configure-network there.'
             : undefined
     case 'NotFound':
       if (code.what === 'unknown') return undefined
-      // A push with nowhere to go, a model only an account the project keeps out offers, and what a home is asked for elsewhere.
+      // A push with nowhere to go, a model only an account the project keeps out offers, and what a workspace is asked for elsewhere.
       if (code.what !== undefined && Object.hasOwn(goneOwnWay, code.what))
         return goneOwnWay[code.what as keyof typeof goneOwnWay](code.name ?? '')
       return `That ${code.what === undefined ? 'thing' : gone[code.what as keyof typeof gone]} isn't there any more.`
@@ -249,8 +249,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return code.why === 'unknown' ? undefined : shipRefused[code.why]
     case 'CantMerge':
       return cantMerge[code.why]({ ...code, into: code.into ?? 'the default branch' })
-    case 'NotHome':
-      return code.why === 'unknown' ? undefined : notHome[code.why](code.name, code.said)
+    case 'NotInWorkspace':
+      return code.why === 'unknown' ? undefined : notInWorkspace[code.why](code.name, code.said)
     case 'NoChangeToOpen':
       return code.why === 'unknown'
         ? undefined
@@ -327,7 +327,7 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return `Althar isn't connected to ${code.service ?? 'The service'}. Connect it, then try again.`
     case 'NotAnIssue':
       return `That link is to a ${code.what}, not an issue.`
-    // Names the home's computer, as only the home can.
+    // Names the workspace's computer, as only the workspace can.
     case 'CliSignedOut':
       return undefined
     case 'CliUnanswered':
@@ -340,10 +340,10 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return connectorFailed(code)
     case 'PushRefused':
       return pushRefused(code)
-    // What git said, which only the home has.
+    // What git said, which only the workspace has.
     case 'GitFailed':
       return undefined
-    // One about to be removed names the home's computer, where its sign-in may stay.
+    // One about to be removed names the workspace's computer, where its sign-in may stay.
     case 'SignOutFailed':
       return code.staying && code.line !== undefined
         ? `Couldn't sign this account out. Try again, or run ${code.line} in Terminal.`
@@ -405,11 +405,11 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return relayRefused[code.why]
     case 'WorkersOff':
       return workersOff[code.why]
-    // In the words of what manages the home's workers, which the home says.
+    // In the words of what manages the workspace's workers, which the workspace says.
     case 'WorkerRefused':
       return undefined
-    case 'WorkspaceSnapshotRefused':
-      return workspaceSnapshotRefused[code.why]
+    case 'FolderSnapshotRefused':
+      return folderSnapshotRefused[code.why]
     case 'AgentConnectionRefused':
       return agentConnectionRefused[code.why]
     case 'GoalRefused':
@@ -449,20 +449,20 @@ export const codeWords = (code: ErrorCode): string | undefined => {
   }
 }
 
-/** What a client says of an error: its code's words, else the home's message, else that Althar couldn't do it. */
+/** What a client says of an error: its code's words, else the workspace's message, else that Althar couldn't do it. */
 export const errorWords = (error: ApiError): string =>
   (error.code === undefined ? undefined : codeWords(error.code)) ?? (error.message.trim() === '' ? UNSAID : error.message)
 
 /**
  * What an error made of a code says besides it, for a client already released: its reason, where not the code's name,
- * and its fields; and, for a code whose words only its home has (`said`), as what another part of it said, those.
+ * and its fields; and, for a code whose words only its workspace has (`said`), as what another part of it said, those.
  */
 type Besides = Partial<Pick<ApiError, 'reason' | 'why' | 'detail' | 'clientVersion' | 'runtimeVersion'>> & { readonly said?: string }
 
 /**
- * An error of a code, as a home or a client makes one: named by the code, or by the reason it had before codes, and
+ * An error of a code, as a workspace or a client makes one: named by the code, or by the reason it had before codes, and
  * in the words a client says of it, for a client already released, which shows `message` as it is. A code a client has
- * no words for is said in its home's.
+ * no words for is said in its workspace's.
  */
 export const codedError = (code: SentCode, { said, ...besides }: Besides = {}): ApiError =>
   new ApiError({ reason: code._tag, ...besides, message: codeWords(code) ?? said ?? UNSAID, code })
@@ -470,7 +470,7 @@ export const codedError = (code: SentCode, { said, ...besides }: Besides = {}): 
 const encodesCode = Schema.encodeOption(ErrorCode)
 
 /**
- * An error as it can be sent: without a code it can't send, as one read from a newer home's or a newer runtime's
+ * An error as it can be sent: without a code it can't send, as one read from a newer workspace's or a newer runtime's
  * receipt that this release doesn't know, and with all else as it was, which its message says.
  */
 export const sendable = (error: ApiError): ApiError =>

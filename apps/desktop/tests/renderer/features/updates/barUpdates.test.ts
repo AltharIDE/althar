@@ -1,18 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { HomeWorker } from '@althar/contracts'
+import type { WorkspaceWorker } from '@althar/contracts'
 import { fleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
 
 import { appRow, homeRow, workersRow } from '../../../../src/renderer/features/updates/rows'
 import { updateText, updating, updatingWorkersOf, workerUpdateOf } from '../../../../src/renderer/shared/computers/workerUpdates'
 
 /*
- * The bar's Updates, worked out: each worker's update from what its home
+ * The bar's Updates, worked out: each worker's update from what its workspace
  * says and the newest worker release; then a row each, for Althar's own
- * update, the window's home's and its workers'.
+ * update, the window's workspace's and its workers'.
  */
 
-const worker = (more: Partial<HomeWorker> = {}): HomeWorker => ({
+const worker = (more: Partial<WorkspaceWorker> = {}): WorkspaceWorker => ({
   workerId: 'wrk_hermes',
   name: 'hermes-box',
   connected: true,
@@ -28,7 +28,7 @@ const worker = (more: Partial<HomeWorker> = {}): HomeWorker => ({
 const task = { taskId: 'task_1', threadId: 'thr_1', title: 'Repair token refresh', project: 'Kestrel' }
 
 describe('a worker’s update', () => {
-  it('is offered where its release is older than the newest, and only where its home can ask it', () => {
+  it('is offered where its release is older than the newest, and only where its workspace can ask it', () => {
     expect(workerUpdateOf(worker(), '0.3.0')).toEqual({ state: 'offer', to: '0.3.0', from: '0.2.2' })
     expect(workerUpdateOf(worker({ updatesOnRequest: undefined }), '0.3.0')).toEqual({ state: 'byItself', to: '0.3.0' })
     expect(workerUpdateOf(worker({ release: '0.3.0' }), '0.3.0')).toBeUndefined()
@@ -36,7 +36,7 @@ describe('a worker’s update', () => {
     // Not knowing either release, nothing is said.
     expect(workerUpdateOf(worker(), null)).toBeUndefined()
     expect(workerUpdateOf(worker({ release: undefined }), '0.3.0')).toBeUndefined()
-    // Where it doesn't say, its home does: one it serves a version behind is behind.
+    // Where it doesn't say, its workspace does: one it serves a version behind is behind.
     expect(workerUpdateOf(worker({ release: undefined, behind: 'worker' }), '0.3.0')).toEqual({ state: 'offer', to: '0.3.0' })
     expect(workerUpdateOf(worker({ release: undefined, behind: 'worker' }), null)).toBeUndefined()
     // One it turns away for its release, offline: its reach says to update it, and nothing says it again.
@@ -44,7 +44,7 @@ describe('a worker’s update', () => {
   })
 
   // hermes-box's said "Getting 0.3.4" while it only waited, and never what it waited for.
-  it('waits, never says it is being got, while something runs there, and says what of its home’s it waits for', () => {
+  it('waits, never says it is being got, while something runs there, and says what of its workspace’s it waits for', () => {
     const waiting = worker({ update: { state: 'waiting', for: [{ taskId: 'tsk_1', title: 'Worker row load', why: 'commands' }] } })
     expect(workerUpdateOf(waiting, '0.3.4')).toEqual({
       state: 'afterTask',
@@ -64,11 +64,11 @@ describe('a worker’s update', () => {
     })
   })
 
-  it('follows what its home says of an update asked for', () => {
+  it('follows what its workspace says of an update asked for', () => {
     expect(workerUpdateOf(worker({ update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'running', to: '0.3.0', step: 'getting' })
     expect(workerUpdateOf(worker({ busy: true, task, update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'afterTask', to: '0.3.0' })
     expect(workerUpdateOf(worker({ connected: false, update: { state: 'asked' } }), '0.3.0')).toEqual({ state: 'whenOnline', to: '0.3.0' })
-    // Its updater restarts it: gone from its home meanwhile.
+    // Its updater restarts it: gone from its workspace meanwhile.
     expect(workerUpdateOf(worker({ connected: false, update: { state: 'started' } }), '0.3.0')).toEqual({
       state: 'running',
       to: '0.3.0',
@@ -90,7 +90,7 @@ describe('a worker’s update', () => {
       message: updateText.noneNewer,
     })
     expect(workerUpdateOf(worker({ release: '0.3.0', update: { state: 'current' } }), '0.3.0')).toBeUndefined()
-    // Refused by its home: why, until it's asked again.
+    // Refused by its workspace: why, until it's asked again.
     expect(workerUpdateOf(worker(), '0.3.0', 'It can’t be asked')).toEqual({ state: 'failed', to: '0.3.0', message: 'It can’t be asked' })
   })
 
@@ -137,7 +137,7 @@ describe('the rows', () => {
     })
   })
 
-  it('say the window’s home’s update as Settings runs it, asking first where its restart stops tasks', () => {
+  it('say the window’s workspace’s update as Settings runs it, asking first where its restart stops tasks', () => {
     const onUpdate = vi.fn()
     const onAsk = vi.fn()
     const base = { name: 'runner-1', newest: '0.3.0', onUpdate, onCancelUpdate: vi.fn(), asking: false, onAsk }

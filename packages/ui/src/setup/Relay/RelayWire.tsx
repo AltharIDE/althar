@@ -4,7 +4,7 @@ import { Spinner } from '../../primitives/Spinner/Spinner'
 import s from './RelayWire.module.css'
 
 /*
- * The relay, drawn as Connect a home draws a connection: this computer, Althar's relay and your phone (a worker, at Add
+ * The relay, drawn as Connect a workspace draws a connection: this computer, Althar's relay and your phone (a worker, at Add
  * a worker's foot) on a dotted board, joined by lines drawn as the link stands. Pencilled while it isn't on; marching
  * from the computer while it links; inked, with work travelling along both lines, once it's on; broken where it stopped, in the danger colour where
  * another computer took its place with a copy of its key. As a card's head (`card`), a band's picture (`band`) or a

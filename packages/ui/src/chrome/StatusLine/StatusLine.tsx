@@ -31,7 +31,7 @@ export type StatusItem =
       readonly phase: RunPhase
       /** Where it answers, once it does. */
       readonly url?: string
-      /** The worker it runs on, where it isn't the home: said in place of an address, which there is none of here to read. */
+      /** The worker it runs on, where it isn't the workspace: said in place of an address, which there is none of here to read. */
       readonly on?: string
       /** How it ended, where it failed: its exit code. */
       readonly code?: number | null

@@ -12,7 +12,7 @@ vi.mock('node:fs/promises', async (original) => ({
 
 const origin = 'https://home.example:6769'
 const path = '/etc/althar/approvals.json'
-const manifest = { version: 1, homeId: 'home_' + '1'.repeat(32), origin, credentials: [] }
+const manifest = { version: 1, workspaceId: 'home_' + '1'.repeat(32), origin, credentials: [] }
 const directory = { uid: 0, mode: 0o755, isDirectory: () => true }
 const file = { uid: 0, mode: 0o644, size: 200, isFile: () => true }
 const handle = { stat: vi.fn(), readFile: vi.fn(), close: vi.fn() }
@@ -23,7 +23,8 @@ beforeEach(() => {
   vi.mocked(lstat).mockResolvedValue(directory as Awaited<ReturnType<typeof lstat>>)
   vi.mocked(open).mockResolvedValue(handle as unknown as Awaited<ReturnType<typeof open>>)
   handle.stat.mockResolvedValue(file)
-  handle.readFile.mockResolvedValue(Buffer.from(JSON.stringify(manifest)))
+  // As its administrator writes it: the workspace's id under the key it was written with, `homeId`.
+  handle.readFile.mockResolvedValue(Buffer.from(JSON.stringify({ version: 1, homeId: manifest.workspaceId, origin, credentials: [] })))
   handle.close.mockResolvedValue(undefined)
 })
 

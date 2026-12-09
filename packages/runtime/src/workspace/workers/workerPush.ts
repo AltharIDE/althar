@@ -7,7 +7,7 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { makeKeyedLock } from '../../kit/background/keyedLock'
-import { GitFailed, NotHome } from '../../kit/errors/errors'
+import { GitFailed, NotInWorkspace } from '../../kit/errors/errors'
 import { committerIdentity } from '../../kit/git/commitIdentity'
 import { commitsOf, git, gitOutcome, gitSignInFor, gitWith, PUSHED, pushTo } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
@@ -18,21 +18,21 @@ import { taskWorker } from '../../store/plans/workerExecution'
 import { workerCalled } from './workerRun'
 
 /*
- * A task whose lead works on a worker has its work there: the worker's checkout is the task's own copy of it. Before the home
+ * A task whose lead works on a worker has its work there: the worker's checkout is the task's own copy of it. Before the workspace
  * ships, merges or pushes the task, settles a conflict round on it, moves it, or pushes its lead's commits as a turn ends,
- * the worker sends its commits the home doesn't have, as a git bundle over its own connection, and the home fetches them
- * into its worktree: nothing of the work is copied home any other way, and nothing goes to the code host on the way
+ * the worker sends its commits the workspace doesn't have, as a git bundle over its own connection, and the workspace fetches them
+ * into its worktree: nothing of the work is copied workspace any other way, and nothing goes to the code host on the way
  * (ADR-103, 8 Dec 2026). The branch the pull request follows goes up after what holds it (Held for Ship, the person's word,
  * the pull request's own source) from the computer that owns the work: the folder its worker keeps for the task, with the
- * sign-in the home lends (`pushTaskTo`), or the home's copy where the worker keeps none.
+ * sign-in the workspace lends (`pushTaskTo`), or the workspace's copy where the worker keeps none.
  */
 
 /**
- * Where the home fetches what a worker sent into, before its worktree moves there: a remote's ref, as what is on the host
+ * Where the workspace fetches what a worker sent into, before its worktree moves there: a remote's ref, as what is on the host
  * already is someone else's, so crediting never rewrites it (connections/codeHosts/credit.ts) into commits the host hasn't.
  */
 const FROM_WORKER = 'refs/remotes/althar-worker/'
-/** Where the home keeps what its own copy had that the worker's work moved past, so nothing of it is lost. */
+/** Where the workspace keeps what its own copy had that the worker's work moved past, so nothing of it is lost. */
 const LEFT_HERE = 'refs/althar/left/'
 
 interface TaskFolder {
@@ -44,12 +44,12 @@ interface TaskFolder {
 }
 
 /** Why a task's latest send from its worker failed, by task, in the words its card says: until one goes. */
-const failed = new Map<string, NotHome>()
+const failed = new Map<string, NotInWorkspace>()
 
 /** Why the task's last send from its worker failed, where it did: what its card says, beside Try again. */
-export const pushFailedOf = (taskId: string): NotHome | undefined => failed.get(taskId)
+export const pushFailedOf = (taskId: string): NotInWorkspace | undefined => failed.get(taskId)
 
-/** The commits the home has of a task's repository that the worker may share, so only what it hasn't comes. */
+/** The commits the workspace has of a task's repository that the worker may share, so only what it hasn't comes. */
 const knownIn = (folder: TaskFolder) =>
   Effect.map(
     commitsOf(folder.worktree, [
@@ -63,7 +63,7 @@ const knownIn = (folder: TaskFolder) =>
   )
 
 /**
- * What the home has of what a task's folder on its worker may be at, by the home's worktree: its own head, the last it took
+ * What the workspace has of what a task's folder on its worker may be at, by the workspace's worktree: its own head, the last it took
  * from there, and what it pushed of the branch. Its worker brings a folder at one of them, or at one the send builds on, in
  * place, and sets aside anything else it has first.
  */
@@ -106,7 +106,7 @@ const keptAs = (
   })
 
 /**
- * What the home's copy has that isn't committed, kept as two commits on its head: what is staged, as its own index has it,
+ * What the workspace's copy has that isn't committed, kept as two commits on its head: what is staged, as its own index has it,
  * and what is in its files, tracked or not (what git ignores aside). Fails where git can't make either, so the copy isn't
  * moved over what couldn't be kept.
  */
@@ -127,10 +127,10 @@ const keptFiles = (worktree: string) =>
   })
 
 /**
- * The home's worktree moved to what its worker sent: its commits fetched from the bundle it sent (or there already), then
- * its branch and files set there. What the home's copy had of its own that the worker's didn't (commits only here, what is
+ * The workspace's worktree moved to what its worker sent: its commits fetched from the bundle it sent (or there already), then
+ * its branch and files set there. What the workspace's copy had of its own that the worker's didn't (commits only here, what is
  * staged here, and what its files have, tracked or not) is kept under `refs/althar/left/` first, never lost; where it can't
- * be kept, nothing moves. Nothing is published by it: the branch goes up from the home's copy, as a task's that works here
+ * be kept, nothing moves. Nothing is published by it: the branch goes up from the workspace's copy, as a task's that works here
  * does.
  */
 const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly bundle: string | null }) =>
@@ -162,11 +162,11 @@ const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly b
     yield* git(folder.worktree, 'reset', '--hard', '--quiet', at)
   })
 
-/** One send of a task's work home at a time: two would fetch and move the same worktree at once. */
+/** One send of a task's work back at a time: two would fetch and move the same worktree at once. */
 const sending = makeKeyedLock()
 
 /**
- * A task's work on its worker sent from there and taken into the home's worktree: null where it came, or the task works
+ * A task's work on its worker sent from there and taken into the workspace's worktree: null where it came, or the task works
  * here; else why not, said on its card until one comes (`pushFailedOf`). One at a time for a task, whoever asks.
  */
 export const fromWorker = (taskId: string) =>
@@ -181,13 +181,13 @@ export const fromWorker = (taskId: string) =>
       const folders = yield* sql<TaskFolder>`
       SELECT w.path AS worktree, w.branch, w.project_id, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base,
         w.base_commit
-      FROM workspaces w
+      FROM folders w
       JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state <> 'cleaned'
       ORDER BY b.created_at, b.rowid`
-      const said = (projectId: string, why: NotHome['why'], words = '') =>
+      const said = (projectId: string, why: NotInWorkspace['why'], words = '') =>
         Effect.gen(function* () {
-          const refused = new NotHome({
+          const refused = new NotInWorkspace({
             taskId,
             name: workerCalled(workers, projectId, workerId),
             why,
@@ -219,19 +219,19 @@ export const fromWorker = (taskId: string) =>
             `It came from there, but this computer couldn’t take it in: ${taken.failure.reason ?? taken.failure.stderr}`,
           )
       }
-      // Come home: what its card said of the last send that didn't is past.
+      // Come back: what its card said of the last send that didn't is past.
       if (failed.delete(taskId)) yield* Effect.ignore(touchCard(taskId))
       return null
     }),
   )
 
-/** Refused where a task's worker couldn't send its work (`fromWorker`): nothing goes out of the home's copy behind it. */
-export const homeFirst = (taskId: string) =>
+/** Refused where a task's worker couldn't send its work (`fromWorker`): nothing goes out of the workspace's copy behind it. */
+export const backFirst = (taskId: string) =>
   Effect.flatMap(fromWorker(taskId), (refused) => (refused === null ? Effect.void : Effect.fail(refused)))
 
 /**
  * A worker's push refused for how it reached the host, not for what it pushed: its network, or, with nothing lent, its own
- * sign-in there. The home's git, which reaches it as the person's own, pushes the same commits instead.
+ * sign-in there. The workspace's git, which reaches it as the person's own, pushes the same commits instead.
  */
 const unreachedFrom = (failed: GitFailed, lent: boolean) => {
   const why = pushFailureOf(failed)?.why
@@ -241,10 +241,10 @@ const unreachedFrom = (failed: GitFailed, lent: boolean) => {
 
 /**
  * Pushes a task's branch to its code host from the computer that owns its work (ADR-103): from its folder on its worker,
- * where the worker keeps one, with the sign-in the home lends (the connection's, or the home git's own), the commit brought
- * there first where the home made it; with nothing to lend, as the worker's own git signs in there. Else, from the home's
- * copy, as `pushTo` does: where the worker keeps no folder, can't be reached, or can't reach the host. The home's copy has
- * all of the work by now (`homeFirst`), so what goes up from here is the same commits. Refused there for what it pushed, it
+ * where the worker keeps one, with the sign-in the workspace lends (the connection's, or the workspace git's own), the commit brought
+ * there first where the workspace made it; with nothing to lend, as the worker's own git signs in there. Else, from the workspace's
+ * copy, as `pushTo` does: where the worker keeps no folder, can't be reached, or can't reach the host. The workspace's copy has
+ * all of the work by now (`backFirst`), so what goes up from here is the same commits. Refused there for what it pushed, it
  * fails as git's push here would, with git's words.
  */
 export const pushTaskTo = (
@@ -288,6 +288,6 @@ export const pushTaskTo = (
       const failed = new GitFailed({ args: ['push', target.url, `${resolved}:refs/heads/${onto}`], cwd, stderr: went.failure.said })
       if (!unreachedFrom(failed, lent !== null)) return yield* failed
     }
-    yield* Effect.logWarning('A task’s branch goes up from the home: its worker couldn’t push it', went.failure.said)
+    yield* Effect.logWarning('A task’s branch goes up from the workspace: its worker couldn’t push it', went.failure.said)
     return yield* here
   })

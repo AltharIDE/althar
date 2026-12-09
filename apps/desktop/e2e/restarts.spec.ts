@@ -23,7 +23,7 @@ import { launch, openFirstProject, shown, startTask, still } from './support'
 const CARRIED = 'Carried on after Althar restarted.'
 const CRASHED = 'Althar stopped unexpectedly twice while this step ran.'
 
-/** Runs `read` on the store in `home`, once the app has quit. */
+/** Runs `read` on the store in `workspace`, once the app has quit. */
 const inStore = <A>(home: string, read: (store: DatabaseSync) => A): A => {
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
   try {
@@ -33,7 +33,7 @@ const inStore = <A>(home: string, read: (store: DatabaseSync) => A): A => {
   }
 }
 
-/** What the store in `home` says of the restarts: the launches with no end recorded, the lines carrying the step on, and the calls on the person. */
+/** What the store in `workspace` says of the restarts: the launches with no end recorded, the lines carrying the step on, and the calls on the person. */
 const restarts = (home: string) =>
   inStore(home, (store) => ({
     unended: store.prepare('SELECT count(*) AS n FROM runtime_instances WHERE ended_at IS NULL').get()?.n,

@@ -48,9 +48,9 @@ const made = (projectId: ProjectId, title: string, more: { description?: string;
       ...more,
     })
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string; slug: string }>`
-      SELECT w.path, k.slug FROM workspaces w JOIN tasks k ON k.id = w.task_id WHERE w.task_id = ${created.taskId}`
-    return { ...created, path: workspace?.path ?? '', slug: workspace?.slug ?? '' }
+    const [folder] = yield* sql<{ path: string; slug: string }>`
+      SELECT w.path, k.slug FROM folders w JOIN tasks k ON k.id = w.task_id WHERE w.task_id = ${created.taskId}`
+    return { ...created, path: folder?.path ?? '', slug: folder?.slug ?? '' }
   })
 
 const leadOf = (projectId: ProjectId, task: { readonly taskId: string; readonly threadId: string }): ToolAccess => ({

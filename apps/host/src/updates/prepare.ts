@@ -19,17 +19,17 @@ export const assertManagedProgram = async (root: string, entry: string, info: Re
   if (transaction?.phase === 'recovery-required')
     throw updateError(
       'UpdateRecoveryRequired',
-      'The managed home requires update recovery. Install a corrected release before starting it.',
+      'The managed workspace requires update recovery. Install a corrected release before starting it.',
     )
   if (purpose === 'prepare' ? transaction?.phase !== 'migrating' : transaction !== undefined && transaction.phase !== 'starting')
-    throw updateError('UpdateBusy', 'The update journal has not authorized this program to open the home.')
+    throw updateError('UpdateBusy', 'The update journal has not authorized this program to open the workspace.')
   const release = await readRelease(installation, purpose === 'prepare' ? (transaction?.to ?? '') : installation.state.active)
   if (
     (await fs.realpath(entry)) !== (await fs.realpath(join(release.folder, 'dist/althar-host.js'))) ||
     release.info.version !== info.version ||
     !compatible(release.info, info)
   )
-    throw updateError('UpdateRecoveryRequired', 'Start this home through its managed service and selected release.')
+    throw updateError('UpdateRecoveryRequired', 'Start this workspace through its managed service and selected release.')
   return installation
 }
 
@@ -68,9 +68,9 @@ export const prepareCandidate = (options: HostOptions, entry: string, info: Rele
         }),
       )
       const sql = Context.get(context, SqlClient.SqlClient)
-      const [home] = yield* sql<{ id: string }>`SELECT id FROM runtime_homes WHERE singleton = 1`
-      if (home?.id !== installation.config.homeId)
-        return yield* updateError('UpdateRecoveryRequired', 'The migrated database is not the expected home.')
-      return { homeId: home.id }
+      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM runtime_workspaces WHERE singleton = 1`
+      if (workspace?.id !== installation.config.workspaceId)
+        return yield* updateError('UpdateRecoveryRequired', 'The migrated database is not the expected workspace.')
+      return { workspaceId: workspace.id }
     }),
   )

@@ -58,7 +58,7 @@ const windowAt = (
 
 const AT = { x: 120, y: 80, width: 1280, height: 840 }
 
-describe('a home’s window taking another’s place', () => {
+describe('a workspace’s window taking another’s place', () => {
   it('shows where the other was, at its size, in front, before the other hides', () => {
     const local = windowAt('local', AT)
     const studio = windowAt('studio', { x: 0, y: 0, width: 900, height: 600 })

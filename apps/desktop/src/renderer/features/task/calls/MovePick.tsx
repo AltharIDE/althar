@@ -15,11 +15,11 @@ export interface MovePickProps {
   /** Where it moves, and the model it can't run there, by name. */
   readonly place: string
   readonly model: string
-  /** The home's agents: the lead's own is the one offered. */
+  /** The workspace's agents: the lead's own is the one offered. */
   readonly agents: ReadonlyArray<AgentStatus>
   /** The lead's agent, on the first model the place offers, where it said; none picked where it didn't. */
   readonly start: Choice
-  /** The worker it moves to; none for the home, whose models the picker offers as they are. */
+  /** The worker it moves to; none for the workspace, whose models the picker offers as they are. */
   readonly worker?: PickOn | undefined
   readonly projectId: string
   readonly onMove: (choice: Choice) => void

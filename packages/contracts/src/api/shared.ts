@@ -13,7 +13,7 @@ import { SettingChangeCard } from '../settings/settings'
 export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
   /** What kind of failure: the runtime's error tag, such as `NotARepository` or `SessionFailed`. */
   reason: Schema.String,
-  /** What went wrong, in the home's words: what a client already released shows, and one of this release where it knows no `code`. */
+  /** What went wrong, in the workspace's words: what a client already released shows, and one of this release where it knows no `code`. */
   message: Schema.String,
   /** Its own kind within the reason, where it has one: why a merge couldn't happen (`conflicts`). */
   why: Schema.optional(Schema.String),
@@ -25,7 +25,7 @@ export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
   runtimeVersion: Schema.optional(Schema.Int),
   /**
    * What went wrong as a code, with the facts its words need, which a client says in its own words (`errorWords`):
-   * left out by a home from before codes, and for what has none yet, which a client says by `message`.
+   * left out by a workspace from before codes, and for what has none yet, which a client says by `message`.
    */
   code: Schema.optional(HeardCode),
 }) {}
@@ -34,7 +34,10 @@ export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
 export const CommandId = Schema.String.check(Schema.isPattern(/^cmd_[0-9a-f]{32}$/))
 export type CommandId = typeof CommandId.Type
 
-/** A position in the store's change feed. Events after it are the ones a client hasn't seen. */
+/**
+ * Where a read or a change stands in the workspace's one order of its changes, to tell which of two came after. A client
+ * watches again from its places in the workspace's logs (`FeedPosition`), never from this.
+ */
 export const Cursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 /** What a project does when an agent reaches its usage limit: moves the work on to the next free agent, waits for the reset, or asks the person. */
@@ -55,7 +58,7 @@ export type OtherTask = typeof OtherTask.Type
 
 /**
  * A step of git's a checkout is in the middle of (ADR-091): a merge, a rebase, a cherry-pick, a revert, or patches being applied
- * (`am`). Open: a newer home may name another.
+ * (`am`). Open: a newer workspace may name another.
  */
 export const CheckoutMidway = OpenLiterals(['merge', 'rebase', 'cherry-pick', 'revert', 'am'], 'unknown')
 export type CheckoutMidway = typeof CheckoutMidway.Type
@@ -66,7 +69,7 @@ export type CheckoutMidway = typeof CheckoutMidway.Type
  * (`changes`): what isn't committed in it, as they chose to wait for it; the
  * step of git's it is in the middle of, finished (`midway`); or files git
  * doesn't track there, which the task's branch has and git won't switch
- * over, moved or removed (`overwrites`, DEV-322). A home before DEV-322 sends
+ * over, moved or removed (`overwrites`, DEV-322). A workspace before DEV-322 sends
  * neither, and a client before it reads both as changes to commit.
  */
 export const CheckoutWait = Schema.Union([
@@ -96,7 +99,7 @@ export const CheckoutAsk = Schema.Struct({
   base: Schema.String,
   /**
    * For changes: the files git doesn't track there, which stay as they are: how many, and the top-level folders most of them
-   * are in, the most first, none where they are spread out. Absent where there are none, and from a home before DEV-322,
+   * are in, the most first, none where they are spread out. Absent where there are none, and from a workspace before DEV-322,
    * whose `files` has them among the rest.
    */
   untracked: Schema.optional(Schema.Struct({ count: Schema.Int, folders: Schema.Array(Schema.String) })),
@@ -108,7 +111,7 @@ export type CheckoutAsk = typeof CheckoutAsk.Type
 /** What moving a running task did: moved; waiting, and why; or asking first, about the checkout as it was seen. */
 /** A preset's parts (a task is a conversation plus parts, "Presets"): only a start; the parts are what a task has. */
 export const PresetParts = Schema.Struct({
-  workspace: Schema.Literals(['copy', 'worktree', 'local']),
+  folder: Schema.Literals(['copy', 'worktree', 'local']),
   checked: Schema.Literals(['before', 'after', 'none']),
   /** How it ends; absent, as the project's "How a task ends" says. */
   end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
@@ -798,7 +801,7 @@ export const AgentTextItem = Schema.Struct({
 })
 
 /**
- * Where the person gave an answer: over which kind of client (their window, a device they paired, the home's socket, as
+ * Where the person gave an answer: over which kind of client (their window, a device they paired, the workspace's socket, as
  * a window on another computer reaches it, or the command line's own task), and from which device, by its id and the
  * name it was paired by. A client says where only of an answer given elsewhere than itself.
  */
@@ -835,7 +838,7 @@ export const ToolCallItem = Schema.Struct({
     declinedWhy: Schema.optional(Schema.String),
     /**
      * For a call that asked the person: where they answered it. Absent where Althar's rules or the lead did, and from
-     * homes before 7 Dec 2026, or for a call answered before then, which said nothing of where.
+     * workspaces before 7 Dec 2026, or for a call answered before then, which said nothing of where.
      */
     answeredFrom: Schema.optional(AnsweredFrom),
     /** The agent asking the person something: its question stands in the thread in its place. */
@@ -954,7 +957,7 @@ export const QuestionItem = Schema.Struct({
     state: Schema.Literals(['open', 'answered', 'withdrawn']),
     answers: Schema.NullOr(Schema.Record(Schema.String, FieldAnswer)),
     /**
-     * Answered: where the person answered it. Absent where Althar did, and from homes before 7 Dec 2026, or for a question
+     * Answered: where the person answered it. Absent where Althar did, and from workspaces before 7 Dec 2026, or for a question
      * answered before then, which said nothing of where.
      */
     answeredFrom: Schema.optional(AnsweredFrom),
@@ -1000,8 +1003,8 @@ export const NoticeItem = Schema.Struct({
      * back, a line across the thread (ADR-056); the agent's context compacted,
      * a line with its summary behind it; or its turn interrupted by the person.
      * What was brought in from another tool, and where from, is Althar's own
-     * line (`brought`, workspaces-and-runs, "Bringing in other tools' work").
-     * One a newer home draws that this client doesn't know is `unknown`, drawn
+     * line (`brought`, folders-and-runs, "Bringing in other tools' work").
+     * One a newer workspace draws that this client doesn't know is `unknown`, drawn
      * as Althar's own line.
      */
     role: Schema.optional(OpenLiterals(['aside', 'relayed', 'folder', 'compacted', 'interrupted', 'brought'], 'unknown')),
@@ -1050,7 +1053,7 @@ export const NoticeItem = Schema.Struct({
       Schema.Struct({
         /**
          * A change started, shipped, merged, kept together with another, or dropped; or a helper its lead started (ADR-087).
-         * One a newer home draws that this client doesn't know is `unknown`: the line is drawn as Althar's own.
+         * One a newer workspace draws that this client doesn't know is `unknown`: the line is drawn as Althar's own.
          */
         kind: OpenLiterals(['new_change', 'shipped', 'merged', 'joined', 'dropped', 'helper'], 'unknown'),
         name: Schema.String,
@@ -1323,7 +1326,7 @@ export type PlanStep = typeof PlanStep.Type
 
 export const WorkerPlanRequirements = Schema.Struct({
   repositoryCount: Schema.Int,
-  homeOnly: Schema.Boolean,
+  workspaceOnly: Schema.Boolean,
   readOnly: Schema.Boolean,
 })
 export type WorkerPlanRequirements = typeof WorkerPlanRequirements.Type
@@ -1390,7 +1393,7 @@ export const Queued = Schema.Struct({
    */
   held: Schema.optional(PlacesWhy),
   /**
-   * Waits for the home's worker its accepted plan placed it on, by name: the worker runs one task at a time, and runs
+   * Waits for the workspace's worker its accepted plan placed it on, by name: the worker runs one task at a time, and runs
    * another now. Nothing of this computer's holds it, so `busy` and `holders` are that worker's.
    */
   worker: Schema.optional(Schema.String),
@@ -1657,7 +1660,7 @@ export const TaskCard = Schema.Struct({
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
   /**
    * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
-   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   * or from an older workspace. A move to the home drops it, whatever the worker still holds.
    */
   workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
@@ -1678,9 +1681,9 @@ export const TaskCard = Schema.Struct({
       end: Schema.NullOr(TaskEnd),
       /** Where it works (ADR-091); absent for a worktree, as a review's. */
       worksIn: Schema.optional(WorksIn),
-      /** Facts the home reads before offering a worker for the lead. Absent on earlier homes. */
+      /** Facts the workspace reads before offering a worker for the lead. Absent on earlier workspaces. */
       workerRequirements: Schema.optional(WorkerPlanRequirements),
-      /** Where it runs once it starts, as chosen before (PlacePlan): a worker or any free one; absent for the home. */
+      /** Where it runs once it starts, as chosen before (PlacePlan): a worker or any free one; absent for the workspace. */
       runsOn: Schema.optional(Schema.String),
       /** When that choice was made, as PlacePlan's `chosenAt` said: a window's own choice is through once this reaches it. */
       runsOnChosenAt: Schema.optional(Schema.Number),
@@ -1693,7 +1696,7 @@ export const TaskCard = Schema.Struct({
       /**
        * A line under its review row the person should know: why its reviewer isn't the one planned, where Althar put another
        * on (that one's agent turned off, or it was the lead's own model), or what the planned one needs before it can review
-       * (its provider signed in again). Absent otherwise, and from an older home.
+       * (its provider signed in again). Absent otherwise, and from an older workspace.
        */
       reviewerNote: Schema.optional(Schema.String),
       /** The task working Local now, which it would wait for there; null where Local is free. */
@@ -1852,11 +1855,11 @@ export const TaskCard = Schema.Struct({
    */
   conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
   /**
-   * Its lead's last work on its worker hasn't come home, and the worker still has it: why, in a sentence. Nothing of it
-   * ships, merges or is pushed, nor its folder removed, until it has. Without it, the home's copy is all of its work, or
-   * all of it there will be (a home of the release before never says).
+   * Its lead's last work on its worker hasn't come back, and the worker still has it: why, in a sentence. Nothing of it
+   * ships, merges or is pushed, nor its folder removed, until it has. Without it, the workspace's copy is all of its work, or
+   * all of it there will be (a workspace of the release before never says).
    */
-  notHome: Schema.optional(Schema.NullOr(Schema.String)),
+  notInWorkspace: Schema.optional(Schema.NullOr(Schema.String)),
   /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
@@ -1959,7 +1962,7 @@ export const RunItem = Schema.Struct({
     ref: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.Literals(['branch', 'pull_request']), which: Schema.String }))),
     command: Schema.String,
     url: Schema.NullOr(Schema.String),
-    /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+    /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older workspace. */
     shown: Schema.optional(Schema.String),
     startedAt: Schema.String,
     /** It ended: by itself, with its exit code where known and its last line; or stopped. Null while it runs. */
@@ -2504,7 +2507,7 @@ export const ThreadItem = Schema.Union([
 ])
 export type ThreadItem = typeof ThreadItem.Type
 
-/** A thread's items as a client reads them: one of a kind a newer home has and this client doesn't know is left out. */
+/** A thread's items as a client reads them: one of a kind a newer workspace has and this client doesn't know is left out. */
 export const ThreadItems = KnownArray('kind', ThreadItem.members)
 
 /** How full an agent's context is: the tokens in it, and how many it holds. */
@@ -2587,7 +2590,7 @@ export const Launch = Schema.Struct({
   /** Where it runs, in words: the task's title, the default branch, or the branch it runs. */
   where: Schema.String,
   workerId: Schema.optional(Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/))),
-  /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+  /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older workspace. */
   shown: Schema.optional(Schema.String),
   /** The branch or pull request it runs a copy of, at a glance (feature/x, PR #12 · feature/x); none for the default branch or a task's. */
   branch: Schema.optional(Schema.NullOr(Schema.String)),

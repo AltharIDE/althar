@@ -63,7 +63,7 @@ export const text = {
   fresh: 'A new repository, on main',
   nameFirst: 'Name it first',
   chooseFresh: 'Choose where it goes…',
-  /** On another computer's home, where it goes is the home's usual place. */
+  /** On another computer's workspace, where it goes is the workspace's usual place. */
   freshOn: (home: string) => `Start it on ${home}`,
   connect: 'Connect',
   connectTracker: 'Connect a tracker',
@@ -155,7 +155,7 @@ export function SetupSide({
   onOpenProject,
   dropping,
   only,
-  homeName,
+  workspaceName,
   folderWay,
   minHeight = 196,
 }: {
@@ -174,11 +174,11 @@ export function SetupSide({
   /** Only where its code comes from, as the first run's step for it is: where it lives and its issues are steps of their own. */
   only?: 'source'
   /**
-   * Made on another computer's home: its name. Its code goes where that home
+   * Made on another computer's workspace: its name. Its code goes where that workspace
    * keeps code, so there's no choosing where; its folders are those it
    * found, in `folderWay`.
    */
-  homeName?: string
+  workspaceName?: string
   /** In place of the folders chosen: the consumer's own, as the first run's list of what this computer has. */
   folderWay?: ReactNode
   minHeight?: number
@@ -270,7 +270,7 @@ export function SetupSide({
           <SetupZone empty>
             <Icon name="create" size={18} />
             <Button size="small" icon="plus" onClick={onStartFresh} disabled={draft.name.trim() === ''}>
-              {draft.name.trim() === '' ? text.nameFirst : homeName === undefined ? text.chooseFresh : text.freshOn(homeName)}
+              {draft.name.trim() === '' ? text.nameFirst : workspaceName === undefined ? text.chooseFresh : text.freshOn(workspaceName)}
             </Button>
           </SetupZone>
         )
@@ -282,7 +282,7 @@ export function SetupSide({
             name={shown?.name ?? ''}
             where={shown?.where ?? ''}
             facts={text.fresh}
-            {...(madeNew === undefined && !creating && homeName === undefined ? { onChange: onStartFresh } : {})}
+            {...(madeNew === undefined && !creating && workspaceName === undefined ? { onChange: onStartFresh } : {})}
           />
         </SetupZone>
       )
@@ -333,8 +333,8 @@ export function SetupSide({
           onWay={setup.onWay}
           hosts={setup.hosts}
           minHeight={height + 40}
-          // A folder of the home's own, on another computer's.
-          {...(homeName === undefined ? {} : { text: { folderNote: `On ${homeName}` } })}
+          // A folder of the workspace's own, on another computer's.
+          {...(workspaceName === undefined ? {} : { text: { folderNote: `On ${workspaceName}` } })}
         >
           {body}
         </SetupWays>
@@ -395,7 +395,7 @@ export function SetupSide({
                   checked={home.value === 'here'}
                   onChoose={() => setup.onHome('here')}
                   mark={<Icon name="folder" size={15} />}
-                  title={text.here(homeName ?? device.this)}
+                  title={text.here(workspaceName ?? device.this)}
                   note={text.hereNote}
                 />
               </SetupPicks>

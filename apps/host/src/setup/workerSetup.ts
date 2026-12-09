@@ -9,7 +9,7 @@ import { request } from 'node:https'
 import { promisify } from 'node:util'
 
 import { signInCheck, startSignInFlow, type AgentDefinition, type AgentId, type SignInWay } from '@althar/provider-adapters'
-import { workerCodeOf } from '@althar/runtime/workerHome'
+import { workerCodeOf } from '@althar/runtime/workerWorkspace'
 import { newKey } from '@althar/transport-node'
 import { RelayWorkerName } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
@@ -24,10 +24,10 @@ import type { Progress } from '@althar/runtime/installs'
 import { checkHere, checkWorker, linkShipped, shippedSandbox, workerPath, type CheckSystem } from '../worker/workerCheck'
 import { installTools } from '../worker/workerTools'
 import {
-  homeDial,
+  workspaceDial,
   joinedWords,
   ownNetwork,
-  reachHome,
+  reachWorkspace,
   resultOf,
   unreachableWords,
   type Dial,
@@ -37,25 +37,25 @@ import {
 } from '../worker/workerReach'
 
 /*
- * A worker, set up from the window (ADR-103): a signed worker release, published beside the home's. Nobody types
+ * A worker, set up from the window (ADR-103): a signed worker release, published beside the workspace's. Nobody types
  * any of this. The window's SSH setup runs it on the worker (`bootstrap/ssh.sh`'s `worker-` operations), and a machine
  * without SSH runs `join` with a one-time code. Each prints JSON lines the window reads.
  *
  * - `install --program <release>`: points the worker's `current` program at the release it was just given, makes the
  *   worker's own P-256 key where it has none, and says its public key. The key never leaves the worker.
- * - `enroll --grant <base64url>`: what the home gave once it signed that key, written to the worker's folder; its
+ * - `enroll --grant <base64url>`: what the workspace gave once it signed that key, written to the worker's folder; its
  *   agents, every one Althar runs, each launched as it finds its program (worker/workerAgents.ts); and its services, started.
- * - `join --code <code>`: a code's way to the same, asking the home itself.
+ * - `join --code <code>`: a code's way to the same, asking the workspace itself.
  * - `agents`: which agents it has and which are signed in, kept where the worker reads it with its heartbeats.
  * - `sign-in --agent <id> --way <browser|device>`: the agent's own program first, where it isn't on the worker yet
- *   (adopted from a release here, or downloaded); then its own sign-in, as Althar runs it on a home, its steps said as
+ *   (adopted from a release here, or downloaded); then its own sign-in, as Althar runs it on a workspace, its steps said as
  *   JSON lines; a code pasted back comes in on stdin.
- * - `update`: the release its home names as the worker connects on another (`update-to`, kept by the worker), that
+ * - `update`: the release its workspace names as the worker connects on another (`update-to`, kept by the worker), that
  *   version exactly, signed by the key it was installed with: unpacked into a folder of its own and switched to while the
  *   worker runs no task, or at once where the person said to update anyway, and the worker started again on it. It comes
  *   as its base, without the agents' own programs, and readies those of the agents signed in here by its own commands
  *   (`prepare`) before the worker moves to it. A task that started while it got the release keeps it from switching: the
- *   release stays unpacked, and its home asks again once the worker is free. Nothing else runs it: no timer, no feed.
+ *   release stays unpacked, and its workspace asks again once the worker is free. Nothing else runs it: no timer, no feed.
  * - `prepare`: the programs of the agents signed in here, for this release: each adopted or downloaded. One that can't
  *   be is said, and the worker moves all the same; its check brings it later.
  * - The updater holds back a release that couldn't start here: it checks the new release's worker starts before moving
@@ -64,9 +64,9 @@ import {
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (worker/workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
  *   worker's service runs it (`althar-worker-check.service`), and the window's Check again runs it over SSH.
- * - `reach [--worker <id>] [--add <host:port>…]`: whether its home takes it at each address its enrollment names, each tried at once as
+ * - `reach [--worker <id>] [--add <host:port>…]`: whether its workspace takes it at each address its enrollment names, each tried at once as
  *   its own connection is made, and its own network with whether it is on Tailscale (worker/workerReach.ts): for the window's
- *   SSH setup, where the worker doesn't connect. `--add` gives it the addresses its home has now first, as a home that
+ *   SSH setup, where the worker doesn't connect. `--add` gives it the addresses its workspace has now first, as a workspace that
  *   moved or took up Tailscale since has; where that changes them, the worker tries them next, and its service is started
  *   where it isn't running, never started again where it is: it may hold runs it kept going. `--worker`: the worker the
  *   window asks about; where this computer is enrolled as another now, nothing is tried, written or started.
@@ -75,9 +75,9 @@ import {
  * - `tools <name@version>…`: what a project needs that the worker installs itself (worker/workerTools.ts), before its setup.
  * - `version`: the release it is, for its packaging to check.
  *
- * A worker's own release runs these as `althar-worker.js <command>` (worker.ts); a home's, as `althar-host worker
+ * A worker's own release runs these as `althar-worker.js <command>` (worker.ts); a workspace's, as `althar-host worker
  * <command>`, for workers installed from it before workers had a release of their own. Taking a worker off its
- * computer is its native program's (`althar-worker uninstall`, apps/worker/src/uninstall.rs), which the home starts
+ * computer is its native program's (`althar-worker uninstall`, apps/worker/src/uninstall.rs), which the workspace starts
  * when the person removes it.
  */
 
@@ -89,7 +89,7 @@ const unitsFolder = (env: NodeJS.ProcessEnv = process.env) => join(env.XDG_CONFI
 const SERVICE = 'althar-worker.service'
 /** Its check, as a unit of its own: started each time the worker's service starts. */
 const CHECK_SERVICE = 'althar-worker-check.service'
-/** Its update, which the worker starts as its home asks (apps/worker's update.rs). */
+/** Its update, which the worker starts as its workspace asks (apps/worker's update.rs). */
 const UPDATE_SERVICE = 'althar-worker-update.service'
 /** The hourly timer releases before this one updated on: removed where it's still there (`dropTimer`). */
 const OLD_TIMER = 'althar-worker-update.timer'
@@ -147,7 +147,7 @@ const shellQuoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 
 /**
  * Each agent the release `current` names has the program of, as a small program of its own, as `agents.conf` names it:
- * the launch Althar gives it on a home. An update runs it from the release before, for the release it moves to.
+ * the launch Althar gives it on a workspace. An update runs it from the release before, for the release it moves to.
  */
 const writeAgents = async (folder: string, current: string) => {
   const releases = [...new Set([await fs.realpath(running()), await fs.realpath(current)])]
@@ -157,7 +157,7 @@ const writeAgents = async (folder: string, current: string) => {
   await privateDirectory(programs, true)
   const lines: string[] = [join(folder, 'workspaces')]
   const had = new Set(await fs.readdir(programs).catch(() => [] as string[]))
-  // Every agent, its program there or not yet: the home sees each the worker can run, and places a task only on one
+  // Every agent, its program there or not yet: the workspace sees each the worker can run, and places a task only on one
   // signed in and started by its check. Bringing a program later changes its launch, never this list.
   for (const agent of system.agents(await fs.realpath(current))) {
     had.delete(agent.id)
@@ -296,7 +296,7 @@ const WATCHED_EVERY_MS = 3_000
 
 /**
  * Whether the worker's service stays up once started again: still active a while after, systemd having started it again
- * on no exit of its own meanwhile. A worker that can't reach its home stays up, trying, so only one that can't run fails.
+ * on no exit of its own meanwhile. A worker that can't reach its workspace stays up, trying, so only one that can't run fails.
  */
 const staysUp = async () => {
   const shown = async () => {
@@ -346,7 +346,7 @@ export const withWorkerSystem = (given: Partial<WorkerSystem>) => {
 }
 
 /**
- * How a release runs its worker's setup commands: a worker's own release by its own entry; a home's release, which
+ * How a release runs its worker's setup commands: a worker's own release by its own entry; a workspace's release, which
  * workers were installed from before they had their own, as `althar-host worker …`.
  */
 const commandsOf = async (release: string): Promise<readonly [entry: string, ...rest: string[]]> =>
@@ -362,7 +362,7 @@ const renderUnits = (folder: string, program: string, [entry, ...rest]: Awaited<
   const node = [join(current, 'node', 'bin', 'node'), join(current, entry), ...rest].join(' ')
   return {
     // Each time it starts, its check runs again beside it: what an administrator let since (the sandbox's AppArmor rule,
-    // a kernel switch) is said to the home within seconds.
+    // a kernel switch) is said to the workspace within seconds.
     [SERVICE]: `[Unit]
 Description=Althar worker
 Wants=network-online.target
@@ -385,7 +385,7 @@ Description=Althar worker check
 Type=oneshot
 ExecStart=${node} check
 `,
-    // Its update, to the release its home names as it connects (`update`): started by the worker alone, never on a timer.
+    // Its update, to the release its workspace names as it connects (`update`): started by the worker alone, never on a timer.
     [UPDATE_SERVICE]: `[Unit]
 Description=Althar worker update
 
@@ -405,7 +405,7 @@ const writeUnits = async (folder: string, program: string) => {
 }
 
 /**
- * The hourly timer a release before this one updated the worker on, stopped and gone: its home brings it to its own
+ * The hourly timer a release before this one updated the worker on, stopped and gone: its workspace brings it to its own
  * release as it connects now. Run by its check, which each start of the worker runs on the release it moved to.
  */
 const dropTimer = async () => {
@@ -451,6 +451,7 @@ export const install = async (releaseFolder: string, out: (text: string) => void
   say(out, { step: 'key', state: 'done', publicKey, release: HOST_VERSION })
 }
 
+/** As a desktop of any release hands it: its workspace's id under the key it had before, `homeId`. */
 interface Grant {
   readonly homeId: string
   readonly workerId: string
@@ -458,7 +459,7 @@ interface Grant {
   readonly certificate: string
   readonly serverName: string
   readonly addresses: ReadonlyArray<string>
-  /** The home's names for its workers at Althar's relay, where its relay was on as it signed this worker. */
+  /** The workspace's names for its workers at Althar's relay, where its relay was on as it signed this worker. */
   readonly relays?: ReadonlyArray<string>
 }
 const isRelayName = Schema.is(RelayWorkerName)
@@ -479,11 +480,11 @@ const grantOf = (value: unknown): Grant => {
     !grant.addresses.every((one) => typeof one === 'string' && /^[A-Za-z0-9.:[\]_-]{1,270}$/u.test(one)) ||
     (grant.relays !== undefined && (!Array.isArray(grant.relays) || grant.relays.length > 8 || !grant.relays.every(isRelayName)))
   )
-    throw failed('InvalidRequest', 'That isn’t what a home gives a worker.')
+    throw failed('InvalidRequest', 'That isn’t what a workspace gives a worker.')
   return grant as Grant
 }
 
-/** What the home gave, written to the worker's folder; its agents and services set up and started. */
+/** What the workspace gave, written to the worker's folder; its agents and services set up and started. */
 export const enroll = async (raw: unknown, out: (text: string) => void, first: ReadonlyArray<string> = []) => {
   const grant = grantOf(raw)
   const folder = workerFolder()
@@ -492,9 +493,9 @@ export const enroll = async (raw: unknown, out: (text: string) => void, first: R
   if (key === undefined) throw failed('NoKey', 'Set the worker up again: it has no key yet.')
   const certificate = new X509Certificate(grant.certificate)
   if (!certificate.checkIssued(new X509Certificate(grant.authority)) || !certificate.checkPrivateKey(createPrivateKey(key)))
-    throw failed('WrongKey', 'The home signed another key than this worker’s.')
+    throw failed('WrongKey', 'The workspace signed another key than this worker’s.')
   say(out, { step: 'start', state: 'started' })
-  // Enrolled before, with another home or as another worker: what it kept of that one's runs stays apart, under its name.
+  // Enrolled before, with another workspace or as another worker: what it kept of that one's runs stays apart, under its name.
   const before = (await readPrivate(join(folder, 'enrollment'), 16384))?.toString('utf8').split('\n')
   if (before !== undefined && (before[0] !== grant.homeId || before[1] !== grant.workerId))
     await fs.rename(join(folder, 'journal'), join(folder, `journal-${before[1] ?? 'before'}`)).catch(() => undefined)
@@ -502,8 +503,8 @@ export const enroll = async (raw: unknown, out: (text: string) => void, first: R
   await writePrivate(join(folder, 'worker.pem'), grant.certificate, true)
   const addresses = [...new Set([...first, ...grant.addresses])]
   await writePrivate(join(folder, 'enrollment'), [grant.homeId, grant.workerId, grant.serverName, ...addresses].join('\n') + '\n', true)
-  // Its home's names at the relay, as its heartbeats would say them: where none of its addresses answers (a worker away
-  // from the home's network), its first connection goes there.
+  // Its workspace's names at the relay, as its heartbeats would say them: where none of its addresses answers (a worker away
+  // from the workspace's network), its first connection goes there.
   if (grant.relays !== undefined && grant.relays.length > 0)
     await writePrivate(join(folder, 'relays'), grant.relays.join('\n') + '\n', true)
   await privateDirectory(join(folder, 'journal'), true)
@@ -619,7 +620,7 @@ export const allowSandbox = async (out: (text: string) => void) => {
   if (!after.sandbox.starts) throw failed('SandboxStillFails', 'The sandbox still can’t start after that.')
 }
 
-/** A code's way to a grant: ask the home at each address it gave, trusting only the authority it carries. */
+/** A code's way to a grant: ask the workspace at each address it gave, trusting only the authority it carries. */
 export const join_ = async (code: string, name: string, out: (text: string) => void) => {
   const read = workerCodeOf(code)
   if (read === undefined) throw failed('InvalidRequest', 'That isn’t a worker code. Copy it again from Settings › Computers.')
@@ -670,20 +671,20 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
       heard = true
       if (answer.status !== 200) {
         const message = (answer.body as { message?: unknown }).message
-        throw failed('Refused', typeof message === 'string' ? message : 'The home refused this worker.')
+        throw failed('Refused', typeof message === 'string' ? message : 'The workspace refused this worker.')
       }
       say(out, { step: 'enroll', state: 'done' })
-      // The address that answered goes first: the home was there.
+      // The address that answered goes first: the workspace was there.
       await enroll(answer.body, out, [`${address.slice(0, at)}:${(answer.body as { port?: number }).port ?? ''}`])
-      // Enrolled at its home's enrollment port, which isn't the one its worker connects on: that one is tried as its own
-      // connection is, so a home whose firewall lets one through and not the other is said here, not left waiting.
+      // Enrolled at its workspace's enrollment port, which isn't the one its worker connects on: that one is tried as its own
+      // connection is, so a workspace whose firewall lets one through and not the other is said here, not left waiting.
       const joined = await reachWith(await enrolledAs())
       if (!joined.tried.some((one) => one.result === 'answered'))
         throw failed('JoinedUnreachable', joinedWords(joined.tried, (system.network ?? ownNetwork)()), 'connect')
       say(out, { step: 'connect', state: 'done' })
       return
     } catch (error) {
-      // Refused by its home, or joined and unable to connect: said as that, not as another address to try.
+      // Refused by its workspace, or joined and unable to connect: said as that, not as another address to try.
       if (error instanceof Error && 'code' in error && (error.code === 'Refused' || error.code === 'JoinedUnreachable')) throw error
       if (heard) answered ??= address
       tried.push({ address, result: heard ? 'answered' : resultOf(error) })
@@ -692,12 +693,12 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
   if (answered !== undefined)
     throw failed(
       'Unreachable',
-      `The home answered at ${answered}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
+      `The workspace answered at ${answered}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
     )
   throw failed('Unreachable', unreachableWords(tried, (system.network ?? ownNetwork)()))
 }
 
-/** What its enrollment keeps: the addresses its home gave it, and who it is to its home; none before it enrolled. */
+/** What its enrollment keeps: the addresses its workspace gave it, and who it is to its workspace; none before it enrolled. */
 const enrolledAs = async () => {
   const folder = workerFolder()
   const lines = (await readPrivate(join(folder, 'enrollment'), 16384))?.toString('utf8').split('\n') ?? []
@@ -713,8 +714,8 @@ const enrolledAs = async () => {
 
 /** Each address tried as its own connection is made, where it has what that takes; else as far as TCP. */
 const reachWith = async ({ addresses, identity }: Awaited<ReturnType<typeof enrolledAs>>) => {
-  const dial = system.dial ?? (identity === undefined ? undefined : homeDial(identity))
-  return { tried: await reachHome(addresses, dial === undefined ? {} : { dial }) }
+  const dial = system.dial ?? (identity === undefined ? undefined : workspaceDial(identity))
+  return { tried: await reachWorkspace(addresses, dial === undefined ? {} : { dial }) }
 }
 
 /** The most addresses an enrollment keeps. */
@@ -722,22 +723,22 @@ const MAX_ADDRESSES = 16
 const ADDRESS = /^[A-Za-z0-9.:[\]_-]{1,270}$/u
 
 /**
- * Whether its home takes it at each address its enrollment names, and its own network (worker/workerReach.ts). `add`: the
- * addresses its home has now, put first where it lacks them; the worker tries them as it tries its home next, and its service
+ * Whether its workspace takes it at each address its enrollment names, and its own network (worker/workerReach.ts). `add`: the
+ * addresses its workspace has now, put first where it lacks them; the worker tries them as it tries its workspace next, and its service
  * is started where it isn't running. One running isn't started again: it may hold runs it kept going.
  */
 export const reach = async (out: (text: string) => void, add: ReadonlyArray<string> = [], expected?: string) => {
   const enrolled = await enrolledAs()
-  if (enrolled.addresses.length === 0) throw failed('NotEnrolled', 'This worker isn’t enrolled with a home yet.', 'reach')
-  // Asked about one worker, and enrolled as another since, as with another home: nothing tried, written or started.
+  if (enrolled.addresses.length === 0) throw failed('NotEnrolled', 'This worker isn’t enrolled with a workspace yet.', 'reach')
+  // Asked about one worker, and enrolled as another since, as with another workspace: nothing tried, written or started.
   if (expected !== undefined && enrolled.lines[1] !== expected)
-    throw failed('OtherEnrollment', 'This computer is enrolled as another worker now, as with another home.', 'reach')
+    throw failed('OtherEnrollment', 'This computer is enrolled as another worker now, as with another workspace.', 'reach')
   const given = add.filter((one) => ADDRESS.test(one))
   const addresses = [...new Set([...given, ...enrolled.addresses])].slice(0, MAX_ADDRESSES)
   const refreshed = addresses.some((one) => !enrolled.addresses.includes(one))
   if (refreshed) {
     await writePrivate(join(workerFolder(), 'enrollment'), [...enrolled.lines.slice(0, 3), ...addresses].join('\n') + '\n', true)
-    // The worker reads them again as it tries its home next, so one running isn't started again: unconnected, it may hold
+    // The worker reads them again as it tries its workspace next, so one running isn't started again: unconnected, it may hold
     // runs it kept going, which a restart would end. One that isn't running is started, on them.
     await systemctl('start', SERVICE).catch(() => undefined)
   }
@@ -748,7 +749,7 @@ export const reach = async (out: (text: string) => void, add: ReadonlyArray<stri
 
 export const listAgents = async (out: (text: string) => void) => {
   const folder = workerFolder()
-  // The worker reads the file again with its heartbeats: the home hears of it within seconds, a task running or not.
+  // The worker reads the file again with its heartbeats: the workspace hears of it within seconds, a task running or not.
   const { agents: found } = await checkAgents(folder)
   say(out, { step: 'agents', state: 'done', agents: found })
 }
@@ -824,7 +825,7 @@ export const prepareAgents = async (release: string, out: (text: string) => void
   return missing
 }
 
-/** An agent's sign-in, as on a home: its steps said, a pasted code read from stdin; checked again once it ends. */
+/** An agent's sign-in, as on a workspace: its steps said, a pasted code read from stdin; checked again once it ends. */
 export const signIn = async (id: string, way: SignInWay, out: (text: string) => void) => {
   if (system.agents().find((one) => one.id === id) === undefined) throw failed('UnknownAgent', 'This worker has no such agent.')
   // Its own program first, where the worker hasn't it yet.
@@ -878,23 +879,23 @@ export const signIn = async (id: string, way: SignInWay, out: (text: string) => 
 }
 
 /**
- * The release its home named (`update-to`, which the worker keeps as its home asks: apps/worker's update.rs), got and moved
+ * The release its workspace named (`update-to`, which the worker keeps as its workspace asks: apps/worker's update.rs), got and moved
  * to: that version exactly, a worker release signed by the key the worker was installed with, into a folder of its own
- * (`bundle-<sha256>`, which nothing changes once it is there), and the worker started again on it. Its home names its own
- * release as the worker connects on another, so the two run one release; an older one, where the home is older, too.
- * Nothing runs it otherwise: no timer, no feed of newer releases. While a task runs here it says so and waits, its home
+ * (`bundle-<sha256>`, which nothing changes once it is there), and the worker started again on it. Its workspace names its own
+ * release as the worker connects on another, so the two run one release; an older one, where the workspace is older, too.
+ * Nothing runs it otherwise: no timer, no feed of newer releases. While a task runs here it says so and waits, its workspace
  * asking again once it's free, unless the person said to update anyway: then what runs here stops, and it moves now.
  */
 export const update = async (out: (text: string) => void, fetcher: typeof fetch = fetch) => {
   const folder = workerFolder()
   const asked = await askedRelease(folder)
-  // None named, as by an older home: nothing to move to.
+  // None named, as by an older workspace: nothing to move to.
   if (asked === undefined) return noUpdate(out)
   const program = programFolder()
   const current = await fs.realpath(join(program, 'current'))
   const keys = [(await fs.readFile(join(current, '.release-key'), 'utf8')).trim()]
   const installed = authenticateRelease(await fs.readFile(join(current, '.manifest')), keys, ARCH)
-  // The one installed: nothing to move to. A worker installed from a home’s release, before workers had their own, moves
+  // The one installed: nothing to move to. A worker installed from a workspace’s release, before workers had their own, moves
   // to the worker’s own of the same release.
   const on = installed.manifest.version
   if (asked.release === on && installed.manifest.product === 'worker') {
@@ -924,7 +925,7 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   } catch {
     return failure('ReleaseRejected', `Release ${asked.release} failed its check here, so the worker runs on ${on}.`)
   }
-  // One that couldn't start here, or didn't stay up, isn't tried again: its home names another once it updates.
+  // One that couldn't start here, or didn't stay up, isn't tried again: its workspace names another once it updates.
   if ((await readPrivate(join(folder, DID_NOT_START), 64).catch(() => null))?.toString('utf8').trim() === asked.release)
     return noUpdate(out, { held: asked.release, why: 'did-not-start' })
   const waiting = () => say(out, { step: 'update', state: 'waiting', version: asked.release })
@@ -944,7 +945,7 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
       missing = (await system.prepare(release)) ?? []
       return true
     } catch {
-      // Not moved to: the worker runs on as it was, and its home asks again as it next connects.
+      // Not moved to: the worker runs on as it was, and its workspace asks again as it next connects.
       failure('NotReady', 'The agents signed in here couldn’t be readied for the new release. The worker runs on as it was.')
       return false
     }
@@ -980,9 +981,9 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     await fs.rm(target, { recursive: true, force: true })
     return failure('DidNotStart', `Release ${asked.release} couldn’t start on this worker. The worker runs on as it was.`)
   }
-  // Getting it took a while, and its home may have started a task here meanwhile (it doesn't while it waits for this): the
+  // Getting it took a while, and its workspace may have started a task here meanwhile (it doesn't while it waits for this): the
   // worker isn't started again under one, unless the person said to update anyway. The release stays unpacked, and its
-  // home asks again once the worker is free. Anyway, what runs here stops first, and is seen stopped: else it runs on,
+  // workspace asks again once the worker is free. Anyway, what runs here stops first, and is seen stopped: else it runs on,
   // on the release it has, and the worker with it.
   if (asked.anyway) {
     if (!(await stopRuns())) return failure('NotStopped', `The work running there couldn’t be stopped, so the worker runs on ${on}.`)
@@ -1029,10 +1030,10 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   say(out, { step: 'update', state: 'done', version: asked.release, ...(missing.length > 0 ? { missing } : {}) })
 }
 
-/** Beside `signed-in`: the release its home last named (apps/worker's update.rs `ASKED`), and whether to move whatever runs. */
+/** Beside `signed-in`: the release its workspace last named (apps/worker's update.rs `ASKED`), and whether to move whatever runs. */
 const ASKED = 'update-to'
 
-/** The release its home named, where it named one. */
+/** The release its workspace named, where it named one. */
 const askedRelease = async (folder: string) => {
   const lines = ((await readPrivate(join(folder, ASKED), 128).catch(() => null))?.toString('utf8') ?? '').split('\n')
   const release = lines[0]?.trim() ?? ''
@@ -1040,7 +1041,7 @@ const askedRelease = async (folder: string) => {
 }
 
 /**
- * Where a release's worker manifest is: beside the home's on Althar's releases page, under its own tag, or under the
+ * Where a release's worker manifest is: beside the workspace's on Althar's releases page, under its own tag, or under the
  * address `release-base` names, for a lab's releases of its own.
  */
 const manifestAddress = async (folder: string, release: string) => {
@@ -1103,7 +1104,7 @@ export const workerMain = async (
         return 0
       case 'enroll': {
         const grant: unknown = JSON.parse(Buffer.from(flag('--grant') ?? '', 'base64url').toString('utf8'))
-        // The computer this was set up from, where that is the home: first, on the home's worker port.
+        // The computer this was set up from, where that is the workspace: first, on the workspace's worker port.
         const host = flag('--first') ?? ''
         const port = (grant as { port?: unknown }).port
         const first = host === '' || typeof port !== 'number' ? [] : [`${host.includes(':') ? `[${host}]` : host}:${port}`]
@@ -1127,7 +1128,7 @@ export const workerMain = async (
       case 'check': {
         const wanted = rest[0] === '--agents' ? rest.slice(1) : []
         if (wanted.length > 32 || wanted.some((id) => !/^[a-z][a-z0-9-]{0,47}$/u.test(id)))
-          throw failed('InvalidRequest', 'The home asked for an invalid agent list.', 'check')
+          throw failed('InvalidRequest', 'The workspace asked for an invalid agent list.', 'check')
         const found = await check(out, wanted)
         // A later check retries programs still missing, and an agent signed in here that couldn't start, without
         // repeatedly probing an agent whose sign-in is local; the worker waits longer after each that fails (`Provisioning`).

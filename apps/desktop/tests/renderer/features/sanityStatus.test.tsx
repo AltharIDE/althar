@@ -42,7 +42,7 @@ const barKindOf = (one: HomeTask) =>
 
 const passed = { outcome: 'passed' as const, passed: 2, failed: 0, running: 0, total: 2, failing: [], list: [] }
 
-describe('a ready change, as the board card and header say it, and as the home, the edge and the bar say it', () => {
+describe('a ready change, as the board card and header say it, and as the workspace, the edge and the bar say it', () => {
   // Finding (sanity pass): a ready change whose check failed is "Not ready to accept" on its board card and header, but
   // "Ready to accept" on the home's Needs you, the edge and the bar's preview (readyKindOf never looks at the pull request).
   // Fixed: every place says a ready task in its card's word (readyWordOf, in contracts).

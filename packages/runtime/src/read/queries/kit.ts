@@ -86,7 +86,7 @@ export interface Shown {
   readonly json: string
 }
 
-/** The places as cards read them, with the home's worker each holder runs on, by its place in `holders`; none for here. */
+/** The places as cards read them, with the workspace's worker each holder runs on, by its place in `holders`; none for here. */
 export type PlacesRead = WorkPlaces & { readonly away: ReadonlyArray<string | undefined> }
 
 /**
@@ -203,6 +203,12 @@ export const queriesKit = Effect.gen(function* () {
    */
   const movedAt = new Map<string, { readonly cursor: number; readonly projectId: string }>()
   const projectMovedAt = new Map<string, number>()
+  /**
+   * The commands that moved each task, or a project's own calls, by the task's or the project's id, in the order they
+   * did, with who sent each (0122): what the watcher's `card` names as its cause, so a client holding the press lets go
+   * on the card it moved. Each is kept until a round of the watcher that read the feed past it has said its card.
+   */
+  const causedBy = new Map<string, Array<{ readonly cursor: number; readonly actorId: string; readonly commandId: string }>>()
   /** How far the feed is read for what it moved (`readUpTo`), and its latest change of no project. */
   const feed = { readTo: 0, anyMovedAt: 0 }
   const reading = yield* Semaphore.make(1)
@@ -214,17 +220,31 @@ export const queriesKit = Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             while (feed.readTo < to) {
               // Each change with its task, as the ledger wrote it, or worked out where the feed's history isn't filled yet.
-              const rows = yield* sql<{ cursor: number; projectId: string | null; taskId: string | null }>`
-                SELECT c.cursor, c.project_id, ${sql.unsafe(taskOfChange)} AS task_id
-                FROM change_log c
+              const rows = yield* sql<{
+                cursor: number
+                projectId: string | null
+                taskId: string | null
+                actorId: string | null
+                commandId: string | null
+              }>`
+                SELECT c.cursor, c.project_id, ${sql.unsafe(taskOfChange)} AS task_id, k.actor_id, k.command_id
+                FROM change_log c LEFT JOIN change_log_causes k ON k.cursor = c.cursor
                 WHERE c.cursor > ${feed.readTo} AND c.cursor <= ${to} AND c.aggregate_type <> 'card' ORDER BY c.cursor LIMIT ${CARD_CHANGES}`
               const moved = new Map<string, number>()
-              for (const row of rows)
+              for (const row of rows) {
                 if (row.projectId === null) feed.anyMovedAt = row.cursor
                 else if (row.taskId !== null) {
                   movedAt.set(row.taskId, { cursor: row.cursor, projectId: row.projectId })
                   moved.set(row.taskId, row.cursor)
                 } else projectMovedAt.set(row.projectId, row.cursor)
+                const of = row.taskId ?? row.projectId
+                if (of !== null && row.actorId !== null && row.commandId !== null) {
+                  const caused = causedBy.get(of)
+                  const cause = { cursor: row.cursor, actorId: row.actorId, commandId: row.commandId }
+                  if (caused === undefined) causedBy.set(of, [cause])
+                  else caused.push(cause)
+                }
+              }
               // A task's card says how the tasks it waits for stand, and which wait for it (workspace/tasks/waits.ts): as one moves, so do
               // the cards of those it is linked with, kept or not.
               const changed = [...moved.keys()]
@@ -424,33 +444,33 @@ export const queriesKit = Effect.gen(function* () {
           Effect.gen(function* () {
             const [binding] = yield* sql<{
               slug: string
-              workspaceId: string | null
+              folderId: string | null
               name: string | null
               below: string | null
               waitsFor: string | null
             }>`
-              SELECT b.slug, c.workspace_id, w.name,
-                (SELECT coalesce(o.name, o.branch) FROM workspaces o WHERE o.id = w.waits_for) AS waits_for,
+              SELECT b.slug, c.folder_id, w.name,
+                (SELECT coalesce(o.name, o.branch) FROM folders o WHERE o.id = w.waits_for) AS waits_for,
                 (SELECT json_extract(l.snapshot, '$.words.short') || ' ' || json_extract(l.snapshot, '$.words.prefix') ||
                     json_extract(l.snapshot, '$.number')
-                  FROM workspaces o JOIN repository_changes oc ON oc.workspace_id = o.id
+                  FROM folders o JOIN repository_changes oc ON oc.folder_id = o.id
                   JOIN external_links l ON l.url = oc.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                   -- Its change below in the same repository, as Merge finds it: a branch of that name elsewhere isn't.
                   WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id AND o.branch = w.toward AND o.id <> w.id
                     AND l.state = 'open'
                   ORDER BY l.created_at DESC LIMIT 1) AS below
               FROM repository_changes c JOIN repository_bindings b ON b.id = c.binding_id
-              LEFT JOIN workspaces w ON w.id = c.workspace_id
+              LEFT JOIN folders w ON w.id = c.folder_id
               WHERE c.pull_request_url = ${found.url} ORDER BY c.updated_at DESC LIMIT 1`
             return {
               ...found,
               slug: binding?.slug ?? null,
               // The change it belongs to: everything hangs on the change, never on a folder.
-              ...(binding?.workspaceId == null
+              ...(binding?.folderId == null
                 ? {}
                 : {
                     change: {
-                      id: binding.workspaceId,
+                      id: binding.folderId,
                       name: binding.name,
                       ...(binding.below === null || found.state !== 'open' ? {} : { below: binding.below }),
                       ...(binding.waitsFor === null || found.state !== 'open' ? {} : { waitsFor: binding.waitsFor }),
@@ -472,9 +492,9 @@ export const queriesKit = Effect.gen(function* () {
                     }>`
                   SELECT w.path, w.task_id, w.project_id, (SELECT c.head_commit FROM repository_changes c WHERE c.pull_request_url = ${change.url}
                       ORDER BY c.updated_at DESC LIMIT 1) AS head_commit, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base
-                  FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+                  FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                   WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
-                  ORDER BY w.id = (SELECT c.workspace_id FROM repository_changes c WHERE c.pull_request_url = ${change.url} LIMIT 1) DESC,
+                  ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${change.url} LIMIT 1) DESC,
                     b.created_at, b.rowid
                   LIMIT 1`
                     const held = pushing?.get(change.url)
@@ -592,6 +612,7 @@ export const queriesKit = Effect.gen(function* () {
     cursor,
     movedAt,
     projectMovedAt,
+    causedBy,
     feed,
     readUpTo,
     readAt,

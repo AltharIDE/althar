@@ -1,6 +1,6 @@
-# Try an Althar home and worker
+# Try an Althar workspace and worker
 
-Start with one Linux machine. The **home** keeps the project and remembers each run. The **worker** runs a command in a checkout. The demo puts both on the same machine so you can see the whole loop before setting up a server of your own.
+Start with one Linux machine. The **workspace** keeps the project and remembers each run. The **worker** runs a command in a checkout. The demo puts both on the same machine so you can see the whole loop before setting up a server of your own.
 
 The download includes the host, its Node runtime, the worker and the demo. Bring an ordinary Linux login, Git, OpenSSL, `unzip`, and enough space for a 400 MB download and roughly 1.1 GB once extracted. Ubuntu 24.04 works. Other distributions need systemd 254 or later, a running systemd user session and cgroup v2.
 
@@ -60,7 +60,7 @@ The download includes the host, its Node runtime, the worker and the demo. Bring
    ./demo
    ```
 
-   The demo creates a temporary Git project and certificates, starts the home and enrolls the worker. It runs a Git check, restarts the home and waits for the worker to reconnect. Next it cancels a run that started a detached child process and checks that the child stopped.
+   The demo creates a temporary Git project and certificates, starts the workspace and enrolls the worker. It runs a Git check, restarts the workspace and waits for the worker to reconnect. Next it cancels a run that started a detached child process and checks that the child stopped.
 
 5. **Look for the pass message.** Each run will have its own ID. The output should include these lines.
 
@@ -69,18 +69,18 @@ The download includes the host, its Node runtime, the worker and the demo. Bring
    Run wpr_… succeeded
    true
    Project check completed
-   The restarted home kept its identity and the completed run.
+   The restarted workspace kept its identity and the completed run.
    Run wpr_… cancelled and its detached child stopped
    Host and worker preview passed.
    ```
 
    The demo stops the processes it started and removes its temporary project and credentials. If it fails, keep the output from the first error through the end. Fix the failed prerequisite, then run `./demo` again to start with fresh data.
 
-## Connect the desktop to a test home over SSH
+## Connect the desktop to a test workspace over SSH
 
-Try this next if you want to see a real home in Althar. Give the test home its own profile and service so you can stop it independently. Keep the unpacked bundle at the same path while the service is installed.
+Try this next if you want to see a real workspace in Althar. Give the test workspace its own profile and service so you can stop it independently. Keep the unpacked bundle at the same path while the service is installed.
 
-1. **On the Linux machine**, stay in the unpacked `althar-preview` directory. Create the test project, start a home for it and check its status.
+1. **On the Linux machine**, stay in the unpacked `althar-preview` directory. Create the test project, start a workspace for it and check its status.
 
    ```sh
    home_test=$(mktemp -d "$HOME/althar-ssh-test.XXXXXX")
@@ -102,9 +102,9 @@ Try this next if you want to see a real home in Althar. Give the test home its o
    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes user@server true
    ```
 
-3. **In Althar**, open **Homes → Connect a home… → SSH**. Enter the same `user@server` or SSH alias. Under **Connection options**, paste the server's paths into **Home’s profile on the host** and **althar-host on the host**. Use the absolute paths printed in step 1.
+3. **In Althar**, open **Workspaces → Connect a workspace… → SSH**. Enter the same `user@server` or SSH alias. Under **Connection options**, paste the server's paths into **Workspace’s profile on the host** and **althar-host on the host**. Use the absolute paths printed in step 1.
 
-4. Choose **Check host**. Compare the displayed identity with the `homeId` from step 1. Give the home a name and choose **Connect**. You should see the `hello-host` project. Close that home window and open it again from **Homes**. The same project should still be there.
+4. Choose **Check host**. Compare the displayed identity with the `homeId` from step 1. Give the workspace a name and choose **Connect**. You should see the `hello-host` project. Close that workspace window and open it again from **Workspaces**. The same project should still be there.
 
 5. **On the Linux machine**, disable and stop the test service when you're done. This leaves the test files available if you want to inspect them.
 
@@ -116,9 +116,9 @@ Try this next if you want to see a real home in Althar. Give the test home its o
 
 Use the bundled `./althar-host` and `./althar-worker` for these steps.
 
-1. Initialize the home with `./althar-host init --json --project /absolute/path/to/repository`. Save the home and project IDs it prints, then start the home with `./althar-host install-service --start`. For an existing home, use its current profile and project IDs.
-2. Give the home and worker their own certificates, configure the worker listener, enroll the worker certificate and restart the home. Queue the short Linux diagnostic first so you know the connection works. [Configure and test a worker connection](https://github.com/AltharIDE/althar/blob/main/apps/host/README.md#native-worker-diagnostic)
-3. Put a checkout on the worker. Give the worker a private configuration file that maps the home project ID and a name, such as `check`, to a command in that checkout. Start the worker with `--project-config` and `--watch` so it can pick up runs as they arrive. [Set up a project command](https://github.com/AltharIDE/althar/blob/main/apps/host/README.md#run-a-project-command-on-a-linux-worker)
+1. Initialize the workspace with `./althar-host init --json --project /absolute/path/to/repository`. Save the workspace and project IDs it prints, then start the workspace with `./althar-host install-service --start`. For an existing workspace, use its current profile and project IDs.
+2. Give the workspace and worker their own certificates, configure the worker listener, enroll the worker certificate and restart the workspace. Queue the short Linux diagnostic first so you know the connection works. [Configure and test a worker connection](https://github.com/AltharIDE/althar/blob/main/apps/host/README.md#native-worker-diagnostic)
+3. Put a checkout on the worker. Give the worker a private configuration file that maps the workspace project ID and a name, such as `check`, to a command in that checkout. Start the worker with `--project-config` and `--watch` so it can pick up runs as they arrive. [Set up a project command](https://github.com/AltharIDE/althar/blob/main/apps/host/README.md#run-a-project-command-on-a-linux-worker)
 4. On the home, queue `check` with `worker-project-run`. Save the attempt ID and use `worker-log` and `worker-result` to see the output and outcome. Use `worker-cancel` to stop a run while it's active. Pick a command that fits the one-minute preview budget.
 
-The same steps work with the worker on another Linux machine. Use a private connection such as Tailscale and a home certificate that covers the name the worker connects to. Keep the worker's private key and journal with its OS account.
+The same steps work with the worker on another Linux machine. Use a private connection such as Tailscale and a workspace certificate that covers the name the worker connects to. Keep the worker's private key and journal with its OS account.

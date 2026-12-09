@@ -5,28 +5,29 @@ export const WORKER_PROTOCOL_VERSION = 2
 export const MAX_HELLO_BYTES = 4096
 
 /**
- * The protocol version a home that speaks `home` talks to a worker that speaks `min` to `max` in: the newest both speak,
- * where the home serves it. A home serves a worker one version behind it as well as its own, so one updated ahead of its
+ * The protocol version a workspace that speaks `workspace` talks to a worker that speaks `min` to `max` in: the newest both speak,
+ * where the workspace serves it. A workspace serves a worker one version behind it as well as its own, so one updated ahead of its
  * workers keeps them until their own updates come, and a change to the protocol keeps the version before it working;
  * none further behind, and none ahead of it. None where it serves none of them.
  */
-export const workerVersionOf = (min: number, max: number, home: number = WORKER_PROTOCOL_VERSION): number | undefined => {
-  const version = Math.min(max, home)
-  return min >= 1 && min <= max && version >= min && version >= home - 1 ? version : undefined
+export const workerVersionOf = (min: number, max: number, workspace: number = WORKER_PROTOCOL_VERSION): number | undefined => {
+  const version = Math.min(max, workspace)
+  return min >= 1 && min <= max && version >= min && version >= workspace - 1 ? version : undefined
 }
 
-/** Of a worker and the home that doesn't serve its protocol, the one to update: the home, where the worker is ahead of it. */
-export const olderOf = (min: number, home: number = WORKER_PROTOCOL_VERSION): 'worker' | 'home' => (min > home ? 'home' : 'worker')
+/** Of a worker and the workspace that doesn't serve its protocol, the one to update: the workspace, where the worker is ahead of it. */
+export const olderOf = (min: number, workspace: number = WORKER_PROTOCOL_VERSION): 'worker' | 'workspace' =>
+  min > workspace ? 'workspace' : 'worker'
 
-/** Why a home refuses a worker for its protocol, by which of the two to update. */
+/** Why a workspace refuses a worker for its protocol, by which of the two to update. */
 export const WORKER_VERSION_REFUSED = {
-  worker: 'This worker’s release is too old for its home. Update the worker.',
-  home: 'This worker’s release is newer than its home’s. Update Althar on the home.',
+  worker: 'This worker’s release is too old for its workspace. Update the worker.',
+  workspace: 'This worker’s release is newer than its workspace’s. Update Althar on the workspace.',
 } as const
 
 export interface WorkerSessionBinding {
-  /** Values from the authenticated transport and the home, before reading the peer's claim. */
-  readonly homeId: string
+  /** Values from the authenticated transport and the workspace, before reading the peer's claim. */
+  readonly workspaceId: string
   readonly workerId: string
   readonly sessionId: string
 }
@@ -56,7 +57,7 @@ export const negotiateWorkerHello = (
   projectCommands = false,
 ): HomeFrame => {
   if (
-    !validWorkerProtocolId(binding.homeId, 'home_') ||
+    !validWorkerProtocolId(binding.workspaceId, 'home_') ||
     !validWorkerProtocolId(binding.workerId, 'wrk_') ||
     !validWorkerProtocolId(binding.sessionId, 'wsn_')
   )
@@ -81,7 +82,10 @@ export const negotiateWorkerHello = (
     payload: {
       case: 'hello',
       value: {
-        ...binding,
+        // The message keeps the workspace's id as `homeId`, as every worker reads it.
+        homeId: binding.workspaceId,
+        workerId: binding.workerId,
+        sessionId: binding.sessionId,
         version,
         supportsDiagnostics,
         supportsDiagnosticLeaseRenewal,

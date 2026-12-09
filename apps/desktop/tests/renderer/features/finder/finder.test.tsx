@@ -10,6 +10,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_VERSION } from '@althar/contracts'
 import type { SearchDocument } from '@althar/contracts'
 import type { Client } from '../../../../src/renderer/data/client'
 import { TabsFrame } from '../../../../src/renderer/features/tabs/TabsFrame'
@@ -17,9 +18,9 @@ import { entriesFor, withTaskActions } from '../../../../src/renderer/features/f
 import { entriesOf, type EntryChanges, nothingHeld, withChanges } from '../../../../src/renderer/features/finder/held'
 import { search, type Ask, type Context } from '../../../../src/renderer/features/finder/model'
 import { draftKey, draftOf } from '../../../../src/renderer/shared/composer/drafts'
-import type { HomeState } from '../../../../src/homes/homes'
+import type { WorkspaceState } from '../../../../src/workspaces/workspaces'
 import type { Host } from '../../../../src/renderer/data/Services'
-import { change, fakeClient, fakeHost, onLinuxHome, project, snapshot } from '../../../fixtures'
+import { change, fakeClient, fakeHost, onLinuxWorkspace, project, snapshot } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 class RankWorker {
@@ -146,7 +147,7 @@ describe('search across Althar', () => {
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(draftOf(draftKey.coordinator('p1')).text).toBe('why merge main?'))
   })
-  it('asks the home for related passages when the palette switches to a question', async () => {
+  it('asks the workspace for related passages when the palette switches to a question', async () => {
     const pull = doc({ id: 'link:pull', kind: 'pull', title: 'Keep checkout receipts', ref: '845', url: 'https://example.com/pull/845' })
     const getSearchDocuments = vi.fn(async (_after: string | undefined, search?: { text: string; matchAny?: boolean }) => ({
       documents: search?.matchAny === true && search.text === 'receipts #845' ? [pull] : [],
@@ -249,9 +250,9 @@ const chooseAction = async (name: RegExp) => {
   return within(dialog).findByRole('option', { name })
 }
 
-describe('Finder actions in a home window', () => {
+describe('Finder actions in a workspace window', () => {
   it('keeps approvals and merging out of the remote action list while offering task actions', async () => {
-    const identity = { homeId: 'home_remote', actorId: 'actor_remote', deviceId: 'device_remote', role: 'socket' as const }
+    const identity = { workspaceId: 'home_remote', actorId: 'actor_remote', deviceId: 'device_remote', role: 'socket' as const }
     const client = windowAt(
       {
         getThread: vi.fn(async () => activeThread()),
@@ -259,9 +260,9 @@ describe('Finder actions in a home window', () => {
         connection: {
           identity,
           hostDeviceId: 'device_host',
-          apiVersion: 1,
+          apiVersion: API_VERSION,
           appVersion: 'test',
-          position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+          positions: { workspaceId: identity.workspaceId, logs: [{ log: identity.workspaceId, sequence: 0, checkpoint: null }] },
         },
       },
       '/threads/th1',
@@ -281,29 +282,29 @@ describe('Finder actions in a home window', () => {
     expect(client.openCode).not.toHaveBeenCalled()
     expect(client.listEditors).not.toHaveBeenCalled()
     await userEvent.keyboard('{Escape}')
-    const homes = vi.fn()
-    window.addEventListener('althar:show-homes', homes)
+    const workspaces = vi.fn()
+    window.addEventListener('althar:show-workspaces', workspaces)
     try {
       const again = await open()
       await userEvent.click(await select(again, '>new project', /^New project$/))
-      await waitFor(() => expect(homes).toHaveBeenCalledOnce())
+      await waitFor(() => expect(workspaces).toHaveBeenCalledOnce())
     } finally {
-      window.removeEventListener('althar:show-homes', homes)
+      window.removeEventListener('althar:show-workspaces', workspaces)
     }
   })
 
-  it('offers a permission’s answer on a home paired over HTTPS, which takes it with the person’s security key', async () => {
-    const paired = onLinuxHome()
-    const home = {
+  it('offers a permission’s answer on a workspace paired over HTTPS, which takes it with the person’s security key', async () => {
+    const paired = onLinuxWorkspace()
+    const workspace = {
       id: 'remote_paired',
       name: 'studio',
-      homeId: paired.connection.identity.homeId,
+      workspaceId: paired.connection.identity.workspaceId,
       https: { origin: 'https://studio.example' },
     }
-    const state = { ...(await paired.homes.state()), current: { kind: 'https', home } } as HomeState
+    const state = { ...(await paired.workspaces.state()), current: { kind: 'https', workspace } } as WorkspaceState
     const client = windowAt({ getThread: vi.fn(async () => activeThread()), connection: paired.connection }, '/threads/th1', {
       ...fakeHost(),
-      homes: { ...paired.homes, state: vi.fn(async () => state) },
+      workspaces: { ...paired.workspaces, state: vi.fn(async () => state) },
     })
     const dialog = await open()
     await select(dialog, 'retry checkout', /Retry checkout deliveries/)
@@ -446,7 +447,7 @@ it('navigates to a saved project note even when recent-search storage contains o
   expect(used).toEqual({ 'note:n1': { n: 3, at: expect.any(Number) } })
 })
 
-it('refreshes an older home’s catalog after a failed read', async () => {
+it('refreshes an older workspace’s catalog after a failed read', async () => {
   const getSearchDocuments = vi
     .fn()
     .mockRejectedValueOnce(new Error('Catalog unavailable'))

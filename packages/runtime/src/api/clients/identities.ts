@@ -18,7 +18,7 @@ import { Ids, newId, now } from '@althar/domain'
 import { Clock, Context, Deferred, Effect, Layer, PubSub, Schema, Stream, type Scope } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
-import { Database } from '@althar/persistence-sqlite'
+import { Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Instance } from '../../store/instance/instance'
 
@@ -55,6 +55,14 @@ export class ClientIdentities extends Context.Service<
       const sql = yield* SqlClient.SqlClient
       const instance = yield* Instance
       const crypto = yield* SecureRandom.SecureRandom
+      const ledger = yield* Ledger
+      /**
+       * A device paired or revoked, said on the workspace's own log in the transaction that writes it (docs/research/
+       * what-spans-projects.md): every client lists the devices as they are. A revocation is told at once besides, to
+       * close its connections (`revoked`).
+       */
+      const deviceChanged = (deviceId: string, revision: number) =>
+        ledger.notify({ aggregateType: 'client_device', aggregateId: deviceId, aggregateRevision: revision })
       const revoked = yield* PubSub.sliding<string>(MAX_CLIENTS)
       const watchers = new Map<string, Set<Deferred.Deferred<void>>>()
       const challenges = new Map<string, { readonly challenge: ClientChallenge; readonly revision: number }>()
@@ -109,6 +117,7 @@ export class ClientIdentities extends Context.Service<
             const createdAt = yield* now
             yield* sql`INSERT INTO devices ${sql.insert({ id: deviceId, name, createdAt })}`
             yield* sql`INSERT INTO client_devices ${sql.insert({ deviceId, actorId: instance.personId, publicKey, role: input.role, revision: 1, createdAt })}`
+            yield* deviceChanged(deviceId, 1)
             return { deviceId, name, publicKey, role: input.role, revision: 1, createdAt, revokedAt: null }
           }).pipe(sql.withTransaction)
         }).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : storageFailed())))
@@ -117,7 +126,12 @@ export class ClientIdentities extends Context.Service<
         Effect.gen(function* () {
           const [client] = yield* find(deviceId)
           if (client === undefined) return yield* codedError({ _tag: 'DeviceRefused', why: 'not_found' }, { reason: 'ClientNotFound' })
-          yield* sql`UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${yield* now}), revision = revision + 1 WHERE device_id = ${deviceId} AND revoked_at IS NULL`
+          yield* Effect.gen(function* () {
+            const [taken] = yield* sql<{ revision: number }>`
+              UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${yield* now}), revision = revision + 1
+              WHERE device_id = ${deviceId} AND revoked_at IS NULL RETURNING revision`
+            if (taken !== undefined) yield* deviceChanged(deviceId, taken.revision)
+          }).pipe(sql.withTransaction)
           for (const [nonce, pending] of challenges) if (pending.challenge.deviceId === deviceId) challenges.delete(nonce)
           for (const watcher of watchers.get(deviceId) ?? []) yield* Deferred.succeed(watcher, undefined)
           yield* PubSub.publish(revoked, deviceId)
@@ -129,12 +143,12 @@ export class ClientIdentities extends Context.Service<
           for (const [nonce, pending] of challenges) if (pending.challenge.expiresAt <= at) challenges.delete(nonce)
           const [client] = yield* find(deviceId)
           if (client === undefined || client.revokedAt !== null || challenges.size >= MAX_CHALLENGES) return yield* authenticationFailed()
-          // Multiple windows may authenticate concurrently, with a bound per device as well as for the whole home.
+          // Multiple windows may authenticate concurrently, with a bound per device as well as for the whole workspace.
           if ([...challenges.values()].filter((pending) => pending.challenge.deviceId === deviceId).length >= MAX_CHALLENGES_PER_DEVICE)
             return yield* authenticationFailed()
           const made: ClientChallenge = {
             protocol: 1,
-            homeId: instance.homeId,
+            workspaceId: instance.workspaceId,
             deviceId,
             apiVersion: API_VERSION,
             nonce: randomBytes(32).toString('base64url'),
@@ -146,7 +160,9 @@ export class ClientIdentities extends Context.Service<
 
       const authenticate = (input: ClientChallenge, said: string) =>
         Effect.gen(function* () {
-          const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(input).pipe(Effect.mapError(authenticationFailed))
+          const challenge = yield* Schema.decodeUnknownEffect(Schema.toType(ClientChallenge))(input).pipe(
+            Effect.mapError(authenticationFailed),
+          )
           const signature = yield* Schema.decodeUnknownEffect(ClientSignature)(said).pipe(Effect.mapError(authenticationFailed))
           const pending = challenges.get(challenge.nonce)
           challenges.delete(challenge.nonce)
@@ -172,12 +188,17 @@ export class ClientIdentities extends Context.Service<
             catch: authenticationFailed,
           })
           if (!verified) return yield* authenticationFailed()
-          return { homeId: instance.homeId, actorId: client.actorId, deviceId: client.deviceId, role: client.role } satisfies ClientIdentity
+          return {
+            workspaceId: instance.workspaceId,
+            actorId: client.actorId,
+            deviceId: client.deviceId,
+            role: client.role,
+          } satisfies ClientIdentity
         }).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : storageFailed())))
 
       const check = (identity: ClientIdentity) =>
         Effect.gen(function* () {
-          if (identity.homeId !== instance.homeId) return yield* authenticationFailed()
+          if (identity.workspaceId !== instance.workspaceId) return yield* authenticationFailed()
           if (
             identity.role === 'window' ||
             identity.role === 'internal' ||

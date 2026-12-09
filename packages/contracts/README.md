@@ -26,7 +26,7 @@ const status = yield* client.Status({})
 - **`Api`** holds every call: status and sign-in, projects, tasks, a task's thread a page at a time (`GetThread`) and one of its items (`GetThreadItem`), sessions (start, switch, model, interrupt, stop), sending to a thread, answering a call, the coordinator's thread (`GetCoordinator`) with each task's card, a task's plan (`StartTask` for one the person plans, and `StartPlan`, `HoldPlan`, `ChangePlan`, and `ChangeTeam` for one that has begun, and `HoldDraft` for one the coordinator is still drafting), answering a step that needs the person (`AnswerStuck`), and `Watch`, the stream of what changes after a cursor.
 - **Commands** each take a `commandId` the client makes (`cmd_` and 32 hex digits); sending the same one again is a safe retry.
 - **`ApiError`** is the one error a call fails with: the runtime's own error tag as `reason`, a message a person can read, and, where it has one, a `code` with the facts its words need, which a client says in its own words (`errorWords`).
-- **Clients of other releases read a newer home's answers.** A union in an answer that grows is open on decode (`versions/open.ts`): what a client doesn't know takes a fallback, or is left out where it can't be shown. Encoding stays strict.
+- **Clients of other releases read a newer workspace's answers.** A union in an answer that grows is open on decode (`versions/open.ts`): what a client doesn't know takes a fallback, or is left out where it can't be shown. Encoding stays strict.
 - **`serverProtocol` and `clientProtocol`** run Effect's RPC over any port, as a worker would: the server says it is ready, and ends when the client closes or its port does.
 
 ## Work on it

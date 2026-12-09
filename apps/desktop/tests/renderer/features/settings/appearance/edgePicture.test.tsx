@@ -5,12 +5,12 @@ import { ProjectInk } from '@althar/ui/foundations'
 
 import { EXAMPLE, IslandPicture, MenuPicture, shownGlance } from '../../../../../src/renderer/features/settings/appearance/EdgePicture'
 
-/* What Settings draws of the edge of the screen: the home's own work where there is some, a busy moment where there's none. */
+/* What Settings draws of the edge of the screen: the workspace's own work where there is some, a busy moment where there's none. */
 
 const KESTREL = { seed: 'kestrel', ink: ProjectInk.Clay, name: 'kestrel' }
 
 describe('the edge, pictured in settings', () => {
-  it('draws the home’s own calls and work, and a busy moment only where nothing waits or is in progress', () => {
+  it('draws the workspace’s own calls and work, and a busy moment only where nothing waits or is in progress', () => {
     const quiet = { waiting: 0, needs: [], work: { inProgress: 1 } }
     expect(shownGlance(quiet)).toBe(quiet)
     expect(shownGlance({ waiting: 0, needs: [], work: { inProgress: 0 } })).toBe(EXAMPLE)

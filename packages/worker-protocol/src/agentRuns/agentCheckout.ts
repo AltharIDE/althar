@@ -32,7 +32,7 @@ export interface WorkerCheckout {
   readonly head: string
   /** The commit of the files it carries, which the worker keeps in its copy of the history as it takes it in. */
   readonly basis?: string
-  /** The commit, in the bundle, whose tree is what the home has staged: staged on the worker too. */
+  /** The commit, in the bundle, whose tree is what the workspace has staged: staged on the worker too. */
   readonly staged?: string
   /**
    * Where the worker fetches the repository from first, with its own sign-in (a worker of version 2), and the commits of
@@ -40,32 +40,32 @@ export interface WorkerCheckout {
    */
   readonly remote?: WorkerRemote
   /**
-   * For a task's folder its worker keeps: the commits the home has of what it may be at there, its own head and the last
+   * For a task's folder its worker keeps: the commits the workspace has of what it may be at there, its own head and the last
    * it took from it. A kept folder at none of them nor at a commit the send builds on, or with its files or what it staged
-   * neither what the home last brought it to nor what the send brings it to, has what it holds set aside before it is
+   * neither what the workspace last brought it to nor what the send brings it to, has what it holds set aside before it is
    * brought to the send (`WorkerAgentProcess.setAside`), never overwritten.
    */
   readonly known?: ReadonlyArray<string>
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }
 
-/** The most commits a home names it has of a kept folder's work (apps/worker's agent_workspace.rs, `KNOWN_MOST`). */
+/** The most commits a workspace names it has of a kept folder's work (apps/worker's agent_workspace.rs, `KNOWN_MOST`). */
 export const KNOWN_MOST = 16
 
-/** Where a task's folder kept on its worker keeps what it had that its home didn't, as the run `runId` opened it. */
+/** Where a task's folder kept on its worker keeps what it had that its workspace didn't, as the run `runId` opened it. */
 export const setAsideRef = (runId: string) => `refs/althar/set-aside/${runId}`
 
 /** The most a task's folder says it has set aside, for each of its repositories (apps/worker's `SET_ASIDE_MOST`). */
 export const SET_ASIDE_MOST = 16
 
 /**
- * What a task's folder kept on its worker has set aside that its home hasn't taken yet, as a run opens it: in which
+ * What a task's folder kept on its worker has set aside that its workspace hasn't taken yet, as a run opens it: in which
  * repository (none for a folder of one), by the run that set it aside, under `setAsideRef(runId)`, at its commit. It
- * stays there until its home has it and deletes that ref in the folder, so one a worker's stop or the home's failure
- * kept from coming home is said again as the folder next opens.
+ * stays there until its workspace has it and deletes that ref in the folder, so one a worker's stop or the workspace's failure
+ * kept from coming back is said again as the folder next opens.
  */
 export interface WorkerSetAside {
-  readonly workspaceId?: string
+  readonly folderId?: string
   readonly runId: string
   readonly commit: string
 }
@@ -75,13 +75,13 @@ export interface WorkerRemote {
   readonly url: string
   readonly have: ReadonlyArray<string>
   /**
-   * The sign-in the home lends for this fetch alone, as git sends it (`http.extraHeader`, `Authorization: …`): its code
+   * The sign-in the workspace lends for this fetch alone, as git sends it (`http.extraHeader`, `Authorization: …`): its code
    * host connection's or its own git's. None where it has none to lend: the worker fetches with its own.
    */
   readonly header?: string
 }
 
-/** A header the home lends a worker's git: one line, `Name: value`, no longer than any host's token needs. */
+/** A header the workspace lends a worker's git: one line, `Name: value`, no longer than any host's token needs. */
 export const validRemoteHeader = (header: string): boolean => header.length <= 8192 && /^[A-Za-z0-9-]+:[^\r\n\0]*$/u.test(header)
 
 /** The most commits a send names as what it builds on. */

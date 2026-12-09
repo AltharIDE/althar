@@ -8,7 +8,7 @@ import { keys } from '../../src/renderer/data/reads'
 import { ServicesProvider } from '../../src/renderer/data/Services'
 import { makeRouter, PENDING } from '../../src/renderer/router'
 import { pendingText } from '../../src/renderer/shared/window/Pending'
-import { fakeClient, home } from '../fixtures'
+import { changed, fakeClient, home } from '../fixtures'
 import { servicesFor } from '../render'
 
 /*
@@ -51,10 +51,10 @@ beforeEach(() => window.localStorage.clear())
 
 describe('going back to the home', () => {
   it('shows the home it holds at once, never the outline, and takes what changed as it lands', async () => {
-    const getHome = vi.fn(async (): Promise<HomeSnapshot> => home({ calls: [permission] }))
-    const { client } = fakeClient({ getHome })
+    const getHome = vi.fn(async (_request?: { readonly cached?: boolean }): Promise<HomeSnapshot> => home({ calls: [permission] }))
+    const { client, emit } = fakeClient({ getHome })
     const services = servicesFor(client)
-    const router = makeRouter({ client, cache: services.cache }, createMemoryHistory({ initialEntries: ['/'] }))
+    const router = makeRouter({ client, cache: services.cache, synced: services.synced }, createMemoryHistory({ initialEntries: ['/'] }))
     render(
       <ServicesProvider value={services}>
         <RouterProvider router={router} />
@@ -69,11 +69,15 @@ describe('going back to the home', () => {
     await waitFor(() => expect(client.leftHome).toHaveBeenCalled())
     await waitFor(() => expect(services.cache.isFetching()).toBe(0))
 
-    // Meanwhile another call came to wait on the person: the home is out of date, and the runtime is slow to read it again.
+    // Meanwhile another call came to wait on the person, on its task's card: the home is out of date, and the runtime is
+    // slow to read it again.
     const slow = later<HomeSnapshot>()
     getHome.mockImplementation(() => slow.promise)
     await act(() => services.cache.invalidateQueries({ queryKey: keys.home, refetchType: 'none' }))
-    const read = getHome.mock.calls.length
+    act(() => emit(changed('card', 't3', 'th3', 'p1')))
+    // The window's own reads of it, not the store's fake workspace's.
+    const reads = () => getHome.mock.calls.filter(([request]) => request?.cached === true).length
+    const read = reads()
 
     act(() => router.history.push('/'))
     // The very screen the person left, at once: scrolled where it was.
@@ -82,7 +86,7 @@ describe('going back to the home', () => {
     expect(screen.queryByRole('status', { name: pendingText.home })).toBeNull()
     expect(projectsAside()).toBe(shown)
     // Read again behind it.
-    expect(getHome.mock.calls.length).toBe(read + 1)
+    expect(reads()).toBe(read + 1)
 
     // What changed shows as the read lands: both calls now need the person.
     expect(screen.getByRole('heading', { name: '1 thing needs you' })).toBeTruthy()
@@ -94,7 +98,7 @@ describe('going back to the home', () => {
     const slow = later<HomeSnapshot>()
     const { client } = fakeClient({ getHome: vi.fn(() => slow.promise) })
     const services = servicesFor(client)
-    const router = makeRouter({ client, cache: services.cache }, createMemoryHistory({ initialEntries: ['/'] }))
+    const router = makeRouter({ client, cache: services.cache, synced: services.synced }, createMemoryHistory({ initialEntries: ['/'] }))
     render(
       <ServicesProvider value={services}>
         <RouterProvider router={router} />

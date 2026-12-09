@@ -18,14 +18,14 @@ import {
 import type { LaunchPlace } from '@althar/ui/coordinator'
 
 /*
- * Where a plan runs (ADR-103), as its card offers it while it counts down or is held: the home, any free
- * worker, or one of the home's workers, each with where it stands; and what
+ * Where a plan runs (ADR-103), as its card offers it while it counts down or is held: the workspace, any free
+ * worker, or one of the workspace's workers, each with where it stands; and what
  * keeps it from starting where it is set to run. The runtime checks the same
  * rules (`@althar/contracts`, workerPlacement) as it starts it.
  */
 
-/** Whichever worker is free, picked as it starts; the home is its own value. */
-export const HOME = 'home'
+/** Whichever worker is free, picked as it starts; the workspace is its own value. */
+export const HOME = 'workspace'
 export const ANY = 'auto'
 
 const memoryOf = (mib: number) => (mib >= 1024 ? `${Math.round(mib / 1024)} GB` : `${mib} MB`)
@@ -82,21 +82,21 @@ export const runsOnText = {
     const lead = (worker.needs ?? []).filter((need) => !need.installs).map((need) => named(need.name))
     return lead.length > 0 ? `Needs ${lead.join(', ')}` : undefined
   },
-  note: (home: string) => `The setup and lead run on the worker, the review on ${home}.`,
-  /** The home, until the window has read which it is: a remote window mustn't say This Mac meanwhile. */
-  home: 'This home',
-  homeSaid: 'this home',
-  useHome: 'Use this home',
-  /** Before the home has said which workers this computer has: never read here, the read on its way or failed. */
-  reading: 'Reading this home’s workers…',
-  unread: 'Couldn’t read this home’s workers. Trying again.',
-  /** As last read, not yet confirmed by the home since this view showed: none taken until it is. */
+  note: (workspace: string) => `The setup and lead run on the worker, the review on ${workspace}.`,
+  /** The workspace, until the window has read which it is: a remote window mustn't say This Mac meanwhile. */
+  workspace: 'This workspace',
+  workspaceSaid: 'this workspace',
+  useHome: 'Use this workspace',
+  /** Before the workspace has said which workers this computer has: never read here, the read on its way or failed. */
+  reading: 'Reading this workspace’s workers…',
+  unread: 'Couldn’t read this workspace’s workers. Trying again.',
+  /** As last read, not yet confirmed by the workspace since this view showed: none taken until it is. */
   checking: 'Checking…',
   unconfirmed: 'Can’t check it now',
 }
 
 export interface Placement {
-  /** There is something to choose: the home has workers, and the task may run on one. */
+  /** There is something to choose: the workspace has workers, and the task may run on one. */
   readonly shown: boolean
   readonly places: ReadonlyArray<LaunchPlace>
   readonly note: string
@@ -112,13 +112,13 @@ export const placementOf = ({
   steps,
   requirements,
   worksIn,
-  home,
+  workspace,
   agentName,
   modelName = (_agentId, model) => model,
 }: {
   /** As last read; null before this computer has read them once. */
   readonly workers: ReadonlyArray<ProjectWorker> | null
-  /** As the home said them since this view showed; else the list kept from before, which offers none to pick. */
+  /** As the workspace said them since this view showed; else the list kept from before, which offers none to pick. */
   readonly confirmed?: boolean
   /** The latest read of them failed. */
   readonly failed?: boolean
@@ -127,25 +127,25 @@ export const placementOf = ({
   readonly steps: ReadonlyArray<PlanStep>
   readonly requirements: WorkerPlanRequirements | undefined
   readonly worksIn: WorksIn | undefined
-  /** The home, as the window names it: This Mac, or the home's own name; null until the window knows which. */
-  readonly home: string | null
+  /** The workspace, as the window names it: This Mac, or the workspace's own name; null until the window knows which. */
+  readonly workspace: string | null
   readonly agentName: (id: string) => string
   /** A model by the name people know it by: claude-opus-5-5 Claude Opus 5.5. */
   readonly modelName?: (agentId: string, model: string) => string
 }): Placement => {
-  const label = home ?? runsOnText.home
+  const label = workspace ?? runsOnText.workspace
   const workers = listed ?? []
-  // Not known yet, or not confirmed: listed as they were, none taken until the home says how they stand.
+  // Not known yet, or not confirmed: listed as they were, none taken until the workspace says how they stand.
   const unsure = listed === null || !confirmed
   const unsureHint = failed ? runsOnText.unconfirmed : runsOnText.checking
-  const said = home ?? runsOnText.homeSaid
+  const said = workspace ?? runsOnText.workspaceSaid
   const repositories = requirements?.repositoryCount
   const best = automaticWorker(workers, steps, repositories)
   const chosen = workers.find((worker) => worker.workerId === selected)
   const plan = workerPlanUnfit(requirements, worksIn, steps)
   const problem = (() => {
     if (selected === HOME) return undefined
-    // The worker chosen isn't known yet: the home checks it again as it starts.
+    // The worker chosen isn't known yet: the workspace checks it again as it starts.
     if (listed === null && plan === undefined) return undefined
     if (plan !== undefined) return planUnfitWords(plan, said)
     if (selected === ANY) return best === undefined ? automaticWorkerUnavailable : undefined
@@ -157,13 +157,13 @@ export const placementOf = ({
       ? undefined
       : workerModelWords(workerName(chosen), modelName(model.agentId, model.model))
   })()
-  // A task no worker can ever take (one that stays on the home, a review, or a home too old to say) has nothing to choose.
-  const never = plan !== undefined && (plan.kind === 'unknown' || plan.kind === 'home' || plan.kind === 'review')
+  // A task no worker can ever take (one that stays on the workspace, a review, or a workspace too old to say) has nothing to choose.
+  const never = plan !== undefined && (plan.kind === 'unknown' || plan.kind === 'workspace' || plan.kind === 'review')
   // Not read yet, it may have workers: the picker shows with the card rather than appearing later.
   const shown = selected !== HOME || ((listed === null || workers.length > 0) && !never)
   const reports = selected === ANY || workers.some((worker) => worker.capacity !== undefined)
   const places: Array<LaunchPlace> = [
-    { value: HOME, label, kind: 'home' },
+    { value: HOME, label, kind: 'workspace' },
     ...(reports
       ? [
           {

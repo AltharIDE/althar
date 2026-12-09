@@ -79,8 +79,8 @@ export const stopSsh = (resource: SshProcess) =>
   })
 
 /**
- * The ssh a home is reached by: one given (a build from source's own tools), the Flatpak's way out to the device's own
- * ssh, with its config, agent and known hosts, or the system's. Anything else that runs ssh against a home the window
+ * The ssh a workspace is reached by: one given (a build from source's own tools), the Flatpak's way out to the device's own
+ * ssh, with its config, agent and known hosts, or the system's. Anything else that runs ssh against a workspace the window
  * reaches, such as its update, runs this same one.
  */
 export const sshProgram = (executable?: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform) =>
@@ -92,11 +92,11 @@ export const sshProgram = (executable?: string, env: NodeJS.ProcessEnv = process
       : '/usr/bin/ssh')
 
 /** Own the dedicated SSH child and bounded diagnostics; none of its output becomes an exception message. */
-export const startSsh = (target: SshTarget, homeId: string | undefined, runtime: SshRuntime = {}) =>
+export const startSsh = (target: SshTarget, workspaceId: string | undefined, runtime: SshRuntime = {}) =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
-        const args = sshArguments(target, homeId)
+        const args = sshArguments(target, workspaceId)
         const environment = sshEnvironment(runtime.environment ?? process.env)
         const program = sshProgram(runtime.executable)
         if (!isAbsolute(program)) throw unavailable()

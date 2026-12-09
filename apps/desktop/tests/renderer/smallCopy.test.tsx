@@ -66,7 +66,7 @@ describe('words and marks the window keeps for itself', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('full')
     })
-    hideUpdate('home', '0.4.0')
+    hideUpdate('workspace', '0.4.0')
     setItem.mockRestore()
     const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new Error('blocked')

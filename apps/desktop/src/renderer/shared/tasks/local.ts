@@ -5,7 +5,7 @@ import type { CheckoutMidway, CheckoutWait } from '@althar/contracts'
  * one task at a time, rather than in a worktree of its own.
  */
 
-/** A step of git's, as it is said: `git am` by its name, and one a newer home names that this window doesn't know, plainly. */
+/** A step of git's, as it is said: `git am` by its name, and one a newer workspace names that this window doesn't know, plainly. */
 const stepOf = (midway: CheckoutMidway) => (midway === 'unknown' ? 'step of git’s' : midway === 'am' ? 'git am' : midway)
 
 /** The files git doesn't track that it won't switch the checkout over, in a few words: the one, or how many. */

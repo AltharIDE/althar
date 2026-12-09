@@ -11,12 +11,12 @@ import { repository } from './support'
 
 /*
  * A task's checkout on its worker, as the worker has it, and its send from there (workspace/workers/workerPush.ts): the
- * worker's checkout is the task's own copy of its work, and the worker sends its commits the home doesn't have as a git
+ * worker's checkout is the task's own copy of its work, and the worker sends its commits the workspace doesn't have as a git
  * bundle over its own connection, as the script it runs in the task's folder there does (`sendScript`, which
- * api/workerHome's tests run itself). Nothing goes to the code host: the branch goes up from the home's copy.
+ * api/workerWorkspace's tests run itself). Nothing goes to the code host: the branch goes up from the workspace's copy.
  */
 
-/** What a push from a task's folder on its worker gives the home, as the worker platform says it (`pushFrom`). */
+/** What a push from a task's folder on its worker gives the workspace, as the worker platform says it (`pushFrom`). */
 export type WorkerPush = ReturnType<NonNullable<WorkerExecutionPlatform['pushFrom']>>
 
 const git = (cwd: string, ...args: Array<string>) =>
@@ -37,8 +37,8 @@ export const withOrigin = () => {
 }
 
 /**
- * The task's checkout on its worker, made from the home's copy of it as a start sends it: its commit and history on the
- * task's branch, and none of the home's refs.
+ * The task's checkout on its worker, made from the workspace's copy of it as a start sends it: its commit and history on the
+ * task's branch, and none of the workspace's refs.
  */
 export const checkoutThere = (worktree: string) => {
   const there = realPath(mkdtempSync(join(tmpdir(), 'althar-worker-checkout-')))
@@ -58,8 +58,8 @@ export const commitThere = (checkout: string, file: string, text: string, messag
 }
 
 /**
- * The worker's send from its checkout, as its script there does it: its HEAD, with its commits the home doesn't have
- * (`known`) as a git bundle in a file here, or none where the home has the head already. What it sent, and whether anything
+ * The worker's send from its checkout, as its script there does it: its HEAD, with its commits the workspace doesn't have
+ * (`known`) as a git bundle in a file here, or none where the workspace has the head already. What it sent, and whether anything
  * there isn't committed; else why not, in what git said there.
  */
 export const pushedFrom = (checkout: string, input: { readonly known: ReadonlyArray<string> }): WorkerPush =>

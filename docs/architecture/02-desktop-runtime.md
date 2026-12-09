@@ -1,7 +1,7 @@
 # Desktop Application and Local Runtime
 
 [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
-proposes remote project homes and worker pools alongside this local topology.
+proposes remote project workspaces and worker pools alongside this local topology.
 Its persistent headless service is a proposed exception to the no-service
 deployment below; the local utility process stays. No remote host is built yet.
 
@@ -198,7 +198,7 @@ local, but validation and concurrency rules still matter.
 When a workflow node starts an agent:
 
 1. The runtime commits that the attempt was admitted.
-2. It creates or selects the managed workspace.
+2. It creates or selects the managed folder.
 3. It launches the provider as an owned child process.
 4. Structured provider events become durable Althar observations.
 5. UI notifications update the visible projection.
@@ -344,7 +344,7 @@ On recovery, the runtime compares:
 - persisted attempt and controller identities;
 - provider session identifiers;
 - owned process observations;
-- workspace state;
+- folder state;
 - external mutation receipts;
 - last committed event sequences.
 
@@ -414,7 +414,7 @@ Do not conflate:
 1. **Record events** — durable facts a user may inspect.
 2. **Change notifications** — compact UI invalidation messages.
 3. **Provider event capture** — diagnostic/adapter input.
-4. **Exports** — a project's versioned snapshot, moved to another home.
+4. **Exports** — a project's versioned snapshot, moved to another workspace.
 
 They have different compatibility and retention requirements.
 
@@ -432,7 +432,7 @@ person turned off Let the command line reach Althar in Settings › Work on this
 computer (the `commandLine` preference): main tells the runtime once it has
 read the preferences and again as the person switches it
 (`runtime/localSocket.ts`). Each opening publishes
-`<profile>/api/endpoint.json`: protocol, home, API version, address and a
+`<profile>/api/endpoint.json`: protocol, workspace, API version, address and a
 fresh secret. The directory is private and the descriptor is
 owner-readable/writable (0700/0600 on POSIX); the Unix socket lives in a fresh
 short private temporary directory, or a random Windows named pipe. Turning it
@@ -441,7 +441,7 @@ and socket; shut, the runtime removes a descriptor a crashed launch left. No
 TCP interface is opened. The secret grants the restricted socket role, and the
 desktop's listener takes no call only the person's own clients may make
 (`admin`): pairing a device, adding a worker, phone access and the relay stay
-in the window. A home's service keeps them, for its operator.
+in the window. A workspace's service keeps them, for its operator.
 
 `socketPort` adapts Node sockets to `PortLike`: a four-byte big-endian length
 and a versioned portable value envelope (`wire.ts`), preserving bytes and
@@ -454,15 +454,15 @@ metadata close the connection. Fragmented frames and the handshake-to-RPC
 handoff are buffered. Pending client calls fail when the port closes.
 
 Device attachment uses a registered Ed25519 public key. A signed challenge
-binds the protocol, home, client device, API version, random nonce and expiry.
+binds the protocol, workspace, client device, API version, random nonce and expiry.
 Challenges expire after 30 seconds, are consumed once, and are bounded to
-eight per device and 512 per home. Attachment times out after ten seconds.
+eight per device and 512 per workspace. Attachment times out after ten seconds.
 `ClientIdentities` checks current authority before each request and signals
 live revocation. The same authentication helper can run over an SSH-protected
 port; SSH/relay bootstrap and encryption are separate work and are not
 provided by the portable framing protocol itself.
 
-`runtime_homes` pins the profile owner and host device independently of
+`runtime_workspaces` pins the profile owner and host device independently of
 `client_devices`. `GetConnectionInfo` reports both authenticated client and
 execution host. `CurrentClient` supplies actor/device provenance to command
 envelopes; filesystem and process operations retain the execution device.
@@ -472,7 +472,7 @@ Registered clients are owner devices, not a membership system.
 `commandId`, outside any database transaction. It binds the method, canonical
 decoded payload and identity, joins concurrent retries, and records encoded
 success or `ApiError`. Its runtime scope survives the request's cancellation.
-Admission is limited to 128 active commands per home and 16 per device;
+Admission is limited to 128 active commands per workspace and 16 per device;
 completion frees capacity. A pending intent from a prior launch is marked
 uncertain and never automatically executed. Receipts are retained with the
 profile so an old retry cannot become a new action. Domain transaction
@@ -481,20 +481,27 @@ receipts remain the authority for atomic database mutations.
 Restoring an older database can also remove receipts for external effects
 that happened after that backup. A future host recovery procedure must fence
 old writers and invalidate outstanding client command retries before serving
-the restored home. Feed checkpoints detect projection divergence; they do not
+the restored workspace. Feed checkpoints detect projection divergence; they do not
 make an external push or deployment transactional with SQLite.
 
-Snapshots carrying a cursor also carry an optional `position` for additive
-compatibility: home, cursor and a random persistent checkpoint for that exact
-change-log entry. New clients save the snapshot's position and use
-`WatchFrom`, advancing it with each durable `Changed` event's checkpoint.
-`SnapshotRequired` means discard the saved projection and read fresh
-snapshots, then resume from their positions. Cursor zero has a null checkpoint.
-Home mismatch, a cursor ahead of the database, missing retained history or a
-checkpoint mismatch refuses resume. The checkpoint detects divergent regrowth
-after restoring a backup even if numeric cursors are reused. Transient token
-and attention events are not replayed; asks remain in snapshots and threads.
-Legacy local `Watch` keeps its numeric cursor behavior.
+The change log is read in logs: each project's, which holds every change of
+the project, its own too, and the workspace's own, for what is of no project; a
+change is on one. The snapshots a client watches from (the projects, the home,
+a thread from its latest, the connection's info) carry `positions`: the workspace,
+and a place in each log the client may see, the log, how many of its changes
+came by then, and a random persistent checkpoint for the last of them. Clients
+save the places and use `WatchFrom`, advancing each with the `Changed` events
+of its log; a log that begins while they watch, a project made meanwhile,
+comes from its start. A log that can't be resumed (a place ahead of it or of
+no log here, missing retained history, a checkpoint mismatch, a log that moved
+under the watch, or one with changes the client held no place in, whenever it
+began) comes as a `SnapshotRequired` event for that log alone, with where the
+watch goes on: discard what was read of it and read it again, while the other
+logs stream on. Places of another workspace refuse the watch whole. Place zero has a null
+checkpoint. The checkpoint detects divergent regrowth after restoring a backup
+even if numbers are reused. Transient token and attention events are not
+replayed; asks remain in snapshots and threads. `Watch` starts from now; the
+numeric cursor orders changes inside the workspace and is never resumed from.
 
 The CLI still starts its own runtime. A headless host, SSH bootstrap, phone,
 relay and project-scoped multiplayer access remain future work
@@ -612,7 +619,7 @@ reporting success after a replacement worker has taken control.
 
 **Reconciliation** is the read-only investigation that happens before deciding
 what to do next. Althar compares the database, process state, provider
-session, workspace, and external system rather than assuming that a timeout or
+session, folder, and external system rather than assuming that a timeout or
 crash means nothing happened.
 
 ## In-memory versus durable state
@@ -658,7 +665,7 @@ apps/
         shared/             # what several features use
         data/               # the RPC client, the change feed, the cache
   cli/                    # a command-line client of the runtime
-  host/                   # a persistent home on a Linux host
+  host/                   # a persistent workspace on a Linux host
   worker/                 # an execution worker (Rust)
   report/                 # the Worker that files a problem report
   site/
@@ -671,7 +678,7 @@ packages/
   connectors/             # code hosts and trackers, with their fakes
   skills/
   transport-node/         # local socket and SSH transports
-  worker-protocol/        # the home's contract with its workers
+  worker-protocol/        # the workspace's contract with its workers
   testing/                # how the tests run
   ui/
 brand/

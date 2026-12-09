@@ -77,7 +77,7 @@ test('changes a project’s rules from its settings, and keeps them', async () =
   }
 })
 
-test('the coordinator answers a task permission, leaves always-ask items to the person, and appears in the home summary', async () => {
+test('the coordinator answers a task permission, leaves always-ask items to the person, and appears in the workspace summary', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page } = await launch(home)
   try {

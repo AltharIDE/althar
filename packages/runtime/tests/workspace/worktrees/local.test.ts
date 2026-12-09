@@ -77,10 +77,10 @@ const drafted = (projectId: ProjectId, title: string, worksIn: WorksIn = 'checko
 const answered = (asked: Placed, answer: CheckoutConsent['answer']): ReadonlyArray<CheckoutConsent> =>
   asked.kind === 'asks' ? [{ ...asked.seen, holdup: asked.ask.holdup, answer }] : []
 
-/** The task's one workspace, as Local reads it. */
+/** The task's one folder, as Local reads it. */
 const spotOf = (taskId: string) =>
   Effect.map(spotsOf(taskId), ([one]) => {
-    if (one === undefined) throw new Error('No workspace')
+    if (one === undefined) throw new Error('No folder')
     return one
   })
 
@@ -963,7 +963,7 @@ describe('the coordinator planning where a task works', () => {
       const sql = yield* SqlClient.SqlClient
       const kindOf = (slug: string) =>
         Effect.map(
-          sql<{ kind: string | null }>`SELECT w.kind FROM workspaces w JOIN tasks k ON k.id = w.task_id WHERE k.slug = ${slug}`,
+          sql<{ kind: string | null }>`SELECT w.kind FROM folders w JOIN tasks k ON k.id = w.task_id WHERE k.slug = ${slug}`,
           ([row]) => row?.kind ?? null,
         )
       const planOf = (slug: string) =>
@@ -1021,7 +1021,7 @@ describe('a task’s folders when the person chooses another place for them (DEV
   const pathsOf = (taskId: string) =>
     Effect.flatMap(
       SqlClient.SqlClient,
-      (sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId} AND kind IS NULL ORDER BY created_at, rowid`,
+      (sql) => sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId} AND kind IS NULL ORDER BY created_at, rowid`,
     )
 
   it.live('keeps a new task’s repositories side by side in one folder, whatever changes while it is made', () => {

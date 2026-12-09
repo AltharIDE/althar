@@ -57,7 +57,7 @@ describe('going from one task to another', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([taskRoute]),
       history: createMemoryHistory({ initialEntries: ['/threads/tha'] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -86,7 +86,7 @@ describe('going from one task to another', () => {
 })
 
 describe('a coordinator’s thread', () => {
-  it('opens as its project’s conversation, as a question the coordinator asks does from the home or a notification', async () => {
+  it('opens as its project’s conversation, as a question the coordinator asks does from the workspace or a notification', async () => {
     const getThread = vi.fn(async () => snapshot())
     const { client } = fakeClient({
       getThread,
@@ -102,7 +102,7 @@ describe('a coordinator’s thread', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([taskRoute, projectRoute]),
       history: createMemoryHistory({ initialEntries: ['/threads/thc'] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -129,7 +129,7 @@ describe('back from a task', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([startRoute, settingsRoute, taskRoute, projectRoute]),
       history: createMemoryHistory({ initialEntries: [path] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -158,7 +158,7 @@ describe('back from a task', () => {
     const back = await screen.findByRole('button', { name: 'Back to p1', hidden: true })
     expect(hidden(back)).toBe(true)
     await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th1' } }))
-    // Opened from the home, the same button, shown, goes back there.
+    // Opened from the workspace, the same button, shown, goes back there.
     expect(await screen.findByRole('button', { name: 'Back to Home' })).toBe(back)
     expect(hidden(back)).toBe(false)
   })
@@ -271,7 +271,7 @@ describe('back from a task', () => {
     expect(await screen.findByText('What it does')).toBeTruthy()
   })
 
-  it('opened from the home, or from another project, goes back there, saying so', async () => {
+  it('opened from the workspace, or from another project, goes back there, saying so', async () => {
     const { router, intoAndBack } = windowAt('/')
     await waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe('/'))
     await intoAndBack('th1', 'Home')
@@ -296,7 +296,7 @@ describe('opening the settings', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([settingsRoute]),
       history: createMemoryHistory({ initialEntries: [path] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     return { client, cache: services.cache, router }
   }
@@ -313,7 +313,7 @@ describe('opening the settings', () => {
   })
 })
 
-describe('opening the home', () => {
+describe('opening the workspace', () => {
   it('draws projects while agent checks have not answered', async () => {
     const { client } = fakeClient({
       status: vi.fn(() => new Promise<never>(() => {})),
@@ -323,7 +323,7 @@ describe('opening the home', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([startRoute]),
       history: createMemoryHistory({ initialEntries: ['/'] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>

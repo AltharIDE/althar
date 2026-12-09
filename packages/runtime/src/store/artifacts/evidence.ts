@@ -501,7 +501,7 @@ export const evidenceForReview = (
       if (bytes !== null) {
         const path = join(folder, `${n}-${fileName(piece.picture?.name ?? 'screenshot.png')}`)
         yield* Effect.promise(() => writeFile(path, bytes))
-        at = away ? `: ${path}, on the home (where you run on the task's worker, you can't open it)` : `: ${path}`
+        at = away ? `: ${path}, on the workspace (where you run on the task's worker, you can't open it)` : `: ${path}`
       } else if (piece.text !== null) {
         const path = join(folder, `${n}-${piece.kind}.txt`)
         const whole = [

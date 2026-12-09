@@ -199,7 +199,7 @@ does. The test: if no agent runs, it is a rule.
 | **2. And open at login, in the background** | Also after a restart, with nobody opening Althar | `app.setLoginItemSettings` (`SMAppService`), a switch in Settings, the "requires approval" state, starting with no window | macOS's "background item added" notice; must start quiet and light |
 | **3. A daemon that outlives Quit** | After Quit too | The runtime as a LaunchAgent, the app a client of it over a local socket (the CLI wants one too, `apps/cli/ARCHITECTURE.md`); the daemon stays the one writer | Install, upgrades in step, two lifecycles, support. Rejected for the MVP ([02](../architecture/02-desktop-runtime.md)); the runtime still leans on Electron's `net` and on main for secrets |
 | **4. Wake the Mac to run** | Asleep too, lid open or on power | A privileged LaunchDaemon, since scheduling a wake needs root (`IOPMSchedulePowerEvent`, `pmset`) | An administrator's approval and a root helper, for a laptop that still won't wake with its lid shut. Not worth it |
-| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose home there keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
+| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose workspace there keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
 | **6. Hands in the cloud too** | Always | Cloud machines, clones, secrets, pay-per-use agents | A different product (see The cloud) |
 
 **1 now, with 2 offered** the first time a scheduled automation is turned
@@ -253,8 +253,8 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   flight skips is missed, as any (call 14).
 - **Daylight saving:** a 2:30 that doesn't exist runs at 3:30 (Temporal's
   `compatible`); a 1:30 that happens twice runs once, the first time.
-- **A kind of schedule a newer Althar has:** a home sends and takes only the
-  kinds it knows, and a window of an older release reads a newer home's as
+- **A kind of schedule a newer Althar has:** a workspace sends and takes only the
+  kinds it knows, and a window of an older release reads a newer workspace's as
   one it doesn't know (`HeardSchedule`), so a kind can be added. It says "A
   newer kind of schedule", and to update it to change it, and changes
   nothing of that automation, since each change sends the whole definition,
@@ -362,9 +362,9 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   its own replies; another issue there asks for a guard against "denial of
   wallet").
 - **Webhooks need a relay we run.** A GitHub App has one webhook address,
-  so it takes a server. A project in Althar Cloud has one already: the home
-  there that holds it, which takes its webhooks. A home on the person's computer would
-  have them passed on by Althar Cloud, over a connection the home opens.
+  so it takes a server. A project in Althar Cloud has one already: the workspace
+  there that holds it, which takes its webhooks. A workspace on the person's computer would
+  have them passed on by Althar Cloud, over a connection the workspace opens.
   GitHub says `gh webhook forward` and smee.io are not for production.
   GitHub doesn't redeliver a failed delivery (three days, by hand), so the
   desktop still catches up by polling after a gap. Minutes become seconds; not needed for
@@ -405,7 +405,7 @@ and signs what it does. So:
   mostly has it. One tool ordinary leads have is taken away:
   `set_run_command`, since what it keeps runs in every next task's setup as
   Althar's own process, outside the sandbox
-  ([ADR-023](../decisions/workspaces-and-runs.md#running-the-project)).
+  ([ADR-023](../decisions/folders-and-runs.md#running-the-project)).
 - **Signed, with the automation's name.** Althar already signs the reviews
   and replies it posts ("From Althar, by Claude Code", `signed` in
   `pullRequestWords.ts`). An automation's say whose: "From Althar's morning
@@ -487,9 +487,9 @@ and signs what it does. So:
   is one question in Needs you, not one a night; "Run it now" on it runs the
   automation, and the question goes once a run starts.
 - **Each run's worktree is its task's,** as for any task
-  ([ADR-006](../decisions/workspaces-and-runs.md#worktree), call 13): a new task
+  ([ADR-006](../decisions/folders-and-runs.md#worktree), call 13): a new task
   makes a worktree and runs its setup, installing what the lockfile names
-  ([ADR-023](../decisions/workspaces-and-runs.md#running-the-project)), which takes
+  ([ADR-023](../decisions/folders-and-runs.md#running-the-project)), which takes
   minutes and gigabytes for a JavaScript project. Thirty nightly runs make
   thirty worktrees. No rule of automations' own removes them: the clean-up
   of finished task folders that is coming (DEV-143) does, for every task
@@ -611,7 +611,7 @@ Then three steps, each a decision of its own:
    and a service to run: operations, security, and payloads passing through
    Althar's server.
 2. **A clock in the cloud, for projects there.** A project in Althar Cloud
-   lives in a home there that stays up, which keeps the clock and takes the
+   lives in a workspace there that stays up, which keeps the clock and takes the
    webhooks, so
    it fires on time with every computer off, and runs its tasks in the
    cloud (3). The cloud never leases a run to the person's computers

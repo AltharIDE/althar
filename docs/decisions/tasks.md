@@ -4,7 +4,7 @@ What a task is and what kinds there are; how a task asks the person
 something, goes back to work and ships again, waits to be settled, and takes
 the fast lane when it's small; the plan and review settings; and what agents
 hand back. Reviews have their own document, [reviews.md](reviews.md), and
-where a task works has [workspaces-and-runs.md](workspaces-and-runs.md).
+where a task works has [folders-and-runs.md](folders-and-runs.md).
 
 **Replaces:** ADR-020,
 ADR-021,
@@ -29,7 +29,7 @@ at any time. Each part has one job, so removing one means one thing:
 
 | Part | What it holds | In the parts row |
 |---|---|---|
-| **Workspace** | Where the work happens: a copy, a worktree or Local, with its branch and what it works toward. One for each of the task's changes in each repository, and one at each pull request it reviews | Always, with what runs there |
+| **Folder** | Where the work happens: a copy, a worktree or Local, with its branch and what it works toward. One for each of the task's changes in each repository, and one at each pull request it reviews | Always, with what runs there |
 | **Checked by** | Who reviews the task's own work, and when: before it ships, or after it merges | Where there is a reviewer |
 | **Reviewing** | Pull requests the task reviews, each with its drafted review | Each pull request reviewed |
 | **Outputs** | Pull requests it opened or attached, its issue, its pictures and files | Each one |
@@ -46,7 +46,7 @@ person can change a task's team at any time.
 
 ## Goals
 
-A lead’s conversation can keep one goal. The person sets it with `/goal <objective>`, and views, edits, pauses, resumes or clears it from `/goal` in the composer ([Commands in the composer](desktop-app.md#commands-in-the-composer)) or from its line above the composer, in any window of theirs, one on another computer too. A goal set through a socket, as such a window's is, gives none of the person’s word, as the socket's messages give none: it is kept as the socket's, its lead isn't told the person set it, and its line above the composer says Set from another connection, where one the person set says nothing more ([Goals from a socket](foundations.md#where-the-runtime-runs-and-who-may-reach-it)). A home of an older release takes no goal from a window on another computer: there the goal shows as it stands, with no `/goal`, and where goals are set. Each change the person makes is said in the thread as Althar’s line (“You set a goal: …”, “You paused the goal.”): a goal is the thread’s, not said to the lead. A goal given to the coordinator becomes a task’s: it drafts a task, sets the goal on it with `set_goal` and plans it, and the goal waits for the plan to start, so its countdown and Hold still stand ([A goal is a task's](coordinator.md#a-goal-is-a-tasks)). Althar keeps the objective, the lead’s latest progress report and the outcome with the thread, so a different lead or a restarted runtime can carry on from the current work.
+A lead’s conversation can keep one goal. The person sets it with `/goal <objective>`, and views, edits, pauses, resumes or clears it from `/goal` in the composer ([Commands in the composer](desktop-app.md#commands-in-the-composer)) or from its line above the composer, in any window of theirs, one on another computer too. A goal set through a socket, as such a window's is, gives none of the person’s word, as the socket's messages give none: it is kept as the socket's, its lead isn't told the person set it, and its line above the composer says Set from another connection, where one the person set says nothing more ([Goals from a socket](foundations.md#where-the-runtime-runs-and-who-may-reach-it)). A workspace of an older release takes no goal from a window on another computer: there the goal shows as it stands, with no `/goal`, and where goals are set. Each change the person makes is said in the thread as Althar’s line (“You set a goal: …”, “You paused the goal.”): a goal is the thread’s, not said to the lead. A goal given to the coordinator becomes a task’s: it drafts a task, sets the goal on it with `set_goal` and plans it, and the goal waits for the plan to start, so its countdown and Hold still stand ([A goal is a task's](coordinator.md#a-goal-is-a-tasks)). Althar keeps the objective, the lead’s latest progress report and the outcome with the thread, so a different lead or a restarted runtime can carry on from the current work.
 
 A goal’s automatic turns use the usual queue, agent places and permissions. Messages already waiting go first. A goal can yield to the task’s existing waits, including waiting for a person or an external change while a step is open. Goals get twelve automatic turns at a time. Resume grants a fresh allowance when they reach the limit.
 
@@ -63,7 +63,7 @@ The lead reports completion with evidence or reports what blocks it. A report on
   with a reason, with `add_part`, `change_part` and `remove_part`, which they
   share: a worktree taken where a copy stands (its branch made where it
   stands, so nothing is lost on a detached head), another change, a review, a
-  pull request followed; a workspace moved or pointed at another branch;
+  pull request followed; a folder moved or pointed at another branch;
   Scratch or the board; Checked by put on, changed or taken off (`checked_by`,
   a review under way stopping); the ending (`ending`: here, its branch, a
   draft or a ready pull request; an open draft is marked ready, and one open
@@ -80,13 +80,13 @@ The lead reports completion with evidence or reports what blocks it. A report on
 - **Two moves are the person's word alone:** running an outside author's
   code (Run it, and Stop running it, [reviews](reviews.md#run-it)), and
   removing a review whose draft was never posted, which would lose it.
-- **Removing a running task's workspace** drops that change: what it hadn't
+- **Removing a running task's folder** drops that change: what it hadn't
   committed is committed first ("Work in progress, as its change was
   dropped"), its folder goes and its branch stays. A task's only worktree
   moves down to a copy, its branch keeping its work.
 - **A move that changes the lead's folder waits for its turn to end:**
-  between a worktree and Local ([workspaces and
-  runs](workspaces-and-runs.md#moving-a-running-task)), and a rebase onto a
+  between a worktree and Local ([folders and
+  runs](folders-and-runs.md#moving-a-running-task)), and a rebase onto a
   new target. Every other change is made at once.
 - `make_it_a_change` stays, for a quick task: adding a worktree, Checked by
   and an ending at once. On any other task (a prototype, a chat planned as
@@ -102,7 +102,7 @@ The lead reports completion with evidence or reports what blocks it. A report on
 ## A task holds as many changes as it needs
 
 A change is one line of work with its own branch, worktree and pull request,
-which ships and is reviewed on its own (`workspaces.name`, one row per
+which ships and is reviewed on its own (`folders.name`, one row per
 change in each repository, unique per branch). Whether work is one change
 or several is the lead's call where the person hasn't said.
 
@@ -144,7 +144,7 @@ or several is the lead's call where the person hasn't said.
   brought into it, said in the thread.
 - **Merge on a stacked change** merges the one below first, as it stands.
   Once a change merges, each change stacked on it goes into what it went
-  into, on the host and in its workspace, said in the thread.
+  into, on the host and in its folder, said in the thread.
 - **The lead's git is followed, not forbidden:** a branch it makes in a
   change's folder becomes a change of the task's, the change that folder
   left keeping its branch and pull request (`away`) until it is worked on
@@ -219,7 +219,7 @@ leaves its conversation as it was.
   the coordinator started Local that hasn't begun, waiting before it starts
   for the person's checkout, is held instead: it leaves the pills for the
   board, Up next, and starts when the person starts it
-  ([Local](workspaces-and-runs.md#local), DEV-322).
+  ([Local](folders-and-runs.md#local), DEV-322).
 - **Both moves show at once:** the pill goes, and a card made a task is on
   the board, in the frame the press is painted in. The window keeps the
   move over the board's reads until they say so, and one the runtime
@@ -241,7 +241,7 @@ leaves its conversation as it was.
 
 A conversation brought in from Claude Code or Codex that ran in none of the
 worktrees brought in is an aside too ([bringing in other tools'
-work](workspaces-and-runs.md#bringing-in-other-tools-work)): its thread is
+work](folders-and-runs.md#bringing-in-other-tools-work)): its thread is
 the conversation, at its own times, with no plan of its own, and its copy is
 made only once the person writes to it; its first brief has the
 conversation, so its lead carries it on.
@@ -420,7 +420,7 @@ descriptions kept, and nothing opens. A lead still at its plan's steps takes
 the message into the step under way, as before.
 
 **What the turn commits waits for Ship.** As each such turn ends, a worktree
-whose head the turn moved is held for Ship (`workspaces.held_at`). The head
+whose head the turn moved is held for Ship (`folders.held_at`). The head
 each worktree had as the turn began is kept with the turn
 (`turn_deliveries.heads`), so this holds after a restart too. From then
 until Ship, nothing pushes the branch:
@@ -708,14 +708,14 @@ each agent for command output and normalizes what each one sends.
   a document it committed reads from the commit Althar kept. Pictures are
   served by the main process from the store, with a 1,120 px copy for the
   thread, and the window never names a path.
-- **A home's pictures reach every window on it through its own connection.**
-  The store is the home's, so a window paired with a home, or a phone, asks
+- **A workspace's pictures reach every window on it through its own connection.**
+  The store is the workspace's, so a window paired with a workspace, or a phone, asks
   for a picture by its digest (`ReadPicture`, a call a paired device may
   make), and only a picture the window draws is given. The desktop answers
-  the same address in that home's own session, from a copy of the home's
+  the same address in that workspace's own session, from a copy of the workspace's
   pictures kept by digest, and fetches what it doesn't hold over a
   connection to the home of their own, opened when a picture is first
-  wanted and closed with the home's last window. Bytes that aren't the
+  wanted and closed with the workspace's last window. Bytes that aren't the
   digest asked for are never kept or shown.
 
 **Not built yet:** sweeping the store. Files whose rows are gone, and old
@@ -803,7 +803,7 @@ optionally a model, an agent, an effort and the change.
 - 8 Nov 2026: written from the ADRs under Replaces.
 - 9 Nov 2026: what the person says to a lead after its plan is a turn, not a round, and what it commits waits for Ship, which reviews only what came since the last review (a task is a conversation plus parts).
 - 10 Nov 2026: a task is a conversation plus parts, built (#739) and folded in from its proposal: the five parts and changing them, several changes in a task and stacks, chats on Scratch, presets, and helpers handed a change (ADR-087's tasks 1 to 5); what it decided and didn't build is under Not built yet.
-- 10 Nov 2026: the rest of it built (#739): each change shipped in a Ship of its own with its own review, the card's sentence and marks across changes, the header's row for each, stamped Shipped and Merged rows, where a turn's commits went; Keep them together, Drop it, a change that waits for another, removing a running task's workspace; Stop running it; picking another preset on the plan card, the coordinator planning from presets, editing them in Settings; Scratch's own shelf and a chat's copy made without setup. ADR-087 folded in whole and removed from `proposed/`: helpers in copies of their own, writing ones' commits, places, limits, retries, the hour, restarts, agents' own helpers switched off, and the thread, Graph face and usage by model.
+- 10 Nov 2026: the rest of it built (#739): each change shipped in a Ship of its own with its own review, the card's sentence and marks across changes, the header's row for each, stamped Shipped and Merged rows, where a turn's commits went; Keep them together, Drop it, a change that waits for another, removing a running task's folder; Stop running it; picking another preset on the plan card, the coordinator planning from presets, editing them in Settings; Scratch's own shelf and a chat's copy made without setup. ADR-087 folded in whole and removed from `proposed/`: helpers in copies of their own, writing ones' commits, places, limits, retries, the hour, restarts, agents' own helpers switched off, and the thread, Graph face and usage by model.
 - 11 Nov 2026: chats are asides, pills over the coordinator's conversation with a composer and moves of their own, started there or from the coordinator's words; one made a task flies to the board and the coordinator's conversation notes it; the coordinator's turns are signed with Althar's mark ([Asides](#asides)).
 - 12 Nov 2026: an aside starts as + is pressed, one pill from then, its lead ready while the person writes; its brief is light, its reply ends its step, and the coordinator hears nothing of it ([Asides](#asides)).
 - 12 Nov 2026: an aside is cleared by its pill's ×, whatever it stands at, and clearing it or making it a task shows at once; an aside never installs, builds or runs the setup ([Asides](#asides)).
@@ -812,7 +812,7 @@ optionally a model, an agent, an effort and the change.
 - 17 Nov 2026: a conversation brought in from another tool is an aside, its first brief the conversation so far.
 - 23 Nov 2026: `/goal` opens into the goal in the composer's commands, and each change the person makes to a goal is said in the thread as Althar's line ([Goals](#goals)).
 - 24 Nov 2026: a goal given to the coordinator is set on a task it plans, and a goal on a task whose plan hasn't started waits for it ([Goals](#goals)).
-- 26 Nov 2026: a home's pictures reach a window paired with it, and a phone, through the home's own connection (`ReadPicture`), for every picture a thread shows.
+- 26 Nov 2026: a workspace's pictures reach a window paired with it, and a phone, through the workspace's own connection (`ReadPicture`), for every picture a thread shows.
 - 1 Dec 2026: a goal is set from a window on another computer too; a socket's is kept as the socket's and drives its lead as the socket's messages do, never as the person's word ([Goals](#goals)).
 - 2 Dec 2026: a goal a socket set says so on its line above the composer, Set from another connection ([Goals](#goals)).
 - 7 Dec 2026: a lead asks a helper that has ended more (`ask_helper`, DEV-225): one done is kept, its copy and its idle agent for up to 30 minutes, until its task settles or its lead lets it go, then let go ([Helpers](#helpers)).

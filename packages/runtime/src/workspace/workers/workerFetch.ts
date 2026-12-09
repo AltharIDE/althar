@@ -14,13 +14,13 @@ import { ownedOf } from './workerFolders'
 
 /*
  * A worker gets a task's code from its code host, as T3 Code and Orca make a remote task's worktree (ADR-103, 9 Dec): it
- * fetches the project's repository there, and the home sends only what the host hasn't. It needs no sign-in of its own:
- * the home lends it its own for each fetch and check, the code host connection's or, where none reaches the repository,
- * what its own git signs in with, as one header git sends, never written down there. Here is where from, by the home's
- * worktree of it: its code host as the home's connection names it, or the remote's own address where no connection knows
- * it, over HTTPS where the home's git has a sign-in for that. And the worker's check of each of a project's repositories,
+ * fetches the project's repository there, and the workspace sends only what the host hasn't. It needs no sign-in of its own:
+ * the workspace lends it its own for each fetch and check, the code host connection's or, where none reaches the repository,
+ * what its own git signs in with, as one header git sends, never written down there. Here is where from, by the workspace's
+ * worktree of it: its code host as the workspace's connection names it, or the remote's own address where no connection knows
+ * it, over HTTPS where the workspace's git has a sign-in for that. And the worker's check of each of a project's repositories,
  * whether it can fetch it there, kept a while and asked again behind the lists that show it (Settings › Computers, Runs
- * on): never on their way. Where the home has nothing to lend (it reaches the host by an SSH key alone), the worker fetches
+ * on): never on their way. Where the workspace has nothing to lend (it reaches the host by an SSH key alone), the worker fetches
  * with its own sign-in, and its check says how to give it one.
  */
 
@@ -46,9 +46,9 @@ export const httpsOf = (url: string): string | undefined => {
 }
 
 /**
- * Where a worker fetches a worktree's repository from, and the sign-in the home lends it there: its code host's address,
- * as the home's connection to it names it, with the connection's sign-in, the host's name and the commands that sign a
- * computer's git in to it; or, where no connection knows it, the remote's address over HTTPS with what the home's own git
+ * Where a worker fetches a worktree's repository from, and the sign-in the workspace lends it there: its code host's address,
+ * as the workspace's connection to it names it, with the connection's sign-in, the host's name and the commands that sign a
+ * computer's git in to it; or, where no connection knows it, the remote's address over HTTPS with what the workspace's own git
  * signs in with, else as it is written, where a worker may fetch from it. None where it has no such remote.
  */
 export const fetchSourceOf = (worktree: string): Effect.Effect<WorkerFetchSource | null, never, Connections> =>
@@ -122,7 +122,7 @@ export const accessOf = (
 /**
  * A worker's check of each repository of a project, asked of the worker itself: whether it can fetch it from its code
  * host with its own sign-in. None for a repository with no remote a worker fetches from, or one it couldn't be asked
- * about (not connected, or a release that takes its code from its home).
+ * about (not connected, or a release that takes its code from its workspace).
  */
 export const checkAccess = (platform: WorkerExecutionPlatform, workerId: string, projectId: string) =>
   Effect.gen(function* () {
@@ -197,7 +197,7 @@ export class WorkerFetches extends Context.Service<
       const background = yield* Background
       const context = yield* Effect.context<Connections | SqlClient.SqlClient | Instance>()
       platform?.fetchesFrom?.((worktree) => Effect.runPromise(fetchSourceOf(worktree).pipe(Effect.provideContext(context))))
-      // And which task folders each worker keeps for the home: those of its tasks placed there that are still at work.
+      // And which task folders each worker keeps for the workspace: those of its tasks placed there that are still at work.
       platform?.ownedOn?.((workerId) => Effect.runPromise(ownedOf(workerId).pipe(Effect.provideContext(context))))
       const accessOf = keptAccess(
         (workerId, projectId) =>

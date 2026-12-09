@@ -149,7 +149,7 @@ export const ChangesApi = RpcGroup.make(
   command('PushHere', { taskId: Schema.String }, Schema.Void),
   /**
    * Has a task's worker push its branch again, with the worker's own git
-   * sign-in, and takes it into the home's copy: Try again, where the last
+   * sign-in, and takes it into the workspace's copy: Try again, where the last
    * push from there failed and its card says why.
    */
   command('PushFromWorker', { taskId: Schema.String }, Schema.Void),

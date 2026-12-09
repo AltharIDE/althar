@@ -7,9 +7,9 @@ import { startAttention } from '../../../src/main/attention/attention'
 
 /*
  * What a runtime says needs the person, outside the window: a notification
- * of this computer's runtime says what it said; one of a home's starts with
- * the home's name as the person keeps it here, which the home doesn't say,
- * so a home can't pass one of its own off as this computer's. Each home's
+ * of this computer's runtime says what it said; one of a workspace's starts with
+ * the workspace's name as the person keeps it here, which the workspace doesn't say,
+ * so a workspace can't pass one of its own off as this computer's. Each workspace's
  * count joins this computer's on the Dock, until it isn't heard.
  */
 
@@ -41,10 +41,10 @@ afterEach(() => {
 const attention = () =>
   startAttention({
     preferences: { now: () => ({ ...DEFAULT_PREFERENCES, notifyCalls: true, badge: true }) },
-    homeOf: () => 'local',
+    workspaceOf: () => 'local',
     openThread: vi.fn(),
-    openHomeThread: vi.fn(),
-    homeName: (homeId) => (homeId === 'home_1' ? 'studio' : undefined),
+    openWorkspaceThread: vi.fn(),
+    workspaceName: (workspaceId) => (workspaceId === 'home_1' ? 'studio' : undefined),
     working: vi.fn(),
     waiting: vi.fn(),
   })
@@ -59,11 +59,11 @@ const nudge = (title: string): AttentionEvent => ({
 })
 
 describe('what needs the person, outside the window', () => {
-  it('names the home a home’s notification is from, as the person keeps it, and only a home’s', () => {
+  it('names the workspace a workspace’s notification is from, as the person keeps it, and only a workspace’s', () => {
     const heard = attention()
     heard.heard(nudge('Althar needs you'))
-    heard.homeHeard('home_1', nudge('Althar needs you'))
-    heard.homeHeard('home_2', nudge('Althar needs you'))
+    heard.workspaceHeard('home_1', nudge('Althar needs you'))
+    heard.workspaceHeard('home_2', nudge('Althar needs you'))
     expect(electron.shown.map((one) => one.title)).toEqual([
       'Althar needs you',
       'studio: Althar needs you',
@@ -71,12 +71,12 @@ describe('what needs the person, outside the window', () => {
     ])
   })
 
-  it('counts each home’s waiting on the Dock with this computer’s, until the home isn’t heard', () => {
+  it('counts each workspace’s waiting on the Dock with this computer’s, until the workspace isn’t heard', () => {
     const heard = attention()
     heard.heard({ _tag: 'Waiting', count: 2 })
-    heard.homeHeard('home_1', { _tag: 'Waiting', count: 3 })
+    heard.workspaceHeard('home_1', { _tag: 'Waiting', count: 3 })
     expect(heard.waiting()).toBe(5)
-    heard.homeGone('home_1')
+    heard.workspaceGone('home_1')
     expect(electron.badge.at(-1)).toBe(2)
   })
 })

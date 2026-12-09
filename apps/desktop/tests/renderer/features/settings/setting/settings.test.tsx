@@ -3,12 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { type AgentStatus, ApiError, type HomeWorker, type HomeWorkers } from '@althar/contracts'
+import { API_VERSION, type AgentStatus, ApiError, type WorkspaceWorker, type WorkspaceWorkers } from '@althar/contracts'
 import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../../../../../src/main/preferences/appPreferences'
 import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../../../../../src/renderer/features/settings/computer/useAddWorker'
-import type { WorkerCheck, WorkersHost, WorkerSetup } from '../../../../../src/homes/workers'
+import type { WorkerCheck, WorkersHost, WorkerSetup } from '../../../../../src/workspaces/workers'
 import { SYSTEM_SOUND } from '../../../../../src/main/attention/notify'
 import { soundToPutBack } from '../../../../../src/renderer/features/settings/QuickCards'
 import { keys } from '../../../../../src/renderer/data/reads'
@@ -22,7 +22,7 @@ import {
   type SettingsFocus,
 } from '../../../../../src/renderer/features/settings/setting/sections'
 import { SettingsPage } from '../../../../../src/renderer/features/settings/SettingsPage'
-import { homesUi } from '../../../../../src/renderer/features/homes/useHomes'
+import { workspacesUi } from '../../../../../src/renderer/features/workspaces/useWorkspaces'
 import { reviewOf } from '../../../../../src/renderer/features/settings/agents/useSkills'
 import { useStart } from '../../../../../src/renderer/features/start/useStart'
 import { edgeSpotOf, edgeWords } from '../../../../../src/renderer/shared/window/edge'
@@ -31,7 +31,7 @@ import {
   connectionList,
   fakeClient,
   fakeHost,
-  onLinuxHome,
+  onLinuxWorkspace,
   fakePagesHost,
   githubConnection,
   project,
@@ -45,7 +45,7 @@ import { servicesFor, withServices } from '../../../../render'
  * Althar's settings: the quick settings, from the gear at the end of the
  * window's bar on every screen, with what is changed often; and the Settings
  * tab, with the same cards down its side over every section, and the section
- * open beside them. The tab itself, beside the home's, is the window's tabs'
+ * open beside them. The tab itself, beside the workspace's, is the window's tabs'
  * (apps/desktop/tests/renderer/features/tabs/tabs.test.tsx).
  */
 
@@ -572,7 +572,7 @@ describe('the Settings tab', () => {
 
   it('signs an agent that keeps one account in again once that account was removed, rather than leave no way back', async () => {
     const one = agents.map((agent) => (agent.id === 'codex' ? { ...agent, addsAccounts: false, accounts: [] } : agent))
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: one })) })
+    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: one })) })
     withServices(<Settings />, client)
     await userEvent.click(await screen.findByRole('tab', { name: /^Codex/ }))
     expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy()
@@ -581,7 +581,9 @@ describe('the Settings tab', () => {
   })
 
   it('offers to download an agent that isn’t on this Mac, in its tab', async () => {
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
+    const { client } = fakeClient({
+      status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: withoutOpenCode })),
+    })
     withServices(<Settings />, client, fakeHost())
     await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
     const install = screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })
@@ -603,7 +605,7 @@ describe('the Settings tab', () => {
       download: { size: '125 MB', installing: false, pinned: '1.3.0' },
     }
     let here = antigravity
-    const status = vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: [...agents, here] }))
+    const status = vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: [...agents, here] }))
     const { client } = fakeClient({ status })
     withServices(<Settings />, client, fakeHost())
     await userEvent.click(await screen.findByRole('tab', { name: /Google Antigravity/ }))
@@ -623,7 +625,7 @@ describe('the Settings tab', () => {
   it('looks again at once for an agent the person installed themselves', async () => {
     let installed = false
     const status = vi.fn(async () => ({
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: installed ? agents : withoutOpenCode,
     }))
@@ -654,7 +656,7 @@ describe('the Settings tab', () => {
     }
     const { client } = fakeClient({
       status: vi.fn(async () => ({
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: '0.0.0',
         agents: [
           ...withoutOpenCode.map((agent) =>
@@ -693,7 +695,7 @@ describe('the Settings tab', () => {
       agent.id === 'opencode' ? { ...agent, signIn: 'unknown' as const, accounts: [], version: null, download: null, problem } : agent,
     )
     const statusOf = vi.fn(async ({ recheck }: { recheck?: boolean } = {}) => ({
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: recheck === true ? agents : unchecked,
     }))
@@ -777,7 +779,7 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(load.getAttribute('aria-checked')).toBe('false'))
   })
 
-  it('lists the phones paired with the home under Computers, with Pair a phone…', async () => {
+  it('lists the phones paired with the workspace under Computers, with Pair a phone…', async () => {
     const phone = {
       deviceId: 'dev_1a2b3c4d5e6f708192a3b4c5d6e7f809',
       name: 'Balázs’s iPhone',
@@ -810,7 +812,7 @@ describe('the Settings tab', () => {
     expect(await screen.findByRole('dialog', { name: /Pair a phone with/ })).toBeTruthy()
   })
 
-  it('says so where the home’s phones can’t be read, rather than showing none', async () => {
+  it('says so where the workspace’s phones can’t be read, rather than showing none', async () => {
     const { client } = fakeClient({
       listClientDevices: vi.fn(async () => {
         throw new ApiError({ reason: 'Forbidden', message: 'This connection can’t list devices.' })
@@ -822,7 +824,7 @@ describe('the Settings tab', () => {
     expect(within(phones).queryByText(/No phones paired/)).toBeNull()
   })
 
-  it('lists the home and its workers, opens one out, and takes one out at once once the person says so', async () => {
+  it('lists the workspace and its workers, opens one out, and takes one out at once once the person says so', async () => {
     const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
     const free = {
       workerId: `wrk_${'1'.repeat(32)}`,
@@ -844,13 +846,13 @@ describe('the Settings tab', () => {
       task: login,
     }
     const away = { workerId: `wrk_${'3'.repeat(32)}`, connected: false, busy: false, providers: [], projects: [], task: null }
-    let workers: Array<HomeWorker> = [free, working, away]
+    let workers: Array<WorkspaceWorker> = [free, working, away]
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, workers })),
       removeWorker: vi.fn(async ({ workerId: id }: { workerId: string }) => {
         workers = workers.filter((one) => one.workerId !== id)
       }),
-      // The home keeps a worker's number, and reads say it from then on.
+      // The workspace keeps a worker's number, and reads say it from then on.
       setWorkerAgentsAtOnce: vi.fn(async ({ workerId: id, count }: { readonly workerId: string; readonly count: number | null }) => {
         workers = workers.map((one) =>
           one.workerId !== id || one.atOnce === undefined ? one : { ...one, atOnce: { ...one.atOnce, own: count, count: count ?? 3 } },
@@ -859,7 +861,7 @@ describe('the Settings tab', () => {
     })
     withServices(<Settings at="computers" />, client)
     const page = screen.getByRole('main')
-    // The home, with its agents as its popover has them, and each worker where it stands.
+    // The workspace, with its agents as its popover has them, and each worker where it stands.
     expect(await within(page).findByText('Keeps your projects')).toBeTruthy()
     const tile = await within(page).findByRole('button', { name: /Linux worker 111111/ })
     expect(tile.textContent).toContain('Linux · arm64 · 8 cores')
@@ -895,7 +897,7 @@ describe('the Settings tab', () => {
   it('keep a worker’s Agents at once as chosen over older reads, and put back only the worker whose change failed', async () => {
     const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
     const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
-    const sideBySide = (n: string): HomeWorker => ({
+    const sideBySide = (n: string): WorkspaceWorker => ({
       workerId: `wrk_${n.repeat(32)}`,
       connected: true,
       busy: false,
@@ -908,7 +910,7 @@ describe('the Settings tab', () => {
     })
     const one = sideBySide('4')
     const two = sideBySide('5')
-    // The home's reads stay as they were before any change: an older read on its way, whenever it lands.
+    // The workspace's reads stay as they were before any change: an older read on its way, whenever it lands.
     const workers = [one, two]
     const answers: Array<{ readonly workerId: string; readonly settle: (error?: Error) => void }> = []
     const { client } = fakeClient({
@@ -925,7 +927,7 @@ describe('the Settings tab', () => {
     const { cache } = services
     const page = screen.getByRole('main')
     const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
-    const open = async (worker: HomeWorker) => {
+    const open = async (worker: WorkspaceWorker) => {
       const back = within(page).queryByRole('button', { name: 'Computers' })
       if (back !== null) await userEvent.click(back)
       await userEvent.click(await within(page).findByRole('button', { name: new RegExp(worker.workerId.slice(-6)) }))
@@ -952,9 +954,9 @@ describe('the Settings tab', () => {
     const latestFor = (workerId: string) => answers.filter((answer) => answer.workerId === workerId).at(-1)
     workers[1] = { ...two, atOnce: { ...atOnce, own: 5, count: 5 } }
     await act(async () => latestFor(two.workerId)?.settle())
-    await act(async () => latestFor(one.workerId)?.settle(new Error('The home couldn’t keep it.')))
+    await act(async () => latestFor(one.workerId)?.settle(new Error('The workspace couldn’t keep it.')))
     await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('3'))
-    expect(await within(page).findByText('The home couldn’t keep it.')).toBeTruthy()
+    expect(await within(page).findByText('The workspace couldn’t keep it.')).toBeTruthy()
     await open(two)
     expect(slider().getAttribute('aria-valuenow')).toBe('5')
   })
@@ -962,7 +964,7 @@ describe('the Settings tab', () => {
   it('keep a worker’s reset to its default over a read of the change before it, until a read after the reset says it', async () => {
     const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
     const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
-    const worker: HomeWorker = {
+    const worker: WorkspaceWorker = {
       workerId: `wrk_${'6'.repeat(32)}`,
       connected: true,
       busy: false,
@@ -973,8 +975,8 @@ describe('the Settings tab', () => {
       projects: [],
       task: null,
     }
-    // What the home has kept, as each read finds it.
-    let kept: HomeWorker = worker
+    // What the workspace has kept, as each read finds it.
+    let kept: WorkspaceWorker = worker
     const answers: Array<(error?: Error) => void> = []
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, workers: [kept] })),
@@ -993,7 +995,7 @@ describe('the Settings tab', () => {
     await userEvent.keyboard('{ArrowLeft}')
     expect(slider().getAttribute('aria-valuenow')).toBe('3')
     expect(client.setWorkerAgentsAtOnce).toHaveBeenLastCalledWith({ workerId: worker.workerId, count: null })
-    // The home kept the four, and its read lands while the reset is on its way: the slider stays at the default.
+    // The workspace kept the four, and its read lands while the reset is on its way: the slider stays at the default.
     kept = { ...worker, atOnce: { ...atOnce, own: 4, count: 4 } }
     await act(async () => answers[0]?.())
     await act(async () => {
@@ -1014,7 +1016,7 @@ describe('the Settings tab', () => {
   it('settle a worker’s Agents at once on the next read after a missed one, and follow a change made elsewhere', async () => {
     const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
     const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
-    const worker: HomeWorker = {
+    const worker: WorkspaceWorker = {
       workerId: `wrk_${'7'.repeat(32)}`,
       connected: true,
       busy: false,
@@ -1025,11 +1027,11 @@ describe('the Settings tab', () => {
       projects: [],
       task: null,
     }
-    let kept: HomeWorker = worker
+    let kept: WorkspaceWorker = worker
     let readFails = false
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => {
-        if (readFails) throw new Error('The home didn’t answer.')
+        if (readFails) throw new Error('The workspace didn’t answer.')
         return { enabled: true, workers: [kept] }
       }),
       setWorkerAgentsAtOnce: vi.fn(async ({ count }: { readonly count: number | null }) => {
@@ -1049,9 +1051,9 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(2))
     expect(slider().getAttribute('aria-valuenow')).toBe('4')
     // Its projects picked meanwhile, written into what was last read, which still says three, as picking projects does: no
-    // read of the home's, so the slider stays at four.
+    // read of the workspace's, so the slider stays at four.
     await act(async () => {
-      services.cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+      services.cache.setQueryData<WorkspaceWorkers>(keys.workers, (was) =>
         was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Kestrel' }] })) },
       )
       // The cache tells what reads it on a timer of its own: let that go.
@@ -1072,8 +1074,8 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('2'))
   })
 
-  it('in a window on a Linux home over SSH, name that home, take workers out as its operator, and give its own commands', async () => {
-    const studio = onLinuxHome('studio')
+  it('in a window on a Linux workspace over SSH, name that workspace, take workers out as its operator, and give its own commands', async () => {
+    const studio = onLinuxWorkspace('studio')
     const worker = {
       workerId: `wrk_${'6'.repeat(32)}`,
       connected: true,
@@ -1084,13 +1086,13 @@ describe('the Settings tab', () => {
       task: null,
     } as const
     const { client } = fakeClient({ connection: studio.connection, getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker] })) })
-    withServices(<Settings at="computers" />, client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="computers" />, client, fakeHost({ workspaces: studio.workspaces }))
     const page = screen.getByRole('main')
     // Its load, agents and workers are studio's: it goes by that name, never This Mac.
     expect(await within(page).findByRole('button', { name: /^studio/ })).toBeTruthy()
     expect(within(page).queryByText('This Mac')).toBeNull()
     await userEvent.click(within(page).getByRole('button', { name: /Linux worker 666666/ }))
-    // Over SSH it reaches the home as its operator, as the host's console does: it may take workers out.
+    // Over SSH it reaches the workspace as its operator, as the host's console does: it may take workers out.
     expect((within(page).getByRole('button', { name: 'Remove Linux worker 666666' }) as HTMLButtonElement).disabled).toBe(false)
     await userEvent.click(within(page).getByRole('button', { name: 'Computers' }))
     await userEvent.click(within(page).getByRole('button', { name: 'Add a worker' }))
@@ -1100,31 +1102,31 @@ describe('the Settings tab', () => {
     expect(within(adding).getByText(/--agent-config ~\/althar-worker\/agents\.conf --watch$/)).toBeTruthy()
   })
 
-  it('on an older Linux home over SSH, leaves Remove off and says to update it', async () => {
-    const studio = onLinuxHome('studio')
+  it('on an older Linux workspace over SSH, leaves Remove off and says to update it', async () => {
+    const studio = onLinuxWorkspace('studio')
     const worker = { workerId: `wrk_${'6'.repeat(32)}`, connected: true, busy: false, providers: ['codex'], projects: [], task: null }
     const { client } = fakeClient({
       connection: { ...studio.connection, calls: studio.connection.calls.filter((call) => call !== 'RemoveWorker') },
       getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker] })),
     })
-    withServices(<Settings at="computers" />, client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="computers" />, client, fakeHost({ workspaces: studio.workspaces }))
     const page = screen.getByRole('main')
     await userEvent.click(await within(page).findByRole('button', { name: /Linux worker 666666/ }))
     expect((within(page).getByRole('button', { name: 'Remove Linux worker 666666' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(page).getByText('studio runs an older Althar: update it to remove its workers from here.')).toBeTruthy()
   })
 
-  it('on another computer’s home, offers its code hosts and trackers, and on an older one its update in place of signing in or connecting', async () => {
-    const studio = onLinuxHome('studio')
+  it('on another computer’s workspace, offers its code hosts and trackers, and on an older one its update in place of signing in or connecting', async () => {
+    const studio = onLinuxWorkspace('studio')
     const current = fakeClient({ connection: studio.connection, listConnections: vi.fn(async () => connectionList) })
-    withServices(<Settings at="code-hosts" />, current.client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="code-hosts" />, current.client, fakeHost({ workspaces: studio.workspaces }))
     const page = screen.getByRole('main')
     expect((await within(page).findAllByRole('button', { name: /Connect GitHub|^Connect$/ })).length).toBeGreaterThan(0)
     expect(within(page).getAllByText('Linear').length).toBeGreaterThan(0)
     cleanup()
     const older = studio.connection.calls.filter((call) => call !== 'ConnectToken' && call !== 'StartAccountSignIn')
     const old = fakeClient({ connection: { ...studio.connection, calls: older }, listConnections: vi.fn(async () => connectionList) })
-    withServices(<Settings at="code-hosts" />, old.client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="code-hosts" />, old.client, fakeHost({ workspaces: studio.workspaces }))
     expect(await screen.findByText('Update studio to connect GitHub or GitLab there from here')).toBeTruthy()
     expect(within(screen.getByRole('main')).queryByRole('button', { name: /^Connect/ })).toBeNull()
     // Where the window doesn't run the update itself, its command, copied.
@@ -1137,17 +1139,17 @@ describe('the Settings tab', () => {
     withServices(
       <Settings at="agents" />,
       fakeClient({ connection: { ...studio.connection, calls: older } }).client,
-      fakeHost({ homes: studio.homes }),
+      fakeHost({ workspaces: studio.workspaces }),
     )
     expect(await screen.findByText('Update studio to sign its agents in from here')).toBeTruthy()
     expect(within(screen.getByRole('main')).queryByRole('button', { name: /^Sign in|Add an account/ })).toBeNull()
     cleanup()
-    // A task's link to an agent's sign-in opens its tab with the update, and starts no sign-in the home would refuse.
+    // A task's link to an agent's sign-in opens its tab with the update, and starts no sign-in the workspace would refuse.
     function SignInLink() {
       return <SettingsPage start={useStart({ recheck: true })} section="agents" onSection={() => undefined} signIn="codex" />
     }
     const linked = fakeClient({ connection: { ...studio.connection, calls: older } })
-    withServices(<SignInLink />, linked.client, fakeHost({ homes: studio.homes }))
+    withServices(<SignInLink />, linked.client, fakeHost({ workspaces: studio.workspaces }))
     expect(await screen.findByText('Update studio to sign its agents in from here')).toBeTruthy()
     await waitFor(() => expect(linked.client.status).toHaveBeenCalledTimes(2))
     await act(async () => {})
@@ -1156,15 +1158,15 @@ describe('the Settings tab', () => {
     expect(linked.client.startAccountSignIn).not.toHaveBeenCalled()
   })
 
-  it('on another computer’s home, puts its sections under its name alone, and this computer’s under This Mac', async () => {
-    const studio = onLinuxHome('studio')
+  it('on another computer’s workspace, puts its sections under its name alone, and this computer’s under This Mac', async () => {
+    const studio = onLinuxWorkspace('studio')
     const { client } = fakeClient({
       connection: studio.connection,
       getMachine: vi.fn(async () => ({ system: 'Ubuntu 24.04.1 LTS', cores: 4, memory: 8 * 1024 ** 3, disk: null, git: '2.43.0' })),
     })
-    withServices(<Settings at="mcp-servers" />, client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="mcp-servers" />, client, fakeHost({ workspaces: studio.workspaces }))
     const nav = screen.getByRole('navigation', { name: 'Settings' })
-    const home = await within(nav).findByRole('list', { name: 'studio' })
+    const workspace = await within(nav).findByRole('list', { name: 'studio' })
     // What it runs isn't said under its name: the person knows the computer by its name.
     expect(within(nav).queryByText('Ubuntu 24.04.1 LTS')).toBeNull()
     for (const name of [
@@ -1177,11 +1179,11 @@ describe('the Settings tab', () => {
       'Pull requests',
       'Computers',
     ])
-      expect(within(home).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy()
+      expect(within(workspace).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy()
     const here = within(nav).getByRole('list', { name: 'This Mac' })
     for (const name of ['Work on this Mac', 'Notifications', 'Appearance', 'Editor and browser'])
       expect(within(here).getByRole('button', { name })).toBeTruthy()
-    // The home's own servers, as it has them; where they can't be read, why, in the home's words.
+    // The workspace's own servers, as it has them; where they can't be read, why, in the workspace's words.
     const page = screen.getByRole('main')
     expect(within(page).queryByText(/couldn’t be read/)).toBeNull()
     cleanup()
@@ -1191,42 +1193,46 @@ describe('the Settings tab', () => {
         throw new ApiError({ reason: 'Unavailable', message: 'The agents’ settings folder isn’t there.' })
       }),
     })
-    withServices(<Settings at="mcp-servers" />, failing.client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="mcp-servers" />, failing.client, fakeHost({ workspaces: studio.workspaces }))
     expect(await screen.findByText('studio’s MCP servers couldn’t be read: The agents’ settings folder isn’t there.')).toBeTruthy()
     cleanup()
-    // An older home, which doesn't show its window its servers: its update, calmly, not an error.
+    // An older workspace, which doesn't show its window its servers: its update, calmly, not an error.
     const older = studio.connection.calls.filter((call) => call !== 'GetAgentTools' && call !== 'ListSkills')
     withServices(
       <Settings at="skills" />,
       fakeClient({ connection: { ...studio.connection, calls: older } }).client,
-      fakeHost({ homes: studio.homes }),
+      fakeHost({ workspaces: studio.workspaces }),
     )
     expect(await screen.findByText('Update studio to show its skills here')).toBeTruthy()
     cleanup()
     withServices(
       <Settings at="mcp-servers" />,
       fakeClient({ connection: { ...studio.connection, calls: older } }).client,
-      fakeHost({ homes: studio.homes }),
+      fakeHost({ workspaces: studio.workspaces }),
     )
     expect(await screen.findByText('Update studio to show its MCP servers here')).toBeTruthy()
     expect(screen.queryByText(/couldn’t be read/)).toBeNull()
     cleanup()
-    // Work on this Mac holds only this Mac's: the home's agents at once and automations are the home's.
-    withServices(<Settings at="this-mac" />, fakeClient({ connection: studio.connection }).client, fakeHost({ homes: studio.homes }))
+    // Work on this Mac holds only this Mac's: the workspace's agents at once and automations are the workspace's.
+    withServices(
+      <Settings at="this-mac" />,
+      fakeClient({ connection: studio.connection }).client,
+      fakeHost({ workspaces: studio.workspaces }),
+    )
     expect(await screen.findByRole('switch', { name: 'Show how hard studio works' })).toBeTruthy()
     expect(screen.queryByText('Agents at once')).toBeNull()
     expect(screen.queryByRole('switch', { name: /Pause all automations/ })).toBeNull()
-    // Nor the command line's switch: it reaches this computer's runtime, not the home's.
+    // Nor the command line's switch: it reaches this computer's runtime, not the workspace's.
     expect(screen.queryByRole('switch', { name: 'Let the command line reach Althar' })).toBeNull()
   })
 
-  it('on an older home, shows its own settings as they stand under one strip with its update', async () => {
-    const studio = onLinuxHome('studio')
+  it('on an older workspace, shows its own settings as they stand under one strip with its update', async () => {
+    const studio = onLinuxWorkspace('studio')
     const older = studio.connection.calls.filter((call) => call !== 'SetPlansAndReviews' && call !== 'SetPostTeamReviews')
     withServices(
       <Settings at="pull-requests" />,
       fakeClient({ connection: { ...studio.connection, calls: older } }).client,
-      fakeHost({ homes: studio.homes }),
+      fakeHost({ workspaces: studio.workspaces }),
     )
     expect(await screen.findAllByText('Update studio to change these from here')).toHaveLength(1)
     const held = screen.getByRole('main').querySelector('fieldset')
@@ -1235,7 +1241,7 @@ describe('the Settings tab', () => {
     // Its agents at once, as it has them: no focus, key or press sends a number it would refuse; nor from the quick settings.
     const before = studio.connection.calls.filter((call) => !['SetPlansAndReviews', 'SetAgentsAtOnce', 'GetTaskFolders'].includes(call))
     const old = fakeClient({ connection: { ...studio.connection, calls: before } })
-    withServices(<Settings at="computers" />, old.client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="computers" />, old.client, fakeHost({ workspaces: studio.workspaces }))
     await userEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: /^studio/ }))
     const slider = await screen.findByRole('slider', { name: 'Agents at once' })
     expect(slider.getAttribute('aria-disabled')).toBe('true')
@@ -1248,10 +1254,10 @@ describe('the Settings tab', () => {
     expect(screen.queryByRole('button', { name: 'Clean up' })).toBeNull()
   })
 
-  it('on another computer’s home, sets what Run it does with outside code, and leaves reviews posting themselves to the person', async () => {
-    const studio = onLinuxHome('studio')
+  it('on another computer’s workspace, sets what Run it does with outside code, and leaves reviews posting themselves to the person', async () => {
+    const studio = onLinuxWorkspace('studio')
     const { client } = fakeClient({ connection: studio.connection })
-    withServices(<Settings at="pull-requests" />, client, fakeHost({ homes: studio.homes }))
+    withServices(<Settings at="pull-requests" />, client, fakeHost({ workspaces: studio.workspaces }))
     expect(await screen.findByRole('switch', { name: /Althar as co-author/ })).toBeTruthy()
     expect(screen.queryByRole('switch', { name: /Post reviews of my team/ })).toBeNull()
     expect(await screen.findByText('When I say Run it on code from outside the team')).toBeTruthy()
@@ -1262,19 +1268,19 @@ describe('the Settings tab', () => {
     expect(client.getStorageSize).not.toHaveBeenCalled()
   })
 
-  it('on a home paired over the network, offers no sign-in over SSH for its workers', async () => {
-    const studio = onLinuxHome('studio')
+  it('on a workspace paired over the network, offers no sign-in over SSH for its workers', async () => {
+    const studio = onLinuxWorkspace('studio')
     const paired = {
-      ...studio.homes,
+      ...studio.workspaces,
       state: vi.fn(async () => ({
-        ...(await studio.homes.state()),
+        ...(await studio.workspaces.state()),
         current: {
           kind: 'https' as const,
-          home: { ...(await studio.homes.list())[0]!, ssh: undefined, https: { origin: 'https://studio:6769' } },
+          workspace: { ...(await studio.workspaces.list())[0]!, ssh: undefined, https: { origin: 'https://studio:6769' } },
         },
       })),
     }
-    const worker: HomeWorker = {
+    const worker: WorkspaceWorker = {
       workerId: `wrk_${'6'.repeat(32)}`,
       name: 'box',
       ssh: 'root@box',
@@ -1292,7 +1298,7 @@ describe('the Settings tab', () => {
       <Settings at="computers" />,
       client,
       fakeHost({
-        homes: paired as never,
+        workspaces: paired as never,
         workers: {
           release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.2.0', base: 'https://example.invalid' })),
           setup: vi.fn(async () => null),
@@ -1330,17 +1336,17 @@ describe('the Settings tab', () => {
     expect(await alert()).toBe('The worker ledger is busy.')
     expect(await within(page).findByRole('button', { name: /Linux worker 444444/ })).toBeTruthy()
 
-    // The home takes workers already: adding one is enrolling it, then starting it.
+    // The workspace takes workers already: adding one is enrolling it, then starting it.
     await userEvent.click(within(page).getByRole('button', { name: 'Add a worker' }))
     const adding = screen.getByRole('dialog', { name: 'Add a worker to This Mac' })
     expect(within(adding).queryByText(/althar workers configure/)).toBeNull()
     expect(within(adding).getByText(/althar workers enroll/)).toBeTruthy()
   })
 
-  it('adds a worker over SSH: its first step at once, its key signed by the home, then its sheet to pick its projects', async () => {
+  it('adds a worker over SSH: its first step at once, its key signed by the workspace, then its sheet to pick its projects', async () => {
     const workerId = `wrk_${'7'.repeat(32)}`
     const grant = {
-      homeId: `home_${'1'.repeat(32)}`,
+      workspaceId: `home_${'1'.repeat(32)}`,
       workerId,
       authority: 'CA',
       certificate: 'CERT',
@@ -1365,7 +1371,7 @@ describe('the Settings tab', () => {
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
     }
-    let workers: HomeWorker[] = []
+    let workers: WorkspaceWorker[] = []
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers })),
       addWorker: vi.fn(async () => grant),
@@ -1385,7 +1391,7 @@ describe('the Settings tab', () => {
     // Its first step shows at once; main goes on behind.
     expect(within(screen.getByRole('dialog', { name: 'Add a worker to This Mac' })).getByText('Reach the machine')).toBeTruthy()
     expect(bridge.setUp).toHaveBeenCalledWith({ target: 'build@box', port: 2222 }, true)
-    // Its key made: the window's own home signs it, and main hands that to the worker.
+    // Its key made: the window's own workspace signs it, and main hands that to the worker.
     const base = { target: { target: 'althar@box', port: 2222 }, name: 'box', log: [] }
     act(() => listening?.({ ...base, phase: 'enroll', at: 3, publicKey: 'KEY' }))
     await waitFor(() => expect(client.addWorker).toHaveBeenCalledWith({ publicKey: 'KEY', name: 'box', ssh: 'althar@box:2222' }))
@@ -1441,7 +1447,7 @@ describe('the Settings tab', () => {
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
     }
-    const box: HomeWorker = {
+    const box: WorkspaceWorker = {
       workerId,
       name: 'hermes-box',
       ssh: 'althar@hermes-box',
@@ -1472,7 +1478,7 @@ describe('the Settings tab', () => {
     expect(within(page).getByText('Not logged in.')).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: 'Sign in again' }))
     expect(bridge.signIn).toHaveBeenCalledWith('althar@hermes-box', 'codex', 'device')
-    // Put right on the worker: its whole check runs now, says so at once, and what it found shows before the home says it.
+    // Put right on the worker: its whole check runs now, says so at once, and what it found shows before the workspace says it.
     await userEvent.click(within(page).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(page).getByRole('button', { name: 'Check again' }))
     expect(bridge.agents).toHaveBeenCalledWith('althar@hermes-box')
@@ -1511,7 +1517,7 @@ describe('the Settings tab', () => {
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
     }
-    const workers: HomeWorker[] = [
+    const workers: WorkspaceWorker[] = [
       {
         workerId: added.workerId!,
         name: 'box',
@@ -1572,7 +1578,7 @@ describe('the Settings tab', () => {
       onSignIn: vi.fn(() => () => undefined),
     }
     // Enrolled, and never connected.
-    const workers: HomeWorker[] = [
+    const workers: WorkspaceWorker[] = [
       { workerId: added.workerId!, name: 'hermes-box', connected: false, busy: false, providers: [], projects: [], task: null, seen: null },
     ]
     const { client } = fakeClient({
@@ -1587,7 +1593,7 @@ describe('the Settings tab', () => {
     const adding = await screen.findByRole('dialog', { name: 'Add a worker to This Mac' })
     expect(await within(adding).findByText('Waiting for it to connect')).toBeTruthy()
     expect(vi.mocked(bridge.act).mock.calls.some(([one]) => one.kind === 'reach')).toBe(false)
-    // A while after its check, still not connected: the worker is asked why, over SSH, given the home's addresses now.
+    // A while after its check, still not connected: the worker is asked why, over SSH, given the workspace's addresses now.
     act(() => vi.advanceTimersByTime(CONNECT_GRACE))
     expect(bridge.act).toHaveBeenCalledWith({ kind: 'reach', addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] })
     expect(within(adding).getByText('Not connected yet: checking whether it reaches This Mac')).toBeTruthy()
@@ -1613,7 +1619,7 @@ describe('the Settings tab', () => {
     expect(within(adding).getByText('It stays added, and connects by itself once it can.')).toBeTruthy()
     await userEvent.click(within(adding).getByRole('button', { name: 'Check again' }))
     expect(vi.mocked(bridge.act).mock.calls.filter(([one]) => one.kind === 'reach')).toHaveLength(2)
-    // Its home takes it, yet it doesn't connect: asked again a while later, then, past its deadline, the step fails.
+    // Its workspace takes it, yet it doesn't connect: asked again a while later, then, past its deadline, the step fails.
     act(() =>
       listening?.({
         ...added,
@@ -1651,7 +1657,7 @@ describe('the Settings tab', () => {
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
     }
-    const workers: HomeWorker[] = [
+    const workers: WorkspaceWorker[] = [
       {
         workerId: never,
         name: 'hermes-box',
@@ -1717,7 +1723,7 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(bridge.release).toHaveBeenLastCalledWith(true))
   })
 
-  it('asks the home for a code again on Check again, its error and Checking… shown until it answers', async () => {
+  it('asks the workspace for a code again on Check again, its error and Checking… shown until it answers', async () => {
     const bridge: WorkersHost = {
       release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.2.0', base: 'https://example.invalid/host-v0.2.0' })),
       setup: vi.fn(async () => null),
@@ -1736,7 +1742,7 @@ describe('the Settings tab', () => {
     let busy = true
     const createWorkerCode = vi.fn(() =>
       busy
-        ? Promise.reject(new Error('The home is busy.'))
+        ? Promise.reject(new Error('The workspace is busy.'))
         : new Promise<{ code: string; expiresAt: number }>((resolve) => (answer = resolve)),
     )
     const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers: [] })), createWorkerCode })
@@ -1745,12 +1751,12 @@ describe('the Settings tab', () => {
     // The dialog as it is each time: it's drawn again as its way changes.
     const adding = () => screen.getByRole('dialog', { name: 'Add a worker to This Mac' })
     await userEvent.click(within(adding()).getByRole('radio', { name: 'With a code' }))
-    expect(await within(adding()).findByText('The home is busy.')).toBeTruthy()
+    expect(await within(adding()).findByText('The workspace is busy.')).toBeTruthy()
     busy = false
     const before = createWorkerCode.mock.calls.length
     await userEvent.click(within(adding()).getByRole('button', { name: 'Check again' }))
-    // Asked again: what it said stays, and the button says it's checking, until the home answers.
-    expect(within(adding()).getByText('The home is busy.')).toBeTruthy()
+    // Asked again: what it said stays, and the button says it's checking, until the workspace answers.
+    expect(within(adding()).getByText('The workspace is busy.')).toBeTruthy()
     expect((within(adding()).getByRole('button', { name: 'Checking…' }) as HTMLButtonElement).disabled).toBe(true)
     await waitFor(() => expect(createWorkerCode.mock.calls.length).toBe(before + 1))
     act(() => answer({ code: 'althar-worker1.e30', expiresAt: Date.now() + 600_000 }))
@@ -1759,7 +1765,7 @@ describe('the Settings tab', () => {
         /ALTHAR_RELEASE_BASE=https:\/\/example\.invalid\/host-v0\.2\.0 sh -s -- join 'althar-worker1\.e30'/,
       ),
     ).toBeTruthy()
-    expect(within(adding()).queryByText('The home is busy.')).toBeNull()
+    expect(within(adding()).queryByText('The workspace is busy.')).toBeNull()
   })
 
   it('drops a code asked again on Check again once the way changes, so only the one asked on coming back shows', async () => {
@@ -1781,7 +1787,7 @@ describe('the Settings tab', () => {
     const answers: Array<(made: { code: string; expiresAt: number }) => void> = []
     const createWorkerCode = vi.fn(() =>
       busy
-        ? Promise.reject(new Error('The home is busy.'))
+        ? Promise.reject(new Error('The workspace is busy.'))
         : new Promise<{ code: string; expiresAt: number }>((resolve) => answers.push(resolve)),
     )
     const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers: [] })), createWorkerCode })
@@ -1789,7 +1795,7 @@ describe('the Settings tab', () => {
     await userEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: /^Add a worker/ }))
     const adding = () => screen.getByRole('dialog', { name: 'Add a worker to This Mac' })
     await userEvent.click(within(adding()).getByRole('radio', { name: 'With a code' }))
-    expect(await within(adding()).findByText('The home is busy.')).toBeTruthy()
+    expect(await within(adding()).findByText('The workspace is busy.')).toBeTruthy()
     busy = false
     await userEvent.click(within(adding()).getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(answers).toHaveLength(1))
@@ -1821,7 +1827,7 @@ describe('the Settings tab', () => {
       onSignIn: vi.fn(() => () => undefined),
     }
     const workerId = `wrk_${'9'.repeat(32)}`
-    let workers: HomeWorker[] = []
+    let workers: WorkspaceWorker[] = []
     let addresses = ['192.168.1.24:6770', '100.88.12.7:6770']
     let made = 0
     const createWorkerCode = vi.fn(async () => {
@@ -1869,7 +1875,7 @@ describe('the Settings tab', () => {
     workers = [other, { ...joined, joinedWith: ['c0de2'] }]
     act(() => vi.advanceTimersByTime(3_000))
     expect(await within(adding()).findByRole('region', { name: 'spare-box joined This Mac, but hasn’t connected' })).toBeTruthy()
-    // Tailscale on both now: the home's addresses change, and its line is made again, to run again on the machine.
+    // Tailscale on both now: the workspace's addresses change, and its line is made again, to run again on the machine.
     addresses = ['172.20.10.3:6770', '100.99.1.2:6770']
     act(() => vi.advanceTimersByTime(3_000))
     expect(await within(adding()).findByText(/join 'althar-worker1\.x3'/)).toBeTruthy()
@@ -2568,11 +2574,11 @@ describe('Add a worker… from the Computers menu', () => {
       onSignIn: vi.fn(() => () => undefined),
     }) as unknown as WorkersHost
 
-  it('holds the dialog until the home’s workers are read, then opens the one that adds over SSH', async () => {
-    type Read = { enabled: boolean; adds: boolean; workers: HomeWorker[] }
+  it('holds the dialog until the workspace’s workers are read, then opens the one that adds over SSH', async () => {
+    type Read = { enabled: boolean; adds: boolean; workers: WorkspaceWorker[] }
     let answer: (workers: Read) => void = () => undefined
     const { client } = fakeClient({ getWorkers: vi.fn(() => new Promise<Read>((resolve) => (answer = resolve))) })
-    homesUi.set({ addWorker: true })
+    workspacesUi.set({ addWorker: true })
     withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge() }))
     await waitFor(() => expect(client.getWorkers).toHaveBeenCalled())
     // Not the dialog that adds one by hand, nor any, while it's read.
@@ -2580,7 +2586,7 @@ describe('Add a worker… from the Computers menu', () => {
     await act(async () => answer({ enabled: true, adds: true, workers: [] }))
     const adding = await screen.findByRole('dialog', { name: 'Add a worker to This Mac' })
     expect(within(adding).getByRole('radio', { name: 'Over SSH' })).toBeTruthy()
-    expect(homesUi.get().addWorker).toBe(false)
+    expect(workspacesUi.get().addWorker).toBe(false)
   })
 
   it('says where the workers couldn’t be read, and opens the dialog once they are', async () => {
@@ -2591,7 +2597,7 @@ describe('Add a worker… from the Computers menu', () => {
         return { enabled: true, adds: true, workers: [] }
       }),
     })
-    homesUi.set({ addWorker: true })
+    workspacesUi.set({ addWorker: true })
     withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge() }))
     expect(await screen.findByText('Althar couldn’t read This Mac’s workers, so it can’t add one yet.')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()

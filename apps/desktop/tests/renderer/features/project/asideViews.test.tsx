@@ -317,8 +317,10 @@ describe('an aside’s quote and a refused move', () => {
   })
 
   it('shows why starting failed and lets the person dismiss it', async () => {
-    const { client } = fakeClient()
-    const { result } = renderHook(() => useAsideMoves(client, null))
+    const services = servicesFor(fakeClient().client)
+    const { result } = renderHook(() => useAsideMoves(null), {
+      wrapper: ({ children }) => <ServicesProvider value={services}>{children}</ServicesProvider>,
+    })
     const view = render(<AsideMoveFailed moves={result.current} />)
     expect(screen.queryByRole('alert')).toBeNull()
     act(() => result.current.startFailed(new ApiError({ reason: 'conflict', message: 'The agent is signed out.' })))

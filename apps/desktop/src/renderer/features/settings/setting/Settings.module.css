@@ -8,8 +8,8 @@
   margin: 0;
 }
 
-/* ---- a home's window: this computer's MCP servers its agents don't have, at the head of the section ---- */
-/* What this computer has that the home hasn't: a card at the head of the section, its glyph, the names, and Add beside them. */
+/* ---- a workspace's window: this computer's MCP servers its agents don't have, at the head of the section ---- */
+/* What this computer has that the workspace hasn't: a card at the head of the section, its glyph, the names, and Add beside them. */
 .fromHere {
   display: flex;
   flex-wrap: wrap;
@@ -128,7 +128,7 @@
   gap: 8px 12px;
 }
 
-/* An older home's settings, under the strip that offers its update: on the section's sheet, or inset in a card of its own. */
+/* An older workspace's settings, under the strip that offers its update: on the section's sheet, or inset in a card of its own. */
 .heldPage,
 .heldInset {
   display: grid;

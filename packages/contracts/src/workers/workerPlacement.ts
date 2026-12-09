@@ -22,11 +22,11 @@ export const workerName = (worker: Pick<ProjectWorker, 'workerId' | 'capacity' |
 
 /** Why no worker can take a task, whichever worker: what the plan is, not what any worker has. */
 export type PlanUnfit =
-  /** The home's runtime is older than the window's, and says nothing of where a task can run. */
+  /** The workspace's runtime is older than the window's, and says nothing of where a task can run. */
   | { readonly kind: 'unknown' }
   /** It stays where it was asked, such as a quick task from this computer. */
-  | { readonly kind: 'home' }
-  /** A review of a pull request: it only reads, on the home. */
+  | { readonly kind: 'workspace' }
+  /** A review of a pull request: it only reads, on the workspace. */
   | { readonly kind: 'review' }
   /** It works Local, in the person's own checkout. */
   | { readonly kind: 'local' }
@@ -38,7 +38,7 @@ export type WorkerUnfit =
   /** Not connected, or no longer granted this project. */
   | { readonly kind: 'gone' }
   | { readonly kind: 'busy' }
-  /** Out of workspace disk or memory. */
+  /** Out of folder disk or memory. */
   | { readonly kind: 'full' }
   /** It hasn't said what its own check found: an older worker, or one whose check hasn't finished. */
   | { readonly kind: 'unchecked' }
@@ -109,13 +109,13 @@ const repositoriesUnfit = (count: number, limit = repositoryLimit) =>
 
 export const workerPlanUnfit = (
   requirements: WorkerPlanRequirements | undefined,
-  workspace: WorksIn | undefined,
+  folder: WorksIn | undefined,
   steps: ReadonlyArray<Lead>,
 ): PlanUnfit | undefined => {
   if (requirements === undefined) return { kind: 'unknown' }
-  if (requirements.homeOnly) return { kind: 'home' }
+  if (requirements.workspaceOnly) return { kind: 'workspace' }
   if (requirements.readOnly) return { kind: 'review' }
-  if (workspace === 'checkout') return { kind: 'local' }
+  if (folder === 'checkout') return { kind: 'local' }
   return repositoriesUnfit(requirements.repositoryCount) ?? (workerLead(steps) === undefined ? { kind: 'lead' } : undefined)
 }
 
@@ -222,14 +222,14 @@ export const workerRepositoryProblem = (count: number, maximum = repositoryLimit
 }
 
 /** Why no worker can take it, in a sentence: an answer the runtime gives, and the line the window shows. */
-export const planUnfitWords = (unfit: PlanUnfit, home = 'the home'): string => {
+export const planUnfitWords = (unfit: PlanUnfit, workspace = 'the workspace'): string => {
   switch (unfit.kind) {
     case 'unknown':
-      return 'Update the home to run this task on a worker.'
-    case 'home':
-      return `This task runs on ${home}.`
+      return 'Update the workspace to run this task on a worker.'
+    case 'workspace':
+      return `This task runs on ${workspace}.`
     case 'review':
-      return `Reviews of pull requests run on ${home}.`
+      return `Reviews of pull requests run on ${workspace}.`
     case 'local':
       return 'Choose Worktree to run it on a worker.'
     case 'repositories':
@@ -279,10 +279,10 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
 
 export const workerPlanProblem = (
   requirements: WorkerPlanRequirements | undefined,
-  workspace: WorksIn | undefined,
+  folder: WorksIn | undefined,
   steps: ReadonlyArray<Lead>,
 ): string | undefined => {
-  const unfit = workerPlanUnfit(requirements, workspace, steps)
+  const unfit = workerPlanUnfit(requirements, folder, steps)
   return unfit === undefined ? undefined : planUnfitWords(unfit)
 }
 

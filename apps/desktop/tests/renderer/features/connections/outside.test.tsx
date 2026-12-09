@@ -606,7 +606,7 @@ describe('connections', () => {
     await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn6' }))
     // Another workspace is the first one's walk in again, not a server's.
     expect(screen.queryByRole('button', { name: 'Add a server' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Add a workspace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Add another Linear workspace' }))
     expect(await screen.findByRole('heading', { name: /Linear/ })).toBeTruthy()
   })
 
@@ -1093,6 +1093,7 @@ describe('a task’s pull request', () => {
     // What it heard before the task opened isn't said again.
     expect(within(pill).queryByText(/dana/)).toBeNull()
     // Something arrives while it is open: the pill says it, and so does a screen reader.
+    thread = { ...thread, items: [...thread.items, checks] }
     act(() => emit(changed('thread_item', checks.id)))
     expect(await within(pill).findByText('Checks passed on PR #12')).toBeTruthy()
     // Its list says what it listens for and when it last heard, and stops it.
@@ -1806,7 +1807,7 @@ describe('a project, reaching outside', () => {
       projectId: null,
       about: `${name}'s parts`,
       parts: {
-        workspace: 'worktree' as const,
+        folder: 'worktree' as const,
         checked: 'before' as const,
         end: 'draft' as const,
         shelf: 'board' as const,

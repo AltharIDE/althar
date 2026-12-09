@@ -2,22 +2,23 @@ import {
   API_VERSION,
   codedError,
   errorWords,
-  homeHas,
-  homeLacks,
-  homeTooOldFor,
-  homeVersionRefusal,
+  workspaceHas,
+  workspaceLacks,
+  workspaceTooOldFor,
+  workspaceVersionRefusal,
   IsCommand,
   ownClientsOnly,
+  refusedAs,
   refusingCalls,
   socketCanCall,
   type ClientIdentity,
   type ConnectionInfo,
-  type FeedPosition,
   type FinderQuery,
   type GoalSetBy,
   type SearchDocuments,
 } from '@althar/contracts'
-import { checkedPosition, checkedWatch } from './checkedWatch'
+import type { Workspace } from '@althar/client-store'
+import { checkedPositions } from './checkedWatch'
 
 import {
   type TerminalChunk,
@@ -25,7 +26,6 @@ import {
   type StorageSize,
   type AlwaysScope,
   type AutomationDefinition,
-  type BoardTask,
   type OnePressAction,
   type FoundAccount,
   type ProjectRulesView,
@@ -33,15 +33,13 @@ import {
   Api,
   ApiError,
   BACKGROUND,
-  isKnownEvent,
   clientProtocol,
   LANE_HEADER,
-  THREAD_ITEMS_AT_ONCE,
   type DomMessagePort,
   domPort,
   untraced,
-  type ThreadItem,
-  type WatchEvent,
+  type LiveLaneEvent,
+  type HeardLiveLaneEvent,
   PictureApi,
   WorkerPreviewApi,
   WorkerSnapshotApi,
@@ -63,8 +61,10 @@ import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
  * Every command gets an id here. On a local connection, when its answer doesn't come back
  * (the runtime didn't answer, rather than said no), it is tried once more
  * with the same id, and the runtime answers the retry from the first one's
- * receipt instead of doing it twice. Remote commands are sent once and never replayed automatically.
- * A local `watch` picks up after a broken stream; remote watches use checked home positions.
+ * receipt instead of doing it twice. Remote commands are sent once and never replayed automatically. A press held over
+ * the window's store names the command it sends (`commandId`), so the store lets it go as what it caused arrives.
+ * The workspace's logs are watched by the window's store (`workspace`, @althar/client-store), which reads what it holds and goes
+ * on from where it stands; what happens now, apart from the logs, by `watchLive`.
  */
 
 /** What may change of a project's rules at once: any of it. */
@@ -91,7 +91,7 @@ export type OnePress =
 const OTHERS_GROUPS = [WorkerPreviewApi, WorkerSnapshotApi, PictureApi] as const
 
 /**
- * Nor these: pairing a device by a code and registering or revoking its key, which the home's operator does, and what
+ * Nor these: pairing a device by a code and registering or revoking its key, which the workspace's operator does, and what
  * the connection is, which `connect` reads before anything else and keeps as `connection`.
  */
 const OTHERS_CALLS = [
@@ -109,10 +109,13 @@ type Reached = Exclude<
   { readonly _tag: RpcGroup.Rpcs<(typeof OTHERS_GROUPS)[number]>['_tag'] | (typeof OTHERS_CALLS)[number] }
 >
 
-/** What a call is given: its payload, a command's without the id the client makes for it. */
+/**
+ * What a call is given: its payload, a command's without the id the client makes for it, unless a press held over the
+ * store names it, to know what it caused as it arrives (data/synced.ts).
+ */
 type Given<R extends Rpc.Any> =
   Rpc.PayloadConstructor<R> extends { readonly commandId: unknown }
-    ? Omit<Rpc.PayloadConstructor<R>, 'commandId'>
+    ? Omit<Rpc.PayloadConstructor<R>, 'commandId'> & { readonly commandId?: string }
     : Rpc.PayloadConstructor<R>
 
 /** A payload with nothing it needs may be left out. */
@@ -137,7 +140,7 @@ export type Client = Written & Omit<Calls, keyof Written>
  * signal, answers with part of what the runtime does, goes through main) or streams; and what isn't a call.
  */
 interface Written {
-  /** What a connection to another computer's home is, read once by `connect` before anything else. */
+  /** What a connection to another computer's workspace is, read once by `connect` before anything else. */
   readonly connection?: ConnectionInfo
   /**
    * Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last.
@@ -145,18 +148,11 @@ interface Written {
    */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   /**
-   * Several items of a thread in one call, as `getThreadItem` reads each: by id, null for one it keeps for Althar and
-   * never shows, or that has gone. Asked of more than one call takes, it reads in as many.
-   */
-  readonly getThreadItems: (threadId: string, itemIds: Iterable<string>) => Promise<ReadonlyMap<string, ThreadItem | null>>
-  /**
    * Runs `start`, and every read it starts goes behind (`BACKGROUND`): a read nobody waits on, as the change feed starts
    * them to keep what a screen holds current, which the runtime answers a few at a time, after a press. What `start`
    * returns, as it returned it.
    */
   readonly behind: <A>(start: () => A) => A
-  /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie): its tasks. */
-  readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
   /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id, of what the runtime answers. */
@@ -182,17 +178,18 @@ interface Written {
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
   /**
-   * Calls `listener` with each change after `since` (or from now) until the
-   * returned function is called; and `onWatching` each time it starts
-   * listening, at first and again after it broke, when what streams only to
-   * those listening (an agent's words, a command's output) may have been missed.
+   * What the window's store needs of the workspace (@althar/client-store): collections read, the logs watched from where it
+   * stands, objects with each change, without what happens now, which `watchLive` hears apart; and the numbers it works
+   * each kind out by. On another computer's workspace, a place of another workspace is refused (`checkedPositions`), and a watch
+   * that ends or breaks but as `SnapshotRequired` closes the connection, as its connection went.
    */
-  readonly watch: (
-    listener: (event: WatchEvent) => void,
-    since?: number | FeedPosition,
-    onWatching?: () => void,
-    onReset?: () => void,
-  ) => () => void
+  readonly workspace: Workspace
+  /**
+   * Calls `listener` with what happens now (the live lane: an agent's words as they stream, whole, what runs, what is
+   * drafted, who is looking) until the returned function is called; and `onWatching` each time it starts listening, at
+   * first and again after it broke, when what streams only to those listening may have been missed.
+   */
+  readonly watchLive: (listener: (event: LiveLaneEvent) => void, onWatching?: () => void) => () => void
   /** Closes the connection. */
   readonly close: () => Promise<void>
 }
@@ -282,7 +279,7 @@ const settle = <A>(effect: Effect.Effect<A, unknown>, signal?: AbortSignal): Pro
 const STREAMED_KEPT = 256
 const wholeAgain = () => {
   const texts = new Map<string, string>()
-  return (event: WatchEvent): WatchEvent | undefined => {
+  return (event: LiveLaneEvent): LiveLaneEvent | undefined => {
     if (event._tag !== 'Streaming' || event.offset === undefined) return event
     const { offset, ...rest } = event
     const before = offset === 0 ? '' : texts.get(event.itemId)
@@ -297,10 +294,13 @@ const wholeAgain = () => {
   }
 }
 
+/** Whether the window knows an event of what happens now it heard: one a newer workspace sends, it passes over. */
+const isKnownLive = (event: HeardLiveLaneEvent): event is LiveLaneEvent => event._tag !== 'Unknown'
+
 /** How long before a command with no answer is tried again, once. */
 const RETRY_AFTER = Duration.millis(300)
 
-/** How long before a broken watch picks up again. */
+/** How long before a broken watch of what happens now picks up again. */
 const REWATCH_AFTER = Duration.seconds(1)
 
 /** A command, under one id however often it is tried: once more when the runtime didn't answer, never when it said no. */
@@ -314,7 +314,7 @@ const retryingCommand = <A>(run: (commandId: string) => Effect.Effect<A, unknown
   )
 }
 
-/** How a connection sends a command: tried once more under its id on this computer's runtime, sent once to a home. */
+/** How a connection sends a command: tried once more under its id on this computer's runtime, sent once to a workspace. */
 type Command = <A>(run: (commandId: string) => Effect.Effect<A, unknown>) => Promise<A>
 
 /**
@@ -360,17 +360,17 @@ export const connect = async (
   try {
     if (expected !== undefined) {
       connection = await settle(rawApi.GetConnectionInfo({}).pipe(Effect.timeout('10 seconds')))
-      // A home of another major version: which of the two to update, in words, with both versions.
-      if (connection.apiVersion !== API_VERSION) throw homeVersionRefusal(connection.apiVersion)
+      // A workspace of another major version: which of the two to update, in words, with both versions.
+      if (connection.apiVersion !== API_VERSION) throw workspaceVersionRefusal(connection.apiVersion)
       if (
         expected.role !== 'socket' ||
         connection.identity.role !== 'socket' ||
-        connection.identity.homeId !== expected.homeId ||
+        connection.identity.workspaceId !== expected.workspaceId ||
         connection.identity.actorId !== expected.actorId ||
         connection.identity.deviceId !== expected.deviceId
       )
-        throw new ApiError({ reason: 'AuthenticationFailed', message: 'This connection changed its expected home or authority.' })
-      checkedPosition(connection.position, expected.homeId)
+        throw new ApiError({ reason: 'AuthenticationFailed', message: 'This connection changed its expected workspace or authority.' })
+      checkedPositions(connection.positions, expected.workspaceId)
     }
   } catch (error) {
     await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -378,17 +378,16 @@ export const connect = async (
   }
   const command: Command =
     expected === undefined ? retryingCommand : <A>(run: (id: string) => Effect.Effect<A, unknown>) => settle(run(newCommandId()))
-  // On another computer's home, a call is refused before it goes where the home doesn't have it, being of an older
-  // release, though a window on another computer could make it there; or where the home doesn't take it from this
+  // On another computer's workspace, a call is refused before it goes where the workspace doesn't have it, being of an older
+  // release, though a window on another computer could make it there; or where the workspace doesn't take it from this
   // window: by what it says this connection may call, where it says, else by what this app's own contracts allow a socket.
-  const home = connection
-  const api =
-    home === undefined
-      ? rawApi
-      : refusingCalls(rawApi, (tag) => {
-          if (homeTooOldFor(home, tag)) return homeLacks(tag)
-          return (home.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
-        })
+  const workspace = connection
+  const refused = (tag: string) => {
+    if (workspace === undefined) return undefined
+    if (workspaceTooOldFor(workspace, tag)) return workspaceLacks(tag)
+    return (workspace.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
+  }
+  const api = workspace === undefined ? rawApi : refusingCalls(rawApi, refused)
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
     getSearchDocuments: (after, search, signal) =>
@@ -399,17 +398,6 @@ export const connect = async (
         }),
         signal,
       ),
-    getThreadItems: (threadId, itemIds) => {
-      const asked = [...new Set(itemIds)]
-      const calls = Array.from({ length: Math.ceil(asked.length / THREAD_ITEMS_AT_ONCE) }, (_, at) =>
-        settle(api.GetThreadItems({ threadId, itemIds: asked.slice(at * THREAD_ITEMS_AT_ONCE, (at + 1) * THREAD_ITEMS_AT_ONCE) })),
-      )
-      return Promise.all(calls).then((read) => {
-        const found = new Map<string, ThreadItem | null>(asked.map((id) => [id, null]))
-        for (const item of read.flat()) found.set(item.id, item)
-        return found
-      })
-    },
     behind: (start) => {
       behindNow += 1
       try {
@@ -418,7 +406,6 @@ export const connect = async (
         behindNow -= 1
       }
     },
-    getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
     makeAutomation: ({ projectId, definition, on }) =>
       command((commandId) => api.MakeAutomation({ commandId, projectId, definition, ...(on === undefined ? {} : { on }) })).then(
         (made) => made.automationId,
@@ -444,41 +431,54 @@ export const connect = async (
       )
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
-    watch: (listener, since, onWatching, onReset) => {
-      if (expected !== undefined) {
-        const position = checkedPosition(since, expected.homeId)
-        const watching = checkedWatch(
-          { watch: (position) => Stream.filter(api.WatchFrom({ position }), isKnownEvent), snapshot: () => api.ListProjects() },
-          expected.homeId,
-          position,
-          listener,
-          onWatching,
-          onReset,
+    // The store's reads and watch, and the live watch below, are never refused here: every workspace of API 2 has
+    // GetCollections, WatchFrom and WatchLive, and takes them from a socket, and one of another version is refused as it
+    // connects (`ApiVersionMismatch`).
+    workspace: {
+      getCollections: (asks) => api.GetCollections({ collections: asks }),
+      watchFrom: (positions, objects) => {
+        // What happens now is heard apart (`watchLive`), so neither waits on the other.
+        const watch = Stream.unwrap(
+          Effect.try({
+            try: () =>
+              api.WatchFrom({
+                positions: expected === undefined ? positions : checkedPositions(positions, expected.workspaceId),
+                objects,
+                live: false,
+              }),
+            catch: (failure) => failure,
+          }),
         )
-        const fiber = Effect.runFork(Effect.catchCause(watching, () => Scope.close(scope, Exit.void)))
-        return () => void Effect.runFork(Fiber.interrupt(fiber))
-      }
-      let cursor = typeof since === 'number' ? since : since?.cursor
-      // A stream that ends or breaks starts again from the last change heard, so nothing in between is missed.
+        if (expected === undefined) return watch
+        // Another computer's workspace: a watch that ends went with its connection, as one that breaks but as the workspace's word
+        // that the store go on from a fresh read; the connection closes, and the window connects again.
+        const gone = Effect.andThen(Scope.close(scope, Exit.void), Effect.void)
+        return watch.pipe(
+          Stream.onEnd(gone),
+          Stream.tapError((failure) => (refusedAs(failure, 'SnapshotRequired') ? Effect.void : gone)),
+        )
+      },
+      projections: Effect.map(api.GetConnectionInfo({}), (info) => info.projections),
+    },
+    watchLive: (listener, onWatching) => {
       // Said once the watch's request has gone, a moment after it starts, so a read made then comes after it on the port.
       const started = Effect.sync(() => void setTimeout(() => onWatching?.(), 0))
       // An agent's message comes as what was added since this run of the watch last sent it, and goes to listeners whole.
       const heard = Effect.suspend(() => {
         const whole = wholeAgain()
         return Stream.runForEach(
-          // An event of a type a newer home sends, and this window doesn't know, is passed over.
-          Stream.onStart(
-            Stream.filter(api.Watch(cursor === undefined ? { deltas: true } : { since: cursor, deltas: true }), isKnownEvent),
-            started,
-          ),
+          // An event of a type a newer workspace sends, and this window doesn't know, is passed over.
+          Stream.onStart(Stream.filter(api.WatchLive({ deltas: true }), isKnownLive), started),
           (event) =>
             Effect.sync(() => {
-              if (event._tag === 'Changed') cursor = event.cursor
               const shown = whole(event)
               if (shown !== undefined) listener(shown)
             }),
         )
       })
+      // Refused here, it would be each time it was asked again: it isn't asked.
+      if (refused('WatchLive') !== undefined) return () => undefined
+      // A stream that ends or breaks starts again: nothing of it was logged, so it goes on from what happens then.
       const fiber = Effect.runFork(Effect.forever(Effect.andThen(Effect.ignore(heard), Effect.sleep(REWATCH_AFTER))))
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
@@ -513,27 +513,27 @@ export const receivePort = (
   })
 
 /**
- * A call the window's home doesn't take from it, refused before it goes: with a code of its own, so a screen can say
+ * A call the window's workspace doesn't take from it, refused before it goes: with a code of its own, so a screen can say
  * calmly what isn't shown here rather than an error. One only the person's own clients make, as pairing a device, no
- * home takes from this window, now or later (`ownClientsOnly`): refused as its home refuses it, saying where it's made.
+ * workspace takes from this window, now or later (`ownClientsOnly`): refused as its home refuses it, saying where it's made.
  */
 export const refusedHere = (tag: string) =>
   ownClientsOnly(tag)
     ? codedError({ _tag: 'Forbidden', why: 'admin' }, { detail: tag })
-    : codedError({ _tag: 'HomeKeeps', call: tag }, { detail: tag })
+    : codedError({ _tag: 'WorkspaceKeeps', call: tag }, { detail: tag })
 
 /**
  * Whether this window may make a call: any, on this computer's own runtime;
- * on another computer's home, one the home has and says its connection may.
- * A home from before it said is taken to allow none of what came since, such
+ * on another computer's workspace, one the workspace has and says its connection may.
+ * A workspace from before it said is taken to allow none of what came since, such
  * as making projects from a window: its window offers no more than it can do.
  */
 export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
-  client.connection === undefined || (homeHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
+  client.connection === undefined || (workspaceHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
 
 /**
  * Whether this window sets goals, as `/goal` and the goal's controls offer to: any, on this computer's own runtime; on
- * another computer's home, only where the home says it has the call (`has`) and lists it for this connection. Every
+ * another computer's workspace, only where the workspace says it has the call (`has`) and lists it for this connection. Every
  * release before goals came to a socket (v0.11.0 and host-v0.3.3 the last) lists `SetThreadGoal` in a socket's `calls`,
  * as its contract marked it, yet refuses it, and none of them says `has`: offered there, each press would be refused.
  */
@@ -543,14 +543,14 @@ export const setsGoals = (client: Pick<Client, 'connection'>) =>
 
 /**
  * Who a goal is set by once this window sets or changes it, as its home keeps it: the person, on this computer's own
- * runtime; another connection, on another computer's home, which this window reaches through the home's socket.
+ * runtime; another connection, on another computer's workspace, which this window reaches through the workspace's socket.
  */
 export const goalsSetBy = (client: Pick<Client, 'connection'>): GoalSetBy =>
   client.connection === undefined ? 'person' : 'anotherConnection'
 
 /**
- * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there
- * would give it. One a window on another computer can't make anyway is held as before, whatever the home's age.
+ * Whether this window's workspace doesn't have a call it could make there, being of an older release: updating it there
+ * would give it. One a window on another computer can't make anyway is held as before, whatever the workspace's age.
  */
-export const homeLacksCall = (client: Pick<Client, 'connection'>, tag: string) =>
-  client.connection !== undefined && homeTooOldFor(client.connection, tag)
+export const workspaceLacksCall = (client: Pick<Client, 'connection'>, tag: string) =>
+  client.connection !== undefined && workspaceTooOldFor(client.connection, tag)

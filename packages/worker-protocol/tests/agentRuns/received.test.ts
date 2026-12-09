@@ -18,9 +18,9 @@ const send = async (parts: ReturnType<typeof receiveParts>, at: number, bytes: U
   }
 }
 
-describe('a worker’s checkpoint as the home receives it', () => {
+describe('a worker’s checkpoint as the workspace receives it', () => {
   it('goes into private files as it arrives, larger than the old limits, and is let go after', async () => {
-    // More than the 16 MiB patch an older home took.
+    // More than the 16 MiB patch an older workspace took.
     const patch = randomBytes(17 * 1024 * 1024)
     const commits = randomBytes(4096)
     const parts = receiveParts([
@@ -48,7 +48,7 @@ describe('a worker’s checkpoint as the home receives it', () => {
     expect(parts.write(0, randomBytes(101))).toBe('invalid')
     expect(parts.write(1, bytes)).toBe('invalid')
     await send(parts, 0, bytes)
-    await expect(parts.finish()).rejects.toThrow('wrong workspace transfer digest')
+    await expect(parts.finish()).rejects.toThrow('wrong folder transfer digest')
     parts.discard()
   })
 

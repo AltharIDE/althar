@@ -137,7 +137,8 @@ const busy = () =>
     calls: [
       permission,
       stuck,
-      { ...permission, id: 'a3', title: 'Write outside the worktree', command: null, projectId: 'p1' },
+      // On a task of its own project, as every call is, which Home doesn't list.
+      { ...permission, id: 'a3', title: 'Write outside the worktree', command: null, projectId: 'p1', taskId: 't11', threadId: 'th11' },
       { ...stuck, id: 'a4', stuck: { ...stuck.stuck!, agentId: null }, taskTitle: 'Nobody on it' },
       {
         ...stuck,
@@ -308,7 +309,12 @@ describe('the home', () => {
     await userEvent.click(line('Good to merge').getByRole('button', { name: 'Accept and merge #21' }))
     expect(client.merge).toHaveBeenCalledWith({ taskId: 'r21', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' })
     await userEvent.click(line('Commits to push').getByRole('button', { name: 'Push 3 commits to #22' }))
-    expect(client.push).toHaveBeenCalledWith({ taskId: 'r22', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' })
+    expect(client.push).toHaveBeenCalledWith({
+      commandId: expect.any(String),
+      taskId: 'r22',
+      head: 'def456',
+      url: 'https://github.com/kestrel/api/pull/12',
+    })
     // The lead's, a link into the task, where it is told: nothing is sent from here.
     await userEvent.click(line('In conflict').getByRole('button', { name: 'Ask the lead to resolve it' }))
     expect(onTask).toHaveBeenLastCalledWith('thr23')
@@ -407,6 +413,7 @@ describe('the home', () => {
     const later: HomeCall = {
       ...permission,
       id: 'a8',
+      taskId: 't8',
       threadId: 'th8',
       title: 'Run cargo build',
       command: 'cargo build',
@@ -621,10 +628,10 @@ describe('the home', () => {
     fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
     expect(screen.queryByRole('dialog')).toBeNull()
 
+    // Read again as its work changes, from where it first read, beside the store's read of its cards.
     emit(changed('card', 't1', 'th1', 'p2'))
     emit(changed('thread_item', 'i1'))
-    await waitFor(() => expect(getHome).toHaveBeenCalledTimes(2))
-    expect(getHome).toHaveBeenLastCalledWith({ since: '2026-10-06T18:00:00.000Z', cached: true })
+    await waitFor(() => expect(getHome).toHaveBeenCalledWith({ since: '2026-10-06T18:00:00.000Z', cached: true }))
 
     // Leaving, the runtime hears it.
     view.unmount()

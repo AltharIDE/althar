@@ -5,7 +5,7 @@ import type { RpcGroup } from 'effect/rpc'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 /**
- * What every call of the home's API needs from a member of an organization: the permission it checks and how its
+ * What every call of the workspace's API needs from a member of an organization: the permission it checks and how its
  * project is found. The table names every call, so a new call can't be added without deciding; one missing is a type
  * error, and a test checks each locator against the call's payload.
  *
@@ -30,7 +30,7 @@ export type Locator =
   | 'issue_changes'
   | 'automation'
   | 'canvas'
-  /** Held in memory by the home, not in its store; a member is refused these until the home can say whose they are. */
+  /** Held in memory by the workspace, not in its store; a member is refused these until the workspace can say whose they are. */
   | 'terminal'
   | 'launch'
   | 'preview_socket'
@@ -39,11 +39,11 @@ export type Locator =
   | 'picture'
 
 export type CallAccess =
-  /** Anyone connected: the connection's own state, or the home's harmless descriptions. */
+  /** Anyone connected: the connection's own state, or the workspace's harmless descriptions. */
   | { readonly kind: 'open' }
   /** Allowed, but what it answers spans projects and must be cut to the ones the member can see. */
   | { readonly kind: 'visible' }
-  /** The home itself, or the organization: its folders, workers, devices, agents, integrations. */
+  /** The workspace itself, or the organization: its folders, workers, devices, agents, integrations. */
   | { readonly kind: 'organization'; readonly permission: Permission }
   /** On one project, found through the payload. */
   | { readonly kind: 'project'; readonly permission: Permission; readonly from: Locator }
@@ -99,7 +99,7 @@ const item = on('item')
 const attention = on('attention')
 
 export const callAccess = {
-  // The connection and the home.
+  // The connection and the workspace.
   Status: open,
   GetConnectionInfo: open,
   GetMachine: open,
@@ -117,10 +117,20 @@ export const callAccess = {
   GetHome: visible,
   Watch: visible,
   WatchFrom: visible,
+  // What happens now spans projects as the feed does, who is looking among it: cut to the projects a member sees.
+  WatchLive: visible,
+  // Where a connection's person looks needs `project.view` on the place's project: a thread's, or the project named.
+  // Open here only as the workspace, the place with no project, needs nothing, and a locator names one field; the handler
+  // finds the place and refuses one the connection doesn't see, an archived project's or another person's conversation.
+  SayPresence: open,
+  // Several collections, of a thread, a project or the projects, each ask naming its own: a member's needs a check per
+  // ask, by its thread's or project's project, and the projects cut to those the member can see. Not applied yet, as
+  // WatchFrom's isn't.
+  GetCollections: visible,
   WatchAttention: visible,
   GetSearchDocuments: visible,
 
-  // Pairing and devices: who may connect to this home.
+  // Pairing and devices: who may connect to this workspace.
   IssueDevicePairing: org('homes.manage'),
   CreatePairingCode: org('homes.manage'),
   GetPairingStatus: org('homes.manage'),
@@ -129,14 +139,14 @@ export const callAccess = {
   GetRelayReach: org('homes.manage'),
   SetRelayReach: org('homes.manage'),
   NewRelayKey: org('homes.manage'),
-  // Any paired device says it couldn't reach the home from away: only its own name is kept.
+  // Any paired device says it couldn't reach the workspace from away: only its own name is kept.
   ReportUnreached: open,
   RevokeConnectionDevice: org('homes.manage'),
   ListClientDevices: org('homes.manage'),
   RegisterClientDevice: org('homes.manage'),
   RevokeClientDevice: org('homes.manage'),
 
-  // The home's folders, store, agents and limits.
+  // The workspace's folders, store, agents and limits.
   ReadFolder: org('homes.manage'),
   ListContainers: org('homes.manage'),
   SetAgentsAtOnce: org('homes.manage'),
@@ -170,7 +180,7 @@ export const callAccess = {
   UpdateWorker: org('pools.manage'),
   CancelWorkerUpdate: org('pools.manage'),
 
-  // Code hosts and trackers the home is connected to.
+  // Code hosts and trackers the workspace is connected to.
   StartSignIn: org('integrations.manage'),
   GetSignIn: org('integrations.manage'),
   CancelSignIn: org('integrations.manage'),
@@ -182,7 +192,7 @@ export const callAccess = {
 
   // Making projects on the home.
   OpenProject: org('projects.create'),
-  FindHomeFolders: org('projects.create'),
+  FindWorkspaceFolders: org('projects.create'),
   PlaceRepository: org('projects.create'),
   MakeRepository: org('projects.create'),
   PrepareFolder: org('projects.create'),
@@ -205,7 +215,7 @@ export const callAccess = {
   PasteAccountSignInCode: personal,
   CancelAccountSignIn: personal,
 
-  // This computer's Althar account: the person's own, never a member's of a shared home.
+  // This computer's Althar account: the person's own, never a member's of a shared workspace.
   GetCloudAccount: personal,
   StartCloudSignIn: personal,
   GetCloudSignIn: personal,
@@ -513,7 +523,7 @@ const refuse = (reason: Refusal | 'personal_not_shared'): { readonly allowed: fa
 })
 
 /**
- * May this member make this call? Personal calls are refused for now: a shared home keeps one profile's setup, and
+ * May this member make this call? Personal calls are refused for now: a shared workspace keeps one profile's setup, and
  * a member's own setup lives with them until it is stored per person.
  */
 export const decideCall = (

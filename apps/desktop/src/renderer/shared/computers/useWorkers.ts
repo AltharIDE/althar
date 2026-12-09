@@ -1,19 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { type AgentStatus, type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
+import { type AgentStatus, type WorkspaceWorker, type WorkspaceWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
 import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
 import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
 
-import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../workspaces/workers'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../models/agents'
 
 /*
- * The home's workers (ADR-103), as Settings › Computers and the load
+ * The workspace's workers (ADR-103), as Settings › Computers and the load
  * popover show them (`GetWorkers`): each worker it enrolled, whether it is
  * connected, how busy it is against its own number (Agents at once: an older
  * release takes one) and the tasks at work there, what it has free, the agents
@@ -46,13 +46,13 @@ export const text = {
   platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
 }
 
-/** Null while nothing shows them, before the first reading, or where the home can't say, as an older Althar can't. */
-export const useWorkers = (shown: boolean): HomeWorkers | null => {
+/** Null while nothing shows them, before the first reading, or where the workspace can't say, as an older Althar can't. */
+export const useWorkers = (shown: boolean): WorkspaceWorkers | null => {
   const reading = useWorkersRead(shown)
   return shown ? (reading.data ?? null) : null
 }
 
-/** The read of the home's workers itself: what it gave, whether it failed, and reading again, where that matters. */
+/** The read of the workspace's workers itself: what it gave, whether it failed, and reading again, where that matters. */
 export const useWorkersRead = (shown: boolean) => {
   const { client } = useServices()
   return useQuery({
@@ -72,7 +72,7 @@ export interface RemoveWorkerModel {
   readonly failed: string | null
 }
 
-/** Takes a worker out of the home: off the list at once, back on it with why where the runtime refuses. */
+/** Takes a worker out of the workspace: off the list at once, back on it with why where the runtime refuses. */
 export const useRemoveWorker = (): RemoveWorkerModel => {
   const { client, cache } = useServices()
   const [failed, setFailed] = useState<string | null>(null)
@@ -80,7 +80,7 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
     (workerId: string) => {
       setFailed(null)
       void cache.cancelQueries({ queryKey: keys.workers })
-      cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+      cache.setQueryData<WorkspaceWorkers>(keys.workers, (was) =>
         was === undefined ? was : { ...was, workers: was.workers.filter((one) => one.workerId !== workerId) },
       )
       client.removeWorker({ workerId }).then(
@@ -98,28 +98,28 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
 
 /**
  * The worker a task runs on, as its board card's tag names it (ADR-103), and whether it is offline: the one its plan
- * places it on (its card's `workerId`), named and judged from the home's workers. None on the home, before the first
- * reading, or from an older home that doesn't say where a task runs. Not from which worker holds it: one gone offline
+ * places it on (its card's `workerId`), named and judged from the workspace's workers. None on the workspace, before the first
+ * reading, or from an older workspace that doesn't say where a task runs. Not from which worker holds it: one gone offline
  * holds a task until it says it stopped, long after the task has moved home.
  */
-export const runsOnOf = (workers: HomeWorkers | null, workerId: string | undefined): BoardRunsOn | null => {
+export const runsOnOf = (workers: WorkspaceWorkers | null, workerId: string | undefined): BoardRunsOn | null => {
   if (workerId === undefined) return null
   const worker = workers?.workers.find((one) => one.workerId === workerId)
   if (worker === undefined) return null
   return worker.connected ? { name: workerName(worker) } : { name: workerName(worker), offline: true }
 }
 
-/** The home's tasks at work on a worker: all of them, or from an older home, the one it says. */
-export const tasksOf = (worker: HomeWorker) => worker.tasks ?? (worker.task === null ? [] : [worker.task])
+/** The workspace's tasks at work on a worker: all of them, or from an older workspace, the one it says. */
+export const tasksOf = (worker: WorkspaceWorker) => worker.tasks ?? (worker.task === null ? [] : [worker.task])
 
 /** How many tasks a worker runs at once: its number, or one for an older release. */
-export const atOnceOf = (worker: HomeWorker) => worker.atOnce?.count ?? 1
+export const atOnceOf = (worker: WorkspaceWorker) => worker.atOnce?.count ?? 1
 
 /**
  * Where a worker stands: offline; at work, on as many tasks as its number lets; out of memory or disk; not ready, where
  * its check found its sandbox can't start or none of the agents signed in there could; or free.
  */
-export const workerStateOf = (worker: HomeWorker): WorkerState =>
+export const workerStateOf = (worker: WorkspaceWorker): WorkerState =>
   !worker.connected
     ? 'offline'
     : worker.busy || tasksOf(worker).length > 0
@@ -134,7 +134,7 @@ export const workerStateOf = (worker: HomeWorker): WorkerState =>
  * The repositories of a worker's projects its check found it can't fetch from their code host with its own sign-in: a task
  * of that project there finds none of its code. None where it fetches each, or hasn't said, as an older worker doesn't.
  */
-export const cantFetchOf = (worker: Pick<HomeWorker, 'access'>) =>
+export const cantFetchOf = (worker: Pick<WorkspaceWorker, 'access'>) =>
   (worker.access ?? []).flatMap((access) =>
     access.fetches
       ? []
@@ -150,11 +150,11 @@ export const cantFetchOf = (worker: Pick<HomeWorker, 'access'>) =>
 
 /**
  * The agents signed in on a worker, each its check couldn't start, with why where it said: a task placed there finds no
- * agent to run it. None where any of them starts, none is signed in, or its check hasn't said of one yet. Where the home
+ * agent to run it. None where any of them starts, none is signed in, or its check hasn't said of one yet. Where the workspace
  * doesn't say who is signed in there, as for a worker it didn't set up, each its check started.
  */
 export const failedStartsOf = (
-  worker: Pick<HomeWorker, 'readiness' | 'signedIn' | 'providers'>,
+  worker: Pick<WorkspaceWorker, 'readiness' | 'signedIn' | 'providers'>,
 ): ReadonlyArray<{ readonly providerId: string; readonly problem?: string }> | undefined => {
   const started = worker.readiness?.agents
   if (started === undefined) return undefined
@@ -178,15 +178,15 @@ export const mibOf = (mib: number): string => (mib >= GIB ? `${Number((mib / GIB
 export const workerKindOf = (capacity: WorkerCapacity): string =>
   `${text.platform[capacity.platform]} · ${capacity.architecture} · ${text.cores(capacity.cpuCores)}`
 
-/** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this home has it. */
+/** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this workspace has it. */
 export const computerWorkerOf = (
-  worker: HomeWorker,
+  worker: WorkspaceWorker,
   agentName: (id: string) => string,
   reachable = false,
-  homeAgents: ReadonlyArray<Pick<AgentStatus, 'id' | 'installed' | 'accounts'>> = [],
+  workspaceAgents: ReadonlyArray<Pick<AgentStatus, 'id' | 'installed' | 'accounts'>> = [],
 ): ComputerWorker => {
   const { capacity, signedIn, atOnce } = worker
-  const installed = homeAgents.filter((agent) => agent.installed)
+  const installed = workspaceAgents.filter((agent) => agent.installed)
   const unsupported =
     worker.connected && worker.anyProject === true ? installed.filter((agent) => !worker.providers.includes(agent.id)) : []
   const agents = [...worker.providers, ...unsupported.map((agent) => agent.id)]
@@ -231,7 +231,7 @@ export const computerWorkerOf = (
     managed: worker.anyProject === true,
     // Its agents sign in over the SSH address it was set up at, from a window that can reach it.
     reachable: reachable && worker.ssh !== undefined,
-    // Offline, yet holding a task's workspace: it went offline during that task, and keeps it until it says it stopped.
+    // Offline, yet holding a task's folder: it went offline during that task, and keeps it until it says it stopped.
     stranded: !worker.connected && worker.busy,
     ...(unreadyOf(worker) === undefined ? {} : { unready: unreadyOf(worker) }),
     ...(cantFetchOf(worker).length === 0 ? {} : { cantFetch: cantFetchOf(worker) }),
@@ -242,7 +242,7 @@ export const computerWorkerOf = (
  * What a worker's own check found that stops a task there (ADR-103), in words, with the command its administrator runs:
  * its agents' sandbox, which Runs on greys it out for. None where it starts, or the worker hasn't checked.
  */
-export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker['unready'] => {
+export const unreadyOf = (worker: Pick<WorkspaceWorker, 'readiness'>): ComputerWorker['unready'] => {
   const sandbox = worker.readiness?.sandbox
   if (sandbox === undefined || sandbox.starts) return undefined
   if (sandbox.problem === 'NoUserNamespaces')
@@ -265,11 +265,11 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
 }
 
 /**
- * A worker as the load popover lists it, under the home's readings: where it stands, and how busy it is against its own
+ * A worker as the load popover lists it, under the workspace's readings: where it stands, and how busy it is against its own
  * number, with what it has free; not ready, with why, as its sheet in Settings › Computers says it. Never as one task: it
- * runs as many as its number. `agentName` names an agent by its id, as this home has it.
+ * runs as many as its number. `agentName` names an agent by its id, as this workspace has it.
  */
-export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => string = (id) => id): LoadWorker => {
+export const loadWorkerOf = (worker: WorkspaceWorker, agentName: (id: string) => string = (id) => id): LoadWorker => {
   const state = workerStateOf(worker)
   const [held] = tasksOf(worker)
   const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
@@ -297,7 +297,7 @@ export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => stri
 }
 
 export interface WorkerProjectsModel {
-  /** Picks the projects a worker works on: shown at once, taken back with a line where the home refuses. */
+  /** Picks the projects a worker works on: shown at once, taken back with a line where the workspace refuses. */
   readonly set: (workerId: string, projects: ReadonlyArray<{ readonly id: string; readonly name: string }>) => void
   readonly failed: string | null
 }
@@ -309,7 +309,7 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
     (workerId: string, projects: ReadonlyArray<{ readonly id: string; readonly name: string }>) => {
       setFailed(null)
       void cache.cancelQueries({ queryKey: keys.workers })
-      cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+      cache.setQueryData<WorkspaceWorkers>(keys.workers, (was) =>
         was === undefined
           ? was
           : { ...was, workers: was.workers.map((one) => (one.workerId === workerId ? { ...one, projects: [...projects] } : one)) },
@@ -328,28 +328,28 @@ export interface WorkerAtOnceModel {
   /** Sets how many tasks a worker runs at once, shown at once; null goes back to its default. */
   readonly set: (workerId: string, count: number | null) => void
   /** The workers as read, each choice still on its way shown over what the read says. */
-  readonly shown: HomeWorkers | null
+  readonly shown: WorkspaceWorkers | null
   /** Each worker's latest change that couldn't be kept, by its id, with why. */
   readonly failed: ReadonlyMap<string, string>
 }
 
 /** A worker with this number of its own (null: its default) shown. */
-const withAtOnce = (worker: HomeWorker, count: number | null): HomeWorker =>
+const withAtOnce = (worker: WorkspaceWorker, count: number | null): WorkspaceWorker =>
   worker.atOnce === undefined
     ? worker
     : { ...worker, atOnce: { ...worker.atOnce, own: count, count: count ?? worker.atOnce.machine.count } }
 
 /**
  * A worker's Agents at once, as Settings › Computers changes it: shown at once, over every read until the runtime has
- * kept it, and then until a read made after that lands, which says what the home has from then on, whether that is the
+ * kept it, and then until a read made after that lands, which says what the workspace has from then on, whether that is the
  * choice or a later one made elsewhere. A read from before, one of an earlier change, or one that fails moves nothing
  * back; the next read that lands settles it. Each worker's apart: where its latest change can't be kept, it goes back to
  * what the runtime has, read again, with a line for that worker; a change to another worker meanwhile hides nothing.
  */
-export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel => {
+export const useWorkerAtOnce = (workers: WorkspaceWorkers | null): WorkerAtOnceModel => {
   const { client, cache } = useServices()
-  // How many reads of the workers have come back from the home, by this window: never a change written into what was read
-  // (`setQueryData`), as picking a worker's projects writes, which says nothing of what the home has.
+  // How many reads of the workers have come back from the workspace, by this window: never a change written into what was read
+  // (`setQueryData`), as picking a worker's projects writes, which says nothing of what the workspace has.
   const [reads, setReads] = useState(0)
   const readsNow = useRef(0)
   useEffect(() => {
@@ -410,7 +410,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
     },
     [cache, client],
   )
-  // A read coming back after a choice was kept says what the home has: the choice, or a later one made elsewhere.
+  // A read coming back after a choice was kept says what the workspace has: the choice, or a later one made elsewhere.
   useEffect(() => {
     const settled = [...pending].filter(([, one]) => one.keptAfter !== undefined && reads > one.keptAfter)
     if (settled.length === 0) return
@@ -442,7 +442,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
  */
 export type WorkerCheckView =
   | { readonly kind: 'checking' }
-  | { readonly kind: 'checked'; readonly sandbox: NonNullable<HomeWorker['readiness']>['sandbox'] }
+  | { readonly kind: 'checked'; readonly sandbox: NonNullable<WorkspaceWorker['readiness']>['sandbox'] }
   | { readonly kind: 'agents'; readonly agents: WorkerCheck['agents'] }
   | { readonly kind: 'failed' }
   /** Its release ran its check without saying what it found: an older one. */
@@ -455,17 +455,17 @@ export const checkText = {
 }
 
 export interface WorkerCheckModel {
-  /** Each worker checked from here, by its id: held over the home's reads until one says what it found. */
+  /** Each worker checked from here, by its id: held over the workspace's reads until one says what it found. */
   readonly checks: ReadonlyMap<string, WorkerCheckView>
-  readonly check: (worker: HomeWorker) => void
-  /** Lets go of each check a read of the home now says too. */
-  readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
+  readonly check: (worker: WorkspaceWorker) => void
+  /** Lets go of each check a read of the workspace now says too. */
+  readonly confirmed: (workers: ReadonlyArray<WorkspaceWorker>) => void
 }
 
 /**
  * Check again on a worker's sandbox problem, or on an agent signed in there that couldn't start: the worker's whole check,
- * run now over the SSH address it was set up at, as after a sign-in. What it found shows at once, over the home's reads,
- * until the worker's next heartbeats tell its home the same: a sandbox an administrator let start, or an agent put right
+ * run now over the SSH address it was set up at, as after a sign-in. What it found shows at once, over the workspace's reads,
+ * until the worker's next heartbeats tell its workspace the same: a sandbox an administrator let start, or an agent put right
  * there, clears within seconds of the press, not at the worker's next check of its own.
  */
 export const useWorkerCheck = (): WorkerCheckModel => {
@@ -473,17 +473,17 @@ export const useWorkerCheck = (): WorkerCheckModel => {
   const bridge = host.workers
   const [checks, setChecks] = useState<ReadonlyMap<string, WorkerCheckView>>(new Map())
   const check = useCallback(
-    (worker: HomeWorker) => {
+    (worker: WorkspaceWorker) => {
       const ssh = worker.ssh
       if (bridge === undefined || ssh === undefined) return
       const id = worker.workerId
       const settle = (view: WorkerCheckView) =>
         setChecks((before) => (before.get(id)?.kind === 'checking' ? new Map(before).set(id, view) : before))
       setChecks((before) => new Map(before).set(id, { kind: 'checking' }))
-      // Its sandbox, said as soon as the check sees it, where the home says it fails; else its agents, each started once.
+      // Its sandbox, said as soon as the check sees it, where the workspace says it fails; else its agents, each started once.
       if (worker.readiness?.sandbox.starts !== false) {
         bridge.agents(ssh).then(
-          // A release that doesn't say its check says no agent: the home's reads stand, with why nothing changed.
+          // A release that doesn't say its check says no agent: the workspace's reads stand, with why nothing changed.
           (agents) => settle(agents.length === 0 ? { kind: 'unsaid' } : { kind: 'agents', agents }),
           () => settle({ kind: 'failed' }),
         )
@@ -491,7 +491,7 @@ export const useWorkerCheck = (): WorkerCheckModel => {
       }
       bridge.check(ssh).then(
         (found) =>
-          // A release that doesn't say its check: the home's reads stand, with why nothing changed.
+          // A release that doesn't say its check: the workspace's reads stand, with why nothing changed.
           settle(
             found === null
               ? { kind: 'unsaid' }
@@ -507,10 +507,10 @@ export const useWorkerCheck = (): WorkerCheckModel => {
     },
     [bridge],
   )
-  // A sandbox or an agent that starts now is let go once the home says so too; one that still fails keeps its line until the
-  // next press, or until the home says it starts after all.
+  // A sandbox or an agent that starts now is let go once the workspace says so too; one that still fails keeps its line until the
+  // next press, or until the workspace says it starts after all.
   const confirmed = useCallback(
-    (workers: ReadonlyArray<HomeWorker>) =>
+    (workers: ReadonlyArray<WorkspaceWorker>) =>
       setChecks((before) => {
         const still = [...before].filter(([id, view]) => {
           const worker = workers.find((one) => one.workerId === id)
@@ -518,7 +518,7 @@ export const useWorkerCheck = (): WorkerCheckModel => {
           if (worker === undefined || readiness === undefined || view.kind === 'checking') return true
           if (view.kind === 'checked') return !readiness.sandbox.starts
           const starts = (agent: string) => readiness.agents?.find((one) => one.providerId === agent)?.starts === true
-          // Each agent as the check found it: started or not, and signed in or not, where the home says who is.
+          // Each agent as the check found it: started or not, and signed in or not, where the workspace says who is.
           if (view.kind === 'agents')
             return view.agents.some(
               (agent) =>
@@ -535,10 +535,10 @@ export const useWorkerCheck = (): WorkerCheckModel => {
 }
 
 /**
- * A worker as Check again found it, over the home's read: its sandbox, as the check said; or each agent it started, and
+ * A worker as Check again found it, over the workspace's read: its sandbox, as the check said; or each agent it started, and
  * who it found signed in there.
  */
-export const checkedWorker = (worker: HomeWorker, view: WorkerCheckView | undefined): HomeWorker => {
+export const checkedWorker = (worker: WorkspaceWorker, view: WorkerCheckView | undefined): WorkspaceWorker => {
   if (worker.readiness === undefined) return worker
   if (view?.kind === 'checked') return { ...worker, readiness: { ...worker.readiness, sandbox: view.sandbox } }
   if (view?.kind !== 'agents') return worker
@@ -604,7 +604,7 @@ export const checkedAgents = (
               },
       )
 
-/** A worker asked over SSH whether it reaches its home: what it found, when, and whether it is being asked now. */
+/** A worker asked over SSH whether it reaches its workspace: what it found, when, and whether it is being asked now. */
 export interface WorkerReachAsked {
   readonly found?: WorkerReachFound | undefined
   /** When it last answered, ISO 8601. */
@@ -616,17 +616,17 @@ export interface WorkerReachModel {
   /** Each worker asked from here, by its id, while it isn't connected. */
   readonly asked: ReadonlyMap<string, WorkerReachAsked>
   /**
-   * Asks it now, over the SSH address it was set up at, giving it `addresses`, where its home asks workers to reach it
+   * Asks it now, over the SSH address it was set up at, giving it `addresses`, where its workspace asks workers to reach it
    * now; what it found before stays shown meanwhile.
    */
-  readonly ask: (worker: HomeWorker, addresses?: ReadonlyArray<string>) => void
+  readonly ask: (worker: WorkspaceWorker, addresses?: ReadonlyArray<string>) => void
   /** Lets go of each that has connected since: what it found is of no use then. */
-  readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
+  readonly confirmed: (workers: ReadonlyArray<WorkspaceWorker>) => void
 }
 
 /**
- * Whether a worker that isn't connected reaches its home, by its own `reach` over SSH (main's `workerSetups`): a worker
- * calls its home, never the other way round, so only it can say which of the home's addresses it reaches. Shown at once
+ * Whether a worker that isn't connected reaches its workspace, by its own `reach` over SSH (main's `workerSetups`): a worker
+ * calls its workspace, never the other way round, so only it can say which of the workspace's addresses it reaches. Shown at once
  * as being asked, with what it found before, and what it finds as it says.
  */
 export const useWorkerReach = (): WorkerReachModel => {
@@ -634,7 +634,7 @@ export const useWorkerReach = (): WorkerReachModel => {
   const bridge = host.workers
   const [asked, setAsked] = useState<ReadonlyMap<string, WorkerReachAsked>>(new Map())
   const ask = useCallback(
-    (worker: HomeWorker, addresses?: ReadonlyArray<string>) => {
+    (worker: WorkspaceWorker, addresses?: ReadonlyArray<string>) => {
       const ssh = worker.ssh
       if (bridge === undefined || ssh === undefined) return
       const id = worker.workerId
@@ -654,7 +654,7 @@ export const useWorkerReach = (): WorkerReachModel => {
     [bridge],
   )
   const confirmed = useCallback(
-    (workers: ReadonlyArray<HomeWorker>) =>
+    (workers: ReadonlyArray<WorkspaceWorker>) =>
       setAsked((before) => {
         const still = [...before].filter(([id]) => !workers.some((one) => one.workerId === id && one.connected))
         return still.length === before.size ? before : new Map(still)
@@ -666,10 +666,10 @@ export const useWorkerReach = (): WorkerReachModel => {
 
 export interface WorkerSignInModel {
   readonly signingIn: WorkerSignInView | null
-  /** Who is signed in on a worker, as a sign-in that ended here showed it, until a read of the home says so too. */
+  /** Who is signed in on a worker, as a sign-in that ended here showed it, until a read of the workspace says so too. */
   readonly held: ReadonlyMap<string, ReadonlyArray<string>>
-  readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
-  readonly start: (worker: HomeWorker, agent: string) => void
+  readonly confirmed: (workers: ReadonlyArray<WorkspaceWorker>) => void
+  readonly start: (worker: WorkspaceWorker, agent: string) => void
   readonly paste: (code: string) => void
   /** Reads who is signed in on the worker again, for a sign-in run in a terminal there. */
   readonly check: () => void
@@ -717,7 +717,7 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
             case 'failed':
               return { ...was, step: { kind: 'failed', message: event.message } }
             case 'agents': {
-              // Signed in there: shown at once, and held until a read of the home says so too (its worker says it with its
+              // Signed in there: shown at once, and held until a read of the workspace says so too (its worker says it with its
               // next heartbeats), so an older read never takes it back.
               const signedIn = event.agents.filter((agent) => agent.signedIn).map((agent) => agent.id)
               setHeld((before) => new Map(before).set(was.workerId, signedIn))
@@ -733,7 +733,7 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
   )
   // Let go of each a read now says as it was shown.
   const confirmed = useCallback(
-    (workers: ReadonlyArray<HomeWorker>) =>
+    (workers: ReadonlyArray<WorkspaceWorker>) =>
       setHeld((before) => {
         const same = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) =>
           one.length === other.length && one.every((id) => other.includes(id))

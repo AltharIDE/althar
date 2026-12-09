@@ -43,7 +43,7 @@ export interface RunTargetRun {
   state: 'fetching' | 'unfetched' | 'starting' | 'running' | 'ended'
   /** Where it answers: localhost:5290. */
   url?: string
-  /** Where it runs, on one of the home's workers: Linux worker 3f9a2c. Its address is then the home's, and says preview. */
+  /** Where it runs, on one of the workspace's workers: Linux worker 3f9a2c. Its address is then the workspace's, and says preview. */
   on?: string
   /** How long it has run, or when it ended or failed: 12m, 3m ago. */
   since?: string

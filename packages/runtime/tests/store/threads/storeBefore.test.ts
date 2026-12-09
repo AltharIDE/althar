@@ -30,6 +30,47 @@ import { repository, runtime, tick } from '../../support/support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'ALTER TABLE api_commands RENAME COLUMN workspace_id TO home_id',
+  'ALTER TABLE runtime_workspaces RENAME TO runtime_homes',
+  "UPDATE runs SET parameters = json_remove(json_set(parameters, '$.homeOnly', json(CASE json_type(parameters, '$.workspaceOnly') WHEN 'true' THEN 'true' ELSE 'false' END)), '$.workspaceOnly') WHERE json_type(parameters, '$.workspaceOnly') IN ('true', 'false')",
+  "UPDATE task_plans SET parameters = json_remove(json_set(parameters, '$.homeOnly', json(CASE json_type(parameters, '$.workspaceOnly') WHEN 'true' THEN 'true' ELSE 'false' END)), '$.workspaceOnly') WHERE json_type(parameters, '$.workspaceOnly') IN ('true', 'false')",
+  "UPDATE runs SET parameters = json_set(parameters, '$.movingTo.why', replace(json_extract(parameters, '$.movingTo.why'), 'this workspace', 'this home')) WHERE json_extract(parameters, '$.movingTo.why') LIKE '%this workspace%'",
+  "UPDATE task_plans SET parameters = json_set(parameters, '$.movingTo.why', replace(json_extract(parameters, '$.movingTo.why'), 'this workspace', 'this home')) WHERE json_extract(parameters, '$.movingTo.why') LIKE '%this workspace%'",
+  "UPDATE runs SET parameters = json_set(parameters, '$.movingTo.to', 'home') WHERE json_extract(parameters, '$.movingTo.to') = 'workspace'",
+  "UPDATE task_plans SET parameters = json_set(parameters, '$.movingTo.to', 'home') WHERE json_extract(parameters, '$.movingTo.to') = 'workspace'",
+  "UPDATE record_events SET payload = json_set(payload, '$.signature', replace(json_extract(payload, '$.signature'), '\"folder\":', '\"workspace\":')) WHERE aggregate_type = 'project' AND type = 'project.preset_offered' AND json_extract(payload, '$.signature') LIKE '%\"folder\":%'",
+  "UPDATE presets SET parts = json_remove(json_set(parts, '$.workspace', json_extract(parts, '$.folder')), '$.folder') WHERE json_type(parts, '$.folder') IS NOT NULL",
+  "INSERT INTO vocab_aggregate_type (word) VALUES ('workspace')",
+  "UPDATE change_log SET aggregate_type = 'workspace' WHERE aggregate_type = 'folder'",
+  "UPDATE record_events SET type = 'workspace.' || substr(type, length('folder.') + 1) WHERE type GLOB 'folder.*'",
+  "UPDATE record_events SET aggregate_type = 'workspace' WHERE aggregate_type = 'folder'",
+  "DELETE FROM vocab_aggregate_type WHERE word = 'folder'",
+  'DROP INDEX folder_snapshots_by_folder',
+  'CREATE INDEX workspace_snapshots_by_workspace ON folder_snapshots (folder_id, taken_at)',
+  'DROP INDEX folder_snapshots_by_attempt',
+  'CREATE INDEX workspace_snapshots_by_attempt ON folder_snapshots (node_attempt_id)',
+  'DROP INDEX folders_one_per_review',
+  'CREATE UNIQUE INDEX workspaces_one_per_review ON folders (task_id, binding_id, device_id, reviewing) WHERE reviewing IS NOT NULL',
+  'DROP INDEX folders_one_per_branch',
+  'CREATE UNIQUE INDEX workspaces_one_per_branch ON folders (task_id, binding_id, device_id, branch) WHERE reviewing IS NULL',
+  'DROP INDEX folders_by_task',
+  'CREATE INDEX workspaces_by_task ON folders (task_id)',
+  'ALTER TABLE repository_changes RENAME COLUMN folder_id TO workspace_id',
+  'ALTER TABLE helpers RENAME COLUMN folder_id TO workspace_id',
+  'ALTER TABLE folder_snapshots RENAME COLUMN folder_id TO workspace_id',
+  'ALTER TABLE folder_snapshots RENAME TO workspace_snapshots',
+  'ALTER TABLE folders RENAME TO workspaces',
+  'ALTER TABLE vocab_folder_kind RENAME TO vocab_workspace_kind',
+  'ALTER TABLE vocab_folder_state RENAME TO vocab_workspace_state',
+  'DELETE FROM schema_migrations WHERE migration_id = 124',
+  'DROP INDEX change_log_of_thread',
+  'DELETE FROM schema_migrations WHERE migration_id = 123',
+  'DROP TABLE change_log_causes',
+  "DELETE FROM vocab_aggregate_type WHERE word IN ('model_preference', 'preset', 'client_device')",
+  'DELETE FROM schema_migrations WHERE migration_id = 122',
+  'DROP TRIGGER change_log_place',
+  'DROP TABLE change_log_places',
+  'DELETE FROM schema_migrations WHERE migration_id = 121',
   'DROP TABLE instructions',
   'DELETE FROM schema_migrations WHERE migration_id = 120',
   'ALTER TABLE helpers DROP COLUMN unanswered',
@@ -246,6 +287,7 @@ describe('a store the release before made', () => {
             assert.isAbove(unfilledBefore, 1)
             const feed = Effect.gen(function* () {
               const changes = yield* queries.changesSince(0, 1000)
+              assert.strictEqual(new Set(changes.map((change) => change.cursor)).size, changes.length)
               const tasks = yield* sql<{ cursor: number; taskId: string | null }>`
                 SELECT c.cursor, ${sql.unsafe(taskOfChange)} AS task_id FROM change_log c ORDER BY c.cursor`
               return changes.map((change, n) => ({

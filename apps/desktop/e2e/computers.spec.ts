@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/runtime/workerHome'
+import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/runtime/workerWorkspace'
 import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/transport-node'
 import { expect, type Page, test } from '@playwright/test'
 import { Effect } from 'effect'
@@ -14,9 +14,9 @@ import { repository } from '../tests/repository'
 import { launch, openFirstProject, sizeWindow, still } from './support'
 
 /*
- * Settings › Computers in the built app, on a home that takes no workers yet: the home with its live readings and
+ * Settings › Computers in the built app, on a workspace that takes no workers yet: the workspace with its live readings and
  * its agents, opened out to its Agents at once, and Add a worker: an SSH address, or a one-time code and its line.
- * Then a home that takes them, with a worker enrolled and connected as `althar workers` and the protocol do: in the
+ * Then a workspace that takes them, with a worker enrolled and connected as `althar workers` and the protocol do: in the
  * load popover, opened in Computers, offline, and removed for good. Each shot is kept in test-results/computers.
  */
 
@@ -29,7 +29,7 @@ const shoot = async (page: Page, name: string) => {
   await page.screenshot({ path: `test-results/computers/${name}.png`, scale: 'css', animations: 'disabled' })
 }
 
-test('lists the home with its readings, opens it to its Agents at once, and says what adding a worker takes', async () => {
+test('lists the workspace with its readings, opens it to its Agents at once, and says what adding a worker takes', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -43,14 +43,14 @@ test('lists the home with its readings, opens it to its Agents at once, and says
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Computers' }).click()
     await expect(main.getByRole('heading', { name: 'Computers', level: 1 })).toBeVisible()
 
-    // The home, read as its popover reads it: CPU, memory and its agents, of the number it runs at once.
-    const homeModule = main.getByRole('button', { name: new RegExp(`^${THIS}`) })
-    await expect(homeModule).toContainText('Keeps your projects')
-    await expect(homeModule).toContainText('CPU')
-    await expect(homeModule).toContainText(/Agents\s*0 of \d+/)
+    // The workspace, read as its popover reads it: CPU, memory and its agents, of the number it runs at once.
+    const workspaceModule = main.getByRole('button', { name: new RegExp(`^${THIS}`) })
+    await expect(workspaceModule).toContainText('Keeps your projects')
+    await expect(workspaceModule).toContainText('CPU')
+    await expect(workspaceModule).toContainText(/Agents\s*0 of \d+/)
     // No workers yet: the one way in is adding one.
     const add = main.getByRole('button', { name: /^Add a worker/ })
-    await expect(add).toContainText('A Linux computer this home runs tasks on')
+    await expect(add).toContainText('A Linux computer this workspace runs tasks on')
 
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme })
@@ -59,13 +59,13 @@ test('lists the home with its readings, opens it to its Agents at once, and says
     await page.emulateMedia({ colorScheme: 'light' })
 
     // Opened out: its readings beside what it has, and its Agents at once.
-    await homeModule.click()
+    await workspaceModule.click()
     await expect(main.getByRole('heading', { name: THIS })).toBeVisible()
     await expect(main.getByRole('slider', { name: 'Agents at once' })).toBeVisible()
     await shoot(page, 'home')
     await main.getByRole('button', { name: 'Computers' }).click()
 
-    // Adding one: its SSH address, as for a home, or a one-time code for a machine without SSH.
+    // Adding one: its SSH address, as for a workspace, or a one-time code for a machine without SSH.
     await main.getByRole('button', { name: /^Add a worker/ }).click()
     const dialog = page.getByRole('dialog', { name: `Add a worker to ${THIS}` })
     await expect(dialog.getByLabel('SSH address')).toBeFocused()
@@ -96,7 +96,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
   const tls = join(home, 'tls')
   mkdirSync(tls, { mode: 0o700 })
   const certificate = workerCertificates(tls)
-  // Let the home take workers before it starts, as `althar workers configure` does, on a port it takes for itself and
+  // Let the workspace take workers before it starts, as `althar workers configure` does, on a port it takes for itself and
   // says. One found free here and let go is free only until another listener takes it, as one of the app's own may as it
   // starts, and a worker would reach that one instead.
   await Effect.runPromise(
@@ -117,29 +117,29 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     await sizeWindow(electronApp, page, 1180, 760)
     await openFirstProject(electronApp, page, repository(projects))
 
-    // Enroll its certificate for the project, as `althar workers enroll` does, on the running home.
-    const { homeId, projectId } = await Effect.runPromise(
+    // Enroll its certificate for the project, as `althar workers enroll` does, on the running workspace.
+    const { workspaceId, projectId } = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const endpoint = yield* readLocalEndpoint(paths.profile)
-          const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, endpoint.homeId))
+          const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, endpoint.workspaceId))
           const [project] = (yield* api.ListProjects()).projects
           if (project === undefined) return yield* Effect.die('The project should be made')
-          return { homeId: endpoint.homeId, projectId: project.id }
+          return { workspaceId: endpoint.workspaceId, projectId: project.id }
         }),
       ),
     )
     const workerId = await Effect.runPromise(
-      withWorkerStore(paths.profile, homeId, async (store) =>
+      withWorkerStore(paths.profile, workspaceId, async (store) =>
         store.enroll(await workerCertificate(certificate('enrolled.pem')), projectId),
       ),
     )
-    // The port the home took, as it says where a worker reaches it once it has one enrolled.
+    // The port the workspace took, as it says where a worker reaches it once it has one enrolled.
     const listening = () =>
       Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, homeId))
+            const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, workspaceId))
             return Number(/:(\d+)$/u.exec((yield* api.GetWorkers({})).addresses?.[0] ?? '')?.[1] ?? 0)
           }),
         ),
@@ -199,7 +199,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       return worker
     }
 
-    // It connects: the load popover lists it among what runs on this home, free.
+    // It connects: the load popover lists it among what runs on this workspace, free.
     const worker = connect()
     expect((await worker.hello(hello))?.case).toBe('hello')
     const meter = page.getByRole('button', { name: /^CPU \d+%, MEM \d+%$/ })

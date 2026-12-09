@@ -3,7 +3,7 @@ import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { HomeWorker, HomeWorkers } from '@althar/contracts'
+import type { WorkspaceWorker, WorkspaceWorkers } from '@althar/contracts'
 
 import type { Host } from '../../../../src/renderer/data/Services'
 
@@ -24,14 +24,14 @@ import { fakeClient, fakeHost } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 /*
- * An update pressed holds over the reads until one the home answered after
- * taking it says so: a read that went out before the home recorded it (the
+ * An update pressed holds over the reads until one the workspace answered after
+ * taking it says so: a read that went out before the workspace recorded it (the
  * poll, a refresh) can't put Update back, for each of several workers asked
- * at once; and a Cancel the home refused, as the update had started, says so
+ * at once; and a Cancel the workspace refused, as the update had started, says so
  * on it.
  */
 
-const worker = (workerId: string, more: Partial<HomeWorker> = {}): HomeWorker => ({
+const worker = (workerId: string, more: Partial<WorkspaceWorker> = {}): WorkspaceWorker => ({
   workerId,
   name: workerId,
   connected: true,
@@ -43,7 +43,7 @@ const worker = (workerId: string, more: Partial<HomeWorker> = {}): HomeWorker =>
   updatesOnRequest: true,
   ...more,
 })
-const home = (...workers: HomeWorker[]): HomeWorkers => ({ enabled: true, workers })
+const workspace = (...workers: WorkspaceWorker[]): WorkspaceWorkers => ({ enabled: true, workers })
 
 /** Settled from outside: a read or a command the test answers when it likes. */
 const later = <T,>() => {
@@ -93,16 +93,16 @@ beforeEach(() => {
   Object.assign(confirmTiming, { firstMs: 5, maxMs: 20 })
 })
 
-describe('the release its home brings it to', () => {
+describe('the release its workspace brings it to', () => {
   function Release() {
     const { client } = useServices()
     const read = useQuery({ queryKey: keys.workers, queryFn: () => client.getWorkers(), staleTime: 0, retry: false })
     return <p data-testid="release">{useWorkerRelease(read.data) ?? 'none'}</p>
   }
 
-  it('is the home’s own where it names one, never a newer one published', async () => {
+  it('is the workspace’s own where it names one, never a newer one published', async () => {
     const release = vi.fn(async () => ({ kind: 'ready' as const, version: '0.4.0' }))
-    const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ ...home(worker('a')), release: '0.3.0' })) })
+    const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ ...workspace(worker('a')), release: '0.3.0' })) })
     withServices(<Release />, client, fakeHost({ workers: { release } as unknown as NonNullable<Host['workers']> }))
     await waitFor(() => expect(screen.getByTestId('release').textContent).toBe('0.3.0'))
     expect(release).not.toHaveBeenCalled()
@@ -114,7 +114,7 @@ describe('the release its home brings it to', () => {
 
 describe('what was pressed, over the reads', () => {
   it('lays an update asked over a read that doesn’t say it yet, and a Cancel over one that still does', () => {
-    const read = home(worker('a'), worker('b', { update: { state: 'asked' } }), worker('c', { update: { state: 'started' } }))
+    const read = workspace(worker('a'), worker('b', { update: { state: 'asked' } }), worker('c', { update: { state: 'started' } }))
     const laid = withIntents(
       read,
       new Map([
@@ -127,38 +127,38 @@ describe('what was pressed, over the reads', () => {
     expect(withIntents(read, new Map())).toBe(read)
   })
 
-  it('keeps several workers asked through a read sent before the home recorded them, until fresh reads say so', async () => {
-    const reads = [later<HomeWorkers>(), later<HomeWorkers>(), later<HomeWorkers>(), later<HomeWorkers>()]
+  it('keeps several workers asked through a read sent before the workspace recorded them, until fresh reads say so', async () => {
+    const reads = [later<WorkspaceWorkers>(), later<WorkspaceWorkers>(), later<WorkspaceWorkers>(), later<WorkspaceWorkers>()]
     let call = 0
     const asks = { a: later<void>(), b: later<void>() }
     const { client } = fakeClient({
-      getWorkers: vi.fn(() => (reads[call++] ?? later<HomeWorkers>()).promise),
+      getWorkers: vi.fn(() => (reads[call++] ?? later<WorkspaceWorkers>()).promise),
       updateWorker: vi.fn(({ workerId: id }: { workerId: string }) => asks[id as 'a' | 'b'].promise),
     })
     withServices(<Probe />, client)
-    act(() => reads[0]?.settle(home(worker('a'), worker('b'))))
+    act(() => reads[0]?.settle(workspace(worker('a'), worker('b'))))
     await waitFor(() => expect(state('a')).toBe('offer'))
 
     await userEvent.click(screen.getByRole('button', { name: 'Update both' }))
     expect([state('a'), state('b')]).toEqual(['running', 'running'])
-    // The poll goes out before the home has recorded either, and comes back saying neither: both stay asked.
+    // The poll goes out before the workspace has recorded either, and comes back saying neither: both stay asked.
     await userEvent.click(screen.getByRole('button', { name: 'Read' }))
-    await act(async () => reads[1]?.settle(home(worker('a'), worker('b'))))
+    await act(async () => reads[1]?.settle(workspace(worker('a'), worker('b'))))
     expect([state('a'), state('b')]).toEqual(['running', 'running'])
 
-    // The home took a's: a read sent after says it; b's still holds as pressed, though that read doesn't have it.
+    // The workspace took a's: a read sent after says it; b's still holds as pressed, though that read doesn't have it.
     await act(async () => asks.a.settle())
-    await act(async () => reads[2]?.settle(home(worker('a', { update: { state: 'started' } }), worker('b'))))
+    await act(async () => reads[2]?.settle(workspace(worker('a', { update: { state: 'started' } }), worker('b'))))
     expect([state('a'), state('b')]).toEqual(['running', 'running'])
     await act(async () => asks.b.settle())
     await act(async () =>
-      reads[3]?.settle(home(worker('a', { update: { state: 'started' } }), worker('b', { update: { state: 'started' } }))),
+      reads[3]?.settle(workspace(worker('a', { update: { state: 'started' } }), worker('b', { update: { state: 'started' } }))),
     )
     await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(4))
     expect([state('a'), state('b')]).toEqual(['running', 'running'])
   })
 
-  it('shows an update asked anyway under way at once, and asks the home for it anyway', async () => {
+  it('shows an update asked anyway under way at once, and asks the workspace for it anyway', async () => {
     const atWork = worker('a', {
       busy: true,
       task: { taskId: 't', threadId: 'th', title: 'Payout export', project: 'P' },
@@ -166,7 +166,7 @@ describe('what was pressed, over the reads', () => {
     })
     const ask = later<void>()
     const { client } = fakeClient({
-      getWorkers: vi.fn(async () => home(atWork)),
+      getWorkers: vi.fn(async () => workspace(atWork)),
       updateWorker: vi.fn(() => ask.promise),
     })
     withServices(<Probe />, client)
@@ -174,18 +174,18 @@ describe('what was pressed, over the reads', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Update a anyway' }))
     expect(state('a')).toBe('running')
     expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'a', anyway: true })
-    expect(withIntents(home(atWork), new Map([['a', 'anyway']]))?.workers[0]?.update).toEqual({ state: 'started' })
+    expect(withIntents(workspace(atWork), new Map([['a', 'anyway']]))?.workers[0]?.update).toEqual({ state: 'started' })
   })
 
   it('says on the update under way that a Cancel came too late, where it was pressed', async () => {
-    let read = home(
+    let read = workspace(
       worker('a', { busy: true, task: { taskId: 't', threadId: 'th', title: 'Payout export', project: 'P' }, update: { state: 'asked' } }),
     )
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => read),
       cancelWorkerUpdate: vi.fn(async () => {
-        // Its task ended and the home told it meanwhile.
-        read = home(worker('a', { update: { state: 'started' } }))
+        // Its task ended and the workspace told it meanwhile.
+        read = workspace(worker('a', { update: { state: 'started' } }))
         throw new Error('Its update has started already, or wasn’t asked for.')
       }),
     })
@@ -195,14 +195,14 @@ describe('what was pressed, over the reads', () => {
     await waitFor(() => expect(state('a')).toBe(`running: ${updateText.cancelRefused}`))
   })
 
-  it('holds a press the home took through a confirming read that failed, until one comes in', async () => {
+  it('holds a press the workspace took through a confirming read that failed, until one comes in', async () => {
     const asked = worker('a', {
       busy: true,
       task: { taskId: 't', threadId: 'th', title: 'Payout export', project: 'P' },
       update: { state: 'asked' },
     })
-    // The home's own record, and whether its reads get through, as the test says.
-    let record: HomeWorkers = home(worker('a'), worker('b'))
+    // The workspace's own record, and whether its reads get through, as the test says.
+    let record: WorkspaceWorkers = workspace(worker('a'), worker('b'))
     let down = false
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => {
@@ -210,12 +210,12 @@ describe('what was pressed, over the reads', () => {
         return record
       }),
       updateWorker: vi.fn(async () => {
-        record = home(worker('a', { update: { state: 'started' } }), worker('b', { update: { state: 'started' } }))
+        record = workspace(worker('a', { update: { state: 'started' } }), worker('b', { update: { state: 'started' } }))
         down = true
       }),
       cancelWorkerUpdate: vi.fn(async () => {
         const { update: _, ...gone } = asked
-        record = home(gone, worker('b'))
+        record = workspace(gone, worker('b'))
         down = true
       }),
     })
@@ -235,7 +235,7 @@ describe('what was pressed, over the reads', () => {
 
     // Cancel: taken, then its read fails; Cancel doesn't come back, until a read says it's gone.
     act(() => {
-      record = home(asked, worker('b'))
+      record = workspace(asked, worker('b'))
     })
     await userEvent.click(screen.getByRole('button', { name: 'Read' }))
     await waitFor(() => expect(state('a')).toBe('afterTask'))

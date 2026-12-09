@@ -17,7 +17,7 @@ import {
   type PortLike,
   serverProtocol,
 } from '@althar/contracts'
-import { Database } from '@althar/persistence-sqlite'
+import { ChangeCause, Database } from '@althar/persistence-sqlite'
 import { Context, Effect, Layer, type Schema, Semaphore } from 'effect'
 import { RpcServer, type RpcMiddleware } from 'effect/rpc'
 
@@ -34,7 +34,7 @@ import { Queries } from '../read/queries/queries'
 import { Foreground } from '../kit/machine/spawner'
 import * as Runtime from '../runtime'
 import { AnswersFrom, apiKit, ConnectionSender } from './kit'
-import { homeHandlers } from './home'
+import { workspaceHandlers } from './workspace'
 import { devicesHandlers } from './devices'
 import { attentionHandlers } from './attention'
 import { projectsHandlers } from './projects'
@@ -58,6 +58,7 @@ import { workersHandlers } from './workers'
 import { launchesHandlers } from './launches'
 import { skillsHandlers } from './skills'
 import { coordinatorHandlers } from './coordinator'
+import { collectionsHandlers } from './collections'
 
 /*
  * The runtime's side of the API (`@althar/contracts`): each call runs the
@@ -87,7 +88,7 @@ export const handlers = apiLayer(
     const kit = yield* apiKit
     const areas = answeredOnce(
       {
-        home: yield* homeHandlers(kit),
+        workspace: yield* workspaceHandlers(kit),
         devices: yield* devicesHandlers(kit),
         attention: yield* attentionHandlers,
         projects: yield* projectsHandlers(kit),
@@ -111,11 +112,12 @@ export const handlers = apiLayer(
         launches: yield* launchesHandlers(kit),
         skills: yield* skillsHandlers(kit),
         coordinator: yield* coordinatorHandlers(kit),
+        collections: yield* collectionsHandlers(kit),
       },
       'none',
     )
     return {
-      ...areas.home,
+      ...areas.workspace,
       ...areas.devices,
       ...areas.attention,
       ...areas.projects,
@@ -139,6 +141,7 @@ export const handlers = apiLayer(
       ...areas.launches,
       ...areas.skills,
       ...areas.coordinator,
+      ...areas.collections,
     } satisfies ApiHandlers
   }),
 )
@@ -184,17 +187,10 @@ export const connection = (
       const instance = yield* Instance
       const identities = yield* ClientIdentities
       const commands = yield* ApiCommands
-      /*
-       * Where an answer stands in the feed is read on the store's readers, so a write under way never holds a read up
-       * after it is done: the cursor an answer gives is committed by then (read on a reader, or by a handler outside any
-       * transaction), and a reader sees everything committed before its statement, so it finds the cursor's row where
-       * the writer would, and not where the writer wouldn't either.
-       */
-      const reads = (yield* Database.ReadLane).client
       const behind = yield* Behind
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
-          homeId: instance.homeId,
+          workspaceId: instance.workspaceId,
           actorId: instance.personId,
           deviceId: sender.kind === 'paired_device' ? sender.deviceId : instance.deviceId,
           // The command line's own task has a window's powers: what it says is the person's word, as a window's is.
@@ -261,29 +257,28 @@ export const connection = (
               // Refused as the call's own failure, so a command's receipt keeps it as before.
               const allowed = Context.get(rpc.annotations, AdminOnly) && !(listener && isAdmin(identity, instance)) ? notAdmin() : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
-              const positioned = Effect.flatMap(allowed, (value) => {
-                if (typeof value !== 'object' || value === null || !('cursor' in value) || typeof value.cursor !== 'number')
-                  return Effect.succeed(value)
-                const cursor = value.cursor
-                return Effect.gen(function* () {
-                  const [entry] = yield* reads<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
-                    Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })),
-                  )
-                  if (cursor > 0 && entry === undefined) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
-                  return { ...value, position: { homeId: instance.homeId, cursor, checkpoint: entry?.checkpoint ?? null } }
-                })
-              }).pipe(
+              const lane = allowed.pipe(
                 Effect.provideService(Foreground, !background),
                 Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
               )
               if (!Context.get(rpc.annotations, IsCommand))
                 // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
-                return yield* background ? behind.withPermits(1)(positioned) : positioned
+                return yield* background ? behind.withPermits(1)(lane) : lane
               // A command's payload has its id: the contract's `command` puts it there, and the payload is decoded by now.
               const { commandId } = payload as { readonly commandId: string }
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
               const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
-              const handle = Effect.andThen(identities.check(identity), positioned).pipe(
+              // What it changes names who sent it and the command (0122): a client holding the press lets it go on that.
+              // Closed as it answers: what a fiber it started writes later (an agent's turn it sent) is that work's own.
+              const cause: ChangeCause = { actorId: identity.actorId, commandId, open: true }
+              const caused = Effect.provideService(lane, ChangeCause, cause).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    cause.open = false
+                  }),
+                ),
+              )
+              const handle = Effect.andThen(identities.check(identity), caused).pipe(
                 Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
               )
               return yield* commands.execute({ identity, commandId, method: rpc._tag, payload, result, handle })

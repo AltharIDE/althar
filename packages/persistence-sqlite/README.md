@@ -24,6 +24,7 @@ From `packages/persistence-sqlite`:
 | `bun run test` | The tests, against in-memory and temporary databases |
 | `bun run test:coverage` | The tests with the coverage gate: 90% of lines and branches |
 | `bun run verify` | Check and coverage, as CI runs them |
+| `bun run test:commits` | How fast the store commits on this computer's disk, idle and busy, in groups of 1 to 256: by hand, never in CI (`tests/real/commits.test.ts`) |
 
 To change the schema, add one file to `src/migrations`, numbered one past main's last, such as `0105_task_labels.ts`, that exports its `statements`, and regenerate `schema.sql` (`bunx vitest run tests/migrations/schema.test.ts -u`). That is all: nothing lists the migrations, the store finds each `NNNN_name.ts` there and runs them in the order of their numbers, and no checksum is kept by hand. A migration imports only from `src/migrations`, as the ones that use `0001_initial/columns.ts` do. Once main has a migration it is frozen, shipped or not: never renumber, edit or remove one, and fix it with a new migration (see [ARCHITECTURE.md](ARCHITECTURE.md#the-schema)). CI's `numbers` check refuses a change to one of main's, and where another pull request took the same number first, refuses yours and says which number to take: rename the file.
 

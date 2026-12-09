@@ -9,7 +9,7 @@ import { agentHomeIn, seedOpenCode } from './agentHome'
 import { launch, openFirstProject, still } from './support'
 
 /*
- * Settings › MCP servers and Settings › Skills, in the real app, with a home of the profile's own for the person's
+ * Settings › MCP servers and Settings › Skills, in the real app, with a workspace of the profile's own for the person's
  * agents: with no server, what will be here and where it comes from; a server added to the one agent its form presses, in
  * that agent's own file; opened in place, with that file's lines and back to its tile; removed after saying so, and the
  * empty state again. Skills with none says where they come from, and what Althar does and doesn't ship.

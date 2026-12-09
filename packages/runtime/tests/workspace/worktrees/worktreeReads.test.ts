@@ -108,7 +108,7 @@ describe('a screenshot a lead hands in a task of two repositories', () => {
         repositories: ['api', 'web'],
       })
       const worktrees = yield* sql<{ name: string; path: string }>`
-        SELECT b.display_name AS name, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${made.taskId}`
+        SELECT b.display_name AS name, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${made.taskId}`
       const web = worktrees.find((one) => one.name === 'web')?.path ?? ''
       writeFileSync(join(web, 'after.png'), Buffer.from(SCREENSHOT_PNG, 'base64'))
       const lead: ToolAccess = {

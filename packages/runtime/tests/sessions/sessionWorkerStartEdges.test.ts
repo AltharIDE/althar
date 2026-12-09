@@ -87,13 +87,13 @@ describe('a start on a worker', () => {
 describe('reopening a lead on its worker', () => {
   it.live('releases a reservation on a taken race and retries without showing an unsent failure', () => {
     const remote = repository()
-    const reservations: Array<{ workerId: string; workspaceId: string }> = []
+    const reservations: Array<{ workerId: string; folderId: string }> = []
     let releases = 0
     let starts = 0
     const workers: WorkerExecutionPlatform = {
       list: () => [ready],
-      reserve: (workerId, workspaceId) => {
-        reservations.push({ workerId, workspaceId })
+      reserve: (workerId, folderId) => {
+        reservations.push({ workerId, folderId })
         return () => {
           releases += 1
         }

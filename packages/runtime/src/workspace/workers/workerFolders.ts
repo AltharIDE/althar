@@ -14,9 +14,9 @@ const placementOf = (parameters: string): string | undefined => {
 }
 
 /**
- * The task folders a worker keeps for this home (ADR-103): each task whose last accepted plan places it on the worker and
- * that hasn't settled, by its project and each of its workspaces, which a task's folder there is named by. The projects
- * named are all of the home's: a worker lets go each other task folder of them it keeps, its work being where its task is
+ * The task folders a worker keeps for this workspace (ADR-103): each task whose last accepted plan places it on the worker and
+ * that hasn't settled, by its project and each of its folders, which a task's folder there is named by. The projects
+ * named are all of the workspace's: a worker lets go each other task folder of them it keeps, its work being where its task is
  * now, or the task settled. A task whose plan places it elsewhere, or nowhere, owns no folder there.
  */
 export const ownedOf = (workerId: string) =>
@@ -33,16 +33,16 @@ export const ownedOf = (workerId: string) =>
     for (const plan of plans) if (!latest.has(plan.taskId)) latest.set(plan.taskId, plan)
     const placed = [...latest.values()].filter((plan) => placementOf(plan.parameters) === workerId)
     const projectOf = new Map(placed.map((plan) => [plan.taskId, plan.projectId]))
-    const workspaces =
+    const folders =
       placed.length === 0
         ? []
         : yield* sql<{ id: string; taskId: string }>`
-          SELECT id, task_id FROM workspaces WHERE access = 'write' AND task_id IN ${sql.in([...projectOf.keys()])}`
+          SELECT id, task_id FROM folders WHERE access = 'write' AND task_id IN ${sql.in([...projectOf.keys()])}`
     return {
       projectIds: projects.map((project) => project.id),
-      folders: workspaces.flatMap(({ id, taskId }) => {
+      folders: folders.flatMap(({ id, taskId }) => {
         const projectId = projectOf.get(taskId)
-        return projectId === undefined ? [] : [{ projectId, workspaceId: id }]
+        return projectId === undefined ? [] : [{ projectId, folderId: id }]
       }),
     } satisfies WorkerOwned
   })

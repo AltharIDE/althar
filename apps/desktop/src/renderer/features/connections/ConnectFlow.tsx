@@ -21,7 +21,7 @@ import {
   ConnectWays,
 } from '@althar/ui/setup'
 
-import { useHomeName } from '../../shared/words/homeName'
+import { useWorkspaceName } from '../../shared/words/workspaceName'
 import s from './Connections.module.css'
 import type { ConnectModel } from './useConnect'
 import { hostOf, hostsCode, ownerOf, placesAt, serviceBrand, serviceName, type StepKind, type Way } from './ways'
@@ -392,7 +392,7 @@ const forLine = (service: Service, places: ReadonlyArray<ConnectPlace>): string 
 }
 
 /** A way in, as the card offers it. */
-/** One way in, as its option says it; `where` is the computer the window's home is on, where a sign-in is kept. */
+/** One way in, as its option says it; `where` is the computer the window's workspace is on, where a sign-in is kept. */
 const wayOption = (way: Way, model: ConnectModel, where: string): ConnectWayOption => {
   const service = serviceName(model.service)
   const places = model.guide?.places ?? []
@@ -704,8 +704,8 @@ export interface ConnectFlowProps {
 
 /** The walk in to a service, as a sign-in card. */
 export function ConnectFlow({ model, compact = false, align = 'centre' }: ConnectFlowProps) {
-  // Where what connects it is kept: this computer, or the home the window is on.
-  const { name: where } = useHomeName()
+  // Where what connects it is kept: this computer, or the workspace the window is on.
+  const { name: where } = useWorkspaceName()
   const service = serviceName(model.service)
   const brand = serviceBrand(model.service)
   const places = model.guide?.places ?? []
@@ -1139,7 +1139,7 @@ function MakeBody({
 }
 
 function PasteBody({ model, product, service }: { model: ConnectModel; product: Product; service: string }) {
-  const { name: where } = useHomeName()
+  const { name: where } = useWorkspaceName()
   const clip = model.clip
   const wantsEmail = (product === 'bitbucket_cloud' || product === 'jira_cloud') && model.again === null
   const email = model.guide?.email ?? null

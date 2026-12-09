@@ -13,7 +13,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'board/Board/CardTitle.tsx': 'a card’s or row’s title, stretched over it',
   'board/Board/Board.tsx': 'a collapsed lane’s rail, the whole of which opens it',
   'dock/ListPeek/ListPeek.tsx': 'an entry of the list',
-  'screens/HomeWelcome/HomeWelcome.tsx': 'a way in, a card with its picture, the whole of which starts it',
+  'screens/WorkspaceWelcome/WorkspaceWelcome.tsx': 'a way in, a card with its picture, the whole of which starts it',
   'screens/AccountDoor/AccountDoor.tsx': 'a way in at the door, a tile with its mark and words, the whole of which takes it',
   'screens/YourAccount/AccountCard.tsx': 'who the person is, a card with their picture and words, the whole of which opens their account',
   'screens/YourAccount/PictureEdit.tsx': 'the person’s picture itself, round, which a file is chosen by or dropped on',
@@ -27,7 +27,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Canvas/ArtifactPicture.tsx': 'an artifact’s picture, which opens it; folded, its title and version in a line, which do the same',
   'thread/Markdown/Markdown.tsx': 'a link in a document to a file, set in its prose as a link, which opens that file',
   'thread/StartedTask/StartedTask.tsx': 'a started task’s chip, the whole of which opens that task',
-  'home/OtherHomes/OtherHomes.tsx': 'another home’s chip on Home, its glyph, name and violet count, the whole of which goes there',
+  'home/OtherWorkspaces/OtherWorkspaces.tsx':
+    'another workspace’s chip on Home, its glyph, name and violet count, the whole of which goes there',
   'thread/Canvas/CanvasLine.tsx': 'a canvas’s title and version in its line, which opens it beside the conversation',
   'thread/Canvas/CanvasChip.tsx': 'a canvas’s chip, its mark and title, the whole of which opens it',
   'screens/Artifacts/Artifacts.tsx': 'an artifact’s row, the whole of which opens it',
@@ -117,7 +118,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'composer/DictationPill/DictationPill.tsx': 'the words carried in the pill, stretched across it, which open it',
   'composer/Running/Running.tsx': 'the running pill, and its actions on the sunk bar',
   'setup/ControlCenter/ControlCenter.tsx': 'a module, the whole of which opens it out, and a round switch',
-  'setup/Computers/Computers.tsx': 'a home’s or a worker’s module, as Control Center draws one, the whole of which opens it',
+  'setup/Computers/Computers.tsx': 'a workspace’s or a worker’s module, as Control Center draws one, the whole of which opens it',
   'setup/Computers/Cloud.tsx':
     'Althar Cloud’s line, a module as Control Center draws one, the whole of which opens its page; the way back to Computers at that page’s head, a chevron and the word in a pill',
   'home/Island/Island.tsx': 'the mark and the count, on the notch’s black',

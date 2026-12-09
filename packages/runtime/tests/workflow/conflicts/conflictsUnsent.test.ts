@@ -85,7 +85,7 @@ const uncheckedOf = (projectId: string) =>
 const goneHere = (projectId: string, taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    yield* sql`UPDATE workspaces SET access = 'read' WHERE task_id = ${taskId}`
+    yield* sql`UPDATE folders SET access = 'read' WHERE task_id = ${taskId}`
     yield* uncheckedOf(projectId)
   })
 
@@ -237,7 +237,7 @@ describe('a task Althar can’t look at here, where its host says it merges clea
       const sql = yield* SqlClient.SqlClient
       // The rules leave conflicts to the person: nothing looks at it but Resolve now.
       const { projectId, taskId } = yield* opened(working, '[lead:resolve]', false)
-      yield* sql`UPDATE workspaces SET access = 'read' WHERE task_id = ${taskId}`
+      yield* sql`UPDATE folders SET access = 'read' WHERE task_id = ${taskId}`
       moveHostMainOn(working, bare)
       yield* Effect.sleep('1500 millis')
       assert.isNull((yield* cards(projectId))[0]?.conflictUnchecked ?? null)
@@ -467,10 +467,7 @@ describe('a round an earlier launch left under way', () => {
           projectId: project.projectId,
           title: 'Retry',
         })
-        yield* until(
-          sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${task.taskId}`,
-          (rows) => rows[0]?.state === 'ready',
-        )
+        yield* until(sql<{ state: string }>`SELECT state FROM folders WHERE task_id = ${task.taskId}`, (rows) => rows[0]?.state === 'ready')
         const { slug, path } = yield* worktreeOf(task.taskId)
         // The task's branch and main each changed the same file: they conflict, and the lead hadn't resolved it when Althar stopped.
         writeFileSync(join(path, 'change.txt'), 'a retry\n')

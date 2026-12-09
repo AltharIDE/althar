@@ -82,12 +82,12 @@ export interface RuntimeOptions {
   readonly quitting: () => boolean
   /** Althar's own windows: each hears how the runtime starts. */
   readonly windows: () => Iterable<BrowserWindow>
-  /** Whether web contents are one of Althar's own windows, on this computer's home. */
+  /** Whether web contents are one of Althar's own windows, on this computer's workspace. */
   readonly mineLocal: (contents: WebContents) => boolean
-  /** Whether a window's home, by its web contents' id, is this computer's. */
+  /** Whether a window's workspace, by its web contents' id, is this computer's. */
   readonly onThisComputer: (id: number) => boolean
-  /** Gives a window on another computer's home its port there; whether it was one (main/homes/main.ts). */
-  readonly connectHome: (window: BrowserWindow) => boolean
+  /** Gives a window on another computer's workspace its port there; whether it was one (main/workspaces/main.ts). */
+  readonly connectWorkspace: (window: BrowserWindow) => boolean
 }
 
 export const runtimeProcess = (options: RuntimeOptions) => {
@@ -104,7 +104,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
 
   /*
    * What reports ask the runtime (main/report/reports.ts), the names a crash report hides, what Quit would stop, and the
-   * person's own MCP servers and skills here, which a window on another home offers to add there (main/homes/servers.ts).
+   * person's own MCP servers and skills here, which a window on another workspace offers to add there (main/workspaces/servers.ts).
    */
   const askers = {
     facts: factsAsker(),
@@ -133,7 +133,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
   /** Tells the runtime whether the command line reaches it (`commandLine`), so it opens its private socket or shuts it. */
   const commandLine = (child: UtilityProcess | undefined) =>
     child?.postMessage({ type: 'command-line', on: options.preferences.now().commandLine })
-  /** Every window of Althar's on this computer's home: a preview's isn't one. */
+  /** Every window of Althar's on this computer's workspace: a preview's isn't one. */
   const localWindows = () => BrowserWindow.getAllWindows().filter((window) => options.mineLocal(window.webContents))
 
   const start = () => {
@@ -277,7 +277,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
 
   /** Gives a window a port to the runtime: once per page load, so a reload gets a fresh connection. */
   const connect = (window: BrowserWindow) => {
-    if (options.connectHome(window)) return
+    if (options.connectWorkspace(window)) return
     tell(window.webContents, 'althar:startup-stage', startupStage)
     if (storeFailure !== undefined) return tell(window.webContents, 'althar:store-failed', failureForWindow(storeFailure, homedir()))
     if (runtime === undefined) return
@@ -317,9 +317,9 @@ export const runtimeProcess = (options: RuntimeOptions) => {
     /** Asks the runtime for its facts about a thread (`facts`), the names to hide (`names`), or what Quit would stop (`work`); null where none answers. */
     ask: (type: keyof typeof askers, threadId: string | null) => askers[type].ask(runtime, threadId),
     connect,
-    /** A port to the runtime, for a worker's preview of this computer's home; it fails where none runs. */
+    /** A port to the runtime, for a worker's preview of this computer's workspace; it fails where none runs. */
     port: () => {
-      if (runtime === undefined) throw new Error('Start the local home before connecting to the worker.')
+      if (runtime === undefined) throw new Error('Start the local workspace before connecting to the worker.')
       const { port1, port2 } = new MessageChannelMain()
       runtime.postMessage({ type: 'connect' }, [port1])
       return port2

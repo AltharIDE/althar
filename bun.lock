@@ -46,6 +46,7 @@
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.115.0",
         "@agentclientprotocol/codex-acp": "2.13.0",
+        "@althar/client-store": "workspace:*",
         "@althar/connectors": "workspace:*",
         "@althar/contracts": "workspace:*",
         "@althar/provider-adapters": "workspace:*",
@@ -197,6 +198,24 @@
         "vitest": "5.1.0",
       },
     },
+    "packages/client-store": {
+      "name": "@althar/client-store",
+      "version": "0.0.0",
+      "dependencies": {
+        "@althar/contracts": "workspace:*",
+        "effect": "4.1.7",
+      },
+      "devDependencies": {
+        "@althar/testing": "workspace:*",
+        "@effect/vitest": "4.1.7",
+        "@types/node": "^24.0.0",
+        "@vitest/coverage-v8": "5.1.0",
+        "typescript": "^7.0.2",
+        "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+        "vite-plus": "1.6.0",
+        "vitest": "5.1.0",
+      },
+    },
     "packages/connectors": {
       "name": "@althar/connectors",
       "version": "0.0.0",
@@ -316,6 +335,7 @@
         "sharp": "^0.35.5",
       },
       "devDependencies": {
+        "@althar/client-store": "workspace:*",
         "@althar/testing": "workspace:*",
         "@effect/vitest": "4.1.7",
         "@types/js-yaml": "^4.0.9",
@@ -480,6 +500,8 @@
     "@althar/brand": ["@althar/brand@workspace:brand"],
 
     "@althar/cli": ["@althar/cli@workspace:apps/cli"],
+
+    "@althar/client-store": ["@althar/client-store@workspace:packages/client-store"],
 
     "@althar/connectors": ["@althar/connectors@workspace:packages/connectors"],
 

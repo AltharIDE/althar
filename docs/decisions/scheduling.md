@@ -40,9 +40,9 @@ its installs, builds and tests easily takes several GB and many cores.
   (see [The quick lane](#the-quick-lane)). Cards then say "4 of 4 agents busy,
   and 1 more".
 
-### On the home's workers
+### On the workspace's workers
 
-A task whose accepted plan placed it on one of the home's workers (ADR-103)
+A task whose accepted plan placed it on one of the workspace's workers (ADR-103)
 runs its lead there, and its lead's helpers with it. They take none of this
 computer's places, and neither this computer's number nor its memory or CPU
 holds them back. Its review runs here and takes a place here as any does. So
@@ -66,7 +66,7 @@ capacity adds up: this computer's number, plus each worker's own.
   full, whether its lead's session is still open or not.
 - **A worker of an older release runs one task at a time** (its agent stream
   holds one run). A lead placed on it waits while another task's agent is at
-  work there, or while it still holds another task's workspace, and Settings
+  work there, or while it still holds another task's folder, and Settings
   says to update it to run several.
 - **Runs on, the plan card, the load popover and Settings › Computers say the
   same thing.** Each shows how busy a worker is against its number ("2 of 3 at

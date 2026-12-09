@@ -49,6 +49,26 @@ export const Change = Schema.Struct({
 export type Change = typeof Change.Type
 
 /**
+ * What a change being made now is caused by: the actor making it, and the command it answers, where one is. Set where a
+ * command is answered (the runtime's API, around each command's handler); a change made under it names both, beside it
+ * (0122). A fact's own actor and command come first; a change made with none set, Althar's own work, names nobody.
+ * What a fiber the command started writes once it has answered (an agent's turn it sent, say) is that work's own, not
+ * the command's: its handler closes it (`open`) as it answers.
+ */
+export interface ChangeCause {
+  readonly actorId: string
+  readonly commandId?: string | undefined
+  /** Whether the command is still being answered; absent, it is. */
+  open?: boolean
+}
+
+/** The cause a change made now names, where it names one: none once the command it was set for has answered. */
+const causeNow = (cause: ChangeCause | null) => (cause === null || cause.open === false ? null : cause)
+export const ChangeCause = Context.Reference<ChangeCause | null>('@althar/persistence-sqlite/ChangeCause', {
+  defaultValue: () => null,
+})
+
+/**
  * The operational record and the client change feed (docs/architecture/07).
  * Recording a fact also tells clients the aggregate changed, in the same
  * transaction as the caller's write.
@@ -61,8 +81,9 @@ export class Ledger extends Context.Service<
      * Tells clients an aggregate changed without adding a fact to the record,
      * for changes that are not facts a person would look up, such as a thread
      * item growing as an agent streams its message (docs/architecture/02).
+     * Its cursor: what an object made of it is made at, at least.
      */
-    notify(change: ChangeInput): Effect.Effect<void, SqlError.SqlError | Schema.SchemaError>
+    notify(change: ChangeInput): Effect.Effect<number, SqlError.SqlError | Schema.SchemaError>
     /** Changes after `cursor`, oldest first, at most `limit` of them. A client resumes from the last cursor it saw. */
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<Change>, SqlError.SqlError | Schema.SchemaError>
     /**
@@ -107,16 +128,25 @@ export class Ledger extends Context.Service<
        * so a change costs one write to its row and index, not two. What it is
        * of, its task and its thread, is kept beside it, in a row of its own
        * worked out from the rows it names as they stand now (`changeOf.ts`):
-       * one a reader meets before that row is worked out as it reads it.
+       * one a reader meets before that row is worked out as it reads it. Its
+       * place in its log, its project's or, where it is of none, the workspace's
+       * own, the one after the log's last, is taken in the same statement, by
+       * the trigger that keeps them (0121).
        */
-      const feed = (change: ChangeInput, changedAt: string) =>
+      const feed = (change: ChangeInput, changedAt: string, by?: ChangeCause) =>
         Effect.gen(function* () {
           const [added] = yield* sql<{ cursor: number }>`
             INSERT INTO change_log (project_id, aggregate_type, aggregate_id, aggregate_revision, changed_at, checkpoint)
             VALUES (${change.projectId ?? null}, ${change.aggregateType}, ${change.aggregateId}, ${change.aggregateRevision}, ${changedAt},
               lower(hex(randomblob(16))))
             RETURNING cursor`
-          yield* sql.unsafe(keepWhatChangesAreOf('c.cursor = ?'), [added?.cursor ?? null])
+          const cursor = added?.cursor ?? null
+          yield* sql.unsafe(keepWhatChangesAreOf('c.cursor = ?'), [cursor])
+          // Who made it and why, where anyone did: Althar's own work, as an agent's message streams, writes nothing more.
+          const cause = by ?? causeNow(yield* ChangeCause)
+          if (cause !== null)
+            yield* sql`INSERT INTO change_log_causes (cursor, actor_id, command_id) VALUES (${cursor}, ${cause.actorId}, ${cause.commandId ?? null})`
+          return cursor ?? 0
         })
 
       const record = Effect.fn('Ledger.record')(function* (input: RecordEventInput) {
@@ -138,15 +168,21 @@ export class Ledger extends Context.Service<
             occurredAt,
           })}
           RETURNING sequence`
-        yield* feed(event, occurredAt)
+        // A fact names who made it; its command, or the one being answered where the same actor answers it.
+        const answering = causeNow(yield* ChangeCause)
+        const commandId = event.commandId ?? (answering?.actorId === event.actorId ? answering.commandId : undefined)
+        yield* feed(event, occurredAt, { actorId: event.actorId, commandId })
         yield* signal
         return yield* Schema.decodeUnknownEffect(RecordedEvent)({ sequence: row?.sequence, id, occurredAt })
       }, sql.withTransaction)
 
       const notify = Effect.fn('Ledger.notify')(function* (input: ChangeInput) {
         const change = yield* Schema.decodeUnknownEffect(ChangeInput)(input)
-        yield* feed(change, yield* now)
+        // The change, what it is of and its cause land together, a savepoint in a caller's transaction: a watch never
+        // reads the change without who caused it.
+        const cursor = yield* sql.withTransaction(feed(change, yield* now))
         yield* signal
+        return cursor
       })
 
       const findChanges = SqlSchema.findAll({

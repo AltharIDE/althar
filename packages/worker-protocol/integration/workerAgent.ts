@@ -46,17 +46,17 @@ import {
 import { AgentToolsRequestSchema, AgentToolsResponseSchema, type AgentToolsRequest } from '../src/gen/althar/worker/v1/control_pb.ts'
 import { workerCertificates } from './workerCertificates.ts'
 
-const homeId = 'home_' + '1'.repeat(32)
+const workspaceId = 'home_' + '1'.repeat(32)
 const workerId = 'wrk_' + '2'.repeat(32)
 const projectId = 'proj_' + '3'.repeat(32)
-const workspaceId = 'ws_' + '4'.repeat(32)
+const folderId = 'ws_' + '4'.repeat(32)
 const journalId = 'wjn_' + '5'.repeat(32)
 const providerId = 'codex'
-const placement = { projectId, workspaceId, providerId }
+const placement = { projectId, folderId, providerId }
 /** A task's folder with no agent of its own, as a worker of version 2 runs every task: its agents run beside it, as helpers. */
 const folderOnly = { ...placement, providerId: '' }
 
-const fixture = async (t: TestContext, id = homeId, { removed = false, many = false, takesKeptRuns = false } = {}) => {
+const fixture = async (t: TestContext, id = workspaceId, { removed = false, many = false, takesKeptRuns = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-agent-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root, true)
@@ -65,7 +65,7 @@ const fixture = async (t: TestContext, id = homeId, { removed = false, many = fa
   // Removed by the person: not enrolled, and told so when it connects.
   const enrolled = new Map(removed ? [] : [[fingerprint, workerId]])
   const outstanding = new Map<string, AgentRunAssignment>()
-  /** A home's ledger as it keeps runs side by side: each by its own id, one at a time in each workspace. */
+  /** A workspace's ledger as it keeps runs side by side: each by its own id, one at a time in each folder. */
   const runs = new Map<string, AgentRunAssignment & { readonly workerId: string }>()
   const withdrawn = new Set<string>()
   const journals = new Map<string, string>()
@@ -79,7 +79,7 @@ const fixture = async (t: TestContext, id = homeId, { removed = false, many = fa
     },
     outstanding: (id: string) => [...runs.values()].filter((one) => one.workerId === id),
     begin: (id: string, run: AgentRunAssignment) => {
-      if ([...runs.values()].some((one) => one.workspaceId === run.workspaceId)) return false
+      if ([...runs.values()].some((one) => one.folderId === run.folderId)) return false
       runs.set(run.runId, { ...run, workerId: id })
       return true
     },
@@ -100,7 +100,7 @@ const fixture = async (t: TestContext, id = homeId, { removed = false, many = fa
             return one === undefined ? [] : [one]
           },
           begin: (id, run) => {
-            if (outstanding.has(id) || [...outstanding.values()].some((current) => current.workspaceId === run.workspaceId)) return false
+            if (outstanding.has(id) || [...outstanding.values()].some((current) => current.folderId === run.folderId)) return false
             outstanding.set(id, run)
             return true
           },
@@ -110,7 +110,7 @@ const fixture = async (t: TestContext, id = homeId, { removed = false, many = fa
     { takesKeptRuns },
   )
   const home = await bindWorkerHandshake('127.0.0.1:0', {
-    homeId: id,
+    workspaceId: id,
     certificateAuthorityPem: read('home-ca.pem'),
     certificatePem: read('home.pem'),
     privateKeyPem: read('home.key'),
@@ -281,7 +281,7 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
   const start = await worker.read()
   ok(start?.case === 'start')
   const { runId } = start.value
-  equal(start.value.workspaceId, workspaceId)
+  equal(start.value.workspaceId, folderId)
   worker.send({
     case: 'ready',
     value: {
@@ -361,7 +361,7 @@ void test('stops a run no lead holds any more, and frees the slot once the worke
     pool.list(projectId).map(({ busy }) => busy),
     [true],
   )
-  // The home has no use for it any more: the worker is asked to stop it, and the slot frees once it says it has.
+  // The workspace has no use for it any more: the worker is asked to stop it, and the slot frees once it says it has.
   ok(pool.stopRun(workerId))
   const stop = await worker.read()
   ok(stop?.case === 'stop')
@@ -439,7 +439,7 @@ void test('receives only verified files for the exact active checkout', { timeou
   const agent = await pending
   ok(agent.readFile !== undefined)
   await rejects(agent.readFile('../outside'), /unavailable/)
-  await rejects(agent.readFile('reports/output.bin', workspaceId), /does not own/)
+  await rejects(agent.readFile('reports/output.bin', folderId), /does not own/)
   const downloading = agent.readFile('reports/output.bin')
   await rejects(agent.readFile('reports/busy.bin'), /unavailable/)
   const read = await worker.read()
@@ -505,7 +505,7 @@ void test(
     // Only beneath its .althar folder, and only for the checkout this run holds.
     for (const path of ['src/app.ts', '.althar/../src/app.ts', '.git/config'])
       await rejects(agent.writeFile(path, Buffer.from('x')), /can’t take this file/)
-    await rejects(agent.writeFile('.althar/canvases/flow/index.html', Buffer.from('x'), workspaceId), /does not own/)
+    await rejects(agent.writeFile('.althar/canvases/flow/index.html', Buffer.from('x'), folderId), /does not own/)
     const bytes = Buffer.alloc(5000, 7)
     const writing = agent.writeFile('.althar/canvases/flow/index.html', bytes)
     await rejects(agent.writeFile('.althar/canvases/flow/style.css', Buffer.from('x')), /can’t take this file/)
@@ -682,12 +682,12 @@ void test('verifies the staged-file digest independently of the working checkout
   deepEqual(readBytes(captured.index?.patch ?? new Uint8Array()), bytes)
   deepEqual(readBytes(captured.patch), Buffer.alloc(0))
   captured.release?.()
-  await rejects(checkpoint(false), /wrong workspace transfer digest/)
+  await rejects(checkpoint(false), /wrong folder transfer digest/)
   equal(agent.ownsRun(), false)
 })
 
 void test(
-  'takes back a checkpoint larger than an older home did, through its disk, and says what a worker found too large',
+  'takes back a checkpoint larger than an older workspace did, through its disk, and says what a worker found too large',
   { timeout: 30_000 },
   async (t) => {
     const { pool, connect } = await fixture(t)
@@ -721,7 +721,7 @@ void test(
     const digest = (given: Uint8Array) => createHash('sha256').update(given).digest()
     const empty = digest(Buffer.alloc(0))
 
-    // More than the 16 MiB patch an older home took: received in full.
+    // More than the 16 MiB patch an older workspace took: received in full.
     const patch = randomBytes(17 * 1024 * 1024)
     const large = agent.readPatch(base, base)
     ok((await worker.read())?.case === 'snapshot')
@@ -766,7 +766,7 @@ void test('waits for a negotiated worker reservation before reading project byte
   const greeting = await worker.read()
   ok(greeting?.case === 'hello')
   equal(greeting.value.reserveBeforeTransfer, true)
-  let readWorkspace = false
+  let readFolder = false
   const bytes = Buffer.from('private project checkout')
   const pending = pool.start(workerId, placement, {
     checkout: {
@@ -774,7 +774,7 @@ void test('waits for a negotiated worker reservation before reading project byte
       head: '1'.repeat(40),
       sha256: createHash('sha256').update(bytes).digest(),
       contents: async function* () {
-        readWorkspace = true
+        readFolder = true
         yield bytes
       },
     },
@@ -786,7 +786,7 @@ void test('waits for a negotiated worker reservation before reading project byte
     value: create(AgentRunExitSchema, { runId: start.value.runId, outcome: AgentRunOutcome.START_FAILED, workerBusy: true }),
   })
   await rejects(pending, /worker account is busy/i)
-  equal(readWorkspace, false)
+  equal(readFolder, false)
 })
 
 void test('uses the associated worker’s latest authenticated capacity report', { timeout: 15_000 }, async (t) => {
@@ -1201,7 +1201,7 @@ void test(
     const secondCommand = 'printf second > setup.log; printf second-setup; exit 7'
     for (const grouped of [false, true]) {
       const setupArgs = grouped
-        ? ['--agent-unit-with-repository-setup', '2', workspaceId, folder, '1', firstCommand, second, other, '1', secondCommand]
+        ? ['--agent-unit-with-repository-setup', '2', folderId, folder, '1', firstCommand, second, other, '1', secondCommand]
         : ['--agent-unit-with-setup', folder, '1', firstCommand]
       const child = spawn('/bin/sh', ['-c', 'cat | "$@"', 'setup-test', native, ...setupArgs, '/usr/bin/cat'], {
         cwd: root,
@@ -1225,7 +1225,7 @@ void test(
         deepEqual(
           result.repositories.map(({ workspaceId, exitCode, outputTail }) => [workspaceId, exitCode, Buffer.from(outputTail).toString()]),
           [
-            [workspaceId, 0, 'setup-finished'],
+            [folderId, 0, 'setup-finished'],
             [second, 7, 'second-setup'],
           ],
         )
@@ -1267,18 +1267,18 @@ void test(
 )
 
 void test(
-  'the native worker sweeps what a crash left, and a worker set up by hand stops once its home says it was removed',
+  'the native worker sweeps what a crash left, and a worker set up by hand stops once its workspace says it was removed',
   { timeout: 15_000, skip: process.platform !== 'linux' },
   async (t) => {
-    const { root, path, home } = await fixture(t, homeId, { removed: true })
+    const { root, path, home } = await fixture(t, workspaceId, { removed: true })
     const project = join(root, 'workspaces', projectId)
     mkdirSync(project, { recursive: true, mode: 0o700 })
     const run = 'war_' + '6'.repeat(32)
     // A crash's leftovers: a checkout whose run the journal has no record of, and its import.
-    const leftovers = [join(project, `${workspaceId}-${run}`), join(project, `.${run}.import`)]
+    const leftovers = [join(project, `${folderId}-${run}`), join(project, `.${run}.import`)]
     for (const folder of leftovers) mkdirSync(folder)
     // Set up by its operator: never the worker's to remove.
-    const kept = join(project, workspaceId)
+    const kept = join(project, folderId)
     mkdirSync(kept)
     const config = join(root, 'agent-config')
     writeFileSync(config, [join(root, 'workspaces'), [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
@@ -1286,7 +1286,7 @@ void test(
       native,
       [
         'https://localhost:' + home.port,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -1313,8 +1313,8 @@ void test(
   { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     const repo = join(root, 'repo')
     mkdirSync(repo)
     const git = (...args: string[]) =>
@@ -1340,7 +1340,7 @@ void test(
         yield bundle
       },
     }
-    // A later send, as the home makes it for a worker that holds HEAD: the task's files alone, without the history.
+    // A later send, as the workspace makes it for a worker that holds HEAD: the task's files alone, without the history.
     const again = git('commit-tree', tree, '-p', head, '-m', 'Snapshot again')
     git('update-ref', 'refs/althar/worker-snapshot', again)
     const thinArchive = join(root, 'thin.bundle')
@@ -1374,7 +1374,7 @@ void test(
     const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
     const tools = createServer((request, response) => {
       equal(request.headers.authorization, 'Bearer tool-token')
-      response.end('home tools')
+      response.end('workspace tools')
     })
     tools.listen(0, '127.0.0.1')
     await once(tools, 'listening')
@@ -1388,7 +1388,7 @@ void test(
     writeFileSync(
       config,
       [
-        workspaces,
+        folders,
         [projectId, providerId, provider].join('\t'),
         [projectId, helperProvider, '/usr/bin/cat'].join('\t'),
         ['mcp', projectId, 'projectTools', '/usr/bin/cat'].join('\t'),
@@ -1396,7 +1396,7 @@ void test(
       ].join('\n'),
       { mode: 0o600 },
     )
-    const watch = (given: Pick<Awaited<ReturnType<typeof fixture>>, 'root' | 'path' | 'home'>, expectedHome = homeId) => {
+    const watch = (given: Pick<Awaited<ReturnType<typeof fixture>>, 'root' | 'path' | 'home'>, expectedHome = workspaceId) => {
       const child = spawn(
         native,
         [
@@ -1442,8 +1442,8 @@ void test(
           ...(grouped
             ? {
                 repositories: [
-                  { workspaceId, directory: 'api', checkout: thin },
-                  { workspaceId: webId, directory: 'web', checkout: thin },
+                  { folderId, directory: 'api', checkout: thin },
+                  { folderId: webId, directory: 'web', checkout: thin },
                 ],
               }
             : { checkout }),
@@ -1452,8 +1452,8 @@ void test(
           setup: grouped
             ? {
                 repositories: [
-                  { workspaceId, directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
-                  { workspaceId: webId, directory: '', commands: ['printf second-setup > web-setup.log; printf web-failed; exit 7'] },
+                  { folderId, directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
+                  { folderId: webId, directory: '', commands: ['printf second-setup > web-setup.log; printf web-failed; exit 7'] },
                 ],
               }
             : { directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
@@ -1473,25 +1473,25 @@ void test(
       ok(agent.skillsPath !== undefined)
       equal(readFileSync(join(agent.skillsPath, '.agents/skills/fixture/SKILL.md'), 'utf8'), 'Worker skill')
       ok(!agent.skillsPath.startsWith(agent.workspacePath + '/'))
-      ok(agent.workspacePath.startsWith(workspaces + '/'))
-      const firstSetup = grouped ? agent.setup?.repositories.find((one) => one.workspaceId === workspaceId) : agent.setup
+      ok(agent.workspacePath.startsWith(folders + '/'))
+      const firstSetup = grouped ? agent.setup?.repositories.find((one) => one.workspaceId === folderId) : agent.setup
       equal(firstSetup?.exitCode, 0)
       equal(Buffer.from(firstSetup?.outputTail ?? []).toString(), 'ready')
       equal(readFileSync(join(leadCheckout, 'setup.log'), 'utf8'), 'worker-setup')
       ok(agent.readFile !== undefined)
-      const output = await agent.readFile('setup.log', grouped ? workspaceId : undefined)
+      const output = await agent.readFile('setup.log', grouped ? folderId : undefined)
       equal(Buffer.from(output.bytes).toString('utf8'), 'worker-setup')
-      await rejects(agent.readFile('missing.txt', grouped ? workspaceId : undefined), /unavailable/)
+      await rejects(agent.readFile('missing.txt', grouped ? folderId : undefined), /unavailable/)
       equal(existsSync(join(repo, 'setup.log')), false)
       if (!grouped) {
-        const secondHome = 'home_' + '7'.repeat(32)
-        const competing = await fixture(t, secondHome)
-        const second = watch(competing, secondHome)
+        const secondWorkspace = 'home_' + '7'.repeat(32)
+        const competing = await fixture(t, secondWorkspace)
+        const second = watch(competing, secondWorkspace)
         for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(5000) })) {
           if (second.child.exitCode !== null) throw new Error(second.stderr())
           if (competing.pool.list(projectId).length > 0) break
         }
-        // Another home's run goes beside this one, in a folder of its own: neither holds the account for itself.
+        // Another workspace's run goes beside this one, in a folder of its own: neither holds the account for itself.
         equal(competing.pool.list(projectId)[0]?.busy, false)
         let sentWorkspace = false
         const competed = {
@@ -1523,8 +1523,8 @@ void test(
       equal(readFileSync(join(helper.skillsPath, 'helper/SKILL.md'), 'utf8'), 'Only for helper')
       equal(existsSync(join(agent.skillsPath, 'helper/SKILL.md')), false)
       ok(helper.write !== undefined)
-      await helper.write(Buffer.from('helper ACP across the same workspace'))
-      equal(Buffer.from(await helperBytes).toString(), 'helper ACP across the same workspace')
+      await helper.write(Buffer.from('helper ACP across the same folder'))
+      equal(Buffer.from(await helperBytes).toString(), 'helper ACP across the same folder')
       await helper.stop()
       equal(existsSync(helper.skillsPath), false)
       if (!grouped) {
@@ -1584,7 +1584,7 @@ void test(
       execFileSync('git', ['add', 'stage.txt'], { cwd: leadCheckout })
       const staged = execFileSync('git', ['write-tree'], { cwd: leadCheckout }).toString().trim()
       writeFileSync(join(leadCheckout, 'stage.txt'), 'unstaged on the native worker\n')
-      const change = await agent.readPatch(tree, head, grouped ? workspaceId : undefined, true)
+      const change = await agent.readPatch(tree, head, grouped ? folderId : undefined, true)
       equal(change.index?.tree, staged)
       ok(readBytes(change.index?.patch ?? new Uint8Array()).includes('+staged on the native worker'))
       ok(!readBytes(change.index?.patch ?? new Uint8Array()).includes('unstaged on the native worker'))
@@ -1602,7 +1602,7 @@ void test(
         headers: { Authorization: 'Bearer tool-token' },
         signal: AbortSignal.timeout(5000),
       })
-      equal(await response.text(), 'home tools')
+      equal(await response.text(), 'workspace tools')
       await lead.stop()
       equal((await agent.stop()).outcome, AgentRunOutcome.STOPPED)
       equal(existsSync(agent.skillsPath), false)
@@ -1615,7 +1615,7 @@ void test(
 )
 
 void test(
-  'a reconnect needs the same journal and a confirmed stop before the workspace can be started again',
+  'a reconnect needs the same journal and a confirmed stop before the folder can be started again',
   { timeout: 15_000 },
   async (t) => {
     const { pool, connect } = await fixture(t)
@@ -1637,7 +1637,7 @@ void test(
     equal((await resumed.read())?.case, 'hello')
     const recovery = await resumed.read()
     ok(recovery?.case === 'reconcile')
-    equal(recovery.value.workspaceId, workspaceId)
+    equal(recovery.value.workspaceId, folderId)
     equal(recovery.value.runId, runId)
     await rejects(pool.start(workerId, placement), /already running/)
     resumed.send({
@@ -1658,8 +1658,8 @@ void test(
   { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     const repo = join(root, 'repo')
     mkdirSync(repo)
     const git = (...args: string[]) =>
@@ -1684,7 +1684,7 @@ void test(
         yield bundle
       },
     }
-    const tools = createServer((_request, response) => response.end('home tools'))
+    const tools = createServer((_request, response) => response.end('workspace tools'))
     tools.listen(0, '127.0.0.1')
     await once(tools, 'listening')
     t.after(() => {
@@ -1693,12 +1693,12 @@ void test(
     })
     // Its agents echo what they're told, and say nothing until then.
     const config = join(root, 'agent-config')
-    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    writeFileSync(config, [folders, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
         'https://localhost:' + home.port,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -1763,11 +1763,11 @@ void test(
     ok(run.ownsRun(), stderr)
     const before = await ticks()
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(5000) })) if ((await ticks()) > before + 2) break
-    // What it did comes home while the folder is open, as at a turn's end.
+    // What it did comes back while the folder is open, as at a turn's end.
     const changed = await run.readPatch(tree, head)
     ok(sizeOfBytes(changed.patch) > 0)
     changed.release?.()
-    // A canvas's version goes in its folder, with what keeps it out of the lead's commits, and still comes home with
+    // A canvas's version goes in its folder, with what keeps it out of the lead's commits, and still comes back with
     // the folder's work (DEV-309).
     ok(run.writeFile !== undefined)
     await run.writeFile('.althar/canvases/.gitignore', Buffer.from('*\n'))
@@ -1787,14 +1787,14 @@ void test(
 )
 
 /**
- * A relay between a worker and its home, as a network between them: it can be cut (`drop`), or go silent (`stall`),
+ * A relay between a worker and its workspace, as a network between them: it can be cut (`drop`), or go silent (`stall`),
  * carrying nothing and closing nothing.
  */
-const relayTo = async (t: { after: (done: () => void) => void }, homePort: number) => {
+const relayTo = async (t: { after: (done: () => void) => void }, workspacePort: number) => {
   const sockets = new Set<Socket>()
   const pairs = new Set<readonly [Socket, Socket]>()
   const relay = createTcpServer((inbound) => {
-    const outbound = connectTcp(homePort, '127.0.0.1')
+    const outbound = connectTcp(workspacePort, '127.0.0.1')
     const pair = [inbound, outbound] as const
     sockets.add(inbound)
     sockets.add(outbound)
@@ -1835,12 +1835,12 @@ const relayTo = async (t: { after: (done: () => void) => void }, homePort: numbe
 }
 
 void test(
-  'the native worker keeps a lead, a command and a terminal going through a dropped connection, and the home takes them up again where they were',
+  'the native worker keeps a lead, a command and a terminal going through a dropped connection, and the workspace takes them up again where they were',
   { timeout: 70_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     const repo = join(root, 'repo')
     mkdirSync(repo)
     const git = (...args: string[]) =>
@@ -1867,12 +1867,12 @@ void test(
     const { port: relayPort, drop, stall } = await relayTo(t, home.port)
     // Its agents echo what they're told: the lead's conversation, as plain lines.
     const config = join(root, 'agent-config')
-    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    writeFileSync(config, [folders, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
         'https://localhost:' + relayPort,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -1954,21 +1954,21 @@ void test(
 
     // Mid-turn, the connection drops. All three go on there; what they are told meanwhile waits for the worker.
     drop()
-    await until(() => folder.away?.() === true, 'The home never saw the connection drop')
+    await until(() => folder.away?.() === true, 'The workspace never saw the connection drop')
     const countedBefore = counted
     await lead.write!(Buffer.from('said while away\n'))
     terminal.resize(100, 30)
     await terminal.write(Buffer.from('echo away-$((6*7)) $(stty size)\n'))
     equal(ended, false)
 
-    // The worker connects again by itself, and the home takes the folder up again, each in it where it was.
-    await until(() => folder.away?.() === false, 'The home never took the folder up again', 20_000)
+    // The worker connects again by itself, and the workspace takes the folder up again, each in it where it was.
+    await until(() => folder.away?.() === false, 'The workspace never took the folder up again', 20_000)
     await until(() => heard === 'a prompt\nsaid while away\n', `The lead lost its conversation: ${JSON.stringify(heard)}`)
     await lead.write!(Buffer.from('and after\n'))
     await until(() => heard.endsWith('and after\n'), 'The lead stopped answering after the drop')
     // What the terminal was typed while away ran at the size it was given meanwhile.
     await until(() => shown.includes('away-42 30 100'), `The terminal lost what it was typed: ${JSON.stringify(shown)}`)
-    // The command counted on through the drop, with no gap in what came home.
+    // The command counted on through the drop, with no gap in what came back.
     await until(() => counted.length > countedBefore.length + 20, 'The command stopped counting after the drop')
     const numbers = counted
       .split('\n')
@@ -1983,9 +1983,9 @@ void test(
 
     // The connection goes silent, nothing carried and nothing closed. The worker's heartbeat goes unanswered, and in
     // fifteen seconds it gives the connection up and connects again, before HTTP/2's own keepalive would have noticed;
-    // the home takes the folder up again on the new connection, each in it where it was.
+    // the workspace takes the folder up again on the new connection, each in it where it was.
     // A build ends meanwhile: what it said last, and how it ended, go into the silent connection and never reach the
-    // home. The worker keeps both until its home says it has them, and says them again on its next connection.
+    // workspace. The worker keeps both until its workspace says it has them, and says them again on its next connection.
     let built = ''
     const build = await folder.startCommand({
       id: 'proc_' + '9'.repeat(32),
@@ -2034,8 +2034,8 @@ void test(
   { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     // The code host: a repository with main at a commit, which the worker reaches by its address.
     const host = join(root, 'host')
     mkdirSync(host)
@@ -2050,12 +2050,12 @@ void test(
     const head = git('rev-parse', 'HEAD')
     const url = `file://${host}`
     const config = join(root, 'agent-config')
-    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    writeFileSync(config, [folders, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
         'https://localhost:' + home.port,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -2115,12 +2115,12 @@ void test(
 )
 
 void test(
-  'the native worker keeps a task’s folder for the task: opened again in place, what the home never had set aside, its setup run until it passes, a reviewer in a copy beside it, and the branch pushed from it',
+  'the native worker keeps a task’s folder for the task: opened again in place, what the workspace never had set aside, its setup run until it passes, a reviewer in a copy beside it, and the branch pushed from it',
   { timeout: 60_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     // The code host: main at a commit, which the worker fetches the task from, and pushes its branch to.
     const host = join(root, 'host')
     mkdirSync(host)
@@ -2140,14 +2140,14 @@ void test(
     const config = join(root, 'agent-config')
     writeFileSync(
       config,
-      [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), [projectId, 'reviewer', '/usr/bin/ls'].join('\t'), ''].join('\n'),
+      [folders, [projectId, providerId, '/usr/bin/cat'].join('\t'), [projectId, 'reviewer', '/usr/bin/ls'].join('\t'), ''].join('\n'),
       { mode: 0o600 },
     )
     const child = spawn(
       native,
       [
         'https://localhost:' + home.port,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -2175,7 +2175,7 @@ void test(
       pool.connected().some((one) => one.workerId === workerId && one.keepsTaskFolders === true),
       stderr,
     )
-    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, workspaceId }]), [])
+    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, folderId }]), [])
     const fromHost = {
       size: 0,
       head,
@@ -2211,13 +2211,13 @@ void test(
     const first = await open()
     first.output.resume()
     ok(first.kept !== true)
-    ok(first.workspacePath.endsWith(`${workspaceId}.task`), first.workspacePath)
+    ok(first.workspacePath.endsWith(`${folderId}.task`), first.workspacePath)
     equal(first.setup?.exitCode, 1)
-    // Its lead's work there that never came home, as a crash or a forced stop leaves it: a change, and a new file.
+    // Its lead's work there that never came back, as a crash or a forced stop leaves it: a change, and a new file.
     await run(first, 'echo changed there > README.md; echo only there > lost.txt')
     equal((await first.stop()).outcome, AgentRunOutcome.STOPPED)
 
-    // Opened again, in place: the setup that didn't pass runs again, and what the home never had is set aside first.
+    // Opened again, in place: the setup that didn't pass runs again, and what the workspace never had is set aside first.
     const second = await open([head])
     second.output.resume()
     equal(second.workspacePath, first.workspacePath)
@@ -2233,7 +2233,7 @@ void test(
       ),
       ['From the code host', 'gone', 'only there', 'changed there', aside, '2'].join('\n'),
     )
-    // The home, once it has it, deletes it there: until then each start says it again.
+    // The workspace, once it has it, deletes it there: until then each start says it again.
     await run(second, `git update-ref -d refs/althar/set-aside/${second.runId} ${aside}`)
     // Its reviewer starts in a copy of its own beside it, of what the round reads: not the folder, which has what its
     // setup made.
@@ -2259,7 +2259,7 @@ void test(
     equal(git('rev-parse', 'refs/heads/althar/kept'), made)
     equal((await second.stop()).outcome, AgentRunOutcome.STOPPED)
 
-    // Opened a third time, at its commit as the home has it now: set up already, so its setup doesn't run, and nothing is
+    // Opened a third time, at its commit as the workspace has it now: set up already, so its setup doesn't run, and nothing is
     // set aside, nor still to take.
     const third = await pool.start(workerId, folderOnly, {
       checkout: { ...fromHost, head: made, remote: { url, have: [made] }, known: [made] },
@@ -2276,7 +2276,7 @@ void test(
   },
 )
 
-/** A checkout of a project with one commit, as the home sends a task's folder: its worker snapshot's bundle. */
+/** A checkout of a project with one commit, as the workspace sends a task's folder: its worker snapshot's bundle. */
 const snapshotCheckout = (root: string) => {
   const repo = join(root, 'repo')
   mkdirSync(repo)
@@ -2308,8 +2308,8 @@ void test(
   { timeout: 180_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path } = await fixture(t)
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     const checkout = snapshotCheckout(root)
     const { port, drop } = await relayTo(t, home.port)
     // Three MCP servers of the project's, each at a path near as long as the worker takes one: its ready says them all, in
@@ -2322,12 +2322,12 @@ void test(
       return ['mcp', projectId, name, executable].join('\t')
     })
     const config = join(root, 'agent-config')
-    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ...mcp, ''].join('\n'), { mode: 0o600 })
+    writeFileSync(config, [folders, [projectId, providerId, '/usr/bin/cat'].join('\t'), ...mcp, ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
         'https://localhost:' + port,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -2363,8 +2363,8 @@ void test(
       ['one', 'two', 'six'].map((name) => [name, true]),
     )
     // A hundred and forty commands in the folder, each saying its name once it is told to, and twenty terminals, each of
-    // whose size the home says again as it takes them up, more frames at once than gRPC holds unread: more than two frames
-    // of the home's names, and five full frames of the worker's, the last of which once said its MCP servers too, past
+    // whose size the workspace says again as it takes them up, more frames at once than gRPC holds unread: more than two frames
+    // of the workspace's names, and five full frames of the worker's, the last of which once said its MCP servers too, past
     // what a frame holds. Started ten at a time, as the worker starts each's unit in turn, and a unit waits only so long.
     const ids = Array.from({ length: 140 }, (_, at) => 'proc_' + (at + 1).toString(16).padStart(32, '0'))
     const shells = Array.from({ length: 20 }, (_, at) => 'proc_e' + (at + 1).toString(16).padStart(31, '0'))
@@ -2406,11 +2406,11 @@ void test(
         () => void ended++,
         () => void ended++,
       )
-    // The connection drops; the worker connects again, and the home takes the folder up with all of them, in frames.
+    // The connection drops; the worker connects again, and the workspace takes the folder up with all of them, in frames.
     drop()
-    await until(() => folder.away?.() === true, 'The home never saw the connection drop')
+    await until(() => folder.away?.() === true, 'The workspace never saw the connection drop')
     for (const terminal of terminals) terminal.resize(100, 30)
-    await until(() => folder.away?.() === false, 'The home never took the folder up again', 30_000)
+    await until(() => folder.away?.() === false, 'The workspace never took the folder up again', 30_000)
     writeFileSync(join(folder.workspacePath, 'go'), '')
     await until(() => ids.every((id) => said.get(id) === `${id}\n`), `Not every command spoke: ${said.size} did`, 30_000)
     await Promise.all(terminals.map((terminal, at) => terminal.write(Buffer.from(`echo shell-${at}-$((6*7))\n`))))
@@ -2445,7 +2445,7 @@ void test(
   'a worker that runs tasks side by side takes a start on each of its streams, and the next waits for its next stream',
   { timeout: 15_000 },
   async (t) => {
-    const { pool, connect } = await fixture(t, homeId, { many: true })
+    const { pool, connect } = await fixture(t, workspaceId, { many: true })
     const first = connect()
     first.send(hello(workerId, journalId, true, false, false, false, false, newer))
     equal((await first.read())?.case, 'hello')
@@ -2457,8 +2457,8 @@ void test(
       pool.list(projectId).map(({ busy, sideBySide, running }) => ({ busy, sideBySide, running })),
       [{ busy: false, sideBySide: true, running: 1 }],
     )
-    // Its next stream opens as the first takes work: a start meanwhile waits for it, for another task's workspace.
-    const second = pool.start(workerId, { ...placement, workspaceId: 'ws_' + '7'.repeat(32) })
+    // Its next stream opens as the first takes work: a start meanwhile waits for it, for another task's folder.
+    const second = pool.start(workerId, { ...placement, folderId: 'ws_' + '7'.repeat(32) })
     const other = connect()
     other.send(hello(workerId, journalId, true, false, false, false, false, newer))
     equal((await other.read())?.case, 'hello')
@@ -2470,7 +2470,7 @@ void test(
     equal((await one).workspacePath, '/private/worker/workspace')
     equal((await second).workspacePath, '/private/worker/other')
     equal(pool.list(projectId)[0]?.running, 2)
-    // One workspace is still one run at a time.
+    // One folder is still one run at a time.
     const third = connect()
     third.send(hello(workerId, journalId, true, false, false, false, false, newer))
     equal((await third.read())?.case, 'hello')
@@ -2527,7 +2527,7 @@ void test(
   'a newer worker runs as many commands as it has room for, and terminals that print, resize and hold',
   { timeout: 15_000 },
   async (t) => {
-    const { pool, connect } = await fixture(t, homeId, { many: true })
+    const { pool, connect } = await fixture(t, workspaceId, { many: true })
     const worker = connect()
     worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
     equal((await worker.read())?.case, 'hello')
@@ -2587,11 +2587,11 @@ void test(
   'a folder opened with no agent of its own is kept through its stream’s end, and taken up on the next',
   { timeout: 15_000 },
   async (t) => {
-    const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+    const { pool, connect, runs } = await fixture(t, workspaceId, { many: true })
     const taken: Array<{ runId: string; workspacePath: string }> = []
     const lost: string[] = []
     pool.keepRuns({
-      wants: (_worker, run) => (run.workspaceId === workspaceId ? { toolPort: 4100 } : undefined),
+      wants: (_worker, run) => (run.folderId === folderId ? { toolPort: 4100 } : undefined),
       taken: (_worker, run, process) => taken.push({ runId: run.runId, workspacePath: process.workspacePath }),
       lost: (_worker, runId) => lost.push(runId),
     })
@@ -2608,7 +2608,7 @@ void test(
     const { runId } = start.value
     worker.send(readyFrame(runId, '/private/worker/workspace', 4200))
     const agent = await opening
-    // Its stream ends, as when the home restarts: the run stays the worker's to keep, and the home's to take up.
+    // Its stream ends, as when the workspace restarts: the run stays the worker's to keep, and the workspace's to take up.
     worker.call.end()
     await agent.exit.catch(() => undefined)
     ok(runs.has(runId))
@@ -2641,8 +2641,8 @@ void test(
   },
 )
 
-void test('a kept run the home doesn’t want is reconciled: stopped, and its end recorded', { timeout: 15_000 }, async (t) => {
-  const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+void test('a kept run the workspace doesn’t want is reconciled: stopped, and its end recorded', { timeout: 15_000 }, async (t) => {
+  const { pool, connect, runs } = await fixture(t, workspaceId, { many: true })
   pool.keepRuns({ wants: () => undefined, taken: () => undefined, lost: () => undefined })
   const worker = connect()
   worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
@@ -2666,52 +2666,56 @@ void test('a kept run the home doesn’t want is reconciled: stopped, and its en
   ok(!runs.has(runId))
 })
 
-void test('a kept run waits, neither taken up nor stopped, until the home has what takes kept runs up', { timeout: 15_000 }, async (t) => {
-  const { pool, connect, runs } = await fixture(t, homeId, { many: true, takesKeptRuns: true })
-  const worker = connect()
-  worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
-  equal((await worker.read())?.case, 'hello')
-  const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
-  const start = await worker.read()
-  ok(start?.case === 'start')
-  const { runId } = start.value
-  worker.send(readyFrame(runId))
-  await opening
-  worker.call.end()
-  await delay(50)
-  // The home restarted: its worker port opened before what takes kept runs up was ready.
-  const again = connect()
-  again.send(hello(workerId, journalId, true, false, false, false, false, { ...newer, detachedRuns: [runId] }))
-  equal((await again.read())?.case, 'hello')
-  const next = again.read()
-  equal(await Promise.race([next, delay(150).then(() => 'waited' as const)]), 'waited')
-  ok(runs.has(runId))
-  const taken: string[] = []
-  pool.keepRuns({ wants: () => ({}), taken: (_worker, run) => taken.push(run.runId), lost: () => undefined })
-  const resume = await next
-  ok(resume?.case === 'resume')
-  again.send({
-    case: 'resumed',
-    value: {
-      $typeName: 'althar.worker.v1.AgentRunReady',
-      runId,
-      workspacePath: '/private/worker/workspace',
-      toolsPort: 0,
-      skillsPath: '',
-      mcpCommands: [],
-      helpers: [],
-      moreHelpers: false,
-      kept: false,
-      setAside: [],
-    },
-  })
-  await delay(50)
-  deepEqual(taken, [runId])
-  again.call.end()
-})
+void test(
+  'a kept run waits, neither taken up nor stopped, until the workspace has what takes kept runs up',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect, runs } = await fixture(t, workspaceId, { many: true, takesKeptRuns: true })
+    const worker = connect()
+    worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await worker.read())?.case, 'hello')
+    const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const { runId } = start.value
+    worker.send(readyFrame(runId))
+    await opening
+    worker.call.end()
+    await delay(50)
+    // The workspace restarted: its worker port opened before what takes kept runs up was ready.
+    const again = connect()
+    again.send(hello(workerId, journalId, true, false, false, false, false, { ...newer, detachedRuns: [runId] }))
+    equal((await again.read())?.case, 'hello')
+    const next = again.read()
+    equal(await Promise.race([next, delay(150).then(() => 'waited' as const)]), 'waited')
+    ok(runs.has(runId))
+    const taken: string[] = []
+    pool.keepRuns({ wants: () => ({}), taken: (_worker, run) => taken.push(run.runId), lost: () => undefined })
+    const resume = await next
+    ok(resume?.case === 'resume')
+    again.send({
+      case: 'resumed',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/private/worker/workspace',
+        toolsPort: 0,
+        skillsPath: '',
+        mcpCommands: [],
+        helpers: [],
+        moreHelpers: false,
+        kept: false,
+        setAside: [],
+      },
+    })
+    await delay(50)
+    deepEqual(taken, [runId])
+    again.call.end()
+  },
+)
 
 void test('a run a worker keeps but doesn’t name, as it keeps more than one hello names, isn’t stopped', { timeout: 15_000 }, async (t) => {
-  const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+  const { pool, connect, runs } = await fixture(t, workspaceId, { many: true })
   const lost: string[] = []
   pool.keepRuns({ wants: () => ({}), taken: () => undefined, lost: (_worker, runId) => lost.push(runId) })
   const worker = connect()
@@ -2737,7 +2741,7 @@ void test('a run a worker keeps but doesn’t name, as it keeps more than one he
 })
 
 void test('lists a folder of the run, and says where it has none to list', { timeout: 15_000 }, async (t) => {
-  const { pool, connect } = await fixture(t, homeId, { many: true })
+  const { pool, connect } = await fixture(t, workspaceId, { many: true })
   const worker = connect()
   worker.send(hello(workerId, journalId, true, false, true, false, true, newer))
   equal((await worker.read())?.case, 'hello')
@@ -2779,12 +2783,12 @@ void test('lists a folder of the run, and says where it has none to list', { tim
 })
 
 void test(
-  'the native worker runs two tasks side by side, as many commands as asked, a terminal, and keeps a folder through its home’s absence',
+  'the native worker runs two tasks side by side, as many commands as asked, a terminal, and keeps a folder through its workspace’s absence',
   { timeout: 150_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
-    const { root, pool, home, path, revoke, restore, runs } = await fixture(t, homeId, { many: true })
-    const workspaces = join(root, 'workspaces')
-    mkdirSync(workspaces, { mode: 0o700 })
+    const { root, pool, home, path, revoke, restore, runs } = await fixture(t, workspaceId, { many: true })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
     const repo = join(root, 'repo')
     mkdirSync(repo)
     const git = (...args: string[]) =>
@@ -2798,8 +2802,8 @@ void test(
     const head = git('rev-parse', 'HEAD')
     const tree = git('rev-parse', 'HEAD^{tree}')
     git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
-    // What the home has staged goes too: staged.txt is staged, and unstaged.txt isn't.
-    writeFileSync(join(repo, 'staged.txt'), 'staged on the home\n')
+    // What the workspace has staged goes too: staged.txt is staged, and unstaged.txt isn't.
+    writeFileSync(join(repo, 'staged.txt'), 'staged on the workspace\n')
     git('add', 'staged.txt')
     const stagedTree = git('write-tree')
     git('reset', '--quiet')
@@ -2817,7 +2821,7 @@ void test(
         yield bundle
       },
     }
-    const tools = createServer((_request, response) => response.end('home tools'))
+    const tools = createServer((_request, response) => response.end('workspace tools'))
     tools.listen(0, '127.0.0.1')
     await once(tools, 'listening')
     const toolPort = (tools.address() as AddressInfo).port
@@ -2826,12 +2830,12 @@ void test(
       tools.closeAllConnections()
     })
     const config = join(root, 'agent-config')
-    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    writeFileSync(config, [folders, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
         'https://localhost:' + home.port,
-        homeId,
+        workspaceId,
         workerId,
         path('home-ca.pem'),
         path('enrolled.pem'),
@@ -2870,7 +2874,7 @@ void test(
       'two folders opening side by side',
       Promise.all([
         pool.start(workerId, { ...placement, providerId: '' }, { checkout, keep: true, toolPort }),
-        pool.start(workerId, { projectId, workspaceId: other, providerId: '' }, { checkout, keep: true, toolPort }),
+        pool.start(workerId, { projectId, folderId: other, providerId: '' }, { checkout, keep: true, toolPort }),
       ]),
     )
     ok(kept.workspacePath !== beside.workspacePath, stderr)
@@ -2928,10 +2932,10 @@ void test(
     ok(kept.listFiles !== undefined && kept.writeFile !== undefined)
     await within('a canvas written', kept.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>')))
     deepEqual(await within('the canvases listed', kept.listFiles('.althar/canvases')), [{ path: 'flow/index.html', size: 9 }])
-    // The home's streams end, as when the connection drops: the worker keeps both folders going, and the home holds them.
+    // The workspace's streams end, as when the connection drops: the worker keeps both folders going, and the workspace holds them.
     pool.keepRuns({
       wants: () => undefined,
-      taken: () => ok(false, `A folder the home held was taken up afresh: ${stderr}`),
+      taken: () => ok(false, `A folder the workspace held was taken up afresh: ${stderr}`),
       lost: (_worker, runId) => ok(runId !== kept.runId, `${runId} was lost: ${stderr}`),
     })
     revoke()
@@ -2940,10 +2944,10 @@ void test(
       throw new Error(`${what} didn't happen within ${ms} ms. The worker said:\n${stderr}`)
     }
     await away('the streams ending', () => kept.away?.() === true && beside.away?.() === true)
-    // One the home lets go meanwhile ends here; its worker stops it as it comes back.
+    // One the workspace lets go meanwhile ends here; its worker stops it as it comes back.
     await rejects(beside.stop(), /isn’t connected/)
     restore()
-    // Back: the one it held is taken up again as it was, the same to the home, and the other is stopped.
+    // Back: the one it held is taken up again as it was, the same to the workspace, and the other is stopped.
     await away('the kept folder taken up again', () => kept.away?.() === false, 25_000)
     const again = kept
     equal(Buffer.from((await within('a file read again', again.readFile!('kept.txt'))).bytes).toString(), 'still here\n')

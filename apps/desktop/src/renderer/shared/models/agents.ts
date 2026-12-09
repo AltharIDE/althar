@@ -79,7 +79,7 @@ export const queuedWords = (queued: Queued, where: string = device.this) =>
       : heldBackWords(queued.held)
 
 /**
- * Work placed on one of the home's workers waits for that worker, and for nothing of this computer's: only while it is at
+ * Work placed on one of the workspace's workers waits for that worker, and for nothing of this computer's: only while it is at
  * its own number, as many at work there as it runs at once (an older release runs one). Said with how busy it is against
  * that number: Waits for build-box · 3 of 3 at work.
  */
@@ -184,12 +184,12 @@ export const signInCautionOf = (agentId: string): string | undefined => CAUTIONS
 
 /**
  * The agents whose sign-in in the browser comes back as a code to paste (Claude Code's page shows one), rather than to a
- * port on the computer the agent runs on: from a window on another computer's home, only theirs can finish in this one's
- * browser. The rest sign in there by a one-time code, where they have one, or in a terminal on the home.
+ * port on the computer the agent runs on: from a window on another computer's workspace, only theirs can finish in this one's
+ * browser. The rest sign in there by a one-time code, where they have one, or in a terminal on the workspace.
  */
 const PASTES_BACK: ReadonlySet<string> = new Set(['claude-code'])
 
-/** The ways an agent signs in from this window: on another computer's home, a browser way only where it comes back as a code. */
+/** The ways an agent signs in from this window: on another computer's workspace, a browser way only where it comes back as a code. */
 export const waysFrom = (agent: Pick<AgentStatus, 'id' | 'ways'>, remote: boolean): AgentStatus['ways'] =>
   remote ? agent.ways.filter((way) => way !== 'browser' || PASTES_BACK.has(agent.id)) : agent.ways
 

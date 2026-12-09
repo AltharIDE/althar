@@ -15,19 +15,19 @@ export const structure = {
         "What main, the preload and the window share of starting: the local startup steps, and V8's compiled code kept between launches",
     },
     {
-      path: 'homes',
+      path: 'workspaces',
       purpose:
-        "Homes on other computers and workers added over SSH, as main, the preload, the window and the connection's process share them",
+        "Workspaces on other computers and workers added over SSH, as main, the preload, the window and the connection's process share them",
     },
     {
       path: 'main',
       purpose:
         'The main process: main.ts puts its parts together and boot.ts is where Electron starts it; every other module is in the folder of its part',
     },
-    { path: 'main/ipc', purpose: "Main's end of the channels to the window, and what a window on another computer's home may reach" },
+    { path: 'main/ipc', purpose: "Main's end of the channels to the window, and what a window on another computer's workspace may reach" },
     {
       path: 'main/windows',
-      purpose: "Althar's own windows: opened on their home, locked down, dressed by platform and desktop, light or dark, the menu",
+      purpose: "Althar's own windows: opened on their workspace, locked down, dressed by platform and desktop, light or dark, the menu",
     },
     { path: 'main/edge', purpose: 'The edge of the screen: where Althar shows, and drawing it' },
     { path: 'main/preferences', purpose: "The app's own preferences, typed, kept and held for this launch, and opening at login" },
@@ -47,7 +47,7 @@ export const structure = {
     },
     { path: 'main/canvases', purpose: 'The canvases of boards, served to the window' },
     { path: 'main/computer', purpose: "Computer use, from main's side" },
-    { path: 'main/homes', purpose: "Homes on other computers and workers over SSH, and a worker's run seen from the window" },
+    { path: 'main/workspaces', purpose: "Workspaces on other computers and workers over SSH, and a worker's run seen from the window" },
     { path: 'main/report', purpose: 'Report a problem: what a report holds, put together in main' },
     { path: 'preload', purpose: "The bridge between the window and main: the preload's end of the channels, on the window's Host" },
     {
@@ -56,7 +56,10 @@ export const structure = {
     },
     { path: 'runtime', purpose: 'The runtime, started through its Host port in its utility process and serving each window’s port' },
     { path: 'speech', purpose: "Dictation's speech process" },
-    { path: 'connection', purpose: 'The utility process that connects a window to a home on another computer, inspects a host and pairs' },
+    {
+      path: 'connection',
+      purpose: 'The utility process that connects a window to a workspace on another computer, inspects a host and pairs',
+    },
     { path: 'computer', purpose: "Computer use's own utility process, and the native driver it speaks to" },
     { path: 'overlay', purpose: "Point and comment's overlay and a canvas's page parts, each bundled on its own into a page" },
     { path: 'logs', purpose: 'What a report hides, shared by the main process and the runtime’s' },

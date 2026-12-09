@@ -1,13 +1,14 @@
 import type { BoardSnapshot } from '@althar/contracts'
 import { Cause, Clock, Deferred, Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { Database, Ledger } from '@althar/persistence-sqlite'
+import { ChangeCause, Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Background } from '../../kit/background/background'
 import { putProjection } from './boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
 import { AT_ONCE, type QueriesKit, type Store } from './kit'
+import { cardObject, type Objects } from './objects'
 
 /** How long changes are gathered before the cards they moved are worked out again: a burst works each out once. */
 const CARDS_GATHER = Duration.millis(50)
@@ -36,8 +37,24 @@ const failureOf = (cause: Cause.Cause<unknown>) => {
  * wants a card it is working out, or the feed it is reading up to, waits for it, so it never waits behind the writer.
  */
 export const watchCards = (
-  { run, onReaders, cursor, readUpTo, feed, movedAt, projectMovedAt, settledCards, shownCards, projections, standing, primed }: QueriesKit,
-  { cardOnBoard, homeTasks }: Cards,
+  {
+    run,
+    onReaders,
+    cursor,
+    readUpTo,
+    feed,
+    movedAt,
+    projectMovedAt,
+    causedBy,
+    settledCards,
+    shownCards,
+    projections,
+    standing,
+    primed,
+    instance,
+  }: QueriesKit,
+  { cardOnBoard, homeTasks, turnsAt }: Cards,
+  objects: Pick<Objects, 'keep'>,
 ) =>
   Effect.gen(function* () {
     const read = <A, E>(effect: Effect.Effect<A, E, Store>) =>
@@ -62,7 +79,13 @@ export const watchCards = (
         const shown = yield* cardOnBoard(row)
         keep(taskId, row.projectId, shown.read)
         const its = (yield* calls(row.projectId)).filter((one) => one.call.taskId === taskId).map((one) => one.call)
-        return { whole: `${shown.json}\n${JSON.stringify(its)}`, card: shown.json, projectId: row.projectId }
+        return {
+          whole: `${shown.json}\n${JSON.stringify(its)}`,
+          card: shown.json,
+          projectId: row.projectId,
+          read: shown.read[0],
+          calls: its,
+        }
       })
     // What of a project's board is no task's: the questions its coordinator asks the person, which wait in Needs you.
     const shownCalls = new Map<string, string>()
@@ -85,6 +108,18 @@ export const watchCards = (
             Effect.annotateLogs({ task: taskId }),
           )
       })
+    /**
+     * A card said changed, named as caused by the last command that moved it in this round's part of the feed, after the
+     * last round's and up to where this one read it to, where one did (0122): the person's press, which their client lets
+     * go of on it. One past there, read meanwhile by a window's read ahead of the watcher, may not be in the card this
+     * round read, so it is the next round's to name. Else Althar's own, as the watcher's work is.
+     */
+    const causing = <A, E, R>(of: string, after: number, to: number, effect: Effect.Effect<A, E, R>) => {
+      const cause = causedBy.get(of)?.findLast((one) => one.cursor > after && one.cursor <= to)
+      return cause === undefined
+        ? effect
+        : Effect.provideService(effect, ChangeCause, { actorId: cause.actorId, commandId: cause.commandId })
+    }
     const cardsMoved = (ledger: Ledger['Service'], after: number) =>
       Effect.gen(function* () {
         // Every change up to where the feed stands, read for what it moved (`readUpTo`), by this or a read ahead of it.
@@ -127,20 +162,41 @@ export const watchCards = (
               const sql = yield* SqlClient.SqlClient
               const owner = shown === 'gone' ? projectId : shown.projectId
               if (owner === undefined) return yield* projections.checked(taskId)
-              yield* sql.withTransaction(
+              const said = yield* sql.withTransaction(
                 Effect.gen(function* () {
                   if (shown !== 'gone') yield* putProjection(taskId, shown.card)
                   cardRevision += 1
-                  yield* ledger.notify({
-                    projectId: owner as never,
-                    aggregateType: 'card',
-                    aggregateId: taskId,
-                    aggregateRevision: cardRevision,
-                  })
+                  return yield* causing(
+                    taskId,
+                    after,
+                    to,
+                    ledger.notify({
+                      projectId: owner as never,
+                      aggregateType: 'card',
+                      aggregateId: taskId,
+                      aggregateRevision: cardRevision,
+                    }),
+                  )
                 }),
               )
+              // As the feed sends it with the change that says so, once committed, worked out once for every watch (objects.ts):
+              // read after where this round read the feed to, which is all it says it shows, though the change is later.
+              objects.keep(
+                shown === 'gone'
+                  ? { kind: 'gone', of: 'card', id: taskId, at: to }
+                  : cardObject({
+                      id: taskId,
+                      projectId: shown.projectId,
+                      at: to,
+                      task: shown.read,
+                      calls: shown.calls,
+                      turnsAt: turnsAt(taskId),
+                      deviceId: instance.deviceId,
+                    }),
+                said,
+              )
               if (shown === 'gone') shownCards.delete(taskId)
-              else shownCards.set(taskId, shown)
+              else shownCards.set(taskId, { whole: shown.whole, card: shown.card })
               yield* projections.checked(taskId)
             }).pipe(
               Effect.andThen(Effect.sync(() => void failing.delete(taskId))),
@@ -153,21 +209,46 @@ export const watchCards = (
           projects,
           (projectId) =>
             Effect.gen(function* () {
-              const shown = JSON.stringify((yield* calls(projectId)).filter((one) => one.call.taskId === null).map((one) => one.call))
+              const own = (yield* calls(projectId)).filter((one) => one.call.taskId === null).map((one) => one.call)
+              const shown = JSON.stringify(own)
               // Not yet worked out since Althar started, it is said changed: a window may hold calls read before, which a
               // change now may have answered.
               if (shownCalls.get(projectId) === shown) return
               shownCalls.set(projectId, shown)
               cardRevision += 1
-              yield* ledger.notify({
-                projectId: projectId as never,
-                aggregateType: 'card',
-                aggregateId: projectId,
-                aggregateRevision: cardRevision,
-              })
+              const said = yield* causing(
+                projectId,
+                after,
+                to,
+                ledger.notify({
+                  projectId: projectId as never,
+                  aggregateType: 'card',
+                  aggregateId: projectId,
+                  aggregateRevision: cardRevision,
+                }),
+              )
+              objects.keep(
+                cardObject({
+                  id: projectId,
+                  projectId,
+                  at: to,
+                  task: undefined,
+                  calls: own,
+                  turnsAt: null,
+                  deviceId: instance.deviceId,
+                  own: true,
+                }),
+                said,
+              )
             }),
           { concurrency: AT_ONCE, discard: true },
         )
+        // What caused a card that came out the same moved nothing a client holds; what came after is the next round's.
+        for (const [of, caused] of causedBy) {
+          const later = caused.filter((one) => one.cursor > to)
+          if (later.length === 0) causedBy.delete(of)
+          else causedBy.set(of, later)
+        }
         return to
       })
     const ledger = yield* Ledger

@@ -6,9 +6,9 @@ import { OpenLiterals, OpenUnion } from './open'
  * What went wrong, as a code (docs/plans/refactor.md, 3.6). An ApiError says it twice: by `reason`, the runtime's
  * tag for it, and `message`, its words, which a client already released reads and shows as they are; and by `code`, a
  * stable name with the facts its words need, which a client of this release says in its own words (words/errorWords.ts),
- * so what it shows is its own release's, whatever release its home is. Each code is a struct told apart by `_tag`.
- * The set is open: a code a newer home adds reads as `Unknown`, and a fact of a known code that a client doesn't
- * know (a why) as `unknown`; a client says either by the home's message. A code that doesn't read at all, as one
+ * so what it shows is its own release's, whatever release its workspace is. Each code is a struct told apart by `_tag`.
+ * The set is open: a code a newer workspace adds reads as `Unknown`, and a fact of a known code that a client doesn't
+ * know (a why) as `unknown`; a client says either by the workspace's message. A code that doesn't read at all, as one
  * whose facts are of another shape, reads as `Unknown` too: it costs a client the code's words, never the error.
  */
 
@@ -41,11 +41,11 @@ const MergeRefusal = OpenLiterals(
 )
 
 /**
- * Why a task's work on its worker didn't reach its code host, as the runtime's NotHome says it: the worker isn't connected
+ * Why a task's work on its worker didn't reach its code host, as the runtime's NotInWorkspace says it: the worker isn't connected
  * (`kept`), its release can't push (`old`), it isn't signed in to the host for git (`sign_in`), or the host refused the push
- * (`push`). A home of the release before said `unsent`, its last work not copied home yet, which this one never does.
+ * (`push`). A workspace of the release before said `unsent`, its last work not copied workspace yet, which this one never does.
  */
-const NotHomeWhy = OpenLiterals(['unsent', 'kept', 'old', 'sign_in', 'push'], 'unknown')
+const NotInWorkspaceWhy = OpenLiterals(['unsent', 'kept', 'old', 'sign_in', 'push'], 'unknown')
 
 /** Why a task has no pull request to open: at work, settled, one open, nothing new, changes not committed, or conflicts. */
 const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts'], 'unknown')
@@ -53,10 +53,10 @@ const OpenRefusal = OpenLiterals(['working', 'settled', 'opened', 'nothing', 'un
 /**
  * What isn't there any more, by the word the interface names it with (docs/glossary.md): a `call` is a request for
  * the person's attention, a `message` an item of a thread, a `worktree` a task's. A push with no `remote` to go to and
- * a model no account the project uses offers (`offered_model`) are said their own way, as are what a home asked of
+ * a model no account the project uses offers (`offered_model`) are said their own way, as are what a workspace asked of
  * its workers and its windows on other computers lacks: a worker it hasn't, a project not on it (`project_here`), a
  * file a worker couldn't give (`worker_file`), a task's file by its path (`task_file`), a terminal by its id, a picture
- * it doesn't keep, a workspace snapshot, and a worker's preview's connection (`preview`).
+ * it doesn't keep, a folder snapshot, and a worker's preview's connection (`preview`).
  */
 const Gone = OpenLiterals(
   [
@@ -130,7 +130,7 @@ const HostRefusal = OpenLiterals(
 
 /**
  * Why a push didn't go, as the runtime's PushRefused says it. One a connection's sign-in pushed and its host refused
- * (`sign_in_denied`, `sign_in_forbidden`) names the account and what its host's tokens need, which its home says.
+ * (`sign_in_denied`, `sign_in_forbidden`) names the account and what its host's tokens need, which its workspace says.
  */
 const PushRefusal = OpenLiterals(
   [
@@ -165,20 +165,20 @@ export const ErrorCode = OpenUnion(
   '_tag',
   [
     /**
-     * A client and a home of different major versions: the one the home serves (`runtimeVersion`), and the one the
-     * client said it speaks, left out where it said none. The same where the client refuses its home as it connects.
+     * A client and a workspace of different major versions: the one the workspace serves (`runtimeVersion`), and the one the
+     * client said it speaks, left out where it said none. The same where the client refuses its workspace as it connects.
      * Read by clients of every major version, as they refuse each other, so its fields stay as they are, whatever
-     * `API_VERSION` says: changed, a client of another major would say it by the home's message, not its own words.
+     * `API_VERSION` says: changed, a client of another major would say it by the workspace's message, not its own words.
      */
     Schema.Struct({
       _tag: Schema.Literal('ApiVersionMismatch'),
       runtimeVersion: Schema.Int,
       clientVersion: Schema.optional(Schema.Int),
     }),
-    /** A call the client's home doesn't have, being of an older release: refused by the client before it went. */
-    Schema.Struct({ _tag: Schema.Literal('HomeLacks'), call: Schema.String }),
-    /** A call a window on another computer doesn't make on its home: refused by the window before it went. */
-    Schema.Struct({ _tag: Schema.Literal('HomeKeeps'), call: Schema.String }),
+    /** A call the client's workspace doesn't have, being of an older release: refused by the client before it went. */
+    Schema.Struct({ _tag: Schema.Literal('WorkspaceLacks'), call: Schema.String }),
+    /** A call a window on another computer doesn't make on its workspace: refused by the window before it went. */
+    Schema.Struct({ _tag: Schema.Literal('WorkspaceKeeps'), call: Schema.String }),
     /**
      * A call that needs the person's own window: one a socket may not make (`socket`), or a tracker a socket set up,
      * whose links to projects stay with the person (`trackers`).
@@ -186,9 +186,9 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('PersonRequired'), why: OpenLiterals(['socket', 'trackers'], 'unknown') }),
     /**
      * A call only some of the person's clients make: pairing and removing devices, only their own clients (`admin`);
-     * setting a goal (`goals`), which a home before 1 Dec 2026 took only from a client that gives the person's word, and
+     * setting a goal (`goals`), which a workspace before 1 Dec 2026 took only from a client that gives the person's word, and
      * one since takes from any client of theirs, a socket too, but not from a connection of its own; and turning a
-     * home's listener for phones on or off where its host sets it (`network`).
+     * workspace's listener for phones on or off where its host sets it (`network`).
      */
     Schema.Struct({ _tag: Schema.Literal('Forbidden'), why: OpenLiterals(['admin', 'goals', 'network'], 'unknown') }),
     /**
@@ -212,13 +212,18 @@ export const ErrorCode = OpenUnion(
     }),
     /**
      * A task's work on its worker that didn't reach its code host, so nothing of it ships, merges or is pushed, nor its
-     * folder removed, on the home's copy behind it: why, the worker by its name, and what git said there (`said`), the
+     * folder removed, on the workspace's copy behind it: why, the worker by its name, and what git said there (`said`), the
      * host's own words where it refused.
      */
-    Schema.Struct({ _tag: Schema.Literal('NotHome'), why: NotHomeWhy, name: Schema.String, said: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      _tag: Schema.Literal('NotInWorkspace'),
+      why: NotInWorkspaceWhy,
+      name: Schema.String,
+      said: Schema.optional(Schema.String),
+    }),
     /**
      * A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
-     * release's words list; and as a home of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
+     * release's words list; and as a workspace of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
      * which a client of that release says, kept for it.
      */
     Schema.Struct({
@@ -302,7 +307,7 @@ export const ErrorCode = OpenUnion(
     /** A branch to work toward that a repository has neither on its remote nor here. */
     Schema.Struct({ _tag: Schema.Literal('BranchNotFound'), repository: Schema.String, branch: Schema.String }),
     Schema.Struct({ _tag: Schema.Literal('ProjectRefused'), why: ProjectRefusal }),
-    /** An agent the home has none of, by the id asked for. */
+    /** An agent the workspace has none of, by the id asked for. */
     Schema.Struct({ _tag: Schema.Literal('UnknownAgent'), agentId: Schema.String }),
     /** A document the window asked for that isn't shown: not markdown, outside the task's worktrees, or too large. */
     Schema.Struct({ _tag: Schema.Literal('DocumentRefused'), why: OpenLiterals(['not_markdown', 'outside', 'too_large'], 'unknown') }),
@@ -319,7 +324,7 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('ImageRefused'), why: ImageRefusal, name: Schema.optional(Schema.String) }),
     /** A file or folder sent with a message that isn't sent: why, and its name, where Althar knows it. */
     Schema.Struct({ _tag: Schema.Literal('FileRefused'), why: FileRefusal, name: Schema.optional(Schema.String) }),
-    /** A note that isn't kept: no words, too many, or the project's notes full; `most` is the home's limit for either. */
+    /** A note that isn't kept: no words, too many, or the project's notes full; `most` is the workspace's limit for either. */
     Schema.Struct({
       _tag: Schema.Literal('NoteRefused'),
       why: OpenLiterals(['empty', 'long', 'full'], 'unknown'),
@@ -329,7 +334,7 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('NotConnected'), service: Schema.optional(Schema.String) }),
     /** A link given for an issue that is to something else: what, in its host's words (pull request, merge request). */
     Schema.Struct({ _tag: Schema.Literal('NotAnIssue'), what: Schema.String }),
-    /** A command-line tool that isn't signed in to a host on the home's computer: which, its home says, naming its computer. */
+    /** A command-line tool that isn't signed in to a host on the workspace's computer: which, its workspace says, naming its computer. */
     bare('CliSignedOut'),
     /** A command-line tool that didn't say in time whether it is signed in. */
     Schema.Struct({ _tag: Schema.Literal('CliUnanswered'), tool: Schema.String }),
@@ -360,11 +365,11 @@ export const ErrorCode = OpenUnion(
       host: Schema.optional(Schema.String),
       needs: Schema.optional(Schema.Array(RepositorySwitch)),
     }),
-    /** A git command that failed: what git said only the home has, which its message says. */
+    /** A git command that failed: what git said only the workspace has, which its message says. */
     bare('GitFailed'),
     /**
      * An account not signed out: still there (`staying`), with the command that signs it out (`line`); or about to be
-     * removed, which its home says, naming its computer.
+     * removed, which its workspace says, naming its computer.
      */
     Schema.Struct({ _tag: Schema.Literal('SignOutFailed'), staying: Schema.Boolean, line: Schema.optional(Schema.String) }),
     Schema.Struct({ _tag: Schema.Literal('AccountRefused'), why: AccountRefusal }),
@@ -404,23 +409,24 @@ export const ErrorCode = OpenUnion(
     bare('TurnInProgress'),
     /** The coordinator's agent, not signed in: by its name. */
     Schema.Struct({ _tag: Schema.Literal('CoordinatorUnavailable'), name: Schema.String }),
-    /** The home's profile, in use by another copy of Althar. */
+    /** The workspace's profile, in use by another copy of Althar. */
     bare('DatabaseInUse'),
 
     /**
-     * A saved place in the home's history a client can't go on from: unconfirmed, the history moved while it was read,
-     * another home's or a newer database's (`elsewhere`), not the history's now (`mismatch`), or older than it keeps.
+     * A saved place in the workspace's history a client can't go on from: unconfirmed, the history moved while it was read,
+     * another workspace's or a newer database's (`elsewhere`), not the history's now (`mismatch`), or older than it keeps.
+     * A watch says it of one log as an event, and goes on with the others; it fails whole only for another workspace's places.
      */
     Schema.Struct({
       _tag: Schema.Literal('SnapshotRequired'),
       why: OpenLiterals(['unconfirmed', 'moved', 'elsewhere', 'mismatch', 'too_old'], 'unknown'),
     }),
-    /** An action that failed in a way the home has no other words for. */
+    /** An action that failed in a way the workspace has no other words for. */
     bare('RequestFailed'),
-    /** A connection to the home that closed under a call: refused by the client's own end of it. */
+    /** A connection to the workspace that closed under a call: refused by the client's own end of it. */
     bare('ConnectionClosed'),
     /**
-     * An action's receipt that refuses it: its outcome unknown after the home stopped, not recorded, its command id not
+     * An action's receipt that refuses it: its outcome unknown after the workspace stopped, not recorded, its command id not
      * one (`bad_id`) or used before for another, the action unencodable, or too many under way from the device.
      */
     Schema.Struct({
@@ -428,9 +434,9 @@ export const ErrorCode = OpenUnion(
       why: OpenLiterals(['outcome_unknown', 'unrecorded', 'bad_id', 'unencodable', 'id_reused', 'too_many'], 'unknown'),
     }),
     /**
-     * A device or connection the home turns away: it couldn't authenticate (a connection's, `connection_unauthenticated`),
+     * A device or connection the workspace turns away: it couldn't authenticate (a connection's, `connection_unauthenticated`),
      * it was revoked, its key is another device's, there are too many, it isn't registered (a connection that isn't,
-     * `not_a_connection`), the home couldn't read its devices, or the list asked for isn't one (`bad_request`).
+     * `not_a_connection`), the workspace couldn't read its devices, or the list asked for isn't one (`bad_request`).
      */
     Schema.Struct({
       _tag: Schema.Literal('DeviceRefused'),
@@ -449,11 +455,11 @@ export const ErrorCode = OpenUnion(
         'unknown',
       ),
     }),
-    /** A connection the home refused, or its private connection it couldn't open (`no_socket`). */
+    /** A connection the workspace refused, or its private connection it couldn't open (`no_socket`). */
     Schema.Struct({ _tag: Schema.Literal('ConnectionRefused'), why: OpenLiterals(['refused', 'no_socket'], 'unknown') }),
     /**
      * Phones not let in or shut out as asked: the switch, or the certificate phones check, not saved; the port taken,
-     * which its home says, naming its computer; or shut out but not saved, so they'd be let in again at a restart.
+     * which its workspace says, naming its computer; or shut out but not saved, so they'd be let in again at a restart.
      */
     Schema.Struct({
       _tag: Schema.Literal('PhonesRefused'),
@@ -461,33 +467,33 @@ export const ErrorCode = OpenUnion(
     }),
     /** Reach this computer from anywhere not changed as asked: the switch, or this computer's relay key, not saved. */
     Schema.Struct({ _tag: Schema.Literal('RelayRefused'), why: OpenLiterals(['unsaved', 'key'], 'unknown') }),
-    /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the home yet. */
+    /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the workspace yet. */
     Schema.Struct({ _tag: Schema.Literal('PairingRefused'), why: OpenLiterals(['code', 'too_many', 'unreachable'], 'unknown') }),
-    /** An approval the home couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */
+    /** An approval the workspace couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */
     Schema.Struct({ _tag: Schema.Literal('ApprovalRefused'), why: OpenLiterals(['unverified', 'unavailable', 'key_refused'], 'unknown') }),
     /** A message refused while another tool has its conversation open: which, by the agent it is. */
     Schema.Struct({ _tag: Schema.Literal('OpenElsewhere'), agent: OpenLiterals(['claude_code', 'codex'], 'unknown') }),
-    /** A home that takes no workers, takes them only by its operator's certificates, or whose workers' projects its operator sets. */
+    /** A workspace that takes no workers, takes them only by its operator's certificates, or whose workers' projects its operator sets. */
     Schema.Struct({ _tag: Schema.Literal('WorkersOff'), why: OpenLiterals(['none', 'certificates', 'operator'], 'unknown') }),
     /**
      * A worker not removed, updated, added or changed, or a file it couldn't give: why, in the words of what manages the
-     * home's workers, which its home says.
+     * workspace's workers, which its workspace says.
      */
     Schema.Struct({
       _tag: Schema.Literal('WorkerRefused'),
       why: OpenLiterals(['not_removed', 'not_updated', 'not_added', 'not_changed', 'file_unread'], 'unknown'),
     }),
     /**
-     * A workspace snapshot not made: an earlier one still downloading, the worker unavailable, staged files missing, the
-     * checkout moved meanwhile, or none verified; or, which its home says, the home's copy behind or the worker's refusal.
+     * A folder snapshot not made: an earlier one still downloading, the worker unavailable, staged files missing, the
+     * checkout moved meanwhile, or none verified; or, which its workspace says, the workspace's copy behind or the worker's refusal.
      */
     Schema.Struct({
-      _tag: Schema.Literal('WorkspaceSnapshotRefused'),
+      _tag: Schema.Literal('FolderSnapshotRefused'),
       why: OpenLiterals(['downloading', 'unavailable', 'unstaged', 'moved', 'unverified', 'behind', 'worker_said'], 'unknown'),
     }),
     /**
      * A person's own agent connection not changed: one at work, not saved, not supported here, its parts not right, a
-     * shell command for its path, modes that don't hold, one being checked, not saved yet; or blocked, which its home says.
+     * shell command for its path, modes that don't hold, one being checked, not saved yet; or blocked, which its workspace says.
      */
     Schema.Struct({
       _tag: Schema.Literal('AgentConnectionRefused'),
@@ -527,7 +533,7 @@ export const ErrorCode = OpenUnion(
       ),
       handle: Schema.optional(Schema.String),
     }),
-    /** The person's instructions not kept: longer than a set of them may be; `most` is the home's limit. */
+    /** The person's instructions not kept: longer than a set of them may be; `most` is the workspace's limit. */
     Schema.Struct({
       _tag: Schema.Literal('InstructionsRefused'),
       why: OpenLiterals(['long'], 'unknown'),
@@ -542,7 +548,7 @@ export const ErrorCode = OpenUnion(
     /**
      * A change a task can't start or make as asked (a task is a conversation plus parts): why, with the change, the
      * repository, the repositories it has, a branch, a preset or the worker's limit its words name. One the merge line
-     * refused (`merge_line`) is said in its words, which its home says.
+     * refused (`merge_line`) is said in its words, which its workspace says.
      */
     Schema.Struct({
       _tag: Schema.Literal('ChangeRefused'),
@@ -578,7 +584,7 @@ export const ErrorCode = OpenUnion(
       _tag: Schema.Literal('MergeReviewRefused'),
       why: OpenLiterals(['none_waiting', 'no_lead', 'task_gone', 'no_reviewer', 'saved_waiting', 'merged'], 'unknown'),
     }),
-    /** A skill not installed: skills off in the home, or a source that isn't a GitHub repository. */
+    /** A skill not installed: skills off in the workspace, or a source that isn't a GitHub repository. */
     Schema.Struct({
       _tag: Schema.Literal('SkillRefused'),
       why: OpenLiterals(['off', 'not_github'], 'unknown'),
@@ -586,7 +592,7 @@ export const ErrorCode = OpenUnion(
     }),
     /**
      * An MCP server not added or removed: why, with the server's name, the agents that have one of it, or the variable's
-     * or header's name not one. Where an agent's file wasn't changed (`unchanged`), its home says why in its own words.
+     * or header's name not one. Where an agent's file wasn't changed (`unchanged`), its workspace says why in its own words.
      */
     Schema.Struct({
       _tag: Schema.Literal('ServerRefused'),
@@ -746,8 +752,8 @@ export const ErrorCode = OpenUnion(
     /**
      * Running the project, a branch or a pull request as asked, or keeping how it runs, that can't be: why, with the
      * repository named or those it has (in the project, or in the task: `task`), what was asked to run, the worker, the
-     * branch or pull request (`on`) and the port. What names the home's computer, and what a worker or a fetch said, its
-     * home says.
+     * branch or pull request (`on`) and the port. What names the workspace's computer, and what a worker or a fetch said, its
+     * workspace says.
      */
     Schema.Struct({
       _tag: Schema.Literal('LaunchRefused'),
@@ -794,9 +800,9 @@ export const ErrorCode = OpenUnion(
     /**
      * Where a task runs, that can't be as asked: why, as a worker's own check or the task's plan finds it, with the
      * worker by name (`name`), how many repositories and the most it takes, its free disk, the lead's model, what its
-     * sandbox or agent said (`problem`), and where the home is (`home`). One whose work couldn't come home its home says.
-     * Moved to Local while it runs on a worker (`on_worker`): it moves to the home first. Its worker connected but its work
-     * not come home (`kept_there`): it stays there with it, whatever the person said of its last turn, and `problem` says why.
+     * sandbox or agent said (`problem`), and where the workspace is (`workspace`). One whose work couldn't come back its workspace says.
+     * Moved to Local while it runs on a worker (`on_worker`): it moves to the workspace first. Its worker connected but its work
+     * not come back (`kept_there`): it stays there with it, whatever the person said of its last turn, and `problem` says why.
      * A worker that can't fetch the project's repository from its code host (`fetch`): which (`repository`), from where
      * (`host`), what git said there (`problem`), and the commands that sign its git in, where the host has them (`signIn`).
      */
@@ -808,10 +814,10 @@ export const ErrorCode = OpenUnion(
           'none_free',
           'started',
           'not_under_way',
-          'not_brought_home',
+          'not_brought_back',
           'close_failed',
-          'update_home',
-          'home',
+          'update_workspace',
+          'workspace',
           'review',
           'local',
           'lead',
@@ -839,7 +845,7 @@ export const ErrorCode = OpenUnion(
       freeMib: Schema.optional(Schema.Number),
       model: Schema.optional(Schema.String),
       problem: Schema.optional(Schema.String),
-      home: Schema.optional(Schema.String),
+      workspace: Schema.optional(Schema.String),
       repository: Schema.optional(Schema.String),
       host: Schema.optional(Schema.String),
       signIn: Schema.optional(Schema.Array(Schema.String)),
@@ -855,7 +861,7 @@ export type CodeOf<T extends ErrorCode['_tag']> = Extract<ErrorCode, { readonly 
 /** A code with the fallbacks a client reads a code or a fact it doesn't know as taken out: what can be sent. */
 type Sent<C> = C extends unknown ? { readonly [K in keyof C]: Exclude<C[K], 'unknown'> } : never
 
-/** A code as a home or a client sends it: a member the contract lists, with facts it lists, never what a client made of one it didn't know. */
+/** A code as a workspace or a client sends it: a member the contract lists, with facts it lists, never what a client made of one it didn't know. */
 export type SentCode = Sent<Exclude<ErrorCode, { readonly _tag: 'Unknown' }>>
 
 /**

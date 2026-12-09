@@ -64,7 +64,7 @@ export function useTurnUndo(
       setRestored(true)
     } catch (failure) {
       const refused = failure instanceof ApiError && refusedAs(failure, 'UndoRefused') ? failure : null
-      // Files changed since, or staged, which the window offers to keep or unstage: by its code's why, or, from a home
+      // Files changed since, or staged, which the window offers to keep or unstage: by its code's why, or, from a workspace
       // before codes, the why it sent.
       const kind = refusedAs(refused, 'UndoRefused', 'edited', 'edited_between')
         ? 'edited'

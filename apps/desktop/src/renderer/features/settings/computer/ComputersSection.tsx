@@ -26,8 +26,8 @@ import {
 import { awayFactsOf, awayLineOf, awayViewOf } from '../../../shared/computers/workerReach'
 import { usePressed, useWorkerRelease, useWorkerUpdates, withIntents, workerUpdateOf } from '../../../shared/computers/workerUpdates'
 import { useAddWorker } from './useAddWorker'
-import { homesUi, useHomesUi } from '../../homes/useHomes'
-import { useWindowHome } from '../../homes/windowHome'
+import { workspacesUi, useWorkspacesUi } from '../../workspaces/useWorkspaces'
+import { useWindowWorkspace } from '../../workspaces/windowWorkspace'
 import { PhonesDialog } from '../../phones/PhonesDialog'
 import { phoneOf, usePairedPhones } from '../../phones/usePairing'
 import { ComputersRelay, RelayOfferHere } from '../../../shared/relay/RelayPlaces'
@@ -36,25 +36,25 @@ import { EVERY, glanceOf, SLOTS } from '../../tabs/useLoad'
 import s from '../setting/Settings.module.css'
 import { text } from '../setting/text'
 import { useAgentsAtOnce } from './useAgentsAtOnce'
-import { HomeSettings } from './HomeSettings'
+import { WorkspaceSettings } from './WorkspaceSettings'
 import { device } from '../../../shared/words/device'
 
 /*
- * Settings › Computers: where the home's agents run (ADR-103). The home, with
+ * Settings › Computers: where the workspace's agents run (ADR-103). The workspace, with
  * its readings as its load popover has them and, opened out, its Agents at
  * once; its workers, each where it stands, opened out to what it runs, what
  * it has free, what it is, and taking it out; and Add a worker, which says
  * what it takes. What is opened out is in the address (`worker`), so the
- * popover's row for a worker opens it here. The home is read every three
+ * popover's row for a worker opens it here. The workspace is read every three
  * seconds while the section shows, as the meter reads it; so are its workers.
  * Althar Cloud's line and page (the kit's `CloudLine`, `CloudPage`) join it
- * once a home has Althar Cloud; none has yet. It is the window's home it
- * reads: in a window on a Linux home, that home by its name. Adding a worker
+ * once a workspace has Althar Cloud; none has yet. It is the window's workspace it
+ * reads: in a window on a Linux workspace, that workspace by its name. Adding a worker
  * (`useAddWorker`), picking its projects and taking it out are where this
  * connection may; its agents sign in from here over the SSH address it was
- * set up at. A home that takes workers only by its operator's certificates
+ * set up at. A workspace that takes workers only by its operator's certificates
  * gets the commands that add one by hand.
- * Under them, the phones paired with the home, each with Remove, and Pair a
+ * Under them, the phones paired with the workspace, each with Remove, and Pair a
  * phone…, the Computers menu's own dialog; in a window that may not pair one,
  * where that's done instead. Add a worker…, from that menu, opens its dialog
  * here.
@@ -68,11 +68,11 @@ export function ComputersSection({
   folders,
 }: {
   start: StartModel
-  /** The computer opened out: the home (`HOME`) or a worker, by its id; null for all of them. */
+  /** The computer opened out: the workspace (`HOME`) or a worker, by its id; null for all of them. */
   opened: string | null
   onOpen: (id: string | null) => void
   onTask?: ((threadId: string) => void) | undefined
-  /** A home's finished tasks' folders, on its disk: under it, opened out, after its agents at once. */
+  /** A workspace's finished tasks' folders, on its disk: under it, opened out, after its agents at once. */
   folders?: ReactNode
 }) {
   const { client, host } = useServices()
@@ -96,20 +96,20 @@ export function ComputersSection({
   const signing = useWorkerSignIn()
   const checking = useWorkerCheck()
   const reaching = useWorkerReach()
-  // Each worker's update, against the release its home brings it to: asked from here, or from the bar's Updates.
+  // Each worker's update, against the release its workspace brings it to: asked from here, or from the bar's Updates.
   const newest = useWorkerRelease(workersRead.data)
   const updates = useWorkerUpdates()
   const atOnce = useAgentsAtOnce()
   const [adding, setAdding] = useState(false)
   // Add a worker…, from the Computers menu: open here as the section shows.
-  const { addWorker } = useHomesUi()
+  const { addWorker } = useWorkspacesUi()
   useEffect(() => {
     if (!addWorker) return
-    homesUi.set({ addWorker: false })
+    workspacesUi.set({ addWorker: false })
     setAdding(true)
   }, [addWorker])
   const [pairing, setPairing] = useState(false)
-  const here = useWindowHome()
+  const here = useWindowWorkspace()
   const phones = usePairedPhones(here.canPair)
   const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
@@ -121,11 +121,18 @@ export function ComputersSection({
     },
     [onOpen],
   )
-  const adder = useAddWorker({ open: adding, here: !here.standalone, home: here.name, workers, onClose: () => setAdding(false), added })
-  const homeAgents = start.status?.agents ?? []
-  const names = new Map(homeAgents.map((agent) => [agent.id, agent.name]))
-  // Its agents sign in over the SSH address the home gives, with the person's own SSH: only from a window that may manage
-  // the home's workers, as this computer's own home or one reached over SSH is, never one paired over the network.
+  const adder = useAddWorker({
+    open: adding,
+    here: !here.standalone,
+    workspace: here.name,
+    workers,
+    onClose: () => setAdding(false),
+    added,
+  })
+  const workspaceAgents = start.status?.agents ?? []
+  const names = new Map(workspaceAgents.map((agent) => [agent.id, agent.name]))
+  // Its agents sign in over the SSH address the workspace gives, with the person's own SSH: only from a window that may manage
+  // the workspace's workers, as this computer's own workspace or one reached over SSH is, never one paired over the network.
   const signsIn = host.workers !== undefined && here.canManageWorkers
   const confirmed = signing.confirmed
   const checked = checking.confirmed
@@ -136,7 +143,7 @@ export function ComputersSection({
     checked(workers.workers)
     reconnected(workers.workers)
   }, [checked, confirmed, reconnected, workers])
-  // A worker opened out that isn't connected is asked at once whether it reaches its home, where this window can reach it
+  // A worker opened out that isn't connected is asked at once whether it reaches its workspace, where this window can reach it
   // over SSH: its view opens on why, rather than on a press.
   const openedWorker = workers?.workers.find((one) => one.workerId === opened)
   const askable = signsIn && openedWorker !== undefined && !openedWorker.connected && openedWorker.ssh !== undefined
@@ -146,13 +153,13 @@ export function ComputersSection({
   useEffect(() => {
     if (askable && !askedAlready && openedWorker !== undefined) ask(openedWorker, homeAddresses)
   }, [ask, askable, askedAlready, homeAddresses, openedWorker])
-  const reachWords = { home: here.name, addresses: workers?.addresses }
+  const reachWords = { workspace: here.name, addresses: workers?.addresses }
   return (
     <>
       {/* Reach this computer from anywhere, in this computer's own window: at the head of Computers, slim once it's on. */}
       {!here.standalone && <ComputersRelay />}
       <Computers
-        home={{ name: here.name, load: reading.data === undefined ? null : glanceOf(reading.data), agents: places }}
+        workspace={{ name: here.name, load: reading.data === undefined ? null : glanceOf(reading.data), agents: places }}
         workers={
           workers === null
             ? null
@@ -165,7 +172,7 @@ export function ComputersSection({
                     checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
                     (id) => names.get(id) ?? id,
                     signsIn,
-                    homeAgents,
+                    workspaceAgents,
                   )
                   const unready = checkedUnready(shown.unready, check, shown.name)
                   // Not connected: never, or since when, and why where it was asked.
@@ -205,7 +212,7 @@ export function ComputersSection({
           removing.remove(id)
         }}
         canRemove={here.canManageWorkers}
-        {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
+        {...(here.olderWorkspace ? { text: { removeElsewhere: text.olderWorkspace } } : {})}
         onTask={onTask}
         {...(here.canManageWorkers ? { onAtOnce: workerAtOnce.set } : {})}
         onUpdate={updates.update}
@@ -239,9 +246,9 @@ export function ComputersSection({
               },
               onOpenLink: (url: string) => window.open(url, '_blank', 'noopener'),
             })}
-        homeSettings={
+        workspaceSettings={
           atOnce === null && folders === undefined ? null : (
-            <HomeSettings inset>
+            <WorkspaceSettings inset>
               {atOnce !== null && (
                 <SettingList>
                   <AgentsAtOnce
@@ -252,13 +259,13 @@ export function ComputersSection({
                     onChange={atOnce.set}
                     disabled={!atOnce.canSet}
                     fewer={places === null ? null : fewerOf(places)}
-                    // Named by the home it's about: This Mac's, or runner-1's.
+                    // Named by the workspace it's about: This Mac's, or runner-1's.
                     text={text.atOnce(here.standalone ? here.name : device.this)}
                   />
                 </SettingList>
               )}
               {folders}
-            </HomeSettings>
+            </WorkspaceSettings>
           )
         }
         slots={SLOTS}
@@ -282,14 +289,14 @@ export function ComputersSection({
           <p className={s.quiet}>No phones paired with {here.name} yet.</p>
         ) : (
           <PhoneList
-            home={here.name}
+            workspace={here.name}
             phones={phones.devices.map((device) => phoneOf(device, now, phones.fresh))}
             onRemove={phones.remove}
           />
         )}
         {phones.problem !== null && <Problem className={s.failed}>{phones.problem}</Problem>}
       </SettingGroup>
-      {pairing && <PhonesDialog home={here.name} onClose={() => setPairing(false)} />}
+      {pairing && <PhonesDialog workspace={here.name} onClose={() => setPairing(false)} />}
       {removing.failed !== null && <Problem className={s.failed}>{removing.failed}</Problem>}
       {picking.failed !== null && <Problem className={s.failed}>{picking.failed}</Problem>}
       {[...workerAtOnce.failed].map(([workerId, why]) => (
@@ -298,7 +305,7 @@ export function ComputersSection({
         </Problem>
       ))}
       {atOnce?.failed === true && <Problem className={s.failed}>{text.failed}</Problem>}
-      {/* Asked before the home's workers are read, as from the Computers menu: held until they are, to pick the right way to add one. */}
+      {/* Asked before the workspace's workers are read, as from the Computers menu: held until they are, to pick the right way to add one. */}
       {adding && workers === null && workersRead.isError && (
         <Problem
           className={s.failed}
@@ -318,7 +325,7 @@ export function ComputersSection({
       )}
       {adding && workers?.adds === true && here.canManageWorkers && (
         <AddWorkerDialog
-          home={here.name}
+          workspace={here.name}
           way={adder.way}
           onWay={adder.setWay}
           ssh={adder.ssh}
@@ -342,7 +349,12 @@ export function ComputersSection({
         />
       )}
       {adding && workers !== null && (workers.adds !== true || !here.canManageWorkers) && (
-        <AddWorkerByHandDialog home={here.name} enabled={workers.enabled} standalone={here.standalone} onClose={() => setAdding(false)} />
+        <AddWorkerByHandDialog
+          workspace={here.name}
+          enabled={workers.enabled}
+          standalone={here.standalone}
+          onClose={() => setAdding(false)}
+        />
       )}
     </>
   )

@@ -9,15 +9,15 @@ import { Spinner } from '../../primitives/Spinner/Spinner'
 import s from './Computers.module.css'
 
 /*
- * A worker that can't reach its home, said where the person meets it: at the head of the worker's view in Computers,
- * and where adding one ends. A worker calls its home, never the other way round, so what it found is the worker's own
+ * A worker that can't reach its workspace, said where the person meets it: at the head of the worker's view in Computers,
+ * and where adding one ends. A worker calls its workspace, never the other way round, so what it found is the worker's own
  * word: what it can't reach, why where it can tell (another network, no Tailscale), and the likelier fix first with
- * the line that does it, then the other. What it tried, each of the home's addresses with what came back, folds away
+ * the line that does it, then the other. What it tried, each of the workspace's addresses with what came back, folds away
  * under it, for whoever wants it. Drawn as the workers' update strip is, flat on the sheet; red where it can't reach,
  * quiet where it only hasn't been heard from yet.
  */
 
-/** One of the home's addresses as the worker tried it: what it is (Wi-Fi, Tailscale, its name), and what came back. */
+/** One of the workspace's addresses as the worker tried it: what it is (Wi-Fi, Tailscale, its name), and what came back. */
 export interface WorkerReachTried {
   address: string
   via: string
@@ -32,7 +32,7 @@ export interface WorkerReachWay {
   command?: string | undefined
 }
 
-/** Why a worker isn't connected to its home, and what to do, as the window words it. */
+/** Why a worker isn't connected to its workspace, and what to do, as the window words it. */
 export interface WorkerReachView {
   /** hermes-box can't reach This Mac. */
   title: string
@@ -97,7 +97,7 @@ export function WorkerReachStrip({
   text,
 }: {
   reach: WorkerReachView
-  /** Asks the worker again whether it reaches its home; without it, no Check again. */
+  /** Asks the worker again whether it reaches its workspace; without it, no Check again. */
   onCheck?: (() => void) | undefined
   className?: string | undefined
   text?: Partial<WorkerReachText> | undefined

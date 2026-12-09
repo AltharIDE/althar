@@ -19,7 +19,7 @@ import { SqlClient } from 'effect/sql'
 import { Background } from '../kit/background/background'
 import { keepUpdate } from '../workflow/conflicts/branchUpdates'
 import { touchTask } from '../store/threads/cards'
-import { fromWorker, homeFirst } from '../workspace/workers/workerPush'
+import { fromWorker, backFirst } from '../workspace/workers/workerPush'
 import { Changes } from '../workflow/changes/changes'
 import { checksAppearing } from '../workflow/changes/checksAppear'
 import { hostName } from '../connections/codeHosts/checkLogs'
@@ -987,7 +987,7 @@ export class MergeLine extends Context.Service<
                 : changes.exclusive(
                     entry.taskId,
                     Effect.gen(function* () {
-                      // Its lead's work on its worker comes home first, and goes up as its turn's end would send it, so the pull
+                      // Its lead's work on its worker comes back first, and goes up as its turn's end would send it, so the pull
                       // request has all of it: nor while it can't. Gone up, the head read moved, and the host says so.
                       const unpushed = yield* provide(fromWorker(entry.taskId!))
                       if (unpushed !== null) return yield* new ActionNotPerformed({ message: refusalWords(unpushed) })
@@ -1087,9 +1087,9 @@ export class MergeLine extends Context.Service<
             // As Merge finds the one below (changeHost's merge): the task's change in the same repository whose branch this
             // one goes into, its pull request open. A branch of that name in another repository isn't it.
             const below = yield* sql<{ n: number }>`
-              SELECT count(*) AS n FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
-              JOIN workspaces a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
-              JOIN repository_changes ac ON ac.workspace_id = a.id AND lower(ac.pull_request_url) = ${url.toLowerCase()}
+              SELECT count(*) AS n FROM repository_changes c JOIN folders w ON w.id = c.folder_id
+              JOIN folders a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
+              JOIN repository_changes ac ON ac.folder_id = a.id AND lower(ac.pull_request_url) = ${url.toLowerCase()}
               JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
               WHERE w.task_id = ${taskId} AND l.state = 'open'`
             return below.some((row) => row.n > 0)
@@ -1229,9 +1229,9 @@ export class MergeLine extends Context.Service<
             if (change.draft) return yield* refused(`Not merged: ${name} is a draft.`)
             if (change.headSha !== input.head) return yield* refused(sentBack.pushed)
             if (yield* stacked(input.taskId, input.url)) return yield* refused(STACKED)
-            // Its lead's last work on its worker comes home first, and goes up as its turn's end would send it: what merges is all
+            // Its lead's last work on its worker comes back first, and goes up as its turn's end would send it: what merges is all
             // of it, or the press comes back saying so.
-            yield* provide(homeFirst(input.taskId))
+            yield* provide(backFirst(input.taskId))
             yield* changes.publishLeft(input.taskId)
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.

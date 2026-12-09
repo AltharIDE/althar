@@ -15,21 +15,21 @@ const passed = {
   agents: [{ providerId: 'claude-code', starts: true }],
 }
 const free: ProjectWorker = { workerId: id('a'), providers: ['claude-code'], busy: false, capacity, readiness: passed }
-const requirements = { repositoryCount: 1, homeOnly: false, readOnly: false }
+const requirements = { repositoryCount: 1, workspaceOnly: false, readOnly: false }
 const base = {
   workers: [free],
   selected: HOME,
   steps: [lead],
   requirements,
   worksIn: 'worktree' as const,
-  home: 'This Mac',
+  workspace: 'This Mac',
   agentName: (agent: string) => (agent === 'claude-code' ? 'Claude Code' : agent),
 }
 const hints = (placement: ReturnType<typeof placementOf>) =>
   placement.places.map((place) => [place.label, place.hint ?? null, place.disabled === true] as const)
 
 describe('where a held plan runs', () => {
-  it('offers the home, any free worker and each worker with how it stands', () => {
+  it('offers the workspace, any free worker and each worker with how it stands', () => {
     const workers: ReadonlyArray<ProjectWorker> = [
       free,
       { workerId: id('b'), providers: ['claude-code'], busy: true, readiness: passed },
@@ -68,7 +68,7 @@ describe('where a held plan runs', () => {
   })
 
   it('shows a side-by-side worker by its load, free with room, waited for once full, and free again as one ends', () => {
-    // As the home lists it after Busy reads its load: busy only at its number.
+    // As the workspace lists it after Busy reads its load: busy only at its number.
     const at = (running: number): ProjectWorker => ({ ...free, sideBySide: true, busy: running >= 2, load: { running, atOnce: 2 } })
     const asWorker = (running: number) =>
       hints(placementOf({ ...base, workers: [at(running)], selected: running >= 2 ? free.workerId : HOME })).slice(1)
@@ -100,7 +100,7 @@ describe('where a held plan runs', () => {
       'A worker needs a repository to work in.',
     )
     expect(placementOf({ ...base, steps: [{ ...lead, skipped: true }] }).note).toBe('Choose a lead to run it on a worker.')
-    for (const never of [undefined, { ...requirements, homeOnly: true }, { ...requirements, readOnly: true }])
+    for (const never of [undefined, { ...requirements, workspaceOnly: true }, { ...requirements, readOnly: true }])
       expect(placementOf({ ...base, requirements: never }).shown).toBe(false)
     expect(placementOf({ ...base, workers: [] }).shown).toBe(false)
   })
@@ -228,19 +228,19 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
   })
 })
 
-describe('Runs on before the home has said how its workers stand', () => {
+describe('Runs on before the workspace has said how its workers stand', () => {
   it('shows with the card while never read, saying so, and nothing to pick', () => {
     const unread = placementOf({ ...base, workers: null })
     expect(unread.shown).toBe(true)
     expect(unread.note).toBe(runsOnText.reading)
     expect(hints(unread)).toEqual([['This Mac', null, false]])
     expect(placementOf({ ...base, workers: null, failed: true }).note).toBe(runsOnText.unread)
-    // A worker chosen before, not known yet: named, waiting, and no line against it, as the home checks it as it starts.
+    // A worker chosen before, not known yet: named, waiting, and no line against it, as the workspace checks it as it starts.
     const chosen = placementOf({ ...base, workers: null, selected: free.workerId })
     expect(chosen.problem).toBeUndefined()
     expect(hints(chosen).at(-1)).toEqual(['Linux worker aaaaaa', runsOnText.checking, true])
     // One no worker can ever take has nothing to choose, read or not.
-    expect(placementOf({ ...base, workers: null, requirements: { ...requirements, homeOnly: true } }).shown).toBe(false)
+    expect(placementOf({ ...base, workers: null, requirements: { ...requirements, workspaceOnly: true } }).shown).toBe(false)
   })
 
   it('lists the workers last read, none to pick until confirmed, and says so where the read fails', () => {
@@ -255,7 +255,7 @@ describe('Runs on before the home has said how its workers stand', () => {
     ])
   })
 
-  it('greys a worker the home lists as not connected', () => {
+  it('greys a worker the workspace lists as not connected', () => {
     expect(hints(placementOf({ ...base, workers: [{ ...free, offline: true }] }))[2]).toEqual([
       'Linux worker aaaaaa',
       'Not connected',

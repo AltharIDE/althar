@@ -1915,7 +1915,7 @@ const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(reso
 export const fakeAgent = (options: FakeAgentOptions = {}): InProcessAgent => ({ _tag: 'InProcessAgent', app: fakeAgentApp(options) })
 
 /**
- * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the home writes to it, and what
+ * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the workspace writes to it, and what
  * it reads of it. Its folder is the one each session is opened in, as on the worker.
  */
 export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {

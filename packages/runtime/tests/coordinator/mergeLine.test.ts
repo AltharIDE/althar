@@ -1218,7 +1218,7 @@ describe('a lead merging its own task’s pull request, on the person’s word i
         )
         // A task with no checkout here at all tags on the host too.
         const sql = yield* SqlClient.SqlClient
-        yield* sql`DELETE FROM workspaces WHERE task_id = ${lead.taskId}`
+        yield* sql`DELETE FROM folders WHERE task_id = ${lead.taskId}`
         assert.match(yield* callTool(lead, 'push_tag', { tag: 'v1.0.1', message }), /^Pushed the tag v1\.0\.1 on /)
         assert.deepStrictEqual(
           did.tagsPushed.map((one) => one.name),

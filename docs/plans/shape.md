@@ -174,11 +174,13 @@ people's agents at once. 0.7 measures a runtime at a team's size.
 
 ### A log per project
 
-- **Positions are per project.** Today `FeedPosition` is one cursor per
-  workspace (`packages/contracts/src/homes/identities.ts`). It becomes a
-  cursor and checkpoint per project. `SnapshotRequired` is per project too.
-- **Locally, the logs stay in one file.** `change_log` gains a sequence per
-  project in a migration. One file stays one backup.
+- **Positions are per log.** `FeedPosition` was one cursor per workspace
+  (`packages/contracts/src/workspaces/identities.ts`). Each project has a log,
+  and the workspace one of its own for what has no project; a place in a
+  log is its sequence and checkpoint. `SnapshotRequired` is per log too.
+- **Locally, the logs stay in one file.** `change_log` keeps the store's one
+  order, and each change gains its place in its log, in a table beside it
+  (migration 0121). One file stays one backup.
 - **It is the expensive decision to reverse.** Moving, serving and copying a
   project apart all depend on it, so it comes first (1.1).
 
@@ -408,9 +410,10 @@ Smallest first, as the review listed them.
 
 This is the phase that is expensive to reverse.
 
-- **1.1 A log per project.** A cursor and checkpoint per project, and
-  `SnapshotRequired` per project. `change_log` gains a sequence per project
-  in one migration.
+- **1.1 A log per project,** and one of the workspace's own for what has
+  no project. A place in each log is a sequence and a checkpoint, and
+  `SnapshotRequired` is per log. Each change gains its place in one
+  migration.
 - **1.2 Objects on the log.** This is the sync plan's Phase 1, with:
   - deadlines in objects;
   - fields that differ by device kept apart;
@@ -420,8 +423,11 @@ This is the phase that is expensive to reverse.
   written so another server of the protocol can run it too.
 
 **Migration:**
-- A client of an older version reads again once (`SnapshotRequired`).
-- A profile gains its sequences per project in one migration.
+- A client of an older version is refused, with words that say which to
+  update (`ApiVersionMismatch`): 1.1 is API version 2, as a watch from one
+  cursor can't go on in many logs.
+- The phone ships with the home, so the two move together.
+- A profile gains its places per log in one migration (0121).
 - Nothing else moves.
 
 ### Phase 2: the store on every client (M to L)
@@ -492,8 +498,33 @@ service on its plan.
 
 ## Where it stands
 
-Decided on 8 December 2026. Nothing is built. The sync plan's Phase 0 can
-start now; it needs none of this.
+Decided on 8 December 2026.
+
+- **Phase 0 is measured**
+  ([the numbers](../research/shape-phase-0.md), and
+  [what spans projects](../research/what-spans-projects.md) for 0.4). On 4
+  cores, the runtime misses its budgets at 8 agents. The cost is its own
+  work on each change, on its one thread, above all working cards out
+  again. The windows, the agents, the writer and the language aren't the
+  limit, so 1.2 comes before any Rust writer, and 0.7 is measured again
+  after it.
+- **1.1 is built.** Each change goes on one log: its project's, or the
+  home's own for a change with no project (migration 0121). `WatchFrom`
+  resumes from a place in each, as the reads a client watches from give
+  them, and one log is read again on its own (API version 2).
+- **1.3 is built.** What is streaming and who is looking where are the live
+  lane, never logged. A message is still saved as it streams, so a crash
+  loses only seconds, but its log has it only as it is made, once written
+  whole, and where its first line, which a card shows, moved. `WatchLive`
+  is the lane alone, apart from the changes on the wire, and a watch of the
+  changes leaves it out with `live: false`. A client says where its person
+  looks (`SayPresence`); the home keeps it in memory until the connection
+  closes or it isn't said again within a minute, and the other clients that
+  see the place hear it. The desktop says the task or project on show;
+  nothing shows presence yet.
+- **1.4 is built.** The protocol's conformance cases are the contract's
+  `./conformance` entry, said over the wire alone, and the runtime runs them
+  against a runtime in process (`tests/api/conformance.test.ts`).
 
 ## Sources
 

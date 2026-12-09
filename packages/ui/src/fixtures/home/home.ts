@@ -1,6 +1,6 @@
 import { TaskStatus } from '../../foundations/vocabulary'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
-import type { HomeEvent, HomeProject, HomeRun } from '../../screens/Home/Home'
+import type { HomeEvent, WorkspaceProject, HomeRun } from '../../screens/Home/Home'
 import { MARKED } from '../world/marks'
 
 /* The home on a Tuesday afternoon, three hours after you last looked: the
@@ -178,7 +178,7 @@ export const SINCE: HomeEvent[] = [
 
 /* ---- the projects ---- */
 
-export const PROJECT_LIST: HomeProject[] = [
+export const PROJECT_LIST: WorkspaceProject[] = [
   { id: 'kestrel', project: KESTREL, yours: 2 },
   { id: 'halyard', project: HALYARD, yours: 1 },
   { id: 'tessera', project: TESSERA, yours: 0 },
@@ -211,7 +211,7 @@ export const SINCE_QUIET: HomeEvent[] = [
   { id: 'q3', icon: 'lock', what: 'Leads answered 4 permission asks', detail: 'within the projects’ rules', at: 'overnight' },
 ]
 
-export const PROJECTS_QUIET: HomeProject[] = [
+export const PROJECTS_QUIET: WorkspaceProject[] = [
   { id: 'tessera', project: TESSERA, yours: 0 },
   { id: 'kestrel', project: KESTREL, yours: 0, note: 'Last task an hour ago' },
   { id: 'halyard', project: HALYARD, yours: 0, note: 'Last task at 02:00' },

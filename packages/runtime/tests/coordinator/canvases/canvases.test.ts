@@ -112,7 +112,7 @@ const project = (setup: Setup, checkout = repository()) =>
         const task = yield* client.CreateTask({ commandId: commandId(), projectId: opened.id, title })
         yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
         yield* until(client.GetThread({ threadId: task.threadId }), (thread) => idle(thread) && thread.items.length > 0)
-        const [worktree] = yield* sql<{ path: string }>`SELECT w.path FROM workspaces w WHERE w.task_id = ${task.id}`
+        const [worktree] = yield* sql<{ path: string }>`SELECT w.path FROM folders w WHERE w.task_id = ${task.id}`
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: task.threadId, sessionId: 'session', taskId: task.id }
         return { access, folder: worktree?.path ?? '', task }
       })
@@ -366,9 +366,9 @@ describe('a project’s canvases', () => {
         )
         // A task of several repositories there: its version goes above them, to its lead's own folder there.
         refuses = false
-        yield* setup.sql`CREATE TEMP TABLE another AS SELECT * FROM workspaces WHERE task_id = ${second.task.id} AND access = 'write'`
+        yield* setup.sql`CREATE TEMP TABLE another AS SELECT * FROM folders WHERE task_id = ${second.task.id} AND access = 'write'`
         yield* setup.sql`UPDATE another SET id = ${'ws_' + hex()}, path = path || '-web', branch = branch || '-web'`
-        yield* setup.sql`INSERT INTO workspaces SELECT * FROM another`
+        yield* setup.sql`INSERT INTO folders SELECT * FROM another`
         yield* ask(setup, second.access, 'canvas_get', { name: 'notes' })
         assert.strictEqual(put.at(-1)?.root, true)
         assert.strictEqual(put.at(-1)?.worktree, second.folder)
@@ -912,7 +912,7 @@ const publishedAt = (setup: Setup, checkout: string) =>
 const branchOf = (canvasId: string) => `althar/artifacts/sign-in-${canvasId.replace(/^cnv_/, '').slice(0, 12)}`
 
 describe('saving a canvas to its repository', () => {
-  it.live('guesses from the remote tree, sets the first home, mirrors files, follows, moves, and stops', () =>
+  it.live('guesses from the remote tree, sets the first workspace, mirrors files, follows, moves, and stops', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { checkout, bare } = yield* atOrigin
@@ -1554,7 +1554,7 @@ describe('an artifact’s own chat', () => {
           (rows) => rows.length > 0,
         )
         assert.include(prompt[0]?.prompt ?? '', "You are an artifact's own chat")
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${chat.id}`
         // Where its files go, exactly as canvas_publish reads them, and how it looks at them: headless, never a browser of its own.
         assert.include(prompt[0]?.prompt ?? '', `${join(folder?.path ?? '', CANVASES_FOLDER)}/sign-in/`)
         assert.include(prompt[0]?.prompt ?? '', 'canvas_look')
@@ -1649,7 +1649,7 @@ describe('an artifact’s own chat', () => {
           )
 
           // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
-          const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
+          const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${one.taskId}`
           // Stopped before publishing, it is still listed, and no longer at work.
           yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
           const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
@@ -1828,7 +1828,7 @@ describe('an artifact’s own chat', () => {
     ),
   )
 
-  it.live('says where no window can draw a canvas, as on a home without the desktop app', () =>
+  it.live('says where no window can draw a canvas, as on a workspace without the desktop app', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const setup = yield* connected
@@ -1874,7 +1874,7 @@ describe('an artifact’s own chat', () => {
           sql<{ prompt: string }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${one.threadId}`,
           (rows) => rows.length > 0,
         )
-        const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId} ORDER BY rowid`
+        const worktrees = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${one.taskId} ORDER BY rowid`
         assert.lengthOf(worktrees, 2)
         const holding = dirname(worktrees[0]?.path ?? '')
         const brief = prompt[0]?.prompt ?? ''

@@ -10,7 +10,7 @@ import { type Places, within } from './places'
 
 /*
  * Claude Code's and Codex's conversations about a repository, from where
- * each keeps them on this computer (DEV-37; docs/decisions/workspaces-and-runs.md,
+ * each keeps them on this computer (DEV-37; docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"). Neither promises its format, so each
  * reader takes what it knows and passes over the rest, and a file it can't
  * read is left out rather than failing the others.

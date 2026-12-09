@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
 import { SentCanvasComment } from '../canvases/canvases'
 import { GoalControl, ThreadGoal } from '../messages/goals'
-import { FeedPosition } from '../homes/identities'
+import { FeedPositions } from '../workspaces/identities'
 import { LineComments } from '../messages/lineComments'
 import { KnownArray, KnownOrNull } from '../versions/open'
 import { call, ClientAuthority, command, limit } from './rpc'
@@ -207,7 +207,8 @@ export const ThreadSnapshot = Schema.Struct({
   /** Delivered messages with a complete file checkpoint, eligible for Undo from here. */
   undoable: Schema.optional(Schema.Array(Schema.String)),
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
+  /** Where each log stood as this was read from its latest, what a client watches from (`WatchFrom`); none on a page before. */
+  positions: Schema.optional(FeedPositions),
   /** What the task used of each account its agents ran on, in every thread of it, its reviews' too (ADR-084). */
   usage: Schema.optional(Schema.Array(AccountUse)),
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
@@ -303,8 +304,8 @@ export const ThreadSnapshot = Schema.Struct({
     conflictUnsent: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why Althar couldn't look for a conflict with its default branch, as its card says, beside Look again. */
     conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
-    /** Why its lead's last work on its worker hasn't come home, the worker still having it, as its card says. */
-    notHome: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Why its lead's last work on its worker hasn't come back, the worker still having it, as its card says. */
+    notInWorkspace: Schema.optional(Schema.NullOr(Schema.String)),
     /** When its lead made it a change, where it began as a quick task: what it showed before was a prototype's, not the change's. */
     madeChangeAt: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its step held until an agent's usage limit resets: which agent, and when it is back. */
@@ -378,7 +379,7 @@ export const ThreadSnapshot = Schema.Struct({
     planId: Schema.NullOr(Schema.String),
     /** The worker assigned to this task's accepted plan. */
     workerId: Schema.optional(Schema.NullOr(Schema.String)),
-    /** A move between the home and its workers that waits for its lead's turn to end: where to (`home` or a worker), and why, in words. */
+    /** A move between the workspace and its workers that waits for its lead's turn to end: where to (`workspace` or a worker), and why, in words. */
     placing: Schema.optional(Schema.Struct({ to: Schema.String, why: Schema.String })),
     /** What it can run in its worktree, in the project's order, the first its default (ADR-044); empty where nothing says how. */
     runnables: Schema.Array(Runnable),
@@ -402,7 +403,7 @@ export const ThreadSnapshot = Schema.Struct({
   session: Schema.NullOr(SessionSummary),
   /** Whether Try again can act now, from the runtime's retry rule. */
   retryable: Schema.optional(Schema.Boolean),
-  /** A call of a kind a newer home has and this client doesn't know is left out: it couldn't be answered here. */
+  /** A call of a kind a newer workspace has and this client doesn't know is left out: it couldn't be answered here. */
   attention: KnownArray('kind', [AttentionRequest]),
   /** The newest items before the page's start, oldest first. */
   items: ThreadItems,
@@ -557,7 +558,7 @@ export const ThreadsApi = RpcGroup.make(
 
 /**
  * A picture a thread shows (a lead's report, show_pictures, a check's or review's shots, a canvas's picture), by its digest in
- * the home's artifact store: how a window on another computer and a phone draw what the home keeps, through the home's own
+ * the workspace's artifact store: how a window on another computer and a phone draw what the workspace keeps, through the workspace's own
  * connection. Only what a window draws is given (PNG, JPEG, GIF, WebP), whole: a smaller copy is made where it is shown.
  */
 export const PictureApi = RpcGroup.make(

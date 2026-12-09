@@ -2,7 +2,7 @@ import { type AnsweredFrom, type ClientIdentity, kindWords, type Reviewing, isAn
 
 /*
  * What waits on the person, by kind, in the words every place uses for it:
- * the board's cards, the dock, the bar's preview and the home
+ * the board's cards, the dock, the bar's preview and the workspace
  * (docs/glossary.md). One word a kind (`kindWords`, in contracts, which the
  * runtime's notifications say too), so the same call never reads two ways.
  */
@@ -28,8 +28,8 @@ export const COMMAND_LINE = 'the command line'
 
 /**
  * Where the person answered a call or a question, where it wasn't in this window: the device they answered on, by the
- * name it was paired by, or the command line. This window is the home's own (`here` none), or one on another computer's
- * home, its connection that device's; nothing for an answer given here, or from before Althar kept where.
+ * name it was paired by, or the command line. This window is the workspace's own (`here` none), or one on another computer's
+ * workspace, its connection that device's; nothing for an answer given here, or from before Althar kept where.
  */
 export const answeredElsewhere = (from: AnsweredFrom | undefined, here: ClientIdentity | undefined): string | undefined => {
   if (from === undefined) return undefined

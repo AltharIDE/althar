@@ -50,8 +50,8 @@ import { removeWorktree } from './removal'
 /*
  * Local tasks (ADR-091). A task works either in worktrees of its own, as
  * before, or Local, in each of its repositories' own checkouts here, where
- * the person works. A Local task's workspace is the checkout itself
- * (`workspaces.kind = 'checkout'`): planned, it waits there, `preparing`,
+ * the person works. A Local task's folder is the checkout itself
+ * (`folders.kind = 'checkout'`): planned, it waits there, `preparing`,
  * until its plan starts; then it takes the checkout, which makes its branch
  * there and checks it out, and it holds it until it is settled, when the
  * checkout goes back to the branch it was on. One task holds a checkout at a
@@ -59,7 +59,7 @@ import { removeWorktree } from './removal'
  * the person (`checkout` calls), and never stashes, resets or cleans.
  *
  * Where it works can change until it starts: a plan's choice moves its
- * workspace between a worktree and the checkout as its first step begins, so
+ * folder between a worktree and the checkout as its first step begins, so
  * nothing waits on git while the person decides, and a worktree made for a
  * draft that then starts Local goes, unused.
  *
@@ -70,7 +70,7 @@ import { removeWorktree } from './removal'
  * then (`CheckoutConsent`).
  */
 
-/** A task's workspace in one of its repositories, as Local reads it. */
+/** A task's folder in one of its repositories, as Local reads it. */
 export interface Spot {
   readonly id: string
   readonly projectId: ProjectId
@@ -117,14 +117,14 @@ const SPOT = `
     CASE WHEN w.made_by IS NULL THEN w.kind ELSE 'adopted' END AS kind, w.state, w.path, w.branch, w.branched_at IS NOT NULL AS branched,
     w.base_commit, w.returns_to, w.returned_at, l.path AS repository, b.default_base_ref AS base, b.change_target, w.base_ref, w.toward,
     w.moving_to, w.name AS change
-  FROM workspaces w
+  FROM folders w
   JOIN repository_bindings b ON b.id = w.binding_id
   JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = w.device_id
   JOIN tasks k ON k.id = w.task_id
   JOIN projects p ON p.id = w.project_id
   JOIN threads h ON h.task_id = w.task_id AND h.kind = 'task'`
 
-/** A task's workspaces here that it writes in, in its project's order of repositories. */
+/** A task's folders here that it writes in, in its project's order of repositories. */
 export const spotsOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -134,7 +134,7 @@ export const spotsOf = (taskId: string) =>
       ORDER BY b.created_at, b.rowid`
   })
 
-/** A workspace as it stands now, by its id. */
+/** A folder as it stands now, by its id. */
 const spotById = (id: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -168,7 +168,7 @@ const lockingCheckouts = <A, E, R>(paths: ReadonlyArray<string>, effect: Effect.
     .reduceRight<Effect.Effect<A, E, R>>((inner, key) => checkoutLocks.withLock(key, inner), effect)
 
 /**
- * The checkouts, then the task's folders, held while its workspaces move
+ * The checkouts, then the task's folders, held while its folders move
  * between a worktree and its checkout: a worktree removed for the move,
  * before its row says the task is in the checkout, is never taken for one
  * deleted by hand and brought back meanwhile (bringBack.ts).
@@ -185,10 +185,10 @@ export type AtWork = Effect.Effect<ReadonlySet<string>>
 const nobodyAtWork: AtWork = Effect.succeed(new Set())
 
 const settledState = (state: string) => state === 'done' || state === 'abandoned'
-/** Whether a workspace's task is over: settled, or its project removed. */
+/** Whether a folder's task is over: settled, or its project removed. */
 const overHere = (spot: Spot) => settledState(spot.taskState) || spot.removed === 1
 
-/** Whether a task works Local: any of its workspaces here is its repository's checkout. */
+/** Whether a task works Local: any of its folders here is its repository's checkout. */
 export const worksLocal = (taskId: string) => Effect.map(spotsOf(taskId), (spots) => spots.some((spot) => spot.kind === 'checkout'))
 
 /**
@@ -213,7 +213,7 @@ export const localTasksIn = (projectId: string) =>
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
     const rows = yield* sql<{ taskId: string }>`
-      SELECT DISTINCT task_id FROM workspaces
+      SELECT DISTINCT task_id FROM folders
       WHERE project_id = ${projectId} AND device_id = ${instance.deviceId} AND kind = 'checkout' AND returned_at IS NULL`
     return rows.map((row) => row.taskId)
   })
@@ -257,10 +257,10 @@ const record = (spot: Spot, set: Readonly<Record<string, unknown>>, type: string
     const instance = yield* Instance
     yield* sql.withTransaction(
       Effect.gen(function* () {
-        const revision = yield* change('workspaces', spot.id, set)
+        const revision = yield* change('folders', spot.id, set)
         yield* fact({
           projectId: spot.projectId,
-          aggregateType: 'workspace',
+          aggregateType: 'folder',
           aggregateId: spot.id,
           revision,
           type,
@@ -283,7 +283,7 @@ const taskFolderOf = (spot: Spot) =>
     const instance = yield* Instance
     const config = yield* RuntimeConfig
     const [made] = yield* sql<{ path: string }>`
-      SELECT path FROM workspaces
+      SELECT path FROM folders
       WHERE task_id = ${spot.taskId} AND device_id = ${instance.deviceId} AND id <> ${spot.id}
         AND kind IS NULL AND made_by IS NULL AND state <> 'cleaned'
       ORDER BY created_at, rowid LIMIT 1`
@@ -291,7 +291,7 @@ const taskFolderOf = (spot: Spot) =>
   })
 
 /**
- * A planned Local workspace becomes a worktree of its own, made now from
+ * A planned Local folder becomes a worktree of its own, made now from
  * where the task starts, as one made with the task would be. Set up before
  * its lead's first turn, as any worktree is (Setups.ready).
  */
@@ -314,14 +314,14 @@ export const toWorktree = (spot: Spot) =>
         returnedAt: null,
         setup: null,
       },
-      'workspace.ready',
+      'folder.ready',
       { ...made, worksIn: 'worktree' },
     )
   })
 
 /**
  * A worktree made with a draft that starts Local goes, unused: its folder,
- * and its branch where nothing was committed on it. The workspace is the
+ * and its branch where nothing was committed on it. The folder is the
  * checkout from now on, waiting to be taken.
  */
 export const toCheckout = (spot: Spot) =>
@@ -336,7 +336,7 @@ export const toCheckout = (spot: Spot) =>
       const tip = yield* commitOf(spot.repository, spot.branch).pipe(Effect.option)
       if (Option.isSome(tip) && tip.value === spot.baseCommit) yield* git(spot.repository, 'branch', '-D', spot.branch).pipe(Effect.ignore)
     }
-    yield* record(spot, { kind: 'checkout', state: 'preparing', path: spot.repository, setup: null }, 'workspace.planned', {
+    yield* record(spot, { kind: 'checkout', state: 'preparing', path: spot.repository, setup: null }, 'folder.planned', {
       worksIn: 'checkout',
     })
   })
@@ -357,12 +357,12 @@ export const retarget = (spot: Spot) =>
     if (!moved && baseCommit === spot.baseCommit) return
     yield* git(spot.path, 'reset', '-q', '--keep', baseCommit)
     if (spot.toward !== null) yield* towardHere(spot.repository, spot.toward, remote)
-    yield* record(spot, { baseRef, baseCommit }, 'workspace.retargeted', { baseRef, baseCommit, toward: spot.toward })
+    yield* record(spot, { baseRef, baseCommit }, 'folder.retargeted', { baseRef, baseCommit, toward: spot.toward })
   })
 
 /* ---- Taking a checkout, and giving it back ---- */
 
-/** A repository's checkout as the person was asked about it: the workspace, and what it was on and at. */
+/** A repository's checkout as the person was asked about it: the folder, and what it was on and at. */
 export interface CheckoutSeen {
   readonly spotId: string
   readonly branch: string | null
@@ -414,7 +414,7 @@ const givingBack = (was: Spot, told: (spot: Spot) => boolean, atWork: AtWork) =>
     const returnsTo = yield* returnsToOf(spot)
     const gave = yield* giveBack(spot.repository, spot.branch, returnsTo)
     if ((gave.kind === 'changes' || gave.kind === 'overwrites') && spot.removed === 1) {
-      yield* record(spot, { returnedAt: yield* timestamp }, 'workspace.returned', { to: returnsTo, moved: false, left: true })
+      yield* record(spot, { returnedAt: yield* timestamp }, 'folder.returned', { to: returnsTo, moved: false, left: true })
       return 'left' as const
     }
     if (gave.kind === 'changes' || gave.kind === 'overwrites') {
@@ -429,7 +429,7 @@ const givingBack = (was: Spot, told: (spot: Spot) => boolean, atWork: AtWork) =>
         )
       return 'changes' as const
     }
-    yield* record(spot, { returnedAt: yield* timestamp }, 'workspace.returned', { to: returnsTo, moved: gave.kind === 'moved' })
+    yield* record(spot, { returnedAt: yield* timestamp }, 'folder.returned', { to: returnsTo, moved: gave.kind === 'moved' })
     if (gave.kind === 'back') {
       // What the task made there and didn't commit stays, as files git doesn't track: named, so it isn't lost track of.
       const made = yield* madeHere(spot.id, spot.repository)
@@ -460,7 +460,7 @@ const onOf = (checkout: Checkout) => checkout.branch ?? checkout.head.slice(0, 7
 
 /**
  * Places a task where its plan says, as its first step begins (ADR-091).
- * A worktree: a planned Local workspace becomes one now. Local: a worktree
+ * A worktree: a planned Local folder becomes one now. Local: a worktree
  * made with its draft goes, and it takes each of its repositories' checkouts,
  * unless another task holds one (`taken`; a settled one only until all of it
  * has stopped, `atWork`), or one has changes not committed or is on a branch
@@ -519,7 +519,7 @@ const placing = (
       const was = yield* readCheckout(spot.repository)
       // Taken already, by this task, as Althar stopped before it said so: it is the task's.
       if (was.branch === spot.branch && (yield* branchExists(spot.repository, spot.branch))) {
-        yield* record(spot, { state: 'ready', returnsTo: spot.base ?? 'main', branchedAt: yield* timestamp }, 'workspace.taken')
+        yield* record(spot, { state: 'ready', returnsTo: spot.base ?? 'main', branchedAt: yield* timestamp }, 'folder.taken')
         continue
       }
       const { remote, base } = yield* startOf(spot)
@@ -564,7 +564,7 @@ const placing = (
       yield* record(
         spot,
         { state: 'ready', branch: taken.branch, baseRef, baseCommit: start, returnsTo: taken.returnsTo, branchedAt: yield* timestamp },
-        'workspace.taken',
+        'folder.taken',
         // What git didn't track there as it was taken: the person's, and what the task makes is told from them (`madeHere`).
         { branch: taken.branch, returnsTo: taken.returnsTo, untracked: was.untracked },
       )
@@ -576,12 +576,12 @@ const placing = (
   })
 
 /** The files git didn't track in a checkout as a task took it, as its take kept them; null where it kept none, as before DEV-322. */
-const untrackedAtTake = (workspaceId: string) =>
+const untrackedAtTake = (folderId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const takes = yield* sql<{ payload: string | null }>`
       SELECT payload FROM record_events
-      WHERE aggregate_type = 'workspace' AND aggregate_id = ${workspaceId} AND type IN ('workspace.taken', 'workspace.moved')
+      WHERE aggregate_type = 'folder' AND aggregate_id = ${folderId} AND type IN ('folder.taken', 'folder.moved')
       ORDER BY rowid DESC`
     for (const take of takes) {
       const kept = Schema.decodeUnknownOption(Schema.fromJsonString(TakeKept))(take.payload ?? '')
@@ -596,9 +596,9 @@ const TakeKept = Schema.Struct({ untracked: Schema.Array(Schema.String) })
  * it. Untracked files never hold a task (DEV-322), but its own aren't lost track of: a move to a worktree takes them, and giving
  * the checkout back names those left.
  */
-export const madeHere = (workspaceId: string, path: string) =>
+export const madeHere = (folderId: string, path: string) =>
   Effect.gen(function* () {
-    const before = yield* untrackedAtTake(workspaceId)
+    const before = yield* untrackedAtTake(folderId)
     if (before === null) return []
     const had = new Set(before)
     return (yield* untrackedFiles(path)).filter((file) => !had.has(file))
@@ -608,12 +608,12 @@ export const madeHere = (workspaceId: string, path: string) =>
  * What a task left in its folder that isn't committed: in a worktree of its own, all of it; in the person's checkout, Local,
  * what git tracks and what the task made there, never the files the person has there that git doesn't track (DEV-322).
  */
-export const leftIn = (workspaceId: string, path: string) =>
+export const leftIn = (folderId: string, path: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ kind: string | null }>`SELECT kind FROM workspaces WHERE id = ${workspaceId}`
+    const [row] = yield* sql<{ kind: string | null }>`SELECT kind FROM folders WHERE id = ${folderId}`
     if (row?.kind !== 'checkout') return yield* uncommittedFiles(path)
-    return [...new Set([...(yield* changedFiles(path)), ...(yield* madeHere(workspaceId, path))])].toSorted()
+    return [...new Set([...(yield* changedFiles(path)), ...(yield* madeHere(folderId, path))])].toSorted()
   })
 
 /** Whether a task's worktree has seen work: anything committed on its branch past where it started. */
@@ -629,7 +629,7 @@ export const checkoutsHeld = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const instance = yield* Instance
   const [one] = yield* sql<{ id: string }>`
-    SELECT id FROM workspaces WHERE device_id = ${instance.deviceId} AND kind = 'checkout' AND returned_at IS NULL LIMIT 1`
+    SELECT id FROM folders WHERE device_id = ${instance.deviceId} AND kind = 'checkout' AND returned_at IS NULL LIMIT 1`
   return one !== undefined
 })
 
@@ -656,7 +656,7 @@ export const reopenedSpot = (spot: Spot, when = 'when it was settled') =>
     for (let n = 2; existsSync(worktree); n += 1) worktree = `${join(folder, spot.bindingSlug)}-${n}`
     yield* git(spot.repository, 'worktree', 'prune')
     yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
-    yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, setup: null }, 'workspace.restored', {
+    yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, setup: null }, 'folder.restored', {
       worksIn: 'worktree',
     })
     yield* say(spot, `${spot.name}: carries on in a worktree`, `On ${spot.branch}, as your checkout went back ${when}.`)
@@ -686,7 +686,7 @@ export const placeBroughtBack = (taskId: string) =>
           const spot = yield* spotById(was.id)
           if (spot === null || !back(spot)) continue
           if ((yield* currentBranch(spot.repository)) === spot.branch) {
-            yield* record(spot, { returnedAt: null }, 'workspace.taken', { branch: spot.branch, broughtBack: true })
+            yield* record(spot, { returnedAt: null }, 'folder.taken', { branch: spot.branch, broughtBack: true })
             continue
           }
           yield* reopenedSpot(spot, 'when the project was removed')
@@ -721,7 +721,7 @@ export const foldersBackFor = (threadId: string, actorId: ActorId) =>
  * Every Local rule stays: Althar never switches a checkout with changes not
  * committed, never switches it off a branch of the person's own without
  * asking, and never stashes, resets or cleans it. What holds a move is kept
- * on the workspace (`moving_to`), said once, and tried again as the task's
+ * on the folder (`moving_to`), said once, and tried again as the task's
  * lead finishes each turn, until the person calls it off.
  */
 
@@ -737,7 +737,7 @@ export interface MoveConsent {
   readonly head: string
 }
 
-/** The workspaces of one change of a task: the one named, else its first. */
+/** The folders of one change of a task: the one named, else its first. */
 const changeSpots = (taskId: string, change: string | null) =>
   Effect.map(spotsOf(taskId), (spots) =>
     spots.filter((spot) => spot.state !== 'away' && spot.state !== 'cleaned' && (spot.change ?? null) === change),
@@ -752,14 +752,14 @@ const holdMove = (spot: Spot, to: 'worktree' | 'checkout' | null, why?: string, 
       const sql = yield* SqlClient.SqlClient
       const [last] = yield* sql<{ why: string | null; head: string | null }>`
         SELECT json_extract(payload, '$.why') AS why, json_extract(payload, '$.seen.head') AS head FROM record_events
-        WHERE aggregate_type = 'workspace' AND aggregate_id = ${spot.id} AND type = 'workspace.move_waits'
+        WHERE aggregate_type = 'folder' AND aggregate_id = ${spot.id} AND type = 'folder.move_waits'
         ORDER BY rowid DESC LIMIT 1`
       if (last !== undefined && last.why === (why ?? null) && last.head === (seen?.head ?? null)) return
     }
     yield* record(
       spot,
       { movingTo: to },
-      to === null ? 'workspace.move_dropped' : 'workspace.move_waits',
+      to === null ? 'folder.move_dropped' : 'folder.move_waits',
       to === null ? {} : { to, why, ...(seen === undefined ? {} : { seen }) },
     )
     if (to !== null && why !== undefined && seen === undefined) yield* say(spot, why)
@@ -885,7 +885,7 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
           yield* record(
             spot,
             { kind: 'checkout', path: spot.repository, returnsTo, returnedAt: null, movingTo: null, setup: null },
-            'workspace.moved',
+            'folder.moved',
             // What git didn't track there as it was taken: the person's (`madeHere`).
             { to: 'checkout', from: spot.path, returnsTo, untracked: was.untracked },
           )
@@ -950,7 +950,7 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
           yield* record(
             spot,
             { kind: null, path: worktree, returnsTo: null, returnedAt: null, movingTo: null, setup: null },
-            'workspace.moved',
+            'folder.moved',
             { to: 'worktree', path: worktree, gave: gave.kind },
           )
           const came =
@@ -985,6 +985,6 @@ export const movesWaiting = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const instance = yield* Instance
   return yield* sql<{ taskId: string; movingTo: 'worktree' | 'checkout'; change: string | null }>`
-    SELECT DISTINCT w.task_id, w.moving_to, w.name AS change FROM workspaces w JOIN tasks k ON k.id = w.task_id
+    SELECT DISTINCT w.task_id, w.moving_to, w.name AS change FROM folders w JOIN tasks k ON k.id = w.task_id
     WHERE w.device_id = ${instance.deviceId} AND w.moving_to IS NOT NULL AND k.state IN ('open', 'done')`
 })

@@ -50,12 +50,12 @@ const branchOff = (working: string, branch = RELEASE) => {
   return git(working, 'rev-parse', branch)
 }
 
-/** The task's workspaces as the store has them. */
-const workspacesOf = (taskId: string) =>
+/** The task's folders as the store has them. */
+const foldersOf = (taskId: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
     (sql) => sql<{ path: string; baseRef: string; baseCommit: string | null; toward: string | null }>`
-      SELECT path, base_ref, base_commit, toward FROM workspaces WHERE task_id = ${taskId}`,
+      SELECT path, base_ref, base_commit, toward FROM folders WHERE task_id = ${taskId}`,
   )
 
 const opened = (path: string) =>
@@ -106,16 +106,16 @@ describe('a project working toward a release branch', () => {
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
       const taskId = ready?.taskId ?? ''
       assert.strictEqual(ready?.toward, RELEASE)
-      const [workspace] = yield* workspacesOf(taskId)
-      assert.deepInclude(workspace, { toward: RELEASE, baseCommit: release })
+      const [folder] = yield* foldersOf(taskId)
+      assert.deepInclude(folder, { toward: RELEASE, baseCommit: release })
       // Its pull request goes into the release branch, not main.
       assert.strictEqual(github.changes[0]?.target, RELEASE)
       // Its lead's git never pushes straight onto the branch its work goes into, as it never does onto main (ADR-071).
       if (guardHolds) {
-        const started = launches.findLast((one) => one.cwd === workspace?.path)
+        const started = launches.findLast((one) => one.cwd === folder?.path)
         assert.include(started?.env.ALTHAR_TOWARD_BRANCHES?.split(' ') ?? [], RELEASE)
         const pushed = spawnSync('git', ['push', bare, `HEAD:refs/heads/${RELEASE}`], {
-          cwd: workspace?.path ?? '',
+          cwd: folder?.path ?? '',
           // As a lead's shell has it: the guard's entry of git's config goes after the signed-out ones.
           env: { ...process.env, ...withoutSignIns(mkdtempSync(join(tmpdir(), 'althar-signed-out-'))), ...started?.env },
           encoding: 'utf8',
@@ -160,7 +160,7 @@ describe('a project working toward a release branch', () => {
       yield* projects.setRepository({ projectId, repositoryId, workToward: 'main' })
       assert.isNull((yield* projects.repositories(projectId))[0]?.workToward)
       const task = yield* drafted(projectId, 'Fix the login')
-      assert.deepInclude((yield* workspacesOf(task.taskId))[0], { toward: null, baseRef: 'main' })
+      assert.deepInclude((yield* foldersOf(task.taskId))[0], { toward: null, baseRef: 'main' })
     }).pipe(Effect.provide(planning()))
   })
 })
@@ -174,8 +174,8 @@ describe('one task pointed at another branch', () => {
       const { projectId } = yield* opened(root)
       const toward = yield* drafted(projectId, 'Fix the release', { toward: RELEASE })
       const plain = yield* drafted(projectId, 'Fix the login')
-      const [first] = yield* workspacesOf(toward.taskId)
-      const [second] = yield* workspacesOf(plain.taskId)
+      const [first] = yield* foldersOf(toward.taskId)
+      const [second] = yield* foldersOf(plain.taskId)
       assert.deepInclude(first, { toward: RELEASE, baseCommit: release })
       assert.strictEqual(git(first?.path ?? '', 'rev-parse', 'HEAD'), release)
       assert.deepInclude(second, { toward: null, baseCommit: main })
@@ -184,9 +184,9 @@ describe('one task pointed at another branch', () => {
 
       // Pointed at the release branch on its plan card: its worktree goes there, unused, as its first step begins.
       yield* setToward(plain.taskId, RELEASE)
-      assert.strictEqual((yield* workspacesOf(plain.taskId))[0]?.toward, RELEASE)
+      assert.strictEqual((yield* foldersOf(plain.taskId))[0]?.toward, RELEASE)
       assert.deepStrictEqual(yield* place(plain.taskId, 'worktree'), { kind: 'ready' })
-      const [moved] = yield* workspacesOf(plain.taskId)
+      const [moved] = yield* foldersOf(plain.taskId)
       assert.deepInclude(moved, { baseRef: RELEASE, baseCommit: release })
       assert.strictEqual(git(moved?.path ?? '', 'rev-parse', 'HEAD'), release)
       assert.strictEqual(git(moved?.path ?? '', 'branch', '--show-current'), (yield* spotsOf(plain.taskId))[0]?.branch)
@@ -194,7 +194,7 @@ describe('one task pointed at another branch', () => {
       // A branch nobody has isn't one to work toward: nothing changes.
       const refused = yield* Effect.flip(setToward(toward.taskId, 'release/9.9.9'))
       assert.strictEqual(refused._tag, 'BranchNotFound')
-      assert.strictEqual((yield* workspacesOf(toward.taskId))[0]?.toward, RELEASE)
+      assert.strictEqual((yield* foldersOf(toward.taskId))[0]?.toward, RELEASE)
       const unknown = yield* Effect.flip(drafted(projectId, 'Fix nothing', { toward: 'release/9.9.9' }))
       assert.strictEqual(unknown._tag, 'BranchNotFound')
     }).pipe(Effect.provide(planning()))
@@ -235,7 +235,7 @@ describe('one task pointed at another branch', () => {
       )
       rmSync(join(root, 'util.ts'))
       yield* changes.retarget(task.taskId, RELEASE, null)
-      assert.deepInclude((yield* workspacesOf(task.taskId))[0], { toward: RELEASE, baseCommit: release })
+      assert.deepInclude((yield* foldersOf(task.taskId))[0], { toward: RELEASE, baseCommit: release })
       assert.strictEqual(git(root, 'rev-parse', 'HEAD'), release)
       assert.strictEqual(git(root, 'status', '--porcelain'), '?? notes.txt')
     }).pipe(Effect.provide(planning()))
@@ -323,7 +323,7 @@ describe('a fork whose work goes upstream, toward a release branch there', () =>
       yield* projects.setRepository({ projectId, repositoryId, changeTarget: 'upstream', workToward: RELEASE })
       yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
-      assert.deepInclude((yield* workspacesOf(ready?.taskId ?? ''))[0], { toward: RELEASE, baseCommit: release })
+      assert.deepInclude((yield* foldersOf(ready?.taskId ?? ''))[0], { toward: RELEASE, baseCommit: release })
       assert.strictEqual(ready?.change?.url, 'https://github.com/meridian/api/pull/1')
       assert.strictEqual(github.changes[0]?.target, RELEASE)
       assert.strictEqual(github.forkOf(1), 'you/api')

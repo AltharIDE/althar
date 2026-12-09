@@ -22,7 +22,7 @@ export const answer = <C extends keyof Asks>(channel: C, handler: Answering<C>) 
 
 /**
  * Answers what a window asks on `channel` only where its home is this computer's, as `onThisComputer` says of its web
- * contents' id; a window on another home is told this computer's files, previews and credentials aren't its (policy.ts).
+ * contents' id; a window on another workspace is told this computer's files, previews and credentials aren't its (policy.ts).
  */
 export const answerLocal = <C extends keyof Asks>(onThisComputer: (id: number) => boolean, channel: C, handler: Answering<C>) =>
   answer(channel, (event, ...args) => {

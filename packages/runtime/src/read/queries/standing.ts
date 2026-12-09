@@ -17,10 +17,10 @@ import { SqlClient, type SqlError } from 'effect/sql'
 import { errandRecords } from '../../connections/errands/errands'
 import { carriesMerge, errandCardLines } from '../../connections/errands/errandWords'
 import { externalWaitOf } from '../../workflow/runs/externalWaits'
-import { homeOnlyOf, workerRequirementFields } from '../../agents/installs/workerRequirements'
+import { workspaceOnlyOf, workerRequirementFields } from '../../agents/installs/workerRequirements'
 import { noteUnsure, nowFor } from '../../kit/git/standsOn'
 import { Busy } from '../../workflow/busy/busy'
-import { enrolledName } from '../../workspace/workers/homeWorkers'
+import { enrolledName } from '../../workspace/workers/workspaceWorkers'
 import { unstartedIn } from '../../workspace/tasks/waits'
 import { placedOn } from '../../store/plans/placedOn'
 import { refusalWords } from '../../store/tools/toolRefusal'
@@ -51,6 +51,7 @@ import { Sessions } from '../../sessions/sessions'
 import { teamLeadsOf } from '../../sessions/teamLead'
 import { stopSaid, suspendedOf } from '../../workflow/tasks/stopSaid'
 import { contentOf, type ItemContent } from '../../store/threads/itemContent'
+import { shownOfMessage } from '../../store/threads/threads'
 import { placeOf, type PlacesRead, ReadAt, SHOWN_BRANCH, type QueriesKit, type Store, WorktreeDetails } from './kit'
 
 /*
@@ -186,7 +187,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
    * What a task with work waiting says it waits for. None while one of its own agents is starting or in a turn: the task is at
    * work, and what else of it waits (a helper, say) goes on beside that. Else the count and holders are every agent at
    * work here, those on workers left out, as the load peek counts them. Held back for now, it says why. Waiting for the
-   * home's worker its plan placed it on, what holds it is the tasks at work there, against that worker's own number, by
+   * workspace's worker its plan placed it on, what holds it is the tasks at work there, against that worker's own number, by
    * the worker's name.
    */
   const queuedNow = (taskId: string) =>
@@ -426,11 +427,11 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           -- A turn of its lead or reviewer that waits for a place.
           (SELECT count(*) FROM threads h WHERE h.task_id = k.id AND h.waits_for_place IS NOT NULL) AS turn_waits,
           -- Whether it works Local, in its repositories' own checkouts here (ADR-091).
-          (SELECT count(*) FROM workspaces lw WHERE lw.task_id = k.id AND lw.device_id = ${instance.deviceId} AND lw.kind = 'checkout')
+          (SELECT count(*) FROM folders lw WHERE lw.task_id = k.id AND lw.device_id = ${instance.deviceId} AND lw.kind = 'checkout')
             AS local,
           k.shelf, k.artifact_chat, k.artifact_canvas_id,
           -- The branch its work goes into, where it isn't the default (ADR-093): its first repository's that says one.
-          (SELECT tw.toward FROM workspaces tw JOIN repository_bindings tb ON tb.id = tw.binding_id
+          (SELECT tw.toward FROM folders tw JOIN repository_bindings tb ON tb.id = tw.binding_id
             WHERE tw.task_id = k.id AND tw.device_id = ${instance.deviceId} AND tw.toward IS NOT NULL
             ORDER BY tb.created_at, tb.rowid LIMIT 1) AS toward,
           -- The task a lead started it from, where one did (ADR-097): its card says "started by" it.
@@ -462,7 +463,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
             WHERE h.task_id = k.id AND s.state = 'starting') AS starting
         FROM tasks k
         JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-        LEFT JOIN workspaces w ON w.id = (SELECT f.id FROM workspaces f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
+        LEFT JOIN folders w ON w.id = (SELECT f.id FROM folders f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
         -- Its plan; discarded before it began, the one it was discarded with, which discarding declined: its card keeps it.
         LEFT JOIN task_plans p ON p.id = (
           SELECT id FROM task_plans
@@ -595,7 +596,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       const afterMerge = yield* afterMergeOf(taskId)
       // How many changes it holds: its own worktrees, each a change's, those whose folder went included.
       const [counted] = yield* sql<{ n: number }>`
-        SELECT count(*) AS n FROM workspaces WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL
+        SELECT count(*) AS n FROM folders WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL
           AND state NOT IN ('failed', 'preparing')`
       const changeCount = counted?.n ?? 0
       // Someone else's pull request it reviews (DEV-96); and whether a draft of its review waits for the person.
@@ -634,7 +635,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           : {
               at: lastSaid.createdAt,
               by: lastSaid.kind === 'user_message' ? ('person' as const) : ('lead' as const),
-              said: (lastSaid.text ?? '').trim().split('\n')[0]?.slice(0, 200) ?? '',
+              said: shownOfMessage(lastSaid.text ?? '').slice(0, 200),
             }
       // An aside's answer: its lead's latest report, unless the person asked it more since, when it is what its lead said
       // after they last did. Words its lead adds after reporting, with nothing asked between, only acknowledge the report.
@@ -654,7 +655,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         task.shelf !== 'scratch'
           ? undefined
           : askedSince || reported === ''
-            ? (since?.text ?? '').trim().split('\n')[0]?.slice(0, 400) || (reported === '' ? undefined : reported)
+            ? shownOfMessage(since?.text ?? '') || (reported === '' ? undefined : reported)
             : reported
       // An aside opened with + whose person hasn't said anything in it yet: its lead waits for their first words.
       const [unsaid] =
@@ -668,7 +669,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           : []
       // Where each stands, by its latest pull request, for the card's one sentence and its marks: none yet, not shipped.
       const named = yield* sql<{ id: string; name: string | null; branch: string }>`
-        SELECT id, name, branch FROM workspaces WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL
+        SELECT id, name, branch FROM folders WHERE task_id = ${taskId} AND access = 'write' AND reviewing IS NULL
           AND state NOT IN ('failed', 'preparing') ORDER BY created_at, rowid`
       const marks =
         new Set(named.map((one) => one.name ?? '')).size < 2
@@ -905,9 +906,9 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                 ...(task.planState === 'proposed' && config.workers !== undefined
                   ? yield* workerRequirementFields(
                       taskId,
-                      homeOnlyOf({
+                      workspaceOnlyOf({
                         here: field(parameters, 'here') === true,
-                        homeOnly: ((one) => (typeof one === 'boolean' ? one : undefined))(field(parameters, 'homeOnly')),
+                        workspaceOnly: ((one) => (typeof one === 'boolean' ? one : undefined))(field(parameters, 'workspaceOnly')),
                       }),
                       field(parameters, 'reads') === true,
                     )
@@ -1071,7 +1072,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         // Not looked at for a conflict, whatever its host says: why, beside Look again.
         ...(round?.state === 'unchecked' ? { conflictUnchecked: round.why } : {}),
         // Its lead's work on its worker that couldn't go up, and why, beside Try again: nothing of it ships or merges until it does.
-        ...(unpushed === undefined ? {} : { notHome: refusalWords(unpushed) }),
+        ...(unpushed === undefined ? {} : { notInWorkspace: refusalWords(unpushed) }),
         // When the person kept it, whatever it reads as: its kept row says when, and a saved card is checked by it.
         ...(task.keptAt === null ? {} : { keptAt: task.keptAt }),
         ...(task.state === 'abandoned' ? { discarded: true as const } : {}),

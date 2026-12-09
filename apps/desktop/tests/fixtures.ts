@@ -44,16 +44,17 @@ import type {
   Unfurl,
   WatchEvent,
   ConnectionInfo,
-  HomeFolders,
+  WorkspaceFolders,
 } from '@althar/contracts'
-import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
+import { API_VERSION, Api, workspaceLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
 import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/preferences/appPreferences'
 import { type Client, type ProjectRulesChange, refusedHere } from '../src/renderer/data/client'
 import { withChange } from '../src/renderer/features/rules/useRules'
 import type { Host, PagesHost } from '../src/renderer/data/Services'
-import type { HomeState, HomesHost } from '../src/homes/homes'
+import type { WorkspaceState, WorkspacesHost } from '../src/workspaces/workspaces'
+import { ofTheLogs, storeWorkspaceOf } from './storeWorkspace'
 
 /* What the runtime would say, as plain values, and a client that says it. */
 
@@ -163,7 +164,7 @@ export const withoutOpenCode: ReadonlyArray<AgentStatus> = agents.map((agent) =>
   agent.id === 'opencode' ? { ...agent, installed: false, signIn: 'unknown', accounts: [usual('acc_opencode', 'unknown')] } : agent,
 )
 
-export const status: Status = { apiVersion: 1, appVersion: '0.0.0', agents }
+export const status: Status = { apiVersion: API_VERSION, appVersion: '0.0.0', agents }
 
 export const efforts = (...names: ReadonlyArray<string>) => names.map((name) => ({ id: name.toLowerCase().replace(' ', '-'), name }))
 
@@ -814,7 +815,7 @@ export const automationView = (overrides: Partial<HeardAutomationView> = {}): He
 
 type TaskCardContent = Extract<ThreadItem, { kind: 'task' }>['content']
 
-/** The home with the one project, nothing running and nothing waiting, looked at the day before. */
+/** The workspace with the one project, nothing running and nothing waiting, looked at the day before. */
 export const home = (overrides: Partial<HomeSnapshot> = {}): HomeSnapshot => ({
   cursor: 1,
   looked: '2026-10-06T18:00:00.000Z',
@@ -1123,13 +1124,62 @@ const callsOnDemand = (given: Partial<Client>): Client => {
 }
 
 /**
+ * A thread read as a workspace reads it: an item read again with the same words keeps the id and place it was first read with,
+ * and its items are in their order. A fixture made afresh for each read (`vi.fn(async () => thread())`) numbers its
+ * items anew each time, and one made once beside them has a number from before theirs, as no workspace does; the window's
+ * store, which reads a thread's items beside the screen's own reads and puts them in their order, would take them for
+ * other items, or put them elsewhere. Only the fixtures' own numbers (`i1`, `i2`…) are kept so: an id a test names stays
+ * as it is, in its place. The client's read passes each call to the one the test gave, its answers one at a time
+ * (`mockResolvedValueOnce`) too, and keeps what it answers; what a test makes the client's read answer later
+ * (`vi.mocked(client.getThread).mockImplementation`) answers as it says.
+ */
+const keepItemIds = (client: Client) => {
+  const first = new Map<string, Pick<ThreadItem, 'id' | 'sequence'>>()
+  const kept = (read: unknown) => {
+    if (typeof read !== 'object' || read === null || !('items' in read) || !('threadId' in read) || !Array.isArray(read.items)) return read
+    const seen = new Map<string, number>()
+    let renumbered = false
+    let last = Number.NEGATIVE_INFINITY
+    const items = (read.items as ReadonlyArray<ThreadItem>).map((item) => {
+      // One a test names is itself; a fixture's own number, by its words without the times in them, which a fixture
+      // works out from now, as when a plan starts. The same words twice in one read are two items.
+      const named = !/^i\d+$/.test(item.id)
+      const words = `${String(read.threadId)} ${item.kind} ${item.agentId} ${JSON.stringify(item.content).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'then')}`
+      const times = named ? 0 : (seen.get(words) ?? 0) + 1
+      if (!named) seen.set(words, times)
+      const key = named ? `${String(read.threadId)} ${item.id}` : `${words} ${times}`
+      let was = first.get(key)
+      if (was === undefined) {
+        // First read, after the one before it in the read.
+        was = { id: item.id, sequence: item.sequence > last ? item.sequence : last + 1 }
+        first.set(key, was)
+      }
+      last = Math.max(last, was.sequence)
+      if (was.id === item.id && was.sequence === item.sequence) return item
+      renumbered = true
+      return { ...item, id: was.id, sequence: was.sequence }
+    })
+    return renumbered ? { ...read, items } : read
+  }
+  for (const name of ['getThread', 'getCoordinator'] as const) {
+    const given = client[name] as (...args: ReadonlyArray<unknown>) => Promise<unknown>
+    Reflect.set(
+      client,
+      name,
+      vi.fn(async (...args: ReadonlyArray<unknown>) => kept(await given(...args))),
+    )
+  }
+}
+
+/**
  * A client whose calls resolve with the fixtures, or with nothing where there are none, and whose watch the test
  * drives with `emit`.
  */
 export const fakeClient = (overrides: Partial<Client> = {}) => {
   const listeners = new Set<(event: WatchEvent) => void>()
-  const watching: Array<number | import('@althar/contracts').FeedPosition | undefined> = []
+  const watching: Array<import('@althar/contracts').FeedPositions | undefined> = []
   const starts = new Set<() => void>()
+  const logs = storeWorkspaceOf(() => client)
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
     status: vi.fn(async () => status),
@@ -1137,7 +1187,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     openProject: vi.fn(async () => project),
     readFolder: vi.fn(async () => ({ kind: 'repository' as const, name: 'kestrel', repositories: [], project: null })),
     lookElsewhere: vi.fn(async () => ({ worktrees: [], setups: [], conversations: [] })),
-    findHomeFolders: vi.fn(async () => homeFolders),
+    findWorkspaceFolders: vi.fn(async () => workspaceFolders),
     getMachine: vi.fn(async () => ({
       system: 'Ubuntu 24.04.1 LTS',
       cores: 8,
@@ -1181,12 +1231,6 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     createTask: vi.fn(async () => task),
     getThread: vi.fn(async () => snapshot()),
     getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => ({ ...items.says('Read again'), id: itemId })),
-    // Each as `getThreadItem` reads it, whatever a test makes that do.
-    getThreadItems: vi.fn(async (threadId: string, itemIds: Iterable<string>) => {
-      const ids = [...itemIds]
-      const read = await Promise.all(ids.map((id) => client.getThreadItem({ threadId, itemId: id })))
-      return new Map(ids.map((id, at) => [id, read[at] ?? null]))
-    }),
     behind: (start) => start(),
     readOutput: vi.fn(async () => ({ text: ' ✓ charges/limit (14)\n ✓ refunds/router (38)\n', dropped: 0 })),
     readBackgroundOutput: vi.fn(async () => ({ text: 'VITE ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n', dropped: 0 })),
@@ -1220,7 +1264,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
-    getOlderSettled: vi.fn(async () => []),
+    getOlderSettled: vi.fn(async () => ({ tasks: [] })),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),
     listEditors: vi.fn(async () => [
@@ -1412,24 +1456,34 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     keepRunnable: vi.fn(async () => ({ id: 'rnbl_kept' })),
     getRepositoryScripts: vi.fn(async () => scripts),
     getRunnableRefs: vi.fn(async () => []),
-    watch: (listener, since, onWatching) => {
-      watching.push(since)
-      listeners.add(listener)
-      // A watch is listening from the moment it starts, as the runtime's stream does once it is open.
+    // What happens now, apart from the logs: listening from the moment it starts, as the runtime's stream does once open.
+    watchLive: (listener, onWatching) => {
+      watching.push(undefined)
+      listeners.add(listener as (event: WatchEvent) => void)
       if (onWatching !== undefined) {
         starts.add(onWatching)
         onWatching()
       }
       return () => {
-        listeners.delete(listener)
+        listeners.delete(listener as (event: WatchEvent) => void)
         if (onWatching !== undefined) starts.delete(onWatching)
       }
     },
+    // The workspace its store reads: the reads above, and the logs the test emits.
+    workspace: logs.workspace,
     ...overrides,
   })
+  keepItemIds(client)
   return {
     client,
-    emit: (event: WatchEvent) => listeners.forEach((listener) => listener(event)),
+    /** A change of the logs goes to the store, which the feed hears as it does; what happens now, to `watchLive`. */
+    emit: (event: WatchEvent) => (ofTheLogs(event) ? logs.emit(event) : listeners.forEach((listener) => listener(event))),
+    /** A card's change sent with the card and its project, as a workspace that sends objects does: nothing is read again. */
+    emitMoved: logs.emitMoved,
+    /** An item's change sent with the item, as a workspace that sends objects does: nothing is read again. */
+    emitItem: logs.emitItem,
+    /** Where the workspace's order stands, which each read and change emitted is at. */
+    cursor: logs.cursor,
     /** The watch broke and started again, as after the runtime restarted: it listens again from now. */
     rewatch: () => starts.forEach((start) => start()),
     listeners,
@@ -1581,6 +1635,9 @@ export const changed = (
 ): WatchEvent => ({
   _tag: 'Changed',
   cursor: 20,
+  log: projectId ?? `home_${'1'.repeat(32)}`,
+  sequence: 20,
+  checkpoint: '2'.repeat(32),
   aggregateType,
   aggregateId,
   projectId,
@@ -1606,18 +1663,28 @@ export const streamed = (
 })
 
 /**
- * A window on a Linux home of its own, reached over SSH (studio): main's word for the window's home, and the
- * connection the window has to it, with the calls a home says it may make today, which don't take workers out.
+ * A window on a Linux workspace of its own, reached over SSH (studio): main's word for the window's workspace, and the
+ * connection the window has to it, with the calls a workspace says it may make today, which don't take workers out.
  */
-export const onLinuxHome = (name = 'studio') => {
-  const home = { id: `remote_${'5'.repeat(32)}`, name, homeId: `home_${'6'.repeat(32)}`, ssh: { target: name } }
-  const identity = { homeId: home.homeId, actorId: `act_${'7'.repeat(32)}`, deviceId: `dev_${'8'.repeat(32)}`, role: 'socket' as const }
-  const state: HomeState = { current: { kind: 'ssh', home }, connection: 'connected', identity }
+export const onLinuxWorkspace = (name = 'studio') => {
+  const workspace = { id: `remote_${'5'.repeat(32)}`, name, workspaceId: `home_${'6'.repeat(32)}`, ssh: { target: name } }
+  const identity = {
+    workspaceId: workspace.workspaceId,
+    actorId: `act_${'7'.repeat(32)}`,
+    deviceId: `dev_${'8'.repeat(32)}`,
+    role: 'socket' as const,
+  }
+  const state: WorkspaceState = { current: { kind: 'ssh', workspace }, connection: 'connected', identity }
   const off = () => () => undefined
-  const homes: HomesHost = {
+  const workspaces: WorkspacesHost = {
     state: vi.fn(async () => state),
-    list: vi.fn(async () => [home]),
-    overview: vi.fn(async () => ({ homes: [home], windows: { [home.homeId]: 'connected' as const }, projects: {}, opened: {} })),
+    list: vi.fn(async () => [workspace]),
+    overview: vi.fn(async () => ({
+      workspaces: [workspace],
+      windows: { [workspace.workspaceId]: 'connected' as const },
+      projects: {},
+      opened: {},
+    })),
     inspect: vi.fn(async () => Promise.reject(new Error('Not in this test'))),
     connect: vi.fn(async () => undefined),
     save: vi.fn(async () => undefined),
@@ -1642,32 +1709,32 @@ export const onLinuxHome = (name = 'studio') => {
     openInEditor: vi.fn(async () => true),
   }
   return {
-    homes,
+    workspaces,
     connection: {
       identity,
       hostDeviceId: identity.deviceId,
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: 'test',
-      position: { homeId: home.homeId, cursor: 0, checkpoint: null },
+      positions: { workspaceId: workspace.workspaceId, logs: [{ log: workspace.workspaceId, sequence: 0, checkpoint: null }] },
       calls: SOCKET_CALLS,
     },
   }
 }
 
 /**
- * A window's connection to a home on another computer, with the calls the
- * home says it may make: today's, by default; none said, as a home from
- * before it said, where `calls` is null. `has` is every call the home has,
- * where it says: fewer than the window knows, for a home of an older release.
+ * A window's connection to a workspace on another computer, with the calls the
+ * workspace says it may make: today's, by default; none said, as a workspace from
+ * before it said, where `calls` is null. `has` is every call the workspace has,
+ * where it says: fewer than the window knows, for a workspace of an older release.
  */
 export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CALLS, has?: ReadonlyArray<string>): ConnectionInfo => {
-  const homeId = `home_${'1'.repeat(32)}`
+  const workspaceId = `home_${'1'.repeat(32)}`
   return {
-    identity: { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' },
+    identity: { workspaceId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' },
     hostDeviceId: `dev_${'3'.repeat(32)}`,
-    apiVersion: 1,
+    apiVersion: API_VERSION,
     appVersion: 'fixture',
-    position: { homeId, cursor: 0, checkpoint: null },
+    positions: { workspaceId, logs: [{ log: workspaceId, sequence: 0, checkpoint: null }] },
     ...(calls === null ? {} : { calls }),
     ...(has === undefined ? {} : { has }),
   }
@@ -1677,23 +1744,29 @@ export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CA
 const API_TAGS: ReadonlySet<string> = new Set(Api.requests.keys())
 
 /**
- * A fake client as a window on another computer's home has it: each call the home doesn't list for this connection is
- * refused, as the real client refuses it (`refusedHere`, or `homeLacks` for one a home of an older release doesn't have),
+ * A fake client as a window on another computer's workspace has it: each call the workspace doesn't list for this connection is
+ * refused, as the real client refuses it (`refusedHere`, or `workspaceLacks` for one a workspace of an older release doesn't have),
  * so a screen meets what that window meets. Every call the API has, as the fake makes a call only when it is first read.
  */
-export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArray<string> = SOCKET_CALLS, has?: ReadonlyArray<string>) => {
+export const onWorkspaceWindow = (
+  overrides: Partial<Client> = {},
+  calls: ReadonlyArray<string> = SOCKET_CALLS,
+  has?: ReadonlyArray<string>,
+) => {
   const fake = fakeClient({ ...overrides, connection: remoteConnection(calls, has) })
   const client = fake.client as unknown as Record<string, unknown>
   for (const tag of API_TAGS) {
     const lacks = has !== undefined && !has.includes(tag) && socketCanCall(tag)
     if (calls.includes(tag) && !lacks) continue
-    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(lacks ? homeLacks(tag) : refusedHere(tag)))
+    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () =>
+      Promise.reject(lacks ? workspaceLacks(tag) : refusedHere(tag)),
+    )
   }
   return fake
 }
 
-/** What a home on another computer finds where its person keeps code, and where new code goes there. */
-export const homeFolders: HomeFolders = {
+/** What a workspace on another computer finds where its person keeps code, and where new code goes there. */
+export const workspaceFolders: WorkspaceFolders = {
   lookedIn: ['~/code'],
   repositories: [
     { grant: 'grant_site', name: 'site', where: '~/code/site', branch: 'main', worked: 1_700_000_000_000 },

@@ -34,17 +34,17 @@ export const windowOptions = (platform: NodeJS.Platform, icon: NativeImage, dark
 })
 
 /** The menu off a Mac: accelerators without a bar; null on macOS, which keeps the system's own menu bar. */
-export const appMenu = (platform: NodeJS.Platform, dev: boolean, homes?: () => void): MenuItemConstructorOptions[] | null =>
+export const appMenu = (platform: NodeJS.Platform, dev: boolean, workspaces?: () => void): MenuItemConstructorOptions[] | null =>
   platform === 'darwin'
     ? null
     : [
         {
           label: 'File',
           submenu: [
-            ...(homes === undefined
+            ...(workspaces === undefined
               ? []
               : [
-                  { id: 'homes', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: homes },
+                  { id: 'workspaces', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: workspaces },
                   { type: 'separator' as const },
                 ]),
             { role: 'quit' },

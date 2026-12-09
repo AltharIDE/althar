@@ -411,7 +411,7 @@ describe('hold_task and restart_task', () => {
       assert.match(yield* callTool(c.access, 'settle_task', { task: task.slug, how: 'done' }), /is discarded: restart it first/)
       assert.match(yield* callTool(c.access, 'hold_task', { task: task.slug }), /has no plan waiting to start/)
       const sql = yield* SqlClient.SqlClient
-      const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
       if (folder !== undefined) assert.isTrue(existsSync(folder.path), 'discarding keeps its worktree')
 
       yield* c.turn('bring retry checkout back')
@@ -463,12 +463,12 @@ describe('settle_task', () => {
       // prototype ending on its branch, and its commits stay held, Ship there when it is opened.
       const sql = yield* SqlClient.SqlClient
       const at = new Date().toISOString()
-      yield* sql`UPDATE workspaces SET held_at = ${at} WHERE task_id = ${change.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${at} WHERE task_id = ${change.taskId}`
       assert.match(yield* callTool(c.access, 'settle_task', { task: change.slug, how: 'keep' }), /^Kept .* for later/)
       assert.isNotNull((yield* standing(change.taskId))?.keptAt)
-      const held = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${change.taskId}`
+      const held = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${change.taskId}`
       assert.isTrue(held.length > 0 && held.every((one) => one.heldAt === at))
-      yield* sql`UPDATE workspaces SET held_at = NULL WHERE task_id = ${change.taskId}`
+      yield* sql`UPDATE folders SET held_at = NULL WHERE task_id = ${change.taskId}`
       yield* until(standing(change.taskId), (row) => row?.run === 'running')
       assert.match(yield* callTool(c.access, 'hold_task', { task: change.slug }), /has started: there is no plan to hold/)
       assert.match(yield* callTool(c.access, 'restart_task', { task: change.slug }), /isn’t stopped, held or discarded/)

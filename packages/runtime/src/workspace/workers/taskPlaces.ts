@@ -24,18 +24,18 @@ import { change, fact } from '../../store/records/records'
 import type { Sessions } from '../../sessions/sessions'
 import { addItem } from '../../store/threads/threads'
 import { thisDevice } from '../../store/words/device'
-import { homeOnlyOf, workerRequirementsOf } from '../../agents/installs/workerRequirements'
+import { workspaceOnlyOf, workerRequirementsOf } from '../../agents/installs/workerRequirements'
 
 /*
- * Moving a task between the home and its workers, and between workers (ADR-103), from its ⋯ menu: between its lead's
+ * Moving a task between the workspace and its workers, and between workers (ADR-103), from its ⋯ menu: between its lead's
  * turns, one under way ending first (the move is kept on its plan, and tried again as its lead finishes), with its work
- * coming along. On a worker, every turn's end brings the work home already, and the move brings it once more, so what
- * the worker had at the end is in the home's worktree; from there the next place gets it as any task's start does. Its
+ * coming along. On a worker, every turn's end brings the work back already, and the move brings it once more, so what
+ * the worker had at the end is in the workspace's worktree; from there the next place gets it as any task's start does. Its
  * plan says where it runs now, and its lead's next turn starts afresh there, handed the work so far. Where the lead's
  * model isn't offered there, the person picks one that is, and the fresh session starts on it.
  */
 
-/** Where a task runs: the home, or one of its workers by id (`wrk_…`). */
+/** Where a task runs: the workspace, or one of its workers by id (`wrk_…`). */
 export type PlaceTo = string
 
 export type TaskPlaced =
@@ -46,7 +46,7 @@ export type TaskPlaced =
 export interface MovingTo {
   readonly to: PlaceTo
   readonly lead?: { readonly model?: string; readonly effort?: string }
-  /** Moving from what its last turn brought home, where the worker can't bring the rest. */
+  /** Moving from what its last turn brought back, where the worker can't bring the rest. */
   readonly fromLastTurn?: boolean
   /** What the task says of it meanwhile. */
   readonly why?: string
@@ -64,7 +64,7 @@ export type Placement = Omit<Carried<'PlacementRefused'>, '_tag'>
 /** Why no worker can take a task as its plan has it, as a code. */
 export const planRefusal = (unfit: PlanUnfit): Placement =>
   unfit.kind === 'unknown'
-    ? { why: 'update_home' }
+    ? { why: 'update_workspace' }
     : unfit.kind === 'repositories'
       ? { why: 'repositories', count: unfit.count, most: unfit.limit }
       : { why: unfit.kind }
@@ -110,13 +110,13 @@ export const workerRefusalOf = (
   return unfit === undefined ? undefined : workerRefusal(unfit, worker === undefined ? 'That worker' : workerName(worker))
 }
 
-/** Refused where a task runs, by its code, as a call refuses what it isn't given: in the home's words where only it has them. */
+/** Refused where a task runs, by its code, as a call refuses what it isn't given: in the workspace's words where only it has them. */
 export const placementRefused = (refusal: Placement, said?: string) =>
   codedError({ _tag: 'PlacementRefused', ...refusal }, { reason: 'Invalid', ...(said === undefined ? {} : { said }) })
 
 /**
  * Why a task can't move to Local where it is now: it runs on a worker, whose folder there is its work, and the person's
- * checkout is on the home. It goes to the home first, then to Local; none where it runs on the home.
+ * checkout is on the workspace. It goes to the workspace first, then to Local; none where it runs on the workspace.
  */
 export const localRefusal = (taskId: string) =>
   Effect.gen(function* () {
@@ -131,7 +131,7 @@ export const localRefusal = (taskId: string) =>
     return {
       why: 'on_worker',
       name: worker === undefined ? workerNameOf(workerId) : workerName(worker),
-      home: thisDevice(),
+      workspace: thisDevice(),
     } satisfies Placement
   })
 
@@ -202,7 +202,7 @@ const sameMove = (one: MovingTo | undefined, other: MovingTo) =>
   one.lead?.model === other.lead?.model &&
   one.lead?.effort === other.lead?.effort
 
-/** A worker connected to the home now, by its own list or the home's of every worker it enrolled. */
+/** A worker connected to the workspace now, by its own list or the workspace's of every worker it enrolled. */
 const connectedNow = (config: RuntimeConfig['Service'], projectId: string, workerId: string) =>
   (config.workers?.list(projectId) ?? []).some((one) => one.workerId === workerId) ||
   (config.workers?.enrolled?.() ?? []).some((one) => one.workerId === workerId && one.connected)
@@ -246,11 +246,11 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         readonly steps: ReadonlyArray<PlanStep>
         readonly worksIn?: 'worktree' | 'checkout'
         readonly here?: boolean
-        readonly homeOnly?: boolean
+        readonly workspaceOnly?: boolean
         readonly reads?: boolean
         readonly movingTo?: MovingTo
       }
-      const from: PlaceTo = parameters.workerId ?? 'home'
+      const from: PlaceTo = parameters.workerId ?? 'workspace'
       // Tried again as it was read before this move had the task: called off or asked elsewhere since, it is that one's now.
       const waiting = parameters.movingTo
       if (
@@ -264,8 +264,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         return { kind: 'same' } as TaskPlaced
       const workers = config.workers?.list(task.projectId) ?? []
       const nameOf = (place: PlaceTo) =>
-        place === 'home'
-          ? 'this home'
+        place === 'workspace'
+          ? 'this workspace'
           : (() => {
               const worker = workers.find((one) => one.workerId === place)
               if (worker !== undefined) return workerName(worker)
@@ -329,9 +329,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         agentId === undefined
           ? parameters.steps
           : parameters.steps.map((step) => (step.key === 'implement' ? { ...step, agentId, model } : step))
-      if (input.to !== 'home') {
+      if (input.to !== 'workspace') {
         const requirements = yield* workerRequirementsOf(input.taskId, {
-          homeOnly: homeOnlyOf(parameters),
+          workspaceOnly: workspaceOnlyOf(parameters),
           readOnly: parameters.reads === true,
         })
         const kept = workerPlanUnfit(requirements, parameters.worksIn, steps)
@@ -343,7 +343,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         if (offered !== undefined) return yield* refuse({ why: 'model', name: nameOf(input.to), model: offered.model })
       }
       // Between its lead's turns, held so: no turn starts while it moves, so nothing the lead does lands in a folder the move
-      // brings home and closes. What the person says meanwhile waits, and goes where it is once the move is over. One under
+      // brings back and closes. What the person says meanwhile waits, and goes where it is once the move is over. One under
       // way ends first, and the move is tried again as it does.
       const held = yield* sessions.holdForMove(task.threadId)
       if (held === 'turn') return yield* waits
@@ -367,17 +367,17 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       const sql = yield* SqlClient.SqlClient
       const config = yield* RuntimeConfig
       const { task, from, nameOf, refuse, connected } = at
-      // Its work comes along: from a worker, pushed from there by the worker itself and fetched into the home's copy, before
+      // Its work comes along: from a worker, pushed from there by the worker itself and fetched into the workspace's copy, before
       // anything moves. Where it can't go, the task stays where it runs: with a worker that is connected, always, since its work
       // there is the task's own; with one that isn't, unless the person said to move from its branch as it was last pushed.
       let behind = false
       let stoppedThere = 0
-      const placeFolders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
+      const placeFolders = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${input.taskId} AND access = 'write'`
       const unbar = Effect.sync(() => {
-        if (from !== 'home') for (const folder of placeFolders) config.workers?.unbar?.({ workerId: from, worktree: folder.path })
+        if (from !== 'workspace') for (const folder of placeFolders) config.workers?.unbar?.({ workerId: from, worktree: folder.path })
       })
       const moved = Effect.gen(function* () {
-        if (from !== 'home') {
+        if (from !== 'workspace') {
           // Nothing more opens there from here on, as a lead started for a message sent meanwhile: it would open in a folder
           // the move is about to close.
           for (const folder of placeFolders) config.workers?.bar?.({ workerId: from, worktree: folder.path })
@@ -386,7 +386,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           behind = pushed !== null
           if (behind && connected)
             return yield* refuse({ why: 'kept_there', name: nameOf(from), ...(problem === undefined ? {} : { problem }) })
-          if (behind && input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
+          if (behind && input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_back', name: nameOf(from) })
           // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone.
           // Where anything there isn't pushed, the task stays there with it, unless the person said to move from its last push
           // off a worker that isn't connected.
@@ -395,7 +395,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               config.workers?.closeFolder?.({
                 workerId: from,
                 worktree: folder.path,
-                // Only off a worker that isn't connected: one that is closes with all of its work home, or not at all.
+                // Only off a worker that isn't connected: one that is closes with all of its work back, or not at all.
                 ...(input.fromLastTurn === true && !connected ? { fromLastCheckpoint: true } : {}),
               }) ?? Effect.succeed<{ readonly stopped: number; readonly again?: boolean }>({ stopped: 0 }),
             )
@@ -408,7 +408,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               if (again !== null) {
                 behind = true
                 if (connected) return yield* refuse({ why: 'kept_there', name: nameOf(from), problem: refusalWords(again) })
-                if (input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
+                if (input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_back', name: nameOf(from) })
               }
               closed = yield* close
             }
@@ -441,7 +441,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
                       }
                     : step,
                 ),
-                ...(input.to === 'home' ? {} : { workerId: input.to, runsOn: input.to }),
+                ...(input.to === 'workspace' ? {} : { workerId: input.to, runsOn: input.to }),
               }),
               input.actorId,
             ),
@@ -452,7 +452,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               Effect.sync(() =>
                 config.workers?.placed?.({
                   worktrees: placeFolders.map((folder) => folder.path),
-                  workerId: input.to === 'home' ? null : input.to,
+                  workerId: input.to === 'workspace' ? null : input.to,
                 }),
               ),
             ),
@@ -470,7 +470,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       const said =
         `Moved to ${nameOf(input.to)}: its lead carries on there.` +
         (behind
-          ? ` Its work came along as its last turn on ${nameOf(from)} brought it home, as asked. What it did there after that stays on ${nameOf(from)}.`
+          ? ` Its work came along as its last turn on ${nameOf(from)} brought it back, as asked. What it did there after that stays on ${nameOf(from)}.`
           : '') +
         (stoppedThere === 0 ? '' : ` What it ran on ${nameOf(from)} stopped with the move: run it again where it is now.`)
       yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
@@ -497,7 +497,7 @@ interface PlaceInput {
   readonly taskId: string
   readonly to: PlaceTo
   readonly lead?: MovingTo['lead']
-  /** Where the worker it runs on can't bring its work home now: move from what its last turn brought home, as asked. */
+  /** Where the worker it runs on can't bring its work back now: move from what its last turn brought back, as asked. */
   readonly fromLastTurn?: boolean
   /** Tried again as the lead's turn ended, rather than asked now: what refuses it then is said in the thread, and the move dropped. */
   readonly retry?: boolean

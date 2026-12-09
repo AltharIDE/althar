@@ -344,7 +344,7 @@ export interface AgentConnection {
 
 export interface ConnectOptions {
   readonly transport: Transport
-  /** Receives workspace changes before a remote turn can finish. */
+  /** Receives folder changes before a remote turn can finish. */
   readonly checkpoint?: Effect.Effect<void, AgentRequestFailed>
   /** Decides a permission request, from the project's rules (docs/architecture/03). It is interrupted if the agent withdraws the request. */
   readonly onPermission: (request: PermissionRequest) => Effect.Effect<PermissionDecision>
@@ -1083,7 +1083,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
 
         /** A refusal kept for the next prompt (`refusals: 'withNext'`). */
         let carried: string | undefined
-        /** Why the agent's work on its worker didn't come home as its last turn ended: said once, until it does. */
+        /** Why the agent's work on its worker didn't come back as its last turn ended: said once, until it does. */
         let unsynced: string | undefined
 
         /** Explain pending refusals before ending the turn. ACP's permission response has no portable reason field. */
@@ -1116,8 +1116,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               carried = !turn.cancelled && turn.stoppedByRefusal ? turn.resumeWith : undefined
               turn.resumeWith = undefined
             }
-            // Its work on its worker brought home before the turn ends. Where it can't come now (a worker that dropped, a
-            // stream that timed out), the turn has answered all the same: its work stays on the worker and comes home as soon
+            // Its work on its worker brought back before the turn ends. Where it can't come now (a worker that dropped, a
+            // stream that timed out), the turn has answered all the same: its work stays on the worker and comes back as soon
             // as it can, as the worker's own sync brings it, and the thread says why once, not at each turn.
             const captured = options.checkpoint === undefined ? undefined : yield* Effect.exit(options.checkpoint)
             const unsent =
@@ -1147,8 +1147,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                   yield* Queue.offer(turn.queue, {
                     _tag: 'Notice',
                     severity: 'warning',
-                    title: 'What the agent did on its worker hasn’t come home yet.',
-                    description: `${unsent} It stays on the worker, and comes home as soon as it can.`,
+                    title: 'What the agent did on its worker hasn’t come back yet.',
+                    description: `${unsent} It stays on the worker, and comes back as soon as it can.`,
                   })
                 yield* Queue.offer(turn.queue, {
                   _tag: 'TurnEnded',

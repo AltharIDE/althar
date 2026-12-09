@@ -6,11 +6,11 @@ import { Cause, Effect, Option } from 'effect'
 
 import { configuredHome } from '../config/configuration'
 import { HostError, storageFailure } from '../config/errors'
-import { HOST_VERSION, initializeHome, serveHome, type HostDependencies } from '../home/home'
+import { HOST_VERSION, initializeWorkspace, serveWorkspace, type HostDependencies } from '../workspace/workspace'
 import { type HostOptions, USAGE } from '../config/options'
 import { installService, runExternal, type ServiceCommands } from '../service/service'
 import { hostStatus } from '../service/status'
-import { setupHome, setupStatus } from '../setup/sshSetup'
+import { setupWorkspace, setupStatus } from '../setup/sshSetup'
 import { serveStdio, type BridgeStreams } from '../network/stdioBridge'
 import {
   commitReadyRelease,
@@ -43,8 +43,8 @@ export interface HostIO extends ServiceCommands {
   readonly workerTools?: string | undefined
   readonly updates?: ControllerDependencies & SetupDependencies
   /**
-   * What the account's login shell sets, read as the home starts serving, for its agents and the MCP servers they start
-   * (`home/loginEnvironment.ts`): main.ts reads it; a test's home runs with its own environment.
+   * What the account's login shell sets, read as the workspace starts serving, for its agents and the MCP servers they start
+   * (`workspace/loginEnvironment.ts`): main.ts reads it; a test's home runs with its own environment.
    */
   readonly login?: Effect.Effect<Readonly<Record<string, string>>>
 }
@@ -71,9 +71,20 @@ export const clearServiceEnvironment = (env: NodeJS.ProcessEnv) => {
  */
 export const packaged: HostDependencies = { release: true }
 
+/**
+ * What the host prints as JSON, which a desktop, an updater or a script of another release reads: a workspace's id keeps
+ * the key it had before, `homeId`.
+ */
+export const printed = (value: unknown): string =>
+  JSON.stringify(
+    typeof value === 'object' && value !== null && !Array.isArray(value) && 'workspaceId' in value
+      ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key === 'workspaceId' ? 'homeId' : key, one]))
+      : value,
+  )
+
 export const runCommand = (options: HostOptions, io: HostIO, dependencies: HostDependencies = {}) =>
   Effect.gen(function* () {
-    const out = (value: unknown, human: string) => Effect.sync(() => io.out(options.json ? `${JSON.stringify(value)}\n` : `${human}\n`))
+    const out = (value: unknown, human: string) => Effect.sync(() => io.out(options.json ? `${printed(value)}\n` : `${human}\n`))
     if (options.command === 'help') return yield* Effect.sync(() => io.out(`${USAGE}\n`))
     if (options.command === 'version') return yield* Effect.sync(() => io.out(`${HOST_VERSION}\n`))
     if ((io.platform ?? process.platform) !== 'linux')
@@ -107,7 +118,10 @@ export const runCommand = (options: HostOptions, io: HostIO, dependencies: HostD
       case 'disable-workers': {
         const configured = yield* configuredHome(options)
         const result = yield* configureWorkers(configured, options.workerConfiguration)
-        return yield* out(result, `Worker listener ${result.enabled ? 'configured' : 'disabled'}. Restart the home to apply this setting.`)
+        return yield* out(
+          result,
+          `Worker listener ${result.enabled ? 'configured' : 'disabled'}. Restart the workspace to apply this setting.`,
+        )
       }
       case 'enroll-worker': {
         const configured = yield* configuredHome(options)
@@ -184,7 +198,7 @@ ${readable}`,
         const invitation = yield* issuePairing(configured)
         return yield* out(
           invitation,
-          `Home: ${invitation.homeId}\nPairing code (single use, expires in five minutes):\n${invitation.code}\nFor a phone, show this link as a QR; its camera opens it:\n${invitation.link}`,
+          `Workspace: ${invitation.workspaceId}\nPairing code (single use, expires in five minutes):\n${invitation.code}\nFor a phone, show this link as a QR; its camera opens it:\n${invitation.link}`,
         )
       }
       case 'devices': {
@@ -243,7 +257,7 @@ ${readable}`,
         )
       }
       case 'setup':
-        return yield* update(() => setupHome(options, io, io.out, dependencies))
+        return yield* update(() => setupWorkspace(options, io, io.out, dependencies))
       case 'setup-status': {
         const result = yield* update(() => setupStatus(options))
         return yield* out(result, JSON.stringify(result))
@@ -253,7 +267,7 @@ ${readable}`,
         const result = yield* update(() => configureUpdates(configured, io, io.updates))
         return yield* out(
           result,
-          `Verified updates configured at ${result.root}.\nApplication policy: ${result.automatic ? 'compatible releases on the next service start' : 'explicit apply'}.\nStart the home with systemctl --user enable --now ${options.serviceName}.service.`,
+          `Verified updates configured at ${result.root}.\nApplication policy: ${result.automatic ? 'compatible releases on the next service start' : 'explicit apply'}.\nStart the workspace with systemctl --user enable --now ${options.serviceName}.service.`,
         )
       }
       case 'update-status': {
@@ -306,10 +320,10 @@ ${readable}`,
         const installation = yield* update(() => loadInstallation(options.updateRoot))
         const transaction = installation.state.transaction
         if (transaction?.phase === 'recovery-required')
-          return yield* updateError('UpdateRecoveryRequired', 'The managed home requires a corrected release before it can start.')
+          return yield* updateError('UpdateRecoveryRequired', 'The managed workspace requires a corrected release before it can start.')
         if (transaction !== undefined && (yield* update(() => controllerAlive(transaction.controller)))) {
           if (transaction.phase !== 'starting')
-            return yield* updateError('UpdateBusy', 'The update controller is still preparing this home.')
+            return yield* updateError('UpdateBusy', 'The update controller is still preparing this workspace.')
           return
         }
         const execute = io.updates?.execute ?? executeUpdate
@@ -334,7 +348,7 @@ ${readable}`,
         const after = yield* update(() => loadInstallation(options.updateRoot))
         const pending = after.state.transaction
         if (pending !== undefined && (pending.phase !== 'starting' || !(yield* update(() => controllerAlive(pending.controller)))))
-          return yield* updateError('UpdateRecoveryRequired', 'The update transaction must be recovered before this home starts.')
+          return yield* updateError('UpdateRecoveryRequired', 'The update transaction must be recovered before this workspace starts.')
         return
       }
       case 'recover-locked': {
@@ -350,18 +364,18 @@ ${readable}`,
               : updateError('UpdateFailed', 'The candidate could not migrate and validate the existing database.'),
           ),
         )
-        return yield* out(result, JSON.stringify(result))
+        return yield* out(result, printed(result))
       }
       case 'init': {
-        const initialized = yield* initializeHome(options, dependencies)
+        const initialized = yield* initializeWorkspace(options, dependencies)
         return yield* out(
           initialized,
-          `Home initialized: ${initialized.homeId}\nProfile: ${initialized.profile}\nKeep the master key backup separate from this profile.`,
+          `Workspace initialized: ${initialized.workspaceId}\nProfile: ${initialized.profile}\nKeep the master key backup separate from this profile.`,
         )
       }
       case 'status': {
         const status = yield* hostStatus(options.profile, options.wait)
-        return yield* out(status, `Home ready: ${status.homeId} (host ${status.version}, API ${status.apiVersion})`)
+        return yield* out(status, `Workspace ready: ${status.workspaceId} (host ${status.version}, API ${status.apiVersion})`)
       }
       case 'install-service': {
         const configured = yield* configuredHome(options)
@@ -373,7 +387,7 @@ ${readable}`,
             installation.config.worktrees !== configured.worktrees ||
             installation.config.serviceName !== configured.serviceName
           )
-            return yield* updateError('UpdateFailed', 'This installation belongs to another home, worktree location or service.')
+            return yield* updateError('UpdateFailed', 'This installation belongs to another workspace, worktree location or service.')
         }
         const file = yield* installService(configured, io)
         return yield* out(
@@ -382,7 +396,7 @@ ${readable}`,
         )
       }
       case 'serve': {
-        // The home's agents run with what a terminal on it has, not the unit's bare PATH (home/loginEnvironment.ts).
+        // The workspace's agents run with what a terminal on it has, not the unit's bare PATH (workspace/loginEnvironment.ts).
         if (io.login !== undefined) Object.assign(process.env, yield* io.login)
         let hostDependencies = dependencies
         if (options.installation !== undefined) {
@@ -390,13 +404,13 @@ ${readable}`,
           const maintenanceToken = yield* update(() => databasePermit(installation))
           hostDependencies = { ...dependencies, ...(maintenanceToken === undefined ? {} : { maintenanceToken }) }
         }
-        return yield* serveHome(
+        return yield* serveWorkspace(
           options,
           (ready) =>
             Effect.gen(function* () {
               if (options.installation !== undefined) {
                 const checked = yield* hostStatus(options.profile)
-                yield* update(() => commitReadyRelease(options.installation ?? '', checked.homeId, releaseInfo())).pipe(
+                yield* update(() => commitReadyRelease(options.installation ?? '', checked.workspaceId, releaseInfo())).pipe(
                   Effect.uninterruptible,
                 )
               }
@@ -410,7 +424,7 @@ ${readable}`,
               }
               yield* out(
                 { state: 'ready', ...ready },
-                `Home ready: ${ready.homeId}${ready.workerPort === undefined ? '' : `\nWorker listener on port ${ready.workerPort}`}`,
+                `Workspace ready: ${ready.workspaceId}${ready.workerPort === undefined ? '' : `\nWorker listener on port ${ready.workerPort}`}`,
               )
             }),
           hostDependencies,
@@ -446,7 +460,10 @@ export const failureMessage = (cause: Cause.Cause<unknown>) => {
   }
   if (typeof error === 'object' && error !== null && '_tag' in error) {
     if (error._tag === 'DatabaseInUse')
-      return { exitCode: 75, message: 'Another runtime owns this profile. Stop that service before provisioning or starting another home.' }
+      return {
+        exitCode: 75,
+        message: 'Another runtime owns this profile. Stop that service before provisioning or starting another workspace.',
+      }
     if (error._tag === 'DatabaseInMaintenance')
       return {
         exitCode: 75,

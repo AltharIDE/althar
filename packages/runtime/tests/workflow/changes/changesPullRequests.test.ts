@@ -343,22 +343,22 @@ describe('a pull request, by the person and the lead', () => {
       assert.include(yield* changes.read(taskId), '- you, through Althar:\n> Renamed it.')
 
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${taskId}`
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
       // What the lead commits after waits for the person: the card says how many, and they push what they saw.
-      const commit = (message: string) => execFileSync('git', ['commit', '-q', '--allow-empty', '-m', message], { cwd: workspace?.path })
+      const commit = (message: string) => execFileSync('git', ['commit', '-q', '--allow-empty', '-m', message], { cwd: folder?.path })
       commit('More')
       const [seen] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       const head = seen?.change?.localHead ?? ''
-      assert.strictEqual(head, git(workspace?.path ?? '', 'rev-parse', 'HEAD').trim())
+      assert.strictEqual(head, git(folder?.path ?? '', 'rev-parse', 'HEAD').trim())
       commit('Later')
       yield* changes.push(taskId, head)
-      const pushed = git(bare, 'log', '--format=%s', workspace?.branch ?? '')
+      const pushed = git(bare, 'log', '--format=%s', folder?.branch ?? '')
       assert.include(pushed, 'More')
       assert.notInclude(pushed, 'Later')
       // Only what came after is left to push.
       yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1 && all[0]?.change?.localHead !== head)
       // The earlier push credited More and moved the branch onto it, Later on top: that is what is left, and it goes as it is.
-      assert.notStrictEqual(git(bare, 'rev-parse', workspace?.branch ?? ''), head)
+      assert.notStrictEqual(git(bare, 'rev-parse', folder?.branch ?? ''), head)
       yield* setCoAuthor(true)
       const [later] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       yield* changes.push(taskId, later?.change?.localHead ?? '')
@@ -372,7 +372,7 @@ describe('a pull request, by the person and the lead', () => {
       const [afterCredited] = yield* cards(projectId)
       assert.strictEqual(afterCredited?.change?.unpushed, 0)
       assert.notStrictEqual(tip(), seenFresh)
-      assert.strictEqual(tip(), git(workspace?.path ?? '', 'rev-parse', 'HEAD'))
+      assert.strictEqual(tip(), git(folder?.path ?? '', 'rev-parse', 'HEAD'))
       assert.strictEqual(afterCredited?.change?.localHead, tip())
       // The same where nothing is rewritten: the commit goes up as it is.
       yield* setCoAuthor(false)
@@ -595,12 +595,12 @@ describe('a branch that parted from its pull request', () => {
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
       const threadId = ready?.threadId ?? ''
-      const [workspace] = yield* (yield* SqlClient.SqlClient)<{
+      const [folder] = yield* (yield* SqlClient.SqlClient)<{
         branch: string
         path: string
-      }>`SELECT branch, path FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
+      }>`SELECT branch, path FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
       yield* until((yield* Sessions).busy(threadId), (busy) => !busy)
-      const head = git(workspace?.path ?? '', 'rev-parse', 'HEAD')
+      const head = git(folder?.path ?? '', 'rev-parse', 'HEAD')
       yield* until(cards(projectId), (all) => all[0]?.change?.head === head)
       const before = (yield* turns(threadId)).length
       yield* (yield* Sessions).switchAgent({ threadId, agentId: 'opencode' })
@@ -610,7 +610,7 @@ describe('a branch that parted from its pull request', () => {
       )
       assert.include(
         briefed.at(before)?.prompt ?? '',
-        `The branch ${workspace?.branch ?? ''} is published: its pull request, ${ready?.change?.url ?? ''}, has it at ${head.slice(0, 12)}.`,
+        `The branch ${folder?.branch ?? ''} is published: its pull request, ${ready?.change?.url ?? ''}, has it at ${head.slice(0, 12)}.`,
       )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
@@ -629,9 +629,9 @@ describe('a branch that parted from its pull request', () => {
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const taskId = ready?.taskId ?? ''
-      const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${taskId}`
-      const here = workspace?.path ?? ''
-      const branch = workspace?.branch ?? ''
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
+      const here = folder?.path ?? ''
+      const branch = folder?.branch ?? ''
       const at = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
       const refused = (error: unknown) => (error instanceof Error && 'why' in error ? `${error.name}:${String(error.why)}` : String(error))
 

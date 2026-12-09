@@ -1,12 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useSyncExternalStore } from 'react'
 
-import type { BoardCall, BoardSnapshot, BoardTask } from '@althar/contracts'
+import type { BoardCall, BoardTask, CardObject } from '@althar/contracts'
 import { ArtifactTile, BoardCard, type BoardCardProps } from '@althar/ui/board'
 import { TaskStatus } from '@althar/ui/foundations'
 
-import { messageOf } from '../../data/client'
-import { keys } from '../../data/reads'
+import { messageOf, newCommandId } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { ago } from '../../shared/words/time'
 import { useArtifact } from './ArtifactInThread'
@@ -129,8 +127,7 @@ export function ArtifactOnBoard({
   call?: BoardCall | null
   'data-move'?: string
 }) {
-  const { client } = useServices()
-  const cache = useQueryClient()
+  const { client, synced } = useServices()
   const { latest, picture, open } = useArtifact(projectId, work.taskId, work)
   const problem = useFailed(call?.id)
   const asks = call !== null
@@ -151,24 +148,18 @@ export function ArtifactOnBoard({
   const answer = (value: string) => {
     if (call === null || choices === null) return
     failedTo(call.id, null)
-    // At once: its call answered and its chat at work on it, in Running; the runtime's read follows.
-    const key = keys.board(projectId)
-    cache.setQueryData<BoardSnapshot>(key, (board) =>
-      board === undefined
-        ? board
-        : {
-            ...board,
-            tasks: board.tasks.map((one) => (one.taskId === work.taskId ? { ...one, phase: 'running' } : one)),
-            calls: board.calls.filter((one) => one.id !== call.id),
-          },
-    )
-    void client.answerQuestion({ attentionId: call.id, answers: { [choices.field]: { values: [value] } } }).then(
-      () => void cache.invalidateQueries({ queryKey: key }),
-      (failure: unknown) => {
-        failedTo(call.id, artifactOnBoardText.failed(messageOf(failure)))
-        void cache.invalidateQueries({ queryKey: key })
-      },
-    )
+    // At once: its call answered and its chat at work on it, in Running, held over its card in the store until the workspace
+    // says so; back, saying why, where it didn't go through.
+    const commandId = newCommandId()
+    const answered = (card: CardObject): CardObject =>
+      card.task === null
+        ? card
+        : { ...card, task: { ...card.task, phase: 'running' }, calls: card.calls.filter((one) => one.id !== call.id) }
+    synced
+      .press({ commandId, edits: [{ kind: 'card', id: work.taskId, to: (card) => (card?.kind === 'card' ? answered(card) : null) }] }, () =>
+        client.answerQuestion({ commandId, attentionId: call.id, answers: { [choices.field]: { values: [value] } } }),
+      )
+      .catch((failure: unknown) => failedTo(call.id, artifactOnBoardText.failed(messageOf(failure))))
   }
   const word = asks
     ? artifactOnBoardText.asks

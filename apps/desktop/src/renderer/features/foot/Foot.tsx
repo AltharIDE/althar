@@ -17,7 +17,7 @@ import s from './Foot.module.css'
 
 /*
  * The project's status line along the foot of its screen and its tasks'
- * (decisions: workspaces-and-runs, Terminals): there while it is shown, with
+ * (decisions: folders-and-runs, Terminals): there while it is shown, with
  * a way to start a terminal where nothing runs yet. A press raises the drawer on a run's output, with its ways (open,
  * stop, run again, help me fix it, a terminal where it ran), or on a
  * terminal. Ctrl+` opens a terminal, in the task's worktree on a task's
@@ -30,7 +30,7 @@ export const text = {
   drawer: 'Runs and terminals drawer',
   lower: 'Lower',
   open: (address: string) => `Open ${address}`,
-  /** A run on a worker answers through the home, at no address of its own to name. */
+  /** A run on a worker answers through the workspace, at no address of its own to name. */
   openPreview: 'Open its preview',
   terminalHere: 'Open a terminal where it ran',
   help: 'Help me fix it',

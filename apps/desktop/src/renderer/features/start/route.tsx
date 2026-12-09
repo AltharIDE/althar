@@ -4,7 +4,7 @@ import { createRoute, useNavigate } from '@tanstack/react-router'
 import { held, readFirst, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { rootRoute } from '../../root'
-import { HomePending } from '../../shared/window/Pending'
+import { WorkspacePending } from '../../shared/window/Pending'
 import { useAccountSignIn } from '../accounts/useAccountSignIn'
 import { useShown } from '../tabs/kept'
 import { StartView } from './StartView'
@@ -49,7 +49,7 @@ export const startRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: Start,
-  pendingComponent: HomePending,
+  pendingComponent: WorkspacePending,
   // The projects and, once there are projects, the home. Agents fill in afterwards. Only what the window has never read waits: a
   // home the person has been on shows at once, and what changed since is read behind it.
   loader: ({ context: { client, cache } }) => {

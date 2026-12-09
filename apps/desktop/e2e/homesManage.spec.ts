@@ -9,30 +9,36 @@ import { repository } from '../tests/repository'
 import { launch, openFirstProject, shownWindows, still, windowIdOf } from './support'
 
 /*
- * The homes in this computer's window, with a home saved and no SSH host to
- * reach (homes.spec.ts connects one, on Linux): the chip at the bar's end,
- * its menu, and Manage homes, which draws each home by its projects (this
- * computer's live, as its window reads them; the saved home's quiet, as a
- * window on it last read them), and changes a home's connection in place.
- * Then going to the saved home in place: its window takes this one's place,
+ * The workspaces in this computer's window, with a workspace saved and no SSH host to
+ * reach (workspaces.spec.ts connects one, on Linux): the chip at the bar's end,
+ * its menu, and Manage workspaces, which draws each workspace by its projects (this
+ * computer's live, as its window reads them; the saved workspace's quiet, as a
+ * window on it last read them), and changes a workspace's connection in place.
+ * Then going to the saved workspace in place: its window takes this one's place,
  * this computer's parked behind it, and Go back, its own menu, or Open in a
- * new window from Manage homes. Then picks made faster than a home's window
+ * new window from Manage workspaces. Then picks made faster than a workspace's window
  * draws, which only the latest takes the place for. Its screenshots are the
  * chip's evidence
- * (test-results/homes-manage-*.png, homes-in-place-*.png).
+ * (test-results/homes-manage-*.png, workspaces-in-place-*.png).
  */
 
-const homeId = `home_${'a1'.repeat(16)}`
-const saved = { id: `remote_${'b2'.repeat(16)}`, name: 'hetzner-01', homeId, ssh: { target: 'me@hetzner-01.invalid' } }
-const studio = { id: `remote_${'c3'.repeat(16)}`, name: 'studio', homeId: `home_${'d4'.repeat(16)}`, ssh: { target: 'me@studio.invalid' } }
+const workspaceId = `home_${'a1'.repeat(16)}`
+// Saved as homes.json keeps them.
+const saved = { id: `remote_${'b2'.repeat(16)}`, name: 'hetzner-01', homeId: workspaceId, ssh: { target: 'me@hetzner-01.invalid' } }
+const studio = {
+  id: `remote_${'c3'.repeat(16)}`,
+  name: 'studio',
+  homeId: `home_${'d4'.repeat(16)}`,
+  ssh: { target: 'me@studio.invalid' },
+}
 
 /** Picks made from a window one after another, each before the window the first opens has drawn. */
 const pick = (page: Page, ...ids: string[]) =>
   page.evaluate((all) => {
-    for (const id of all) void window.althar.homes!.open(id)
+    for (const id of all) void window.althar.workspaces!.open(id)
   }, ids)
 
-test('leads the bar with this computer once a home is saved, and Manage homes by each home’s projects', async () => {
+test('leads the bar with this computer once a workspace is saved, and Manage workspaces by each workspace’s projects', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -45,7 +51,7 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
       version: 1,
       opened: { [saved.id]: Date.now() - 40 * 60_000 },
       projects: {
-        [homeId]: [
+        [workspaceId]: [
           { id: 'prj_ledger', name: 'ledger', ink: 'moss' },
           { id: 'prj_infra', name: 'infra', ink: 'slate' },
         ],
@@ -56,7 +62,7 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    // With a home saved, this computer leads the bar, named as the system names it.
+    // With a workspace saved, this computer leads the bar, named as the system names it.
     const chip = page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
     await expect(chip).toBeVisible()
     await chip.click()
@@ -64,9 +70,9 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await expect(menu.getByRole('menuitem', { name: /hetzner-01/ })).toBeVisible()
     await still(page)
     await menu.screenshot({ path: 'test-results/homes-manage-01-menu.png', scale: 'css' })
-    await menu.getByRole('menuitem', { name: 'Manage homes…' }).click()
+    await menu.getByRole('menuitem', { name: 'Manage workspaces…' }).click()
 
-    const manage = page.getByRole('dialog', { name: 'Homes' })
+    const manage = page.getByRole('dialog', { name: 'Workspaces' })
     await expect(manage.getByRole('button', { name: /^kestrel/ })).toBeVisible()
     await expect(manage.getByRole('button', { name: 'ledger', exact: true })).toBeVisible()
     await expect(manage.getByText('40 minutes ago', { exact: true })).toBeVisible()
@@ -85,7 +91,7 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await manage.getByLabel('Name', { exact: true }).press('Escape')
     await expect(manage).toBeVisible()
     await expect(manage.getByText('hetzner-01', { exact: true })).toBeVisible()
-    expect(await page.evaluate(async () => (await window.althar.homes!.list())[0]?.name)).toBe('hetzner-01')
+    expect(await page.evaluate(async () => (await window.althar.workspaces!.list())[0]?.name)).toBe('hetzner-01')
 
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
     await page.getByRole('menuitem', { name: 'Edit connection' }).click()
@@ -102,13 +108,13 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await expect(manage.getByText('Forgot hetzner-01.')).toBeVisible()
     await manage.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(manage.getByRole('button', { name: 'hetzner-01, more' })).toBeAttached()
-    await expect.poll(() => page.evaluate(async () => (await window.althar.homes!.list()).length)).toBe(1)
+    await expect.poll(() => page.evaluate(async () => (await window.althar.workspaces!.list()).length)).toBe(1)
     await manage.getByRole('button', { name: 'Done', exact: true }).click()
 
     // A host that can't be reached: its problem at the field, and the form as it was.
-    await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('homes')?.click())
-    await page.getByRole('menuitem', { name: 'Connect a home…' }).click()
-    const connect = page.getByRole('dialog', { name: 'Connect a home' })
+    await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('workspaces')?.click())
+    await page.getByRole('menuitem', { name: 'Connect a workspace…' }).click()
+    const connect = page.getByRole('dialog', { name: 'Connect a workspace' })
     await connect.getByRole('radio', { name: 'SSH', exact: true }).click()
     await connect.getByLabel('SSH host', { exact: true }).fill('me@nowhere.invalid')
     await connect.getByRole('button', { name: 'Check host', exact: true }).click()
@@ -117,7 +123,7 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await connect.screenshot({ path: 'test-results/homes-manage-04-refused.png', scale: 'css' })
     await connect.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-    // This computer, leading the bar, with every home in its menu: light and dark, the whole window.
+    // This computer, leading the bar, with every workspace in its menu: light and dark, the whole window.
     const local = await windowIdOf(electronApp, page)
     await chip.click()
     await expect(page.getByRole('menu', { name: 'Computers' })).toBeVisible()
@@ -128,7 +134,7 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     }
     await page.emulateMedia({ colorScheme: 'light' })
 
-    // Going to the saved home: its own window takes this one's place, this computer's parked behind it.
+    // Going to the saved workspace: its own window takes this one's place, this computer's parked behind it.
     const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
     await page
       .getByRole('menu', { name: 'Computers' })
@@ -163,9 +169,9 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await expect.poll(() => shownWindows(electronApp)).toEqual([local])
     expect(electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))).toHaveLength(2)
 
-    // Apart, from Manage homes: the home in a window of its own beside this one, both shown.
+    // Apart, from Manage workspaces: the workspace in a window of its own beside this one, both shown.
     await chip.click()
-    await page.getByRole('menuitem', { name: 'Manage homes…' }).click()
+    await page.getByRole('menuitem', { name: 'Manage workspaces…' }).click()
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
     await page.getByRole('menuitem', { name: 'Open in a new window' }).click()
     await expect.poll(() => shownWindows(electronApp)).toEqual([local, away].toSorted((a, b) => a - b))
@@ -174,7 +180,7 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
   }
 })
 
-test('takes the place for the person’s latest pick, however quickly they pick before a home’s window has drawn', async () => {
+test('takes the place for the person’s latest pick, however quickly they pick before a workspace’s window has drawn', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -187,7 +193,7 @@ test('takes the place for the person’s latest pick, however quickly they pick 
     const local = await windowIdOf(electronApp, page)
     const renderers = () => electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
 
-    // The same home twice: one window, which takes the place once drawn, and Go back gives it back.
+    // The same workspace twice: one window, which takes the place once drawn, and Go back gives it back.
     const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
     await pick(page, saved.id, saved.id)
     const hetzner = await opened
@@ -198,7 +204,7 @@ test('takes the place for the person’s latest pick, however quickly they pick 
     await hetzner.getByRole('button', { name: 'Go back', exact: true }).click()
     await expect.poll(() => shownWindows(electronApp)).toEqual([local])
 
-    // Another home, then the first again at once: the first takes the place now, and the other, drawn after, waits
+    // Another workspace, then the first again at once: the first takes the place now, and the other, drawn after, waits
     // behind it; going back goes where the person was, never to the home they didn't stay on.
     const next = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page && candidate !== hetzner })
     await pick(page, studio.id, saved.id)
@@ -213,7 +219,7 @@ test('takes the place for the person’s latest pick, however quickly they pick 
   }
 })
 
-test('leaves this window where it is when a later pick brings forward a home shown beside it', async () => {
+test('leaves this window where it is when a later pick brings forward a workspace shown beside it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -226,7 +232,7 @@ test('leaves this window where it is when a later pick brings forward a home sho
     const local = await windowIdOf(electronApp, page)
     // hetzner-01 in a window of its own beside this one, both shown.
     const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page.evaluate((id) => window.althar.homes!.openApart!(id), saved.id)
+    await page.evaluate((id) => window.althar.workspaces!.openApart!(id), saved.id)
     const hetzner = await opened
     const beside = await windowIdOf(electronApp, hetzner)
     await expect(hetzner.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })

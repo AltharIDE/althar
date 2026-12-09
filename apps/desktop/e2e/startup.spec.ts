@@ -7,8 +7,8 @@ import { expect, test } from '@playwright/test'
 import { startupProfile } from './startupProfile'
 import { launch } from './support'
 
-/** Ordering, rather than a wall-clock budget: background work may be arbitrarily slow without holding the home closed. */
-test('opens a populated home before agent and usage checks, and keeps timings in the logs', async () => {
+/** Ordering, rather than a wall-clock budget: background work may be arbitrarily slow without holding the workspace closed. */
+test('opens a populated workspace before agent and usage checks, and keeps timings in the logs', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-startup-'))
   await startupProfile(home)
   const { electronApp, page } = await launch(home)

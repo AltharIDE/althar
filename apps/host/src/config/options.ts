@@ -11,7 +11,7 @@ Commands:
   configure-network  Configure opt-in direct HTTPS/WSS access; restart to apply
   disable-network  Disable direct access on the next restart
   pair             Print a single-use, five-minute device pairing code
-  devices          List this home's registered client devices
+  devices          List this workspace's registered client devices
   revoke-device    Revoke a connection device immediately
   configure-workers  Configure an opt-in mutual TLS worker listener
   disable-workers  Disable the worker listener on the next restart
@@ -23,8 +23,8 @@ Commands:
   worker-result    Read a worker run's durable state and output
   worker-log       Read received diagnostic output from a byte offset
   init             Initialize a private profile and a separate encryption key
-  serve            Run the home until stopped
-  status           Check the running home's private API
+  serve            Run the workspace until stopped
+  status           Check the running workspace's private API
   connect-stdio    Carry a socket-authority API connection over SSH stdio
   setup            Launch setup from a verified portable release
   setup --resume   Resume interrupted setup
@@ -37,12 +37,12 @@ Commands:
   package-release  Assemble and sign a release (release CI only)
 
 Options:
-  --origin <https-origin>    Address clients use to reach this home
+  --origin <https-origin>    Address clients use to reach this workspace
   --listen-address <ip>      Bind address (default: 127.0.0.1)
   --listen-port <port>       HTTPS/WSS port (6769) or worker gRPC port (6770)
   --tls-certificate <file>   Private RSA/ECDSA PEM certificate file
   --tls-key <file>           Matching PEM key outside profile/worktrees
-  --approval-keys <file>     Administrator-installed public security keys for this home
+  --approval-keys <file>     Administrator-installed public security keys for this workspace
   --relay <file>             Private JSON letting paired phones in through Althar's relay
   --after <dev_id>           Read the next page of devices
   --device-id <dev_id>       Connection device to revoke
@@ -50,7 +50,7 @@ Options:
   --worker-relay <file>     Private JSON link for an outbound worker relay
   --worker-certificate <file>  Worker client certificate for enroll-worker
   --worker-id <wrk_id>      Worker for worker-run or revoke-worker
-  --project-id <proj_id>   Home project for enroll-worker, revoke-worker or worker-project-run
+  --project-id <proj_id>   Workspace project for enroll-worker, revoke-worker or worker-project-run
   --command-name <name>    Command registered on the worker
   --attempt-id <id>        Worker attempt for worker-result, worker-log or worker-cancel
   --offset <bytes>         Start reading worker-log at this byte offset
@@ -71,7 +71,7 @@ Options:
   --apply                    Restart into the staged release; may interrupt work
   --allow-incompatible       Explicitly approve an API or storage-format change
   --help                     Show this help
-  --home-id <home_id>         Expected home for connect-stdio
+  --home-id <home_id>         Expected workspace for connect-stdio
   --client-api-version <n>    Client API version for connect-stdio
   --version                  Print the host version
 

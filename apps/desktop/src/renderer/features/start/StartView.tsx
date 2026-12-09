@@ -5,7 +5,7 @@ import type { AgentStatus, ProjectSummary, Service } from '@althar/contracts'
 import { BrandMark, Icon, keys, modKey, primaryDown, RuntimeState } from '@althar/ui/foundations'
 import { Button, Dialog, Menu, MenuItem, Problem } from '@althar/ui/primitives'
 import { CrashReportsLine, OtherTools, RepositoryPick, type RuntimeEntry } from '@althar/ui/setup'
-import { AccountDoor, HomeWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
+import { AccountDoor, WorkspaceWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
 
 import { brandOf, pinnedOf } from '../../shared/models/agents'
 import { reads } from '../../data/reads'
@@ -15,7 +15,7 @@ import { SetupSide } from '../newProject/SetupSide'
 import { useSetup } from '../newProject/useSetup'
 import { useServices } from '../../data/Services'
 import { device } from '../../shared/words/device'
-import { HomePending } from '../../shared/window/Pending'
+import { WorkspacePending } from '../../shared/window/Pending'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { AgentSignIn } from '../accounts/AgentAccounts'
 import type { AccountSignInModel } from '../accounts/useAccountSignIn'
@@ -29,7 +29,7 @@ import { useElsewhere } from '../elsewhere/useElsewhere'
 import { useCloudSignIn } from '../../shared/account/useCloudSignIn'
 import { useFeature } from '../../shared/window/features'
 import { useFirstProject } from './useFirstProject'
-import { useHomeWelcome } from './useHomeWelcome'
+import { useWorkspaceWelcome } from './useWorkspaceWelcome'
 import type { StartModel } from './useStart'
 import { doorPassed, markDoorPassed, markToured, toured, useWelcoming, welcome } from './welcome'
 
@@ -45,7 +45,7 @@ const LOOK_MOST = 4_000
  * step, agent skills and crash reports, each asked once as a quiet line with
  * its switch, which Settings keeps too. The project is made on its step, and
  * the welcome stays on show (welcome.ts) until its last step opens it. Once
- * there are projects, the home, where a new project starts in a tab of its own.
+ * there are projects, the workspace, where a new project starts in a tab of its own.
  */
 
 export const text = {
@@ -58,7 +58,7 @@ export const text = {
   checkAgain: 'Check again',
   /** An agent signed in, on its row in the welcome. */
   signedIn: 'Signed in',
-  /** Over another computer's home's welcome, an agent signing in there. */
+  /** Over another computer's workspace's welcome, an agent signing in there. */
   signInOn: (agent: string, home: string) => `Sign ${agent} in on ${home}`,
   /** The welcome, in this computer's words, with the keys this system has. */
   first: () => ({
@@ -193,9 +193,9 @@ export function StartView({
   /** Signing the agents' accounts in, on the first screen. */
   accounts: AccountSignInModel
   onProject: (projectId: string) => void
-  /** The New project tab, its draft started: where an empty home's welcome goes in. */
+  /** The New project tab, its draft started: where an empty workspace's welcome goes in. */
   onNew: () => void
-  /** The home, once there are projects. */
+  /** The workspace, once there are projects. */
   home: () => ReactNode
 }) {
   const { client } = useServices()
@@ -205,34 +205,34 @@ export function StartView({
   const first = welcoming || (model.projects !== null && model.projects.length === 0) || (model.projects === null && model.error !== null)
 
   if (client.connection !== undefined) {
-    if (model.projects === null) return <HomePending />
+    if (model.projects === null) return <WorkspacePending />
     if (model.projects.length === 0) return <EmptyHome model={model} accounts={accounts} onNew={onNew} />
     return home()
   }
 
   if (first) return <FirstRun model={model} accounts={accounts} onProject={onProject} />
 
-  if (model.projects === null) return <HomePending />
+  if (model.projects === null) return <WorkspacePending />
 
   return home()
 }
 
 /**
- * A home on another computer with no projects yet: its welcome, under the window's bar, its ways in opening New project.
+ * A workspace on another computer with no projects yet: its welcome, under the window's bar, its ways in opening New project.
  * An agent signs in there, and a code host connects there, over the welcome, as each would in Settings.
  */
 function EmptyHome({ model, accounts, onNew }: { model: StartModel; accounts: AccountSignInModel; onNew: () => void }) {
   const connections = useConnections()
   const [connecting, setConnecting] = useState<Service | null>(null)
-  const welcome = useHomeWelcome(onNew, {
+  const welcome = useWorkspaceWelcome(onNew, {
     signIn: (agentId) => signInTo(model, accounts, agentId),
     connect: (service) => setConnecting(service as Service),
   })
-  if (welcome === null) return <HomePending />
+  if (welcome === null) return <WorkspacePending />
   return (
     <div className={s.window}>
       <BareBar />
-      <HomeWelcome {...welcome} />
+      <WorkspaceWelcome {...welcome} />
       {connecting !== null && <ConnectDialog model={connections} opening={{ service: connecting }} onClose={() => setConnecting(null)} />}
       <SigningIn model={model} accounts={accounts} home={welcome.name} />
     </div>

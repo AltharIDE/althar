@@ -21,7 +21,7 @@ import {
   type SettingChanger,
   UsageLimit,
   WorksIn,
-  type HomeWorker,
+  type WorkspaceWorker,
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -41,7 +41,7 @@ import { Connections } from '../../connections/connections'
 import { BranchNotFound } from '../../kit/errors/errors'
 import { coAuthorOn, setCoAuthor } from '../../connections/codeHosts/credit'
 import { FolderCleanup } from '../../workflow/tasks/folderCleanup'
-import { homeWorkers } from '../../workspace/workers/homeWorkers'
+import { workspaceWorkers } from '../../workspace/workers/workspaceWorkers'
 import { Instance } from '../../store/instance/instance'
 import { Models } from '../../agents/models/models'
 import type { PlanUsage } from '../../agents/accounts/planUsage'
@@ -917,7 +917,7 @@ export class SettingsTools extends Context.Service<
           id: 'althar/computers',
           title: 'Computers',
           scope: 'althar',
-          note: "Where the home's agents run: the home, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
+          note: "Where the workspace's agents run: the workspace, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
           fields: {
             workersAtOnce: field(
               'Agents at once, on each worker',
@@ -927,21 +927,21 @@ export class SettingsTools extends Context.Service<
           },
           read: () =>
             Effect.gen(function* () {
-              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
-              const projects = (worker: HomeWorker) =>
+              const { enabled, workers } = yield* workspaceWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
+              const projects = (worker: WorkspaceWorker) =>
                 worker.projects.length === 0 ? 'no projects' : worker.projects.map(({ name }) => name).join(', ')
-              const tasks = (worker: HomeWorker) => {
+              const tasks = (worker: WorkspaceWorker) => {
                 const all = worker.tasks ?? (worker.task === null ? [] : [worker.task])
                 return all.length === 0 ? '' : `: ${all.map((task) => `${task.title} (${task.project})`).join(', ')}`
               }
-              const where = (worker: HomeWorker) => {
+              const where = (worker: WorkspaceWorker) => {
                 if (!worker.connected) return 'offline'
                 const running = (worker.tasks ?? (worker.task === null ? [] : [worker.task])).length
                 // One that runs tasks side by side, against its own number; an older release, one at a time.
                 const of = worker.atOnce === undefined ? 'one at a time' : `${running} of ${worker.atOnce.count} at once`
                 return `${running === 0 ? 'free' : worker.busy ? 'full' : 'at work'}, ${of}${tasks(worker)}`
               }
-              // Every worker the home enrolled, connected or not, with its own number as kept, or null at its default: what a
+              // Every worker the workspace enrolled, connected or not, with its own number as kept, or null at its default: what a
               // change takes, so its Undo puts back what it was, across a worker going offline and back too.
               const kept = yield* (yield* SqlClient.SqlClient)<{ key: string; value: string }>`
                 SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
@@ -954,7 +954,7 @@ export class SettingsTools extends Context.Service<
                 ),
                 workers: enabled
                   ? workers.map((worker) => `${worker.workerId}: ${where(worker)}; may work on ${projects(worker)}`)
-                  : 'This home takes no workers.',
+                  : 'This workspace takes no workers.',
               }
             }),
           write: (_projectId, change) =>
@@ -963,7 +963,7 @@ export class SettingsTools extends Context.Service<
               if (asked === undefined) return
               const known = new Set(((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map((one) => one.workerId))
               const unknown = Object.keys(asked).filter((workerId) => !known.has(workerId))
-              if (unknown.length > 0) return yield* Effect.fail(new Error(`This home has no worker ${unknown.join(', ')}.`))
+              if (unknown.length > 0) return yield* Effect.fail(new Error(`This workspace has no worker ${unknown.join(', ')}.`))
               const busy = yield* Busy
               for (const [workerId, count] of Object.entries(asked)) yield* busy.setWorker(workerId, count)
             }),
@@ -1675,9 +1675,9 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   // althar/code-hosts
   disconnect: 'person: connections and their sign-ins',
   // althar/computers
-  removeWorker: "person: taking a worker out of the home revokes its certificate, the person's (althar/computers says so)",
-  addWorker: "person: adding a worker installs a service on a machine of the person's own and lets it into the home",
-  createWorkerCode: "person: a worker's one-time code lets a machine into the home, the person's to hand over",
+  removeWorker: "person: taking a worker out of the workspace revokes its certificate, the person's (althar/computers says so)",
+  addWorker: "person: adding a worker installs a service on a machine of the person's own and lets it into the workspace",
+  createWorkerCode: "person: a worker's one-time code lets a machine into the workspace, the person's to hand over",
   setWorkerProjects: "person: which projects a worker works on grants that machine their code, the person's to give",
   setWorkerAgentsAtOnce: 'althar/computers.workersAtOnce',
   updateWorker: "person: updating a worker restarts its service between its runs, the person's to time (althar/computers' updates)",
@@ -1727,5 +1727,5 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   usageData: 'window: kept in the window on this computer',
   crashReports: 'window: kept in the window on this computer',
   openInEditor: 'window: opens a file in the person’s editor; no setting',
-  placeInTask: 'window: where a task’s file is on its home, for an editor here to open it; no setting',
+  placeInTask: 'window: where a task’s file is on its workspace, for an editor here to open it; no setting',
 }

@@ -49,11 +49,11 @@ import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
 import { useAppVersion } from '../../shared/window/appVersion'
-import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
-import { behindText, HomeBehind } from '../homes/HomeBehind'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../workspaces/workspaces'
+import { behindText, WorkspaceBehind } from '../workspaces/WorkspaceBehind'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { device, platform } from '../../shared/words/device'
-import { useHomeName } from '../../shared/words/homeName'
+import { useWorkspaceName } from '../../shared/words/workspaceName'
 import { choosing, edgePlaces, edgeWords } from '../../shared/window/edge'
 import { useEditorPictures, useEditorsRead } from '../../shared/code/OpenIn'
 import { usePlaces } from '../../shared/computers/usePlaces'
@@ -79,8 +79,8 @@ import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
 import { YourAccountCard } from './account/YourAccountCard'
 import { FIRST_SECTION, groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
 import { useFeature } from '../../shared/window/features'
-import { type SettingsHome, useSettingsHome } from './setting/home'
-import { HomeSettings } from './computer/HomeSettings'
+import { type SettingsWorkspace, useSettingsWorkspace } from './setting/workspace'
+import { WorkspaceSettings } from './computer/WorkspaceSettings'
 import s from './setting/Settings.module.css'
 import { text } from './setting/text'
 import { useDictationSettings } from './computer/useDictationSettings'
@@ -104,7 +104,7 @@ import { InstructionsSection } from '../../shared/instructions/InstructionsSecti
 import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
 /*
- * Althar's settings, as a tab of the window beside the home's. Down the
+ * Althar's settings, as a tab of the window beside the workspace's. Down the
  * side, the quick settings' cards, what is changed most often, then every
  * section by what it is about; beside them, the section open, on a sheet of
  * its own with a line on what it is for. The agents are signed in here: a
@@ -115,10 +115,10 @@ import { type InstructionsModel, useInstructions } from '../../shared/instructio
  * is running: settings are calm.
  */
 
-/** The person's instructions for every project, where the window's home doesn't show them here. */
+/** The person's instructions for every project, where the window's workspace doesn't show them here. */
 const unshownInstructions: Unshown = {
   icon: 'pencil',
-  title: (home: string) => `Your instructions for every project stay on ${home} for now`,
+  title: (workspace: string) => `Your instructions for every project stay on ${workspace} for now`,
   line: `${farText('them')} Its agents there still follow them.`,
 }
 
@@ -143,7 +143,7 @@ export interface SettingsPageProps {
   account?: string
   /** An agent whose tab opens, nothing started: one that isn't installed, where its Install is. */
   agent?: string
-  /** The computer opened out in Computers, as the tab's address says it: the home, or a worker by its id. */
+  /** The computer opened out in Computers, as the tab's address says it: the workspace, or a worker by its id. */
   worker?: string
   /** Opens a computer out in Computers, or none: all of them. */
   onComputer?: (id: string | null) => void
@@ -173,7 +173,7 @@ export function SettingsPage({
   const connections = useConnections()
   const { client } = useServices()
   const catalog = canCall(client, 'GetAgentCatalog')
-  // An older home doesn't let this window sign its agents in: a link to an agent's sign-in opens its tab, with its update.
+  // An older workspace doesn't let this window sign its agents in: a link to an agent's sign-in opens its tab, with its update.
   const signsIn = canCall(client, 'StartAccountSignIn')
   // Here, and not in the agents' section, so a sign-in lasts from one section to another.
   const accounts = useAccountSignIn(start)
@@ -209,7 +209,7 @@ export function SettingsPage({
     'code-hosts': connections.list?.connections.some((connection) => connection.state === 'reauth_required') === true,
   }
   const open = sectionText[section]
-  const home = useSettingsHome()
+  const workspace = useSettingsWorkspace()
   const navItem = (id: Section) => ({
     id,
     title: sectionText[id].title,
@@ -221,14 +221,19 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
-      {...(home.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
+      {...(workspace.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
-          {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
-          {!home.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
+          {/* Who the person is, on top: their Althar account is this computer's, so a window on another workspace has none. */}
+          {!workspace.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
-          <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
+          <SettingsNav
+            label={text.settings}
+            groups={groupsFor(workspace).map(navGroup)}
+            value={section}
+            onChange={(next) => onSection(next)}
+          />
         </>
       }
     >
@@ -240,7 +245,7 @@ export function SettingsPage({
         connections={connections}
         looks={looks}
         instructions={instructions}
-        home={home}
+        workspace={workspace}
         {...(asked === undefined ? {} : { asked })}
         accountAsked={signIn === CLOUD_SIGN_IN}
         {...(onSignInTaken === undefined ? {} : { onSignInTaken })}
@@ -251,7 +256,7 @@ export function SettingsPage({
         computer={worker ?? null}
         onComputer={onComputer ?? (() => onSection('computers'))}
       />
-      {/* More agents, where the home lets this window read them: another computer's home doesn't, so they aren't offered. */}
+      {/* More agents, where the workspace lets this window read them: another computer's workspace doesn't, so they aren't offered. */}
       {catalog && (
         <div hidden={section !== 'agents'}>
           <AgentCatalogSection start={start} active={section === 'agents'} />
@@ -274,7 +279,7 @@ function SectionBody({
   connections,
   looks,
   instructions,
-  home,
+  workspace,
   asked,
   accountAsked,
   onSignInTaken,
@@ -292,8 +297,8 @@ function SectionBody({
   looks: Looks
   /** The person's instructions for every project, as they are being written. */
   instructions: InstructionsModel
-  /** The home the window is on, whose sections are its own. */
-  home: SettingsHome
+  /** The workspace the window is on, whose sections are its own. */
+  workspace: SettingsWorkspace
   /** The agent the person was sent here to sign in again. */
   asked?: string
   /** Sent here to sign in to Althar again, as the window's bar does: until it is taken. */
@@ -316,22 +321,22 @@ function SectionBody({
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':
-      // A home's own, where it shows them to its window; an older one offers its update in their place.
-      return home.remote && !canCall(client, 'GetAgentTools') ? (
-        <HomeBehind line={behindText.servers} since={LAST_WITHOUT_HOME_SETTINGS} />
+      // A workspace's own, where it shows them to its window; an older one offers its update in their place.
+      return workspace.remote && !canCall(client, 'GetAgentTools') ? (
+        <WorkspaceBehind line={behindText.servers} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
-        <ServersSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+        <ServersSection start={start} {...(workspace.remote ? { whose: `${workspace.name}’s` } : {})} />
       )
     case 'skills':
-      return home.remote && !canCall(client, 'ListSkills') ? (
-        <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
+      return workspace.remote && !canCall(client, 'ListSkills') ? (
+        <WorkspaceBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
-        <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+        <SkillsSection start={start} {...(workspace.remote ? { whose: `${workspace.name}’s` } : {})} />
       )
     case 'instructions':
-      // A home's own, shown to a window on another computer as they stand: only its own window changes them.
+      // A workspace's own, shown to a window on another computer as they stand: only its own window changes them.
       return (
-        <HomeHolds
+        <WorkspaceHolds
           reads={['GetInstructions']}
           changes={['SetInstructions']}
           unshown={unshownInstructions}
@@ -339,7 +344,7 @@ function SectionBody({
           behind={behindText.instructions}
         >
           <InstructionsSection model={instructions} />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'code-hosts':
       return <CodeHostsSection model={connections} />
@@ -350,28 +355,28 @@ function SectionBody({
           opened={computer}
           onOpen={onComputer}
           onTask={onTask}
-          // A home's finished tasks' folders are on its disk: under it, with its agents at once.
-          {...(home.remote ? { folders: <HomeFolders home={home.name} lit={lit} onTask={onTask} /> } : {})}
+          // A workspace's finished tasks' folders are on its disk: under it, with its agents at once.
+          {...(workspace.remote ? { folders: <WorkspaceFolders workspace={workspace.name} lit={lit} onTask={onTask} /> } : {})}
         />
       )
     case 'this-mac':
-      return <ThisMacSection home={home} lit={lit} {...(onTask === undefined ? {} : { onTask })} />
+      return <ThisMacSection workspace={workspace} lit={lit} {...(onTask === undefined ? {} : { onTask })} />
     case 'tasks':
       return (
-        <HomeSettings>
+        <WorkspaceSettings>
           <TasksSection />
-          {/* A home's automations are its own: paused here, with how its tasks go, rather than with this computer's. */}
-          {home.remote && <PauseAutomations />}
+          {/* A workspace's automations are its own: paused here, with how its tasks go, rather than with this computer's. */}
+          {workspace.remote && <PauseAutomations />}
           <SettingGroup title={presetsText.title} headingLevel={2}>
             <PresetsSection agents={(start.status?.agents ?? []).filter(canPick)} />
           </SettingGroup>
-        </HomeSettings>
+        </WorkspaceSettings>
       )
     case 'pull-requests':
       return (
-        <HomeSettings>
+        <WorkspaceSettings>
           <ReviewsSection connections={connections} />
-        </HomeSettings>
+        </WorkspaceSettings>
       )
     case 'notifications':
       return <NotificationsSection />
@@ -390,8 +395,8 @@ function SectionBody({
       return (
         <AboutSection
           start={start}
-          // This computer's storage is measured by its own runtime, which a home's window doesn't reach: it shows here only.
-          {...(home.remote ? {} : { onFreeUp })}
+          // This computer's storage is measured by its own runtime, which a workspace's window doesn't reach: it shows here only.
+          {...(workspace.remote ? {} : { onFreeUp })}
           {...(onWhatsNew === undefined ? {} : { onWhatsNew })}
         />
       )
@@ -405,12 +410,12 @@ function Failed({ when, children = text.failed }: { when: boolean; children?: st
 }
 
 /**
- * The code hosts and trackers, on another computer's home as on this one's, connected there from here. An older home that
+ * The code hosts and trackers, on another computer's workspace as on this one's, connected there from here. An older workspace that
  * can't connect one from here offers its update in their place.
  */
 function CodeHostsSection({ model }: { model: ConnectionsModel }) {
   const { client } = useServices()
-  if (!canCall(client, 'ConnectToken')) return <HomeBehind line={behindText.hosts} />
+  if (!canCall(client, 'ConnectToken')) return <WorkspaceBehind line={behindText.hosts} />
   return <ConnectionsView model={model} columns />
 }
 
@@ -435,9 +440,9 @@ const tabOf = (agent: AgentStatus, off: boolean): AgentTab => {
 /** The agents, one at a time by their tabs: each one's accounts, and the models its work may use; or downloading one that isn't here. */
 function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts: AccountSignInModel; asked?: string }) {
   const [agentId, setAgentId] = useState<string | null>(null)
-  // The agents of the home the window is on: this computer's, or another's, by its name; on an older one, shown only, with its
+  // The agents of the workspace the window is on: this computer's, or another's, by its name; on an older one, shown only, with its
   // update in place of signing them in.
-  const { name: where } = useHomeName()
+  const { name: where } = useWorkspaceName()
   const { client } = useServices()
   const signsIn = canCall(client, 'StartAccountSignIn')
   const installs = canCall(client, 'InstallAgent')
@@ -477,8 +482,8 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
   const brand = brandOf(chosen.id)
   return (
     <>
-      {/* Once, over every agent: an older home's agents show here, and sign in once it's updated. */}
-      {!signsIn && <HomeBehind line={behindText.agents} />}
+      {/* Once, over every agent: an older workspace's agents show here, and sign in once it's updated. */}
+      {!signsIn && <WorkspaceBehind line={behindText.agents} />}
       <AgentTabs value={chosen.id} onValueChange={setAgentId} className={s.agents}>
         <AgentTabList
           label={text.agents}
@@ -499,7 +504,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
             <>
               <AgentAccounts agent={chosen} start={start} signIn={accounts} readOnly={!signsIn} />
-              {/* What of the person's own setup it doesn't load, where the home reads their agents' tools at all. */}
+              {/* What of the person's own setup it doesn't load, where the workspace reads their agents' tools at all. */}
               {canCall(client, 'GetAgentTools') && <OwnSetupSection agentId={chosen.id} />}
             </>
           ) : (
@@ -516,7 +521,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
                     ? { kind: 'idle' }
                     : { kind: 'failed', why: start.installFailed[chosen.id] ?? '' }
               }
-              // Downloaded where the home lets this window: another computer's home is told its guide instead.
+              // Downloaded where the workspace lets this window: another computer's workspace is told its guide instead.
               {...(installs ? { onInstall: () => void start.install(chosen.id) } : {})}
               {...(chosen.guide === null ? {} : { onHelp: () => openGuide(start, chosen.id) })}
               onCheck={checkAgain}
@@ -536,19 +541,19 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
 const opensAtLogin = platform === 'darwin' || platform === 'win32'
 
 /**
- * How Althar works on this computer. In a window on another computer's home, only what is this computer's own: keeping
- * it awake, the bar's load, opening at login and dictation; the home's agents at once and task folders are under
+ * How Althar works on this computer. In a window on another computer's workspace, only what is this computer's own: keeping
+ * it awake, the bar's load, opening at login and dictation; the workspace's agents at once and task folders are under
  * Computers, and its automations under Tasks. Whether the command line reaches it shows only in its own window.
  */
-function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolean; onTask?: (threadId: string) => void }) {
+function ThisMacSection({ workspace, lit, onTask }: { workspace: SettingsWorkspace; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
   const atOnce = useAgentsAtOnce()
-  const places = usePlaces(!home.remote)
+  const places = usePlaces(!workspace.remote)
   const paused = useAutomationsPaused()
   const folders = useTaskFolders(onTask)
   const place = useTaskFolderPlace()
-  const own = !home.remote
-  const words = text.atOnce(home.name)
+  const own = !workspace.remote
+  const words = text.atOnce(workspace.name)
   return (
     <>
       <SettingList>
@@ -570,9 +575,9 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             text={words}
           />
         )}
-        {/* The bar's load is the home's the window is on: named by it. */}
+        {/* The bar's load is the workspace's the window is on: named by it. */}
         <SettingSwitch
-          title={text.loadTitle(home.name)}
+          title={text.loadTitle(workspace.name)}
           glyph={<Icon name="load" size={15} />}
           checked={preferences.showLoad}
           onChange={(on) => set('showLoad', on)}
@@ -605,7 +610,7 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             onChange={paused.set}
           />
         )}
-        {/* Where new tasks' folders go on this computer (DEV-145): a home's are on its disk, chosen there. */}
+        {/* Where new tasks' folders go on this computer (DEV-145): a workspace's are on its disk, chosen there. */}
         {own && place?.state != null && (
           <TaskFolderPlace
             crumbs={place.state.crumbs}
@@ -633,8 +638,16 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
   )
 }
 
-/** When finished tasks' folders go, and what of the disk they take: this computer's, or the home's, named. */
-function Folders({ folders, lit, home }: { folders: NonNullable<ReturnType<typeof useTaskFolders>>; lit: boolean; home?: string }) {
+/** When finished tasks' folders go, and what of the disk they take: this computer's, or the workspace's, named. */
+function Folders({
+  folders,
+  lit,
+  workspace,
+}: {
+  folders: NonNullable<ReturnType<typeof useTaskFolders>>
+  lit: boolean
+  workspace?: string
+}) {
   return (
     <TaskFolders
       wait={folders.wait}
@@ -651,23 +664,33 @@ function Folders({ folders, lit, home }: { folders: NonNullable<ReturnType<typeo
       busy={folders.busy}
       {...(folders.error === null ? {} : { error: folders.error })}
       lit={lit}
-      {...(home === undefined ? {} : { text: { ask: { ...taskFoldersText.ask, unpushed: (n: number) => text.keptOn(home, n) } } })}
+      {...(workspace === undefined
+        ? {}
+        : { text: { ask: { ...taskFoldersText.ask, unpushed: (n: number) => text.keptOn(workspace, n) } } })}
     />
   )
 }
 
-/** A home's finished tasks' folders, on its disk, under it in Computers. */
-function HomeFolders({ home, lit, onTask }: { home: string; lit: boolean; onTask: ((threadId: string) => void) | undefined }) {
+/** A workspace's finished tasks' folders, on its disk, under it in Computers. */
+function WorkspaceFolders({
+  workspace,
+  lit,
+  onTask,
+}: {
+  workspace: string
+  lit: boolean
+  onTask: ((threadId: string) => void) | undefined
+}) {
   const folders = useTaskFolders(onTask)
   if (folders === null) return null
   return (
     <SettingList>
-      <Folders folders={folders} lit={lit} home={home} />
+      <Folders folders={folders} lit={lit} workspace={workspace} />
     </SettingList>
   )
 }
 
-/** Pausing a home's automations, with how its tasks go. */
+/** Pausing a workspace's automations, with how its tasks go. */
 function PauseAutomations() {
   const paused = useAutomationsPaused()
   if (paused === null) return null
@@ -924,30 +947,31 @@ function AppearanceSection({ appIcon, edge }: Looks) {
 /* ---- the editor ------------------------------------------------------------------- */
 
 export const editorText = {
-  /** On another computer's home, whose files open here over SSH. */
-  onHome: (home: string) => ({
-    none: `No editor here opens ${home}’s files`,
-    noneLine: `${home}’s files open in VS Code, Cursor, Windsurf or Zed on ${device.this}, through the SSH this window reaches it by. Install one, and it shows here.`,
+  /** On another computer's workspace, whose files open here over SSH. */
+  onHome: (workspace: string) => ({
+    none: `No editor here opens ${workspace}’s files`,
+    noneLine: `${workspace}’s files open in VS Code, Cursor, Windsurf or Zed on ${device.this}, through the SSH this window reaches it by. Install one, and it shows here.`,
   }),
 }
 
 /**
- * The editor files open in. On another computer's home they are this computer's that open a folder over SSH, and its
- * files open there through the SSH the window reaches it by; an older home that can't say where they are offers its update.
+ * The editor files open in. On another computer's workspace they are this computer's that open a folder over SSH, and its
+ * files open there through the SSH the window reaches it by; an older workspace that can't say where they are offers its update.
  */
 function EditorSection() {
   const { client } = useServices()
-  const home = useHomeName()
+  const workspace = useWorkspaceName()
   const { preferences, set, failed } = usePreferences()
   const { editors, loading, looking, again } = useEditorsRead()
   const pictures = useEditorPictures()
-  if (home.remote && !canCall(client, 'PlaceInTask')) return <HomeBehind line={behindText.editor} since={LAST_WITHOUT_PROJECT_SETTINGS} />
+  if (workspace.remote && !canCall(client, 'PlaceInTask'))
+    return <WorkspaceBehind line={behindText.editor} since={LAST_WITHOUT_PROJECT_SETTINGS} />
   // Until they are read, none isn't known: nothing yet, not an empty state that gives way.
   if (loading) return null
   return (
     <>
       <OpenFilesIn
-        {...(home.remote ? { text: editorText.onHome(home.name) } : {})}
+        {...(workspace.remote ? { text: editorText.onHome(workspace.name) } : {})}
         onLookAgain={again}
         looking={looking}
         editors={editors.map((editor) => ({
@@ -1060,7 +1084,7 @@ function AboutSection({ start, onFreeUp, onWhatsNew }: { start: StartModel; onFr
   const update = useUpdate()
   const { preferences, set, failed } = usePreferences()
   const { client, host } = useServices()
-  // This app's, on whichever home the window is: a home's runtime says its own release.
+  // This app's, on whichever workspace the window is: a workspace's runtime says its own release.
   const own = useAppVersion()
   const version = client.connection === undefined ? (own ?? start.status?.appVersion) : own
   const report = host.reportProblem

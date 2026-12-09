@@ -10,7 +10,7 @@ import { change, fact } from '../../store/records/records'
 import { startOf } from './startsFrom'
 
 /*
- * The branch a task works toward (ADR-093). Each of a task's workspaces has
+ * The branch a task works toward (ADR-093). Each of a task's folders has
  * one, `toward`, null for its repository's default branch: it starts from
  * it, its pull request goes into it, and keeping it current, its conflicts,
  * its checks, its diff and Run go by it. A project has a default for new
@@ -18,7 +18,7 @@ import { startOf } from './startsFrom'
  * null for the default branch as well.
  *
  * Until its first step starts, a task can be pointed at another: its
- * workspaces say so at once, and a worktree made with its draft moves to the
+ * folders say so at once, and a worktree made with its draft moves to the
  * new start, unused, as the first step begins (`retarget`, workspace/worktrees/local.ts), as a
  * worktree goes when the task starts Local instead.
  */
@@ -47,13 +47,13 @@ export const setToward = (taskId: string, toward: string | null) =>
         next.filter(({ spot, toward: branch }) => branch !== spot.toward),
         ({ spot, toward: branch }) =>
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', spot.id, { toward: branch })
+            const revision = yield* change('folders', spot.id, { toward: branch })
             yield* fact({
               projectId: spot.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: spot.id,
               revision,
-              type: 'workspace.toward_set',
+              type: 'folder.toward_set',
               payload: { toward: branch },
               actorId: instance.systemId,
             })

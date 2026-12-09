@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Activity, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CanvasSummary, CoordinatorSnapshot, SessionSummary, ThreadGoal, ThreadItem, ThreadSnapshot } from '@althar/contracts'
+import type { CanvasSummary, CoordinatorSnapshot, SessionSummary, ThreadGoal, ThreadSnapshot } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../../../../src/renderer/data/client'
@@ -22,7 +22,7 @@ import { draftOf, forgetDrafts, setDraftDictated, setDraftFiles, setDraftText } 
 import type { Choice } from '../../../../src/renderer/shared/models/models'
 import { useAttachments } from '../../../../src/renderer/shared/composer/useAttachments'
 import { changed, coordinatorSnapshot, fakeClient, fakeHost, items, NOW, snapshot } from '../../../fixtures'
-import { servicesFor, useSettingsOf, withServices } from '../../../render'
+import { servicesFor, storeSettled, useSettingsOf, withServices } from '../../../render'
 
 /*
  * The one conversation model every thread with a composer stands on
@@ -363,14 +363,28 @@ describe('a conversation whose screen goes to another thread while its reads are
   }
 
   it('puts an item read for the thread it left in that thread, not the one it shows', async () => {
-    const read = deferred<ReadonlyMap<string, ThreadItem | null>>()
-    const view = movingTask(threads, { getThreadItems: vi.fn(() => read.promise) })
+    const read = deferred<ThreadSnapshot>()
+    const view = movingTask(threads)
     await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
+    // The store reads the thread's items again as one changes, and has its answer once the screen shows another.
+    const reading = vi.mocked(view.client.getThread).getMockImplementation()
+    vi.mocked(view.client.getThread).mockImplementation(async (ask) =>
+      ask.threadId === 'th1' && ask.limit === undefined ? read.promise : reading!(ask),
+    )
+    const asked = () =>
+      vi.mocked(view.client.getThread).mock.calls.filter(([ask]) => ask.threadId === 'th1' && ask.limit === undefined).length
+    const before = asked()
     act(() => view.emit(changed('thread_item', 'i9', 'th1')))
-    await waitFor(() => expect(view.client.getThreadItems).toHaveBeenCalledWith('th1', ['i9']))
+    await waitFor(() => expect(asked()).toBe(before + 1))
     await elsewhere(view)
-    await act(async () => read.give(new Map([['i9', { ...items.says('Done.'), id: 'i9' }]])))
-    expect(view.held('th1')?.items.map((item) => item.id)).toContain('i9')
+    await act(async () => read.give({ ...first, items: [...first.items, { ...items.says('Done.'), id: 'i9' }] }))
+    // The store has it in the thread it left, there when the screen is back; the one it shows has nothing of it.
+    expect(
+      view.services.synced.screens
+        .thread('th1')
+        .getSnapshot()
+        .items.map((item) => item.id),
+    ).toContain('i9')
     expect(view.held('th2')?.items.map((item) => item.id)).not.toContain('i9')
   })
 
@@ -394,10 +408,29 @@ describe('a conversation whose screen goes to another thread while its reads are
     act(() => view.emit(changed('task', 't1', 'th1')))
     await waitFor(() => expect(view.heads).toHaveLength(1))
     await elsewhere(view)
+    // The one it shows read, by its screen and by the store for its items.
+    await waitFor(() => expect(view.services.synced.screens.thread('th2').getSnapshot().held.read).toBe(true))
+    const second = () => vi.mocked(view.client.getThread).mock.calls.filter(([asked]) => asked.threadId === 'th2').length
+    const read = second()
     // An undo rewrote the thread it left: its head says so as it lands, now that the screen shows another.
     await act(async () => view.heads[0]?.give({ ...first, conversationVersion: 2 }))
     expect(view.held('th1')?.threadId).toBe('th1')
-    expect(vi.mocked(view.client.getThread).mock.calls.filter(([asked]) => asked.threadId === 'th2')).toHaveLength(1)
+    expect(second()).toBe(read)
+  })
+})
+
+describe('a thread the store read before its screen’s own read landed', () => {
+  it('shows the store’s items over the read as it lands, though the store moves no more', async () => {
+    const now = snapshot({ items: [items.says('One.', 'claude-code', 'i1'), items.says('Two.', 'claude-code', 'i2')] })
+    const fake = fakeClient({ getThread: vi.fn(async () => now) })
+    const services = servicesFor(fake.client)
+    // The store reads it first, as a place the window opens on is read ahead.
+    await act(() => services.synced.readAhead({ of: 'items', threadId: 'th1' }))
+    // The screen's own read was begun before Two, and lands after.
+    vi.mocked(fake.client.getThread).mockImplementation(async () => ({ ...now, items: [now.items[0]!] }))
+    const wrapper = ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider>
+    const view = renderHook(() => useTask('th1'), { wrapper })
+    await waitFor(() => expect(view.result.current.snapshot?.items.map((item) => item.id)).toEqual(['i1', 'i2']))
   })
 })
 
@@ -408,20 +441,23 @@ describe('a task’s thread rewritten while what it reads is out, as the coordin
       view.services.cache.setQueryData(keys.thread('th1'), { ...thread, conversationVersion: 2 })
     })
 
-  it('lets an item read as gone go, though the thread was rewritten while it was read', async () => {
-    const read = deferred<ReadonlyMap<string, ThreadItem | null>>()
+  it('takes nothing the store read of the thread before it was rewritten, until the store reads it as rewritten', async () => {
     const thread = snapshot({
       items: [items.says('One.', 'claude-code', 'i1'), items.says('Two.', 'claude-code', 'i9')],
       conversationVersion: 1,
     })
-    const view = movingTask({ th1: thread }, { getThreadItems: vi.fn(() => read.promise) })
-    await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
-    act(() => view.emit(changed('thread_item', 'i9', 'th1')))
-    await waitFor(() => expect(view.client.getThreadItems).toHaveBeenCalledWith('th1', ['i9']))
-    rewritten(view, thread)
-    // What it found is of the thread before the rewrite, but an item gone is gone: only that goes.
-    await act(async () => read.give(new Map([['i9', null]])))
+    const view = movingTask({ th1: thread })
+    await waitFor(() => expect(view.result.current.snapshot?.items.map((item) => item.id)).toEqual(['i1', 'i9']))
+    rewritten(view, { ...thread, items: [thread.items[0]!] })
+    // What the store reads again is of the thread before the rewrite: Two doesn't come back.
+    act(() => view.emit(changed('thread_item', 'i1', 'th1')))
+    await storeSettled(view.services, view.cursor(), { threadId: 'th1' })
     expect(view.held('th1')?.items.map((item) => item.id)).toEqual(['i1'])
+    // Read as rewritten, it is the thread's.
+    const now = { ...thread, items: [thread.items[0]!, items.says('Three.', 'claude-code', 'i10')], conversationVersion: 2 }
+    vi.mocked(view.client.getThread).mockImplementation(async ({ limit }) => (limit === 0 ? deferred<ThreadSnapshot>().promise : now))
+    act(() => view.emit(changed('thread_item', 'i10', 'th1')))
+    await waitFor(() => expect(view.held('th1')?.items.map((item) => item.id)).toEqual(['i1', 'i10']))
   })
 
   it('drops a page of earlier items read across a rewrite, though it came back of the thread as rewritten', async () => {

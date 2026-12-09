@@ -198,7 +198,7 @@ export interface ReviewThread {
   readonly cwd: string
   /**
    * The lead's own worktrees the copies are of, for a review of a task's step: where a task on a worker has its folder
-   * there, beside which its reviewer runs (`openReviewer`). None for a review after a merge, which reads on the home.
+   * there, beside which its reviewer runs (`openReviewer`). None for a review after a merge, which reads on the workspace.
    */
   readonly leads?: ReadonlyArray<TaskRepository>
 }
@@ -473,8 +473,8 @@ export interface Running {
    */
   moved: boolean
   /**
-   * Its task is moving now (between the home and a worker): no turn starts until the move is over, so nothing it does lands
-   * in the folder the move is bringing home and closing. What is said meanwhile waits, and goes where the task is then.
+   * Its task is moving now (between the workspace and a worker): no turn starts until the move is over, so nothing it does lands
+   * in the folder the move is bringing back and closing. What is said meanwhile waits, and goes where the task is then.
    */
   moving?: boolean
   /**

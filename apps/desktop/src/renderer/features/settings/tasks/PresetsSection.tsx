@@ -44,7 +44,7 @@ export const presetsText = {
   none: 'Save one from any task’s menu, or keep the one the coordinator offers.',
   keptTo: (project: string) => `Only in ${project}`,
   name: 'Name',
-  workspace: 'Works in',
+  folder: 'Works in',
   checked: 'Checked by',
   end: 'Ends',
   shelf: 'Sits',
@@ -54,7 +54,7 @@ export const presetsText = {
     `Led by ${lead ?? 'the lead the coordinator picks'}${reviewer === null ? '' : `, reviewed by ${reviewer}`}. Change them on a task, then save it again.`,
   onlyIn: (project: string) => `Only in ${project}`,
   onlyInNote: 'Kept to the project of the task it was saved from; off, it works in every project.',
-  workspaces: { copy: 'A copy', worktree: 'A worktree', local: 'Local' },
+  folders: { copy: 'A copy', worktree: 'A worktree', local: 'Local' },
   checks: { before: 'Before it ships', after: 'After it merges', none: 'Nobody' },
   ends: { project: 'As the project says', draft: 'Draft pull request', ready: 'Ready for review', none: 'Here' },
   shelves: { board: 'The board', scratch: 'Scratch' },
@@ -192,8 +192,8 @@ function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }
       <FormRow label={presetsText.name} htmlFor={`${ids}-name`}>
         <Field id={`${ids}-name`} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
       </FormRow>
-      <FormRow label={presetsText.workspace}>
-        <Segmented value={parts.workspace} onChange={(workspace) => set({ workspace })} options={options(presetsText.workspaces)} />
+      <FormRow label={presetsText.folder}>
+        <Segmented value={parts.folder} onChange={(folder) => set({ folder })} options={options(presetsText.folders)} />
       </FormRow>
       <FormRow label={presetsText.checked}>
         <Segmented value={parts.checked} onChange={(checked) => set({ checked })} options={options(presetsText.checks)} />
@@ -271,7 +271,7 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
   const presets = reset.shown
   const [editing, setEditing] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  // What the window's home takes from it: a home on another computer resets a tuned preset, and leaves removing one of
+  // What the window's workspace takes from it: a workspace on another computer resets a tuned preset, and leaves removing one of
   // the person's own to them.
   const resets = canCall(client, 'ResetPreset')
   const removes = canCall(client, 'RemovePreset')

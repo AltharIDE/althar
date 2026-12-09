@@ -109,6 +109,24 @@ export const placedInView = (view: ConversationView, sequence: number): boolean 
 export const inView = (view: ConversationView, held: ReadonlyArray<ThreadItem>, item: ThreadItem): boolean =>
   placedInView(view, item.sequence) || held.some((one) => one.id === item.id)
 
+/**
+ * Whether an item is the head's rather than the thread's: a small change's card, which the read makes from its task with
+ * each head, so it is current (read/queries/thread.ts in the runtime). The store, which holds the thread's items, never has
+ * it.
+ */
+export const ofTheHead = (item: ThreadItem): boolean => item.kind === 'small_change'
+
+/** The items held, with the head's own as a head read again has them: one it no longer has, gone. */
+export const withHeadsOwn = (held: ReadonlyArray<ThreadItem>, head: ReadonlyArray<ThreadItem>): ReadonlyArray<ThreadItem> => {
+  const own = head.filter(ofTheHead)
+  return own.length === 0 && !held.some(ofTheHead)
+    ? held
+    : mergeItems(
+        held.filter((item) => !ofTheHead(item)),
+        own,
+      )
+}
+
 /** Items by id, oldest first: what arrives replaces what was there, and the store's copy of a message, the window's. */
 export const mergeItems = (current: ReadonlyArray<ThreadItem>, incoming: ReadonlyArray<ThreadItem>): ReadonlyArray<ThreadItem> => {
   const byId = new Map(current.map((item) => [item.id, item]))
@@ -133,62 +151,6 @@ export const mergeItems = (current: ReadonlyArray<ThreadItem>, incoming: Readonl
     byId.set(item.id, item)
   }
   return [...byId.values()].toSorted((a, b) => a.sequence - b.sequence)
-}
-
-/**
- * An item that can't change any more: a tool call that completed or failed,
- * a message delivered (or never queued), a plan with every entry done, a
- * task settled, a question answered or withdrawn, a run or a setup ended, an issue
- * draft filed or discarded, changes to issues applied or discarded, a review draft posted or discarded, a push the lead
- * asked for pushed, asked again or closed, an automation deleted or its ask answered, a merge line's card with every pull request merged. What an agent
- * said, a notice, a step's result, pictures shown and what arrived from outside
- * are settled once written.
- */
-export const settled = (item: ThreadItem): boolean => {
-  switch (item.kind) {
-    case 'tool_call':
-      return item.content.status === 'completed' || item.content.status === 'failed'
-    case 'user_message':
-      return item.input?.state !== 'queued'
-    case 'plan':
-      return item.content.entries.every((entry) => entry.status === 'completed')
-    case 'task':
-      return item.content.phase === 'settled'
-    case 'question':
-      return item.content.state !== 'open'
-    case 'run':
-    case 'setup':
-      return item.content.ended !== null
-    case 'issue_draft':
-      return item.content.state === 'filed' || item.content.state === 'discarded'
-    case 'issue_changes':
-      return item.content.state === 'applied' || item.content.state === 'discarded'
-    case 'review_draft':
-      return item.content.state === 'posted' || item.content.state === 'discarded'
-    case 'push_request':
-    case 'task_ask':
-      return item.content.state !== 'open'
-    case 'automation':
-      return item.content.state === 'deleted' || item.content.ask?.done === true
-    case 'setting':
-      return item.content.state !== 'asked'
-    case 'agent_message':
-    case 'agent_thought':
-    case 'notice':
-    case 'step_result':
-    case 'arrival':
-    case 'pictures':
-    case 'canvas':
-    // An artifact's picture is read from the artifact, kept current; it never waits open.
-    case 'artifact':
-    // A small change's card and Auto's line are read from the task or kept current; neither waits open.
-    case 'small_change':
-    case 'model_move':
-      return true
-    // The merge line's card moves in place until every pull request on it has merged; a later ask is a card of its own.
-    case 'merge_line':
-      return item.content.rows.every((row) => row.state === 'merged')
-  }
 }
 
 /** Streamed text the store now holds in full needs no streamed copy. */

@@ -571,10 +571,12 @@ describe('the dock, for each', () => {
     withServices(<Docked target={target} onTask={onTask} />, client)
     return { client, onTask, docked: async () => within(await screen.findByRole('complementary', { name: 'Beside the board' })) }
   }
+  /** The task a call waits on, on the board with it: a call waits on its task's card, as the workspace holds it. */
+  const asking = task({ taskId: 't3', threadId: 'th3', title: 'Ship it', phase: 'waiting', step: 'implement' })
 
   it('opens a question in its task, where it was asked, with nothing to answer here', async () => {
     const question: BoardCall = { ...permission, id: 'q1', kind: 'question', title: 'Which database?', command: null }
-    const { onTask, docked } = dock(board([], [question]), { kind: 'call', id: 'q1' })
+    const { onTask, docked } = dock(board([asking], [question]), { kind: 'call', id: 'q1' })
     const shown = await docked()
     expect(shown.queryByRole('button', { name: /Allow/ })).toBeNull()
     await userEvent.click(shown.getByRole('button', { name: 'Open the task' }))
@@ -590,7 +592,7 @@ describe('the dock, for each', () => {
       command: null,
       stuck: { step: 'implement', why: 'session_ended', detail: null, agentId: null, round: 0, open: 0 },
     }
-    const { docked } = dock(board([], [stuck]), { kind: 'call', id: 'x1' })
+    const { docked } = dock(board([asking], [stuck]), { kind: 'call', id: 'x1' })
     expect((await docked()).getByText(/^The agent closed before finishing the step/)).toBeTruthy()
   })
 
@@ -644,7 +646,7 @@ describe('the dock, for each', () => {
     expect(shown.queryByRole('button', { name: /^Accept/ })).toBeNull()
     expect(shown.queryByRole('button', { name: 'Push' })).toBeNull()
     await userEvent.click(shown.getByRole('button', { name: 'Ship' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: 'h' }))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ commandId: expect.any(String), taskId: 'h' }))
     expect(client.merge).not.toHaveBeenCalled()
   })
 
@@ -668,7 +670,12 @@ describe('the dock, for each', () => {
     await userEvent.type(shown.getByRole('textbox'), 'Please rename it.')
     await userEvent.click(shown.getByRole('button', { name: 'Send to the lead' }))
     await waitFor(() => expect(startSession).toHaveBeenCalledWith({ threadId: 'th4', agentId: 'codex' }))
-    expect(client.send).toHaveBeenCalledWith({ threadId: 'th4', body: 'Please rename it.', disposition: 'after_current' })
+    expect(client.send).toHaveBeenCalledWith({
+      commandId: expect.any(String),
+      threadId: 'th4',
+      body: 'Please rename it.',
+      disposition: 'after_current',
+    })
     await waitFor(() => expect(shown.queryByRole('textbox')).toBeNull())
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -687,7 +694,7 @@ describe('the dock, for each', () => {
     })
     const { client, docked } = dock(board([ready]), { kind: 'task', id: 'u' })
     await userEvent.click((await docked()).getByRole('button', { name: 'Open a new pull request' }))
-    expect(client.openChange).toHaveBeenCalledWith({ taskId: 'u' })
+    expect(client.openChange).toHaveBeenCalledWith({ commandId: expect.any(String), taskId: 'u' })
   })
 })
 
@@ -701,7 +708,7 @@ describe('the board’s model', () => {
   }
   const settled = (taskId: string, settledAt: string | null) => task({ taskId, phase: 'settled', state: 'done', settledAt })
 
-  it('keeps one project’s settled work to itself, and pages nothing older than work settled at no known time', async () => {
+  it('keeps one project’s settled work to itself', async () => {
     const { client } = fakeClient({
       getBoard: vi.fn(async ({ projectId }: { projectId: string }) =>
         projectId === 'p1'
@@ -710,31 +717,31 @@ describe('the board’s model', () => {
       ),
     })
     const { result, rerender } = boardOf(client, 'p1')
-    await waitFor(() => expect(result.current.board?.tasks.map((work) => work.taskId)).toEqual(['s1', 's0', 's00']))
-    // The oldest it shows is the one settled at no known time, last: there is nothing to page from.
+    // In the workspace's order, which places one settled at no known time by when it was made.
+    await waitFor(() => expect(result.current.board?.tasks.map((work) => work.taskId).toSorted()).toEqual(['s0', 's00', 's1']))
     expect(result.current.moreSettled).toBe(true)
-    act(() => result.current.showOlder())
-    expect(client.getOlderSettled).not.toHaveBeenCalled()
     // Another project's board has none of this one's settled work.
     rerender({ projectId: 'p2' })
     await waitFor(() => expect(result.current.board?.tasks).toEqual([]))
   })
 
   it('drops a page of older work that arrives once another project shows', async () => {
-    let page: (tasks: ReadonlyArray<BoardTask>) => void = () => undefined
+    let page: (older: { tasks: ReadonlyArray<BoardTask> }) => void = () => undefined
     const { client } = fakeClient({
       getBoard: vi.fn(async ({ projectId }: { projectId: string }) =>
         projectId === 'p1' ? board([settled('s1', '2026-10-01T08:00:00.000Z')], [], 5) : board([], [], 0),
       ),
-      getOlderSettled: vi.fn(() => new Promise<ReadonlyArray<BoardTask>>((resolve) => (page = resolve))),
+      getOlderSettled: vi.fn(() => new Promise<{ tasks: ReadonlyArray<BoardTask> }>((resolve) => (page = resolve))),
     })
     const { result, rerender } = boardOf(client, 'p1')
     await waitFor(() => expect(result.current.board?.tasks.map((work) => work.taskId)).toEqual(['s1']))
     act(() => result.current.showOlder())
-    expect(client.getOlderSettled).toHaveBeenCalledWith('p1', '2026-10-01T08:00:00.000Z', 's1')
+    await waitFor(() =>
+      expect(client.getOlderSettled).toHaveBeenCalledWith({ projectId: 'p1', before: '2026-10-01T08:00:00.000Z', taskId: 's1' }),
+    )
     rerender({ projectId: 'p2' })
     await waitFor(() => expect(result.current.board?.tasks).toEqual([]))
-    await act(async () => page([settled('old', '2026-09-01T08:00:00.000Z')]))
+    await act(async () => page({ tasks: [settled('old', '2026-09-01T08:00:00.000Z')] }))
     expect(result.current.board?.tasks).toEqual([])
   })
 })
@@ -841,7 +848,7 @@ describe('a card whose task runs on a worker', () => {
     expect(await screen.findByText('Runs on hermes-box')).toBeTruthy()
     expect(cardOf('On hermes').getByText('Runs on hermes-box')).toBeTruthy()
     expect(cardOf('On atlas').getByText('Runs on atlas, offline')).toBeTruthy()
-    // Its plan says it runs on the home, whatever orion still holds.
+    // Its plan says it runs on the workspace, whatever orion still holds.
     expect(cardOf('Moved home').queryByText(/^Runs on/)).toBeNull()
     expect(cardOf('On the home').queryByText(/^Runs on/)).toBeNull()
     expect(screen.queryByText(/orion/)).toBeNull()
@@ -900,15 +907,15 @@ describe('a card whose task runs on a worker', () => {
 })
 
 describe('a card of a change whose last work is still on its worker', () => {
-  const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+  const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back. Ship and Merge wait for it.'
   const passed = change({ draft: false, checks: { outcome: 'passed', passed: 1, failed: 0, running: 0, total: 1, failing: [], list: [] } })
 
-  it('says it isn’t ready to accept, and why, with nothing to press until the work comes home', () => {
+  it('says it isn’t ready to accept, and why, with nothing to press until the work comes back', () => {
     const { unmount } = render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed }))} />)
     expect(screen.getByText('Ready to accept')).toBeTruthy()
     expect(screen.getByText('Accept and merge')).toBeTruthy()
     unmount()
-    render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed, notHome: away }))} />)
+    render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed, notInWorkspace: away }))} />)
     expect(screen.getByText('Not ready to accept')).toBeTruthy()
     expect(screen.getByText(away)).toBeTruthy()
     expect(screen.queryByText('Accept and merge')).toBeNull()
@@ -919,12 +926,12 @@ describe('a card of a change whose last work is still on its worker', () => {
     const ships = render(<BoardCard {...readyCardOf(task(held))} />)
     expect(screen.getByText('Ship')).toBeTruthy()
     ships.unmount()
-    const waits = render(<BoardCard {...readyCardOf(task({ ...held, notHome: away }))} />)
+    const waits = render(<BoardCard {...readyCardOf(task({ ...held, notInWorkspace: away }))} />)
     expect(screen.getByText('Not ready to accept')).toBeTruthy()
     expect(screen.getByText(away)).toBeTruthy()
     expect(screen.queryByText('Ship')).toBeNull()
     waits.unmount()
-    render(<BoardCard {...readyCardOf(task({ phase: 'ready', kind: 'plain', notHome: away }))} />)
+    render(<BoardCard {...readyCardOf(task({ phase: 'ready', kind: 'plain', notInWorkspace: away }))} />)
     expect(screen.queryByText(away)).toBeNull()
   })
 })

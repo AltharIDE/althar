@@ -57,7 +57,7 @@ export const guardPush = (_input: {
   readonly remote: string
   readonly cwd: string
   readonly base: string | null
-  /** The repository's default branch, for a workspace with no recorded base commit. */
+  /** The repository's default branch, for a folder with no recorded base commit. */
   readonly ref?: string
   readonly head: string
 }) => Effect.void

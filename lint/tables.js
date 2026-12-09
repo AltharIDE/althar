@@ -9,6 +9,7 @@ import { structure as report } from '../apps/report/structure.js'
 import { structure as site } from '../apps/site/structure.js'
 import { structure as brand } from '../brand/structure.js'
 import { structure as access } from '../packages/access/structure.js'
+import { structure as clientStore } from '../packages/client-store/structure.js'
 import { structure as connectors } from '../packages/connectors/structure.js'
 import { structure as contracts } from '../packages/contracts/structure.js'
 import { structure as domain } from '../packages/domain/structure.js'
@@ -85,6 +86,7 @@ export const TABLES = [
   site,
   brand,
   access,
+  clientStore,
   connectors,
   contracts,
   domain,

@@ -112,8 +112,8 @@ export const AllStates: Story = {
   }),
 }
 
-/** In a window on another computer's home: what that home keeps under its name and what it runs, then this computer's own. */
-export const OnAHome: Story = {
+/** In a window on another computer's workspace: what that workspace keeps under its name and what it runs, then this computer's own. */
+export const OnAWorkspace: Story = {
   render: function Render() {
     const [value, setValue] = useState<Id | 'servers' | 'tasks' | 'computers'>('agents')
     return (

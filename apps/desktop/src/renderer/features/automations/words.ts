@@ -21,7 +21,7 @@ import { device } from '../../shared/words/device'
  * it can run and what it can end in, as the card's menus offer them; when it
  * runs next and when each run was, as the person reads a clock; what came of
  * each run; where it stands; and its limits, in words. A schedule of a kind a
- * newer home has, which this window doesn't know, is said as a newer kind,
+ * newer workspace has, which this window doesn't know, is said as a newer kind,
  * and nothing of its automation is changed here.
  */
 

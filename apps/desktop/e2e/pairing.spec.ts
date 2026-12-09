@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { Schema } from 'effect'
-import { ClientDeviceId, HomeId } from '@althar/contracts'
+import { ClientDeviceId, WorkspaceId } from '@althar/contracts'
 import { budget } from '@althar/testing/budget'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 
@@ -82,7 +82,7 @@ test.skip(
   "Needs macOS to use only a disposable keychain (ALTHAR_E2E_ISOLATED_KEYCHAIN, set up by the native pairing CI job): it never touches a person's login keychain",
 )
 
-test('pairs a desktop with a separate HTTPS home, reconnects after restart and loses access immediately on revocation', async () => {
+test('pairs a desktop with a separate HTTPS workspace, reconnects after restart and loses access immediately on revocation', async () => {
   const root = mkdtempSync(join(tmpdir(), 'althar-pairing-e2e-'))
   chmodSync(root, 0o700)
   repo(root, 'remote-project')
@@ -97,7 +97,12 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
     stdio: 'pipe',
   })
   let port = await portNumber()
-  const readySchema = Schema.Struct({ homeId: HomeId, hostDeviceId: ClientDeviceId, projectId: Schema.String, taskId: Schema.String })
+  const readySchema = Schema.Struct({
+    workspaceId: WorkspaceId,
+    hostDeviceId: ClientDeviceId,
+    projectId: Schema.String,
+    taskId: Schema.String,
+  })
   const start = async () => {
     let output = ''
     const child = spawn(process.execPath, [entry, 'serve', root, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -126,7 +131,7 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
   /**
    * The host on `port`, which was only free when it was picked: another process on a busy machine may take it before the
    * host listens, and a host just stopped may not have let go of it yet. The host then says its home refused to listen
-   * (ConnectionRefused). Before anything is paired, another port will do; after, the home is known by this one, so the same
+   * (ConnectionRefused). Before anything is paired, another port will do; after, the workspace is known by this one, so the same
    * port is tried again.
    */
   const startListening = async (paired: boolean) => {
@@ -192,9 +197,9 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
       JSON.parse(execFileSync(process.execPath, [entry, 'pair', root], { encoding: 'utf8' })),
     )
     await page.getByRole('button', { name: 'Computers', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Connect a home…', exact: true }).click()
-    // A first home opens on what a home is, then how to set one up; one set up already pairs, or is checked over SSH.
-    await page.getByRole('dialog', { name: 'Your first home' }).getByRole('button', { name: 'Set one up' }).click()
+    await page.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
+    // A first workspace opens on what a workspace is, then how to set one up; one set up already pairs, or is checked over SSH.
+    await page.getByRole('dialog', { name: 'Your first workspace' }).getByRole('button', { name: 'Set one up' }).click()
     await page.getByRole('radio', { name: /^With a pairing code/ }).click()
     await page.getByRole('button', { name: 'Paste its code', exact: true }).click()
     await still(page)
@@ -228,7 +233,7 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
       .getByRole('button', { name: /^remote-project/ })
       .click()
     await expect(remote.getByRole('heading', { name: 'remote-project', exact: true })).toBeVisible()
-    expect(await remote.evaluate(async () => (await window.althar.homes!.state()).identity?.role)).toBe('socket')
+    expect(await remote.evaluate(async () => (await window.althar.workspaces!.state()).identity?.role)).toBe('socket')
     expect(
       await remote.evaluate(async () => {
         try {
@@ -239,7 +244,7 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
         }
       }),
     ).toBe('refused')
-    // Its terminal, over the paired connection: Ctrl+` opens a shell on the home, in the project's folder there, that runs
+    // Its terminal, over the paired connection: Ctrl+` opens a shell on the workspace, in the project's folder there, that runs
     // what is typed and sends back what it prints.
     const drawer = remote.getByRole('region', { name: 'Runs and terminals drawer' })
     await expect(async () => {
@@ -263,10 +268,10 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
     await remote.screenshot({ path: 'test-results/pairing-flow-03-terminal.png', scale: 'css' })
     await remote.keyboard.press('Control+Backquote')
     await expect(drawer).toHaveCount(0)
-    const local = Schema.decodeUnknownSync(Schema.Struct({ homeId: HomeId }))(
+    const local = Schema.decodeUnknownSync(Schema.Struct({ homeId: WorkspaceId }))(
       JSON.parse(readFileSync(join(clientRoot, 'profile/api/endpoint.json'), 'utf8')),
     )
-    expect(local.homeId).not.toBe(host.ready.homeId)
+    expect(local.homeId).not.toBe(host.ready.workspaceId)
     await still(remote)
     await remote.screenshot({ path: 'test-results/pairing-flow-03-remote.png', scale: 'css' })
     host.child.kill('SIGTERM')
@@ -279,18 +284,18 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
     await expect(remote.getByRole('button', { name: 'My VPS, connected. Computers', exact: true })).toBeVisible()
     progress('Native pairing: connected after host restart')
     await expect(remote.getByRole('heading', { name: 'remote-project', exact: true })).toBeVisible()
-    const saved = await page.evaluate(async () => (await window.althar.homes!.list())[0])
-    if (saved?.https === undefined) throw new Error('No saved paired home')
+    const saved = await page.evaluate(async () => (await window.althar.workspaces!.list())[0])
+    if (saved?.https === undefined) throw new Error('No saved paired workspace')
     await closeDesktop(electronApp, desktopChild)
     progress('Native pairing: desktop closed for relaunch')
     ;({ electronApp, page, child: desktopChild } = await launch(clientRoot, clientEnvironment))
     progress('Native pairing: desktop relaunched')
-    // A home saved: this computer leads the bar.
+    // A workspace saved: this computer leads the bar.
     const thisComputer = page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
     await expect(thisComputer).toBeVisible()
     await thisComputer.click()
-    await page.getByRole('menuitem', { name: 'Manage homes…', exact: true }).click()
-    const manage = page.getByRole('dialog', { name: 'Homes', exact: true })
+    await page.getByRole('menuitem', { name: 'Manage workspaces…', exact: true }).click()
+    const manage = page.getByRole('dialog', { name: 'Workspaces', exact: true })
     await expect(manage.getByText('My VPS', { exact: true })).toBeVisible()
     await manage.getByRole('button', { name: 'My VPS, more', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Forget', exact: true }).click()
@@ -302,15 +307,15 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
     await manage.getByRole('button', { name: 'My VPS, more', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Forget', exact: true }).click()
     await expect.poll(() => readFileSync(join(clientRoot, 'profile/connection-keys/devices.json'), 'utf8').includes(saved.id)).toBe(false)
-    await expect.poll(() => page.evaluate(async () => (await window.althar.homes!.list()).length)).toBe(0)
+    await expect.poll(() => page.evaluate(async () => (await window.althar.workspaces!.list()).length)).toBe(0)
     await manage.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(manage.getByText('My VPS', { exact: true })).toBeVisible()
     const reopened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
     await manage.getByRole('button', { name: /^remote-project/ }).click()
     remote = await reopened
     await expect(remote.getByRole('heading', { name: 'remote-project', exact: true })).toBeVisible()
-    expect(await remote.evaluate(async () => (await window.althar.homes!.state()).identity?.deviceId)).toBe(saved.https.deviceId)
-    progress('Native pairing: restored home connected with its saved device')
+    expect(await remote.evaluate(async () => (await window.althar.workspaces!.state()).identity?.deviceId)).toBe(saved.https.deviceId)
+    progress('Native pairing: restored workspace connected with its saved device')
     const deviceId = saved.https.deviceId
     if (deviceId === undefined) throw new Error('No saved paired device')
     execFileSync(process.execPath, [entry, 'revoke', root, deviceId])

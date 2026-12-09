@@ -8,6 +8,7 @@ import { ArtifactPicture, useThreadShell } from '@althar/ui/thread'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 import { reads } from '../../data/reads'
+import { useStoredBoard } from '../../data/boards'
 import { useServices } from '../../data/Services'
 import type { ArtifactContent } from '../../shared/thread/thread'
 import { ago } from '../../shared/words/time'
@@ -45,9 +46,9 @@ export const canvasOf = (canvases: ReadonlyArray<CanvasSummary>, taskId: string,
 export const useArtifact = (projectId: string, taskId: string, given?: BoardTask) => {
   const { client, host } = useServices()
   const navigate = useNavigate()
-  const board = useQuery({ ...reads(client).board(projectId), enabled: given === undefined })
+  const { board } = useStoredBoard(given === undefined ? projectId : null)
   const canvases = useQuery(reads(client).canvases(projectId))
-  const chat = given ?? board.data?.tasks.find((one) => one.taskId === taskId)
+  const chat = given ?? board?.tasks.find((one) => one.taskId === taskId)
   const summary = canvasOf(canvases.data ?? [], taskId, chat)
   const latest = summary?.latest
   const drawn = latest !== undefined && (latest.kind === 'html' || latest.kind === 'boards')

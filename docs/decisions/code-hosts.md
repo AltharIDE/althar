@@ -850,7 +850,7 @@ goes in their report.
 **Workspaces side by side.** A tracker whose sign-in reaches one workspace
 (Linear) keeps which workspace each connection is, by its URL key and name.
 The same account in the same workspace is renewed; another workspace is a
-connection beside it, added with "Add a workspace". Linear's sign-in shows
+connection beside it, added with "Add another Linear workspace". Linear's sign-in shows
 its consent screen each time, so the person can switch workspace there.
 Each connection says its workspace and is disconnected on its own.
 

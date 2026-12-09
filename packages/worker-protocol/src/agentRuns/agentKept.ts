@@ -4,7 +4,7 @@ import { AgentManagedExitSchema, AgentRunOutcome, type AgentManagedExit, type Ag
 import type { AgentRunAssignment, WorkerAgentProcess } from './agentRuns.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
-/** What of what the home sent a kept helper it keeps after sending it, for a worker whose stream lost the last of it. */
+/** What of what the workspace sent a kept helper it keeps after sending it, for a worker whose stream lost the last of it. */
 export const RESENDABLE_INPUT = 8 * 1024 * 1024
 const MAX_CHUNK = 2_048
 
@@ -17,7 +17,7 @@ export interface TerminalShape {
 
 /** How a kept helper, command or terminal reaches its worker on the stream that has its run now. */
 export interface HelperStream {
-  /** Sends one piece of what the home writes to it, at most a frame's worth. */
+  /** Sends one piece of what the workspace writes to it, at most a frame's worth. */
   readonly send: (data: Uint8Array) => Promise<void>
   /** Asks the worker to stop it: its exit comes back on that stream. */
   readonly stop: () => void
@@ -31,7 +31,7 @@ export interface HelperStream {
  * A helper agent of a run its worker keeps through a dropped connection (its lead, say), or, on a worker of version 2,
  * one of its commands or terminals: what it says, which outlives each stream its run is on. What it said is counted as it
  * comes, for the worker to say again what came after once the run is taken up again; what it is sent is kept a while, for
- * the home to send again what the worker didn't take. Its exit is its own, settled once the worker says how it ended, or
+ * the workspace to send again what the worker didn't take. Its exit is its own, settled once the worker says how it ended, or
  * once it is lost for good.
  */
 export interface KeptHelper {
@@ -44,7 +44,7 @@ export interface KeptHelper {
   readonly write: (bytes: Uint8Array) => Promise<void>
   /** A terminal's: what runs in front of its shell, as its worker says it each time it changes. */
   readonly front?: (name: string) => void
-  /** A terminal's size, or whether what it prints is held, as the home says them: said again to each stream that takes it up. */
+  /** A terminal's size, or whether what it prints is held, as the workspace says them: said again to each stream that takes it up. */
   readonly shape: (change: Partial<TerminalShape>) => void
   /** A preview of what a command serves at `port`, through the stream that has it now. */
   readonly preview: (port: number, signal?: AbortSignal) => Promise<Duplex>
@@ -190,11 +190,11 @@ export const KEPT_RUN_GONE = 'The worker came back without the task’s folder i
 export const HELPER_GONE = 'The worker came back without this agent, or without what it said while it was away.'
 
 /** What a kept run's process says while no stream has it. */
-export const AWAY = 'The worker isn’t connected now. The task carries on there, and the home takes it up again once it’s back.'
+export const AWAY = 'The worker isn’t connected now. The task carries on there, and the workspace takes it up again once it’s back.'
 
 /**
  * A task's folder its worker keeps through a dropped connection, with the helpers at work in it (its lead among them), as
- * the home holds it across its streams: the process the home was given of it (`given`), the same through every stream,
+ * the workspace holds it across its streams: the process the workspace was given of it (`given`), the same through every stream,
  * which reaches the worker through the stream that has it now (`process`) and waits while none does; and its end, once the
  * worker says it ended, or it is lost for good.
  */
@@ -223,7 +223,7 @@ export const makeKeptRun = (
 /** Ends a kept run for good, its helpers with it, as its worker said or as it was lost. */
 export const settleKeptRun = (run: KeptRun, how: { readonly exit: AgentRunExit } | { readonly error: Error }): void => {
   delete run.process
-  for (const helper of run.helpers.values()) helper.lose('error' in how ? how.error : new Error('The worker workspace ended.'))
+  for (const helper of run.helpers.values()) helper.lose('error' in how ? how.error : new Error('The worker folder ended.'))
   run.helpers.clear()
   if ('exit' in how) {
     if (run.given !== undefined && !run.given.output.writableEnded) run.given.output.end()
@@ -235,7 +235,7 @@ export const settleKeptRun = (run: KeptRun, how: { readonly exit: AgentRunExit }
 }
 
 /**
- * The process the home is given of a kept run, from its first stream's (`first`): each call goes to the stream that has it
+ * The process the workspace is given of a kept run, from its first stream's (`first`): each call goes to the stream that has it
  * now, and fails as away while none does; its output, exit and stop are the run's own.
  */
 export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () => Promise<AgentRunExit>): WorkerAgentProcess => {
@@ -265,18 +265,18 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
     startCommand: (input) => away((process) => process.startCommand(input)),
     ...(startHelper === undefined ? {} : { startHelper: (input) => away((process) => process.startHelper!(input)) }),
     ...(startTerminal === undefined ? {} : { startTerminal: (input) => away((process) => process.startTerminal!(input)) }),
-    ...(listFiles === undefined ? {} : { listFiles: (path, workspaceId) => away((process) => process.listFiles!(path, workspaceId)) }),
-    ...(readFile === undefined ? {} : { readFile: (path, workspaceId) => away((process) => process.readFile!(path, workspaceId)) }),
+    ...(listFiles === undefined ? {} : { listFiles: (path, folderId) => away((process) => process.listFiles!(path, folderId)) }),
+    ...(readFile === undefined ? {} : { readFile: (path, folderId) => away((process) => process.readFile!(path, folderId)) }),
     ...(writeFile === undefined
       ? {}
-      : { writeFile: (path, bytes, workspaceId) => away((process) => process.writeFile!(path, bytes, workspaceId)) }),
+      : { writeFile: (path, bytes, folderId) => away((process) => process.writeFile!(path, bytes, folderId)) }),
     ...(bringRefs === undefined
       ? {}
-      : { bringRefs: (refs, bundle, workspaceId) => away((process) => process.bringRefs!(refs, bundle, workspaceId)) }),
-    // Pushed from whichever stream has it now: one that drops meanwhile fails it, and the home pushes again.
+      : { bringRefs: (refs, bundle, folderId) => away((process) => process.bringRefs!(refs, bundle, folderId)) }),
+    // Pushed from whichever stream has it now: one that drops meanwhile fails it, and the workspace pushes again.
     ...(pushBranch === undefined ? {} : { pushBranch: (push) => away((process) => process.pushBranch!(push)) }),
-    readPatch: (baseTree, baseHead, workspaceId, captureIndex) =>
-      away((process) => process.readPatch(baseTree, baseHead, workspaceId, captureIndex)),
+    readPatch: (baseTree, baseHead, folderId, captureIndex) =>
+      away((process) => process.readPatch(baseTree, baseHead, folderId, captureIndex)),
     output: first.output,
     exit: run.exit.promise,
     // Its own agent is none: what it is sent goes nowhere while no stream has it.

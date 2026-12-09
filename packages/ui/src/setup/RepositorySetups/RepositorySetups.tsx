@@ -45,7 +45,7 @@ export const repositorySetupsText = {
 export interface FolderSetup {
   readonly copy: ReadonlyArray<string>
   readonly commands: ReadonlyArray<string>
-  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older home. */
+  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older workspace. */
   readonly teardown?: ReadonlyArray<string> | undefined
   /** Who has it as it is; absent for one the person is typing. */
   readonly by?: 'agent' | 'person'

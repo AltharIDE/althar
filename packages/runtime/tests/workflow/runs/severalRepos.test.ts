@@ -95,7 +95,7 @@ const across = (description: string, review: boolean, end: TaskEnd | null, folde
       end,
     })
     const rows = yield* sql<{ name: string; path: string }>`
-      SELECT b.display_name AS name, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${created.taskId}`
+      SELECT b.display_name AS name, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${created.taskId}`
     // A task with a review builds something first: nothing built runs no review.
     if (review)
       for (const row of rows) {
@@ -170,7 +170,7 @@ describe('a task of several repositories', () => {
       git(web, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Add the docs')
       lead.open('[lead:slowly]')
       yield* until(
-        sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${task.taskId} AND held_at IS NOT NULL`,
+        sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${task.taskId} AND held_at IS NOT NULL`,
         (rows) => rows.length === 1,
       )
       // Shipped, its review reads each repository from where the last review left it.

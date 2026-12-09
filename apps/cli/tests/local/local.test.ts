@@ -120,6 +120,9 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
   ),
 )
 
+/** Where a workspace with nothing in its logs yet stands, as a thread read from its latest says it. */
+const AT_START = { workspaceId: `home_${'1'.repeat(32)}`, logs: [] }
+
 it.live('says a turn’s end that waits as the session is stopped from outside, as Ctrl-C does', () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -128,6 +131,7 @@ it.live('says a turn’s end that waits as the session is stopped from outside, 
         threadId: 't',
         cursor: 0,
         task: { worktree: '/tmp/w', branch: 'b' },
+        positions: AT_START,
         session: null,
         attention: [],
         items: [{ id: 'm', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'All done.' } }],
@@ -138,7 +142,7 @@ it.live('says a turn’s end that waits as the session is stopped from outside, 
         CreateTask: () => Effect.succeed({ threadId: 't' }),
         GetThread: () => Effect.succeed(snapshot),
         StartSession: () => Effect.succeed('s'),
-        Watch: () => Stream.never,
+        WatchFrom: () => Stream.never,
       } as unknown as AttachedApi
       const host = { allowFolder: () => Effect.succeed('grant') } as unknown as Host
       const lines = yield* Queue.unbounded<string>()
@@ -174,6 +178,7 @@ it.live('says an answer to a permission as it goes, and takes it back where it d
         threadId: 't',
         cursor: 0,
         task: { worktree: '/tmp/w', branch: 'b' },
+        positions: AT_START,
         session: null,
         attention: [ask('a0'), ask('a1')],
         items: [],
@@ -183,7 +188,7 @@ it.live('says an answer to a permission as it goes, and takes it back where it d
         CreateTask: () => Effect.succeed({ threadId: 't' }),
         GetThread: () => Effect.succeed(snapshot),
         StartSession: () => Effect.succeed('s'),
-        Watch: () => Stream.never,
+        WatchFrom: () => Stream.never,
         Answer: () =>
           (answers += 1) === 1
             ? Deferred.await(first)

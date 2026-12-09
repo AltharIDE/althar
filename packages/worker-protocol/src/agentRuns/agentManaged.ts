@@ -117,7 +117,7 @@ export const makeManagedCommands = (
    * its helpers, where its run is kept (`keep`): a worker of version 2 does.
    */
   release: { readonly terminals?: boolean; readonly most?: number; readonly keepsAll?: boolean } = { most: OLDER_WORKER_COMMANDS },
-  /** Whether `ownsRun` failed only because another connection held the home's worker ledger for a moment. */
+  /** Whether `ownsRun` failed only because another connection held the workspace's worker ledger for a moment. */
   busy: (error: unknown) => boolean = () => false,
   /**
    * The helpers of a run its worker keeps through a dropped connection, by id, as they outlive each of its streams (its
@@ -131,7 +131,7 @@ export const makeManagedCommands = (
   const post = (payload: HomePayload) => {
     void send(payload).catch(() => invalid('Could not send a command frame to the worker.'))
   }
-  // Only one selected skill projection is uploaded at a time for a workspace lease.
+  // Only one selected skill projection is uploaded at a time for a folder lease.
   let uploads = Promise.resolve()
   /** Why one more can't start here: a release's most at once, or one by its id already. */
   const crowded = (id: string) =>
@@ -155,7 +155,7 @@ export const makeManagedCommands = (
       Buffer.byteLength(input.directory) > 1_024 ||
       (!helper && (Buffer.byteLength(input.command) > MAX_CHUNK || !input.command.trim() || input.command.includes('\0')))
     )
-      return Promise.reject(new Error('This command is too large or has an invalid workspace folder.'))
+      return Promise.reject(new Error('This command is too large or has an invalid folder.'))
     if (checkout !== undefined && !validCheckout(checkout, checkoutLimit))
       throw new Error('The helper’s checkout is too large or incomplete.')
     const assets = helper && input.skills !== undefined ? workerSkillBundle(input.skills) : undefined
@@ -304,7 +304,7 @@ export const makeManagedCommands = (
     const full = crowded(input.id)
     if (full !== undefined) throw new Error(full)
     if (!validWorkerProtocolId(input.id, 'proc_') || Buffer.byteLength(input.directory) > 1_024)
-      throw new Error('This terminal has an invalid workspace folder.')
+      throw new Error('This terminal has an invalid folder.')
     const side = (value: number) => Math.min(MAX_SIDE, Math.max(1, Math.floor(Number.isFinite(value) ? value : 1)))
     const managed = create(AgentManagedRefSchema, { runId, commandId: input.id })
     const running = () => ownsRun() && active.get(input.id) === record && record.phase === 'running'
@@ -447,7 +447,7 @@ export const makeManagedCommands = (
         keep?.delete(managed.commandId)
         command.kept.end(frame.value)
       }
-      // A worker of version 2 keeps a command's end, and what it said before it, until it hears the home has them: said
+      // A worker of version 2 keeps a command's end, and what it said before it, until it hears the workspace has them: said
       // again on its next stream where this one drops first.
       if (release.keepsAll === true)
         post({ case: 'managedEnded', value: create(AgentManagedRefSchema, { runId, commandId: managed.commandId }) })

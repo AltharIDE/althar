@@ -88,7 +88,7 @@ const worktreeOf = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ path: string }>`
-      SELECT w.path FROM workspaces w JOIN threads t ON t.task_id = w.task_id WHERE t.id = ${threadId} LIMIT 1`
+      SELECT w.path FROM folders w JOIN threads t ON t.task_id = w.task_id WHERE t.id = ${threadId} LIMIT 1`
     return row?.path ?? ''
   })
 
@@ -801,7 +801,7 @@ describe('the skills the window lists', () => {
   )
 })
 
-describe('the skills this computer offers a home', () => {
+describe('the skills this computer offers a workspace', () => {
   it.live('are those added from GitHub and kept on, each at the commit and with the files approved here', () => {
     const root = mkdtempSync(join(tmpdir(), 'althar-skills-own-'))
     return Effect.gen(function* () {
@@ -825,7 +825,7 @@ describe('the skills this computer offers a home', () => {
         await run(writeInstalls(root, installs))
         return hash
       })
-      // With the hash of its files as approved here, which the home's must match before it is approved there.
+      // With the hash of its files as approved here, which the workspace's must match before it is approved there.
       assert.deepStrictEqual(yield* ownSkills, [
         { name: 'frontend-design', repo: 'anthropics/skills', subpath: 'skills/frontend-design', sha: 'a'.repeat(40), treeHash: hash },
       ])

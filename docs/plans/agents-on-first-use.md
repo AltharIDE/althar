@@ -10,7 +10,7 @@
 
 Host 0.3.0's worker download was 420 MB, and 354 MB of it was the programs
 of two agents, Claude Code and Codex, which every worker got whether it used
-them or not, and got again on every update. The desktop app and the home
+them or not, and got again on every update. The desktop app and the workspace
 carry the same two. Meanwhile a worker could run no other agent at all:
 OpenCode, Copilot CLI, Antigravity and the rest, which Althar already runs
 on a Mac and can already download there, never reached a worker.
@@ -44,7 +44,7 @@ The person's own install is used where it fits:
 The adapter is told which program to drive (`CLAUDE_CODE_EXECUTABLE`,
 `CODEX_PATH`) wherever that isn't the copy beside it.
 
-Nothing is bundled: the desktop app, the home's release and the worker's
+Nothing is bundled: the desktop app, the workspace's release and the worker's
 release carry the adapters (JavaScript) and no agent program. A release
 from before this still carries them, and they are found there.
 
@@ -71,11 +71,11 @@ All six are built in this change; what each left open is under them.
    `bun.lock` (and a test that they match), the fit check, adapters pointed
    at the program they drive.
 2. The desktop app and its Flatpak ship no program (the CLI runs from a checkout, where they are installed).
-3. The home's release ships no program.
+3. The workspace's release ships no program.
 4. The worker's release ships no program; a worker installs agents as a
    profile does, keeps those signed in across updates.
 5. Every agent on a worker: listed, installed on sign-in, signed in in the
-   window or in a terminal over SSH; the home places tasks on any of them.
+   window or in a terminal over SSH; the workspace places tasks on any of them.
 6. The window shows it: an agent not installed yet, its download, its
    sign-in, on a Mac and on a worker.
 
@@ -87,7 +87,7 @@ All six are built in this change; what each left open is under them.
   zstd archives) is its own work.
 - Antigravity's sign-in comes back to a listener on the computer it runs on,
   which a window elsewhere can't reach: on a worker it doesn't sign in yet.
-- A home updated from 0.3.0 downloads Claude Code's and Codex's programs at
+- A workspace updated from 0.3.0 downloads Claude Code's and Codex's programs at
   their first use, rather than adopting them from its release before, as a
   worker does.
 - A worker's terminal sign-in is a line to run; an in-app terminal over SSH

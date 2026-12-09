@@ -7,10 +7,10 @@ import { device } from '../../../shared/words/device'
  * Althar's settings, by what each is about, as the Settings tab lists them
  * down its side and its address names them: the person's Althar account, as
  * the card on top of the side opens it (in this computer's own window only,
- * since another home's would be that home's); the agents and the code hosts
+ * since another workspace's would be that workspace's); the agents and the code hosts
  * Althar works with, the MCP servers and skills the agents are given, and
  * the person's own instructions they follow;
- * then how its work goes (tasks, pull requests), where it runs (the home's
+ * then how its work goes (tasks, pull requests), where it runs (the workspace's
  * computers), its own ways (work on this computer, notifications, how it
  * looks, the editor and the pages beside conversations); then which Althar
  * this is. A setting to come goes in the
@@ -41,7 +41,7 @@ export const GROUPS: ReadonlyArray<ReadonlyArray<Section>> = [
   ['about'],
 ]
 
-/** What a home keeps, in a window on it: its agents and what they're given, how its tasks go, where they run. */
+/** What a workspace keeps, in a window on it: its agents and what they're given, how its tasks go, where they run. */
 export const HOME_SECTIONS: ReadonlyArray<Section> = [
   'agents',
   'mcp-servers',
@@ -52,22 +52,22 @@ export const HOME_SECTIONS: ReadonlyArray<Section> = [
   'pull-requests',
   'computers',
 ]
-/** What this computer keeps, whichever home its window is on: how Althar works and looks here. */
+/** What this computer keeps, whichever workspace its window is on: how Althar works and looks here. */
 export const CLIENT_SECTIONS: ReadonlyArray<Section> = ['this-mac', 'notifications', 'appearance', 'editor-and-browser']
 
-/** A group down the side: under a heading, in a window on another computer's home; else as GROUPS has it. */
+/** A group down the side: under a heading, in a window on another computer's workspace; else as GROUPS has it. */
 export type SectionGroup =
   | ReadonlyArray<Section>
   | { readonly title: string; readonly note?: string; readonly sections: ReadonlyArray<Section> }
 
 /**
- * The groups down the side. In a window on another computer's home, that home's sections under its name, then this
+ * The groups down the side. In a window on another computer's workspace, that workspace's sections under its name, then this
  * computer's under This Mac, About among them; in this computer's own window, as GROUPS has them.
  */
-export const groupsFor = (home: { readonly remote: boolean; readonly name: string }): ReadonlyArray<SectionGroup> =>
-  home.remote
+export const groupsFor = (workspace: { readonly remote: boolean; readonly name: string }): ReadonlyArray<SectionGroup> =>
+  workspace.remote
     ? [
-        { title: home.name, sections: HOME_SECTIONS },
+        { title: workspace.name, sections: HOME_SECTIONS },
         // Which Althar this is, its updates and what it reports are this computer's own too.
         { title: device.This, sections: [...CLIENT_SECTIONS, 'about'] },
       ]

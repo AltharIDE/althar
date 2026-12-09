@@ -150,15 +150,15 @@ import { waitFor } from '../workspace/tasks/waits'
 export const LEAD_STARTS = { turn: 3, all: 10 } as const
 
 /** What a task's lead is told of starting tasks, in each tool that starts one. */
-/** Where a task's plan runs, as an agent named it: a worker's id, `auto` for any free one, or null for the home; and its name. */
+/** Where a task's plan runs, as an agent named it: a worker's id, `auto` for any free one, or null for the workspace; and its name. */
 interface Placing {
   readonly runsOn: string | null
   readonly name: string
 }
 
-/** Where a task runs, as draft_task, propose_plan and start_task take it, and change_part's workspace part later. */
+/** Where a task runs, as draft_task, propose_plan and start_task take it, and change_part's folder part later. */
 const RUNS_ON =
-  "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+  "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
 const LEAD_STARTING = ` From a task's lead: for work the person asked for that your task shouldn't do itself, such as a review's findings into a fix, never for work your brief covers, and never to change your own task's shape or approach: prototyping or exploring designs for its work, or building what it prototyped, happens on your task itself, on its branch and pull request, with change_part (preset Prototype, or Change). It records your task as where it came from: its card says it was started by your task, and your thread has a line linking to it. You may start ${LEAD_STARTS.turn} in a turn and ${LEAD_STARTS.all} from your task in all.`
 
 /*
@@ -225,7 +225,7 @@ const Where = {
   works_in: Schema.optional(Schema.Literals(['local', 'worktree'])),
   works_in_why: Schema.optional(Schema.String),
   toward: Schema.optional(Schema.String),
-  /* Where it runs once it starts: the home, any free worker, or one of the home's workers by name or id (store/plans/workerLookup.ts). */
+  /* Where it runs once it starts: the workspace, any free worker, or one of the workspace's workers by name or id (store/plans/workerLookup.ts). */
   runs_on: Schema.optional(Schema.String),
 }
 const Drafted = Schema.Struct({
@@ -716,7 +716,7 @@ export class Coordinator extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const places = yield* sql<{ taskId: string; state: string; kind: string | null; branch: string; branched: number }>`
             SELECT w.task_id, k.state, w.kind, w.branch, w.branched_at IS NOT NULL AS branched
-            FROM workspaces w JOIN tasks k ON k.id = w.task_id JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN tasks k ON k.id = w.task_id JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id IN ${sql.in([...taskIds])} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
             ORDER BY b.created_at, b.rowid`
           const open = [...new Set(places.filter((place) => place.state === 'open').map((place) => place.taskId))]
@@ -773,9 +773,9 @@ export class Coordinator extends Context.Service<
           }>`
             SELECT k.id, k.slug, k.title, k.state,
               EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = k.id AND p.state IN ('proposed', 'accepted')) AS planned,
-              (SELECT group_concat(DISTINCT w.toward) FROM workspaces w WHERE w.task_id = k.id AND w.toward IS NOT NULL) AS toward,
+              (SELECT group_concat(DISTINCT w.toward) FROM folders w WHERE w.task_id = k.id AND w.toward IS NOT NULL) AS toward,
               (SELECT r.state FROM runs r WHERE r.task_id = k.id ORDER BY r.created_at DESC LIMIT 1) AS run,
-              EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.access = 'write' AND w.branched_at IS NULL) AS unbranched,
+              EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.access = 'write' AND w.branched_at IS NULL) AS unbranched,
               (SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
                 WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY s.started_at DESC LIMIT 1) AS lead
             FROM tasks k WHERE k.project_id = ${access.projectId} AND NOT ${sql.unsafe(asideIn('k'))}
@@ -820,16 +820,16 @@ export class Coordinator extends Context.Service<
           const task = yield* taskOf(access, reference)
           const results = yield* sql<{ content: string }>`
             SELECT content FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'step_result' ORDER BY sequence`
-          const workspaces = yield* sql<{ branch: string; path: string; name: string; branched: number; goesInto: string | null }>`
+          const folders = yield* sql<{ branch: string; path: string; name: string; branched: number; goesInto: string | null }>`
             SELECT w.branch, w.path, b.display_name AS name, w.branched_at IS NOT NULL AS branched,
               w.toward AS goes_into
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${task.id} AND w.device_id = ${instance.deviceId} ORDER BY b.created_at, b.rowid`
           // Each branch's head now: what accepting it merges up to, named back as the head read.
-          const heads = yield* Effect.forEach(workspaces, (workspace) =>
-            workspace.branched === 1 ? Effect.map(commitsOf(workspace.path, ['HEAD']), ([head]) => head ?? null) : Effect.succeed(null),
+          const heads = yield* Effect.forEach(folders, (folder) =>
+            folder.branched === 1 ? Effect.map(commitsOf(folder.path, ['HEAD']), ([head]) => head ?? null) : Effect.succeed(null),
           )
-          const branches = workspaces.map((workspace, index) => ({ ...workspace, head: heads[index] ?? null }))
+          const branches = folders.map((folder, index) => ({ ...folder, head: heads[index] ?? null }))
           const seen = yield* pullRequests(task.id)
           const found = task.state === 'done' && seen !== undefined ? { ...seen, unmerged: 0 } : seen
           // What it built, as its lead last said it: what to tell the person it delivered, without reading every round.
@@ -851,10 +851,7 @@ export class Coordinator extends Context.Service<
             branches.length === 1
               ? `${upper(branchWords(branches[0]))}, in ${branches[0]?.path ?? ''}.${headWords(branches[0])}${towardWords(branches[0])}`
               : branches
-                  .map(
-                    (workspace) =>
-                      `${workspace.name}: ${branchWords(workspace)}, in ${workspace.path}.${headWords(workspace)}${towardWords(workspace)}`,
-                  )
+                  .map((folder) => `${folder.name}: ${branchWords(folder)}, in ${folder.path}.${headWords(folder)}${towardWords(folder)}`)
                   .join('\n'),
             yield* stuckWords(task.id),
             yield* checkoutWaitWords(task.id),
@@ -923,13 +920,13 @@ export class Coordinator extends Context.Service<
        * A task's branch in a repository, and the branch its work goes into (ADR-093), or that it has none yet: a plain task whose
        * lead hasn't changed the repository.
        */
-      const branchWords = (workspace: { readonly branch: string; readonly branched: number } | undefined) =>
-        workspace === undefined || workspace.branched === 1
-          ? `branch ${workspace?.branch ?? ''}`
+      const branchWords = (folder: { readonly branch: string; readonly branched: number } | undefined) =>
+        folder === undefined || folder.branched === 1
+          ? `branch ${folder?.branch ?? ''}`
           : 'no branch yet: its lead has changed nothing in the repository'
       /** Where a branch's head is now: what accepting its task merges up to, named back as the head read. */
-      const headWords = (workspace: { readonly head: string | null } | undefined) =>
-        workspace?.head == null ? '' : ` Its head is at ${workspace.head}.`
+      const headWords = (folder: { readonly head: string | null } | undefined) =>
+        folder?.head == null ? '' : ` Its head is at ${folder.head}.`
 
       /** A task's step stuck on the person, as its card says it, and how the coordinator answers it on their word. */
       const stuckWords = (taskId: string) =>
@@ -944,8 +941,8 @@ export class Coordinator extends Context.Service<
           return `Its ${info.step} step is stuck, waiting on the person: ${info.why.replaceAll('_', ' ')}${who === '' ? '' : ` (${who})`}${info.detail === null ? '' : `: ${info.detail}`}. answer_stuck_step answers its card on their word.`
         })
       /** What a repository's work goes into, where it isn't the default branch (ADR-093). */
-      const towardWords = (workspace: { readonly goesInto: string | null } | undefined) =>
-        workspace?.goesInto == null ? '' : ` It works toward ${workspace.goesInto}, not the default branch.`
+      const towardWords = (folder: { readonly goesInto: string | null } | undefined) =>
+        folder?.goesInto == null ? '' : ` It works toward ${folder.goesInto}, not the default branch.`
       const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 
       /** Each issue a task came from, where it stands as last seen, whether it does only part of it, and whether Althar moved it to In Progress as the task started. */
@@ -1373,10 +1370,10 @@ export class Coordinator extends Context.Service<
             WHERE e.aggregate_type = 'task' AND e.aggregate_id = ${taskId} AND e.type = 'task.draft_placed'
               AND NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = ${taskId})
             ORDER BY e.sequence DESC LIMIT 1`
-          return row === undefined ? undefined : ({ runsOn: row.runsOn, name: row.name ?? 'the home' } satisfies Placing)
+          return row === undefined ? undefined : ({ runsOn: row.runsOn, name: row.name ?? 'the workspace' } satisfies Placing)
         })
 
-      /** Where an agent said a task runs, as its plan keeps it (Plans.place): a worker's id, `auto`, or null for the home; refused with why. */
+      /** Where an agent said a task runs, as its plan keeps it (Plans.place): a worker's id, `auto`, or null for the workspace; refused with why. */
       const placingOf = (projectId: string, said: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1385,8 +1382,8 @@ export class Coordinator extends Context.Service<
           switch (place.kind) {
             case 'refused':
               return yield* new ToolRefused({ message: place.message })
-            case 'home':
-              return { runsOn: null, name: 'the home' } satisfies Placing
+            case 'workspace':
+              return { runsOn: null, name: 'the workspace' } satisfies Placing
             case 'any':
               return { runsOn: 'auto', name: 'any free worker' } satisfies Placing
             case 'worker':
@@ -1544,13 +1541,13 @@ export class Coordinator extends Context.Service<
             worksIn,
             ...(drafted.works_in_why === undefined ? {} : { worksInWhy: drafted.works_in_why }),
             // Placed on a worker, it runs there: nothing of it still goes up when it is done.
-            ...(placing === undefined || placing.runsOn === null ? {} : { runsOn: placing.runsOn, homeOnly: false }),
+            ...(placing === undefined || placing.runsOn === null ? {} : { runsOn: placing.runsOn, workspaceOnly: false }),
           })
           const runsLine = placing === undefined ? '' : ` It runs on ${placing.name}.`
           if (byLead) {
             const problem = yield* placedProblem(planId, placing)
             if (problem !== undefined)
-              return `Planned ${created.slug}, started from this task, on ${placing?.name ?? 'the home'}, which can't take it now, so it is held for the person rather than starting: ${problem}`
+              return `Planned ${created.slug}, started from this task, on ${placing?.name ?? 'the workspace'}, which can't take it now, so it is held for the person rather than starting: ${problem}`
             return `Planned ${created.slug}, started from this task: its lead starts in 25 seconds unless the person holds it, with no review, and nothing goes outside the project when it is done.${runsLine} The person sees it as a card, started by this task; say in a sentence what it does.`
           }
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
@@ -1560,7 +1557,7 @@ export class Coordinator extends Context.Service<
           // Placed where it can't start now, it stays held for the person, its card saying why.
           const problem = yield* placedProblem(planId, placing)
           if (problem !== undefined)
-            return `Made ${created.slug} on ${placing?.name ?? 'the home'}, but it can't start there now, so it is held for the person: ${problem}`
+            return `Made ${created.slug} on ${placing?.name ?? 'the workspace'}, but it can't start there now, so it is held for the person: ${problem}`
           const started = yield* plans.start(planId, instance.coordinatorId)
           if (started === 'waiting' && worksIn === 'checkout') {
             const taken = yield* localTakenFor(created.taskId)
@@ -2017,7 +2014,7 @@ export class Coordinator extends Context.Service<
           }
           if (task.state !== 'draft')
             return yield* new ToolRefused({
-              message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (workspace, runs_on)'}.`,
+              message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (folder, runs_on)'}.`,
             })
           // Where it runs: as said now, else as it was drafted; found before anything changes, so a worker that can't be used plans nothing.
           const placing =

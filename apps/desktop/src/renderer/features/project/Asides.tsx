@@ -1,14 +1,16 @@
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 
-import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
+import type { Edit, KeptObject } from '@althar/client-store'
+import type { BoardSnapshot, BoardTask, CardObject, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
 
-import { type Client, messageOf, newTaskId } from '../../data/client'
-import { usePress } from '../../data/press'
+import { type Client, messageOf, newCommandId, newTaskId } from '../../data/client'
+import { useServices } from '../../data/Services'
+import { settledCard } from '../../data/synced'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
@@ -24,8 +26,9 @@ import s from './Asides.module.css'
  * that clears it. One open shows its own conversation in the coordinator's
  * place, with the composer every task has, its runs over it and its move to
  * the board (Make it a task). Clearing one and making one a task show at
- * once, the runtime catching up behind, and one it refuses comes back with a
- * line saying why (`useAsideMoves`). A new one
+ * once, held over the board in the window's store until what they caused
+ * arrives, and one the runtime refuses comes back with a line saying why
+ * (`useAsideMoves`). A new one
  * starts as + is pressed, by an id the window makes, so its worktree and its
  * lead get ready while the person writes and its one pill is keyed by that id
  * from the first frame; the coordinator's composer sends its first words to
@@ -57,106 +60,100 @@ export const asidesText = {
  */
 type Move = 'clear' | 'task' | 'hold'
 
-/** Whether an aside waits for its checkout before it starts: a card asking about it, or a wait the person chose or Althar keeps. */
 /** An aside a move is made on: as the board has it, or, for the one open that it doesn't have yet, its id and title alone. */
 type Moved = Pick<BoardTask, 'taskId' | 'title'> & { readonly waitsForCheckout?: BoardTask['waitsForCheckout'] }
 
+/** Whether an aside waits for its checkout before it starts: a card asking about it, or a wait the person chose or Althar keeps. */
 const waitsToStart = (task: Moved, board: BoardSnapshot | null) =>
   task.waitsForCheckout != null || (board?.calls.some((call) => call.taskId === task.taskId && call.kind === 'checkout') ?? false)
 
-/** How long a move the runtime took waits for the board to say so, before the board is believed again. */
-const BELIEVED = 10_000
+/**
+ * An aside's card as a move shows it: cleared, gone; made a task, on the board as work; held, Up next and off Scratch, its card
+ * about its checkout withdrawn with it.
+ */
+const movedAside = (move: Move, card: CardObject): CardObject | null => {
+  if (move === 'clear') return null
+  if (card.task === null) return card
+  const { scratch: _, ...work } = card.task
+  return move === 'task'
+    ? { ...card, task: work }
+    : { ...card, task: { ...work, phase: 'held', waitsForCheckout: null }, calls: card.calls.filter((call) => call.kind !== 'checkout') }
+}
 
 /**
- * The person's moves on asides, shown at once (UI is instant): one cleared is gone from the board's tasks, one made a task is
- * on the board as work, and one cleared that waits for its checkout is held on it, Up next, its card gone, from the press until
- * the board's own read says so. One the runtime refused comes back, and `failed` says why. `over` is the board as the person
- * sees it, which the lanes, the pills and the flights are drawn from.
+ * Where a clear goes, as the workspace says the aside's card: off Scratch, held, or settled; or, where the clear left something of
+ * it open, still open. A card the workspace worked out as the clear settled it, before its lead stopped, says it is at work: not
+ * there yet.
  */
-export function useAsideMoves(client: Client, read: BoardSnapshot | null, projectId: string | null = null) {
-  // Once the board acknowledged a move, its optimistic mask goes. A slower read started before it must not undo that
-  // acknowledgement; a later cursor can still reopen an aside. Each project has its own remembered board.
-  const [newest, setNewest] = useState({ projectId, board: read })
-  const newer = newest.projectId !== projectId || (read !== null && (newest.board === null || read.cursor > newest.board.cursor))
-  if (newer) setNewest({ projectId, board: read })
-  const board = read !== null && !newer && newest.board !== null && read.cursor < newest.board.cursor ? newest.board : read
-  const [moves, setMoves] = useState<ReadonlyMap<string, Move>>(new Map())
+const leftScratch = (card: KeptObject) =>
+  card.kind !== 'card' || card.task === null || card.task.scratch !== true || card.task.phase === 'settled' || card.task.state === 'open'
+
+/**
+ * The person's moves on asides, shown at once (UI is instant), each a press held over the board in the window's store until what
+ * it caused arrives (data/synced.ts): one cleared is gone from the board's tasks, one made a task is on the board as work, and
+ * one cleared that waits for its checkout is held on it, Up next, its card gone. One the runtime refused comes back, and `failed`
+ * says why; so does one lost on the way that the workspace never made, and a clear it answered that left something of the aside open.
+ */
+export function useAsideMoves(board: BoardSnapshot | null) {
+  const { client, synced } = useServices()
+  const [moving, setMoving] = useState<ReadonlySet<string>>(new Set())
   const [failed, setFailed] = useState<string | null>(null)
-  const press = usePress()
   const drop = (taskId: string) =>
-    setMoves((now) => {
+    setMoving((now) => {
       if (!now.has(taskId)) return now
-      const next = new Map(now)
+      const next = new Set(now)
       next.delete(taskId)
       return next
     })
-  // Each move the board says now is the board's again: a cleared one settled, or gone; one made a task off Scratch.
-  const agreed =
-    board === null
-      ? []
-      : [...moves.keys()].filter((taskId) => {
-          const task = board.tasks.find((one) => one.taskId === taskId)
-          return task === undefined || task.scratch !== true || task.phase === 'settled'
-        })
-  if (agreed.length > 0) setMoves((now) => new Map([...now].filter(([taskId]) => !agreed.includes(taskId))))
-  const over = useMemo(
-    (): BoardSnapshot | null =>
-      board === null || moves.size === 0
-        ? board
-        : {
-            ...board,
-            tasks: board.tasks.flatMap((task): ReadonlyArray<BoardTask> => {
-              const move = moves.get(task.taskId)
-              if (move === undefined) return [task]
-              if (move === 'clear') return []
-              const { scratch: _, ...work } = task
-              return [move === 'hold' ? { ...work, phase: 'held', waitsForCheckout: null } : work]
-            }),
-            // A held one's card about its checkout is withdrawn with it.
-            calls: board.calls.filter((call) => call.kind !== 'checkout' || call.taskId === null || moves.get(call.taskId) !== 'hold'),
-          },
-    [board, moves],
-  )
-  /** A clear the runtime answered without taking it off Scratch (something of it opened meanwhile) says so. */
-  const checkCleared = async (task: Moved, title: string) => {
-    // A read of the board's own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
-    // By its task's state, as the store has it: its card can still be the one worked out as it settled, its lead not yet stopped,
-    // until the board works it out again, which the move waits for.
-    if (projectId !== null) {
-      const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
-      const now = after?.tasks.find((one) => one.taskId === task.taskId)
-      if (now !== undefined && now.scratch === true && now.state === 'open') {
-        drop(task.taskId)
-        setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
-        return
-      }
+  const moveOne = async (move: 'clear' | 'task', task: Moved, refused?: () => void) => {
+    const title = task.title === '' ? 'the aside' : `“${task.title}”`
+    const say = (why: string) => setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, why))
+    // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
+    const shown: Move = move === 'clear' && waitsToStart(task, board) ? 'hold' : move
+    const commandId = newCommandId()
+    // A clear shows in steps, its card worked out again once its lead stops: held until it has.
+    const edit: Edit = {
+      kind: 'card',
+      id: task.taskId,
+      to: (card) => (card?.kind === 'card' ? movedAside(shown, card) : null),
+      ...(move === 'clear' ? { until: leftScratch } : {}),
     }
-    setTimeout(() => drop(task.taskId), BELIEVED)
+    setMoving((now) => new Set([...now, task.taskId]))
+    try {
+      let lost: unknown
+      await synced
+        .press({ commandId, edits: [edit] }, () =>
+          move === 'clear'
+            ? client.markTaskDone({ commandId, taskId: task.taskId })
+            : client.shelveTask({ commandId, taskId: task.taskId, shelf: null }),
+        )
+        .catch((failure: unknown) => {
+          // Refused, the store took it back; lost on the way, it holds it until the workspace says whether it ran.
+          if (!synced.screens.pressesHeld().getSnapshot().has(commandId)) throw failure
+          lost = failure
+        })
+      // As the workspace has it once the press is let go, by its task's state: a clear it answered leaves the aside on Scratch where
+      // something of it opened meanwhile, and a move lost on the way that it never made leaves it there too.
+      const now = (await settledCard(synced, commandId, task.taskId))?.task
+      if (now != null && now.scratch === true && (move === 'clear' ? now.state === 'open' : lost !== undefined)) {
+        say(lost === undefined ? asidesText.stillOpen : messageOf(lost))
+        refused?.()
+      }
+    } catch (failure) {
+      say(messageOf(failure))
+      refused?.()
+    } finally {
+      drop(task.taskId)
+    }
   }
   const act = (move: 'clear' | 'task', tasks: ReadonlyArray<Moved>, refused?: () => void) => {
     if (tasks.length === 0) return
     setFailed(null)
-    for (const task of tasks) {
-      const title = task.title === '' ? 'the aside' : `“${task.title}”`
-      // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
-      const shown: Move = move === 'clear' && waitsToStart(task, board) ? 'hold' : move
-      void press({
-        show: () => setMoves((now) => new Map([...now, [task.taskId, shown] as const])),
-        send: () =>
-          move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null }),
-        kept: () => void (move === 'clear' ? checkCleared(task, title) : setTimeout(() => drop(task.taskId), BELIEVED)),
-        back: (error) => {
-          drop(task.taskId)
-          setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, messageOf(error)))
-          refused?.()
-        },
-      })
-    }
+    for (const task of tasks) void moveOne(move, task, refused)
   }
   return {
-    over,
-    /** The asides being moved, by id. */
-    moving: moves as ReadonlyMap<string, unknown>,
+    /** The asides being moved, by id, from the press until the store lets it go. */
+    moving,
     clear: (tasks: ReadonlyArray<BoardTask>) => act('clear', tasks),
     /** Makes one a task; `refused`, where the runtime doesn't, takes back what else the press showed. */
     makeTask: (task: Pick<BoardTask, 'taskId' | 'title'>, refused?: () => void) => act('task', [task], refused),
@@ -528,7 +525,7 @@ export function AsidesBar({
   /** Every task on the board, to tell one that left for the board from one cleared. */
   board: ReadonlyArray<BoardTask>
   /** The asides the person is moving (`useAsideMoves`): one they made a task opens, so it doesn't fly. */
-  moving?: ReadonlyMap<string, unknown>
+  moving?: ReadonlySet<string>
   now: number
   /** What was said in each conversation (`passagesOf`), once the window has read it: the titles are found without it. */
   passages?: ReadonlyMap<string | null, readonly string[]> | undefined
@@ -593,7 +590,7 @@ function useFlights(
   strip: RefObject<HTMLDivElement | null>,
   scratch: ReadonlyArray<BoardTask>,
   board: ReadonlyArray<BoardTask>,
-  moving?: ReadonlyMap<string, unknown>,
+  moving?: ReadonlySet<string>,
 ) {
   // Where each pill was, last drawn, and the pill: once it leaves, it is gone from the page, and only then copied to fly.
   const rects = useRef(new Map<string, { rect: DOMRect; node: HTMLElement }>())

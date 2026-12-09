@@ -8,7 +8,7 @@ import {
   withWorkerUpdateTiming,
 } from '../../src/agentRuns/agentRuns.ts'
 import { AgentRunOutcome, AgentWorkerUpdateOutcome } from '../../src/index.ts'
-import { connect, ended, home, kinds, last, projectId, said as heard, send, workerId, workspaceId } from './worker.ts'
+import { connect, ended, home, kinds, last, projectId, said as heard, send, workerId, folderId } from './worker.ts'
 
 /*
  * A worker its home brings to its own release as it connects on another, or the person asks to update from its home: told at once where it is connected and between runs, else on its
@@ -81,7 +81,7 @@ describe('an update', () => {
     }
   })
 
-  it('waits for a worker’s run, its next stream, or the home’s hold on it, and is taken back until it is told', async () => {
+  it('waits for a worker’s run, its next stream, or the workspace’s hold on it, and is taken back until it is told', async () => {
     const { pool } = home()
     // Not connected: asked once it is, on what it last ran.
     expect(pool.update(workerId, '0.9.0')).toBe(true)
@@ -98,7 +98,7 @@ describe('an update', () => {
     pool.update(workerId, '0.9.0')
     connect(pool, updatable)
     expect(pool.updateOf(workerId)).toEqual({ state: 'done', version: '1.0.0' })
-    // Held for a task the home readies there: told once the hold is lifted.
+    // Held for a task the workspace readies there: told once the hold is lifted.
     const { pool: holder } = home()
     const call = connect(holder, updatable)
     let holding = true
@@ -144,7 +144,7 @@ describe('an update', () => {
   it('waits for the run a worker is at, and is told on its next stream', async () => {
     const { pool } = home()
     const call = connect(pool, updatable)
-    void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
+    void pool.start(workerId, { projectId, providerId: 'codex', folderId }).catch(() => undefined)
     const { value } = await heard(call, 'start')
     expect(pool.update(workerId)).toBe(true)
     expect(kinds(call)).not.toContain('update')
@@ -176,7 +176,7 @@ describe('an update', () => {
   })
 })
 
-describe('the home’s own release', () => {
+describe('the workspace’s own release', () => {
   const naming = { ...updatable, takesNamedRelease: true }
   const updates = (call: ReturnType<typeof connect>) => kinds(call).filter((kind) => kind === 'update').length
 
@@ -198,12 +198,12 @@ describe('the home’s own release', () => {
     const { pool: other } = home({}, { release: '1.1.0' })
     expect(updates(connect(other, { release: '1.0.0' }))).toBe(0)
     expect(other.updateOf(workerId)).toBeUndefined()
-    // A home that names none, as before this, names nothing as a worker connects.
+    // A workspace that names none, as before this, names nothing as a worker connects.
     const { pool: older } = home()
     expect(updates(connect(older, naming))).toBe(0)
   })
 
-  it('waits while the home readies a task there, taking no new task meanwhile, and goes anyway where the person says', () => {
+  it('waits while the workspace readies a task there, taking no new task meanwhile, and goes anyway where the person says', () => {
     const { pool } = home({}, { release: '1.1.0' })
     let holding = true
     pool.holdUpdatesWhile(() => holding)
@@ -220,7 +220,7 @@ describe('the home’s own release', () => {
   it('goes anyway beside a run, on the stream that waits for work, never on the run’s own', async () => {
     const { pool } = home()
     const running = connect(pool, { ...naming, sideBySide: true })
-    void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
+    void pool.start(workerId, { projectId, providerId: 'codex', folderId }).catch(() => undefined)
     await heard(running, 'start')
     pool.update(workerId)
     expect(updates(running)).toBe(0)

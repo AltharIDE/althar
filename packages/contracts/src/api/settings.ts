@@ -188,7 +188,7 @@ export const SettingsApi = RpcGroup.make(
   call('GetInstructions', { projectId: Schema.optional(Schema.String) }, Schema.Array(Instructions), { socket: true }),
   /**
    * Says the person's instructions for every project, or, where one is named, for that project, whole; empty takes them
-   * away. Each session of the coordinator and of a lead reads them from its next turn. Changed from the home's own window:
+   * away. Each session of the coordinator and of a lead reads them from its next turn. Changed from the workspace's own window:
    * a window on another computer shows them, held, until a socket may change them too. No agent's tool changes them.
    */
   command('SetInstructions', { projectId: Schema.optional(Schema.String), body: Schema.String }, Schema.Void),

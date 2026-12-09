@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createConnection, type AddressInfo } from 'node:net'
-import { ApiError, homeLacks } from '@althar/contracts'
+import { ApiError, workspaceLacks } from '@althar/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_HEADER, workerPreviewLoopback } from '../../../src/main/browser/workerPreviewLoopback'
 
@@ -105,50 +105,55 @@ describe('the private worker preview origin', () => {
     }
   })
 
-  it('says in a line why the run didn’t answer, in the home’s words, without asking an older home’s way', async () => {
+  it('says in a line why the run didn’t answer, in the workspace’s words, without asking an older workspace’s way', async () => {
     const stop = new AbortController()
     const words = 'The worker couldn’t reach the app on port 5396. Check that the run listens there, on localhost or every address.'
-    const olderHome = vi.fn(async () => ({ status: 200, contentType: 'text/plain', location: null, bodyBase64: '' }))
+    const olderWorkspace = vi.fn(async () => ({ status: 200, contentType: 'text/plain', location: null, bodyBase64: '' }))
     try {
       const preview = await workerPreviewLoopback(
         async () => {
           throw new ApiError({ reason: 'Conflict', message: words })
         },
         stop.signal,
-        olderHome,
+        olderWorkspace,
       )
       const response = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret } })
       expect(response.status).toBe(502)
       expect(response.headers.get('content-type')).toContain('text/html')
       expect(await response.text()).toContain('The worker couldn’t reach the app on port 5396.')
-      expect(olderHome).not.toHaveBeenCalled()
+      expect(olderWorkspace).not.toHaveBeenCalled()
     } finally {
       stop.abort()
     }
   })
 
-  it('reads the page whole from a home without the socket calls, and says it isn’t answering when neither way does', async () => {
+  it('reads the page whole from a workspace without the socket calls, and says it isn’t answering when neither way does', async () => {
     const stop = new AbortController()
     let older: 'answers' | 'fails' = 'answers'
-    const olderHome = vi.fn(async () => {
+    const olderWorkspace = vi.fn(async () => {
       if (older === 'fails') throw new Error('The connection closed.')
-      return { status: 200, contentType: 'text/plain', location: null, bodyBase64: Buffer.from('from an older home').toString('base64') }
+      return {
+        status: 200,
+        contentType: 'text/plain',
+        location: null,
+        bodyBase64: Buffer.from('from an older workspace').toString('base64'),
+      }
     })
     try {
       const preview = await workerPreviewLoopback(
         async () => {
-          throw homeLacks('OpenLaunchPreviewSocket')
+          throw workspaceLacks('OpenLaunchPreviewSocket')
         },
         stop.signal,
-        olderHome,
+        olderWorkspace,
       )
       const headers = { [PREVIEW_HEADER]: preview.secret }
-      expect(await fetch(preview.origin + '/', { headers }).then((response) => response.text())).toBe('from an older home')
+      expect(await fetch(preview.origin + '/', { headers }).then((response) => response.text())).toBe('from an older workspace')
       older = 'fails'
       const failed = await fetch(preview.origin + '/', { headers })
       expect(failed.status).toBe(502)
       expect(await failed.text()).toContain('This preview isn’t answering.')
-      expect(olderHome).toHaveBeenCalledTimes(2)
+      expect(olderWorkspace).toHaveBeenCalledTimes(2)
     } finally {
       stop.abort()
     }
@@ -186,7 +191,7 @@ describe('the private worker preview origin', () => {
       expect(await moved.text()).toContain('The app sent this preview on to sign-in.example')
       const older = await workerPreviewLoopback(
         async () => {
-          throw homeLacks('OpenLaunchPreviewSocket')
+          throw workspaceLacks('OpenLaunchPreviewSocket')
         },
         stop.signal,
         async () => ({ status: 302, contentType: 'text/plain', location: 'https://sign-in.example/', bodyBase64: '' }),

@@ -89,8 +89,8 @@ describe('a turn a restart stopped', () => {
           (yield* runsOf(task.taskId)).map((run) => [run.state, run.planId === null]),
           [['succeeded', false]],
         )
-        const [workspace] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${task.taskId}`
-        assert.isNull(workspace?.heldAt ?? null)
+        const [folder] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${task.taskId}`
+        assert.isNull(folder?.heldAt ?? null)
         assert.isUndefined((yield* queries.card(task.taskId)).held)
         assert.isFalse((yield* notices(task.threadId)).some((notice) => notice.title === 'Carried on after Althar restarted.'))
       }).pipe(Effect.provide(withQueries(file)))

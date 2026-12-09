@@ -21,7 +21,6 @@ import { useProject } from '../../../../src/renderer/features/project/useProject
 import { ProjectView } from '../../../../src/renderer/features/project/ProjectView'
 import { useTask } from '../../../../src/renderer/features/task/useTask'
 import { TaskView } from '../../../../src/renderer/features/task/TaskView'
-import { keys } from '../../../../src/renderer/data/reads'
 import { arrived, useCanvasArrivals } from '../../../../src/renderer/features/canvases/arrivals'
 import { ArtifactsView, forgetArtifactsView, rowOf } from '../../../../src/renderer/features/canvases/ArtifactsView'
 import { useDraftCanvasVersions } from '../../../../src/renderer/features/canvases/draftVersions'
@@ -32,7 +31,7 @@ import { draftCrop } from '../../../../src/renderer/shared/composer/draftCrops'
 import { commentsOf, forgetComments, gather, type GatheredComment } from '../../../../src/renderer/shared/composer/comments'
 import { draftOf, forgetDrafts, setDraftDictated, setDraftFiles } from '../../../../src/renderer/shared/composer/drafts'
 import type { DictationHost } from '../../../../src/renderer/data/Services'
-import { agents, coordinatorSnapshot, snapshot, fakeClient, fakeHost, fakePagesHost, NOW } from '../../../fixtures'
+import { agents, changed, coordinatorSnapshot, snapshot, fakeClient, fakeHost, fakePagesHost, NOW } from '../../../fixtures'
 import { useSettingsOf, servicesFor, withServices } from '../../../render'
 
 /*
@@ -132,7 +131,7 @@ it('marks drafts on pruned or deleted canvas versions and preserves drafts when 
   const { client } = canvasClient({
     getCanvas: vi.fn(async ({ canvasId: id }) => {
       if (id === OTHER) throw new ApiError({ reason: 'NotFound', message: 'Canvas was removed' })
-      if (id === unavailable) throw new ApiError({ reason: 'Unavailable', message: 'Could not reach the home' })
+      if (id === unavailable) throw new ApiError({ reason: 'Unavailable', message: 'Could not reach the workspace' })
       return { ...held, versions: [version(2), version(3)] }
     }),
   })
@@ -554,7 +553,7 @@ describe('the project’s Artifacts view', () => {
     const { client } = canvasClient({
       listCanvases: vi.fn(async () => listed),
       deleteCanvas: vi.fn(async () => {
-        if (fail) throw new ApiError({ reason: 'Unavailable', message: 'The home is away' })
+        if (fail) throw new ApiError({ reason: 'Unavailable', message: 'The workspace is away' })
       }),
     })
     withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
@@ -567,12 +566,12 @@ describe('the project’s Artifacts view', () => {
     }
     await waitFor(() => expect(cards()).toHaveLength(2))
     await remove()
-    expect(await screen.findByText('The home is away')).toBeTruthy()
+    expect(await screen.findByText('The workspace is away')).toBeTruthy()
     await waitFor(() => expect(cards()).toHaveLength(2))
     fail = false
     await remove()
     await waitFor(() => expect(client.deleteCanvas).toHaveBeenLastCalledWith({ canvasId: CANVAS }))
-    expect(screen.queryByText('The home is away')).toBeNull()
+    expect(screen.queryByText('The workspace is away')).toBeNull()
   })
 
   it('sees an SVG only once its picture has loaded', async () => {
@@ -1157,7 +1156,7 @@ function TaskScreen() {
 }
 it.each(['coordinator', 'task'])('opens a canvas from the line and the arriving open in the %s thread', async (screenKind) => {
   const history = [canvasItem('published', 1)]
-  const { client } = canvasClient({
+  const { client, emit } = canvasClient({
     getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [...history] })),
     getThread: vi.fn(async () => snapshot({ items: [...history] })),
   })
@@ -1165,7 +1164,9 @@ it.each(['coordinator', 'task'])('opens a canvas from the line and the arriving 
   render(<ServicesProvider value={services}>{screenKind === 'task' ? <TaskScreen /> : <CoordinatorScreen />}</ServicesProvider>)
   await userEvent.click(await screen.findByRole('button', { name: 'Open Sign-in flow, take 1 beside the conversation' }))
   expect(await panelOf('Sign-in flow, take 1')).toBeTruthy()
-  history.push(canvasItem('opened', 2))
-  await act(async () => services.cache.refetchQueries({ queryKey: screenKind === 'task' ? keys.thread('th1') : keys.coordinator('p1') }))
+  // The open arrives as the store reads it.
+  const opened = canvasItem('opened', 2)
+  history.push(opened)
+  act(() => emit(changed('thread_item', opened.id, screenKind === 'task' ? 'th1' : 'thc')))
   expect(await panelOf('Sign-in flow, take 2')).toBeTruthy()
 })

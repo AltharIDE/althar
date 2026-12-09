@@ -20,7 +20,7 @@ import { addItem } from '../../store/threads/threads'
  * comes back by itself when the task needs it (ADR-056): before an agent
  * starts on it, before it opens in an editor or runs, and as it is reopened.
  * It comes back at the same path: a change's on its branch, else detached
- * at the commit it was removed at, kept under `refs/althar/kept/<workspace>`;
+ * at the commit it was removed at, kept under `refs/althar/kept/<folder>`;
  * a quick task's detached where it was; a review's copy of the pull request
  * again. Each is set up again, as a new one is, and the thread says the
  * folder is back, as a line across it. A worktree of Althar's the person
@@ -32,7 +32,7 @@ import { addItem } from '../../store/threads/threads'
  * before its agent starts in it.
  */
 
-/** Where a removed folder's last commit is kept, by its workspace: what its changes are read from while it is gone, and what it comes back from. */
+/** Where a removed folder's last commit is kept, by its folder: what its changes are read from while it is gone, and what it comes back from. */
 export const KEPT = 'refs/althar/kept/'
 
 /** What the thread says as a task's folder comes back. */
@@ -98,7 +98,7 @@ const bringingBack = (taskId: string, actorId: ActorId) =>
         w.base_commit, l.path AS repository, w.made_by, p.slug AS project_slug, k.slug AS task_slug, b.slug AS binding_slug,
         (w.state = 'ready' AND w.cleaned_at IS NULL AND w.made_by IS NULL AND w.branched_at IS NULL
           AND EXISTS (SELECT 1 FROM brought_in i WHERE i.task_id = w.task_id AND i.kind = 'conversation')) AS unmade
-      FROM workspaces w
+      FROM folders w
       JOIN tasks k ON k.id = w.task_id
       JOIN projects p ON p.id = w.project_id
       JOIN repository_bindings b ON b.id = w.binding_id
@@ -146,7 +146,7 @@ const bringingBack = (taskId: string, actorId: ActorId) =>
       yield* sql.withTransaction(
         Effect.gen(function* () {
           const revision = yield* change(
-            'workspaces',
+            'folders',
             one.id,
             one.access === 'write'
               ? { state: 'ready', setup: null, ...gone, ...(own ? { path: one.path, madeBy: null } : {}) }
@@ -154,10 +154,10 @@ const bringingBack = (taskId: string, actorId: ActorId) =>
           )
           yield* fact({
             projectId: one.projectId,
-            aggregateType: 'workspace',
+            aggregateType: 'folder',
             aggregateId: one.id,
             revision,
-            type: 'workspace.restored',
+            type: 'folder.restored',
             payload: { removed: one.cleaned === 1, ...(own ? { from: found.path, path: one.path } : {}) },
             actorId,
           })
@@ -217,7 +217,7 @@ export const folderOf = (taskId: string) =>
     const [standing] = yield* sql<{ total: number; removed: number; comingBack: number }>`
       SELECT count(*) AS total, coalesce(sum(state = 'cleaned'), 0) AS removed,
         coalesce(sum(state = 'ready' AND access = 'write' AND cleaned_at IS NOT NULL AND setup IS NULL), 0) AS coming_back
-      FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId}`
+      FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId}`
     if (standing === undefined || standing.total === 0) return undefined
     if (standing.removed === standing.total) return 'removed' as const
     return standing.comingBack > 0 ? ('returning' as const) : undefined

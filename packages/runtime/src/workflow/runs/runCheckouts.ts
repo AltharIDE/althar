@@ -77,12 +77,12 @@ interface RunCheckoutsDependencies {
 export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
   Effect.gen(function* () {
     const { busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace } = dependencies
-    // Moving a task between the home and its workers (workspace/workers/taskPlaces.ts): one that waits is tried again with the moves below.
+    // Moving a task between the workspace and its workers (workspace/workers/taskPlaces.ts): one that waits is tried again with the moves below.
     const places = makeTaskPlaces({ sessions })
 
     /* ---- Local tasks (ADR-091): a plan's first step takes its checkouts, or waits for them ---- */
 
-    /** Settled tasks' checkouts Althar said stay on their branch, by workspace: said once a launch. */
+    /** Settled tasks' checkouts Althar said stay on their branch, by folder: said once a launch. */
     const toldStays = new Set<string>()
 
     const toldOnce = (spot: Spot) => {
@@ -271,7 +271,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         yield* moving(one.taskId, one.movingTo, one.change, instance.systemId).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not move a task between a worktree and its checkout', cause)),
         )
-      // And moves between the home and its workers that wait for the lead's turn to end.
+      // And moves between the workspace and its workers that wait for the lead's turn to end.
       const placing = yield* placesWaiting
       for (const one of placing)
         yield* places
@@ -283,7 +283,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             retry: true,
             actorId: instance.systemId,
           })
-          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not move a task between the home and a worker', cause)))
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not move a task between the workspace and a worker', cause)))
       return held.length > 0 || moves.length > 0 || placing.length > 0 || (yield* checkoutsHeld)
     })
 
@@ -358,7 +358,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         const onWorker = to === 'checkout' ? yield* localRefusal(taskId) : undefined
         if (onWorker !== undefined) {
           const waited = yield* sql<{ one: number }>`
-              SELECT 1 AS one FROM workspaces WHERE task_id = ${taskId} AND moving_to = 'checkout' LIMIT 1`
+              SELECT 1 AS one FROM folders WHERE task_id = ${taskId} AND moving_to = 'checkout' LIMIT 1`
           if (waited.length > 0) {
             yield* dropMove(taskId)
             yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {

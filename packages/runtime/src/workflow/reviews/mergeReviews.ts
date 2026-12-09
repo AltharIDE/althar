@@ -314,8 +314,8 @@ export class MergeReviews extends Context.Service<
             SELECT w.id, w.path, coalesce(w.base_commit, w.base_ref) AS base, coalesce(c.branch, w.branch) AS branch,
               c.head_commit AS pushed,
               (SELECT l.path FROM repository_locations l WHERE l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}) AS repository
-            FROM workspaces w
-            LEFT JOIN repository_changes c ON c.workspace_id = w.id AND c.pull_request_url = ${url}
+            FROM folders w
+            LEFT JOIN repository_changes c ON c.folder_id = w.id AND c.pull_request_url = ${url}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId}
             ORDER BY c.id IS NULL, w.created_at, w.rowid LIMIT 1`
           return row
@@ -358,13 +358,13 @@ export class MergeReviews extends Context.Service<
        * with that tree; null where none read it, or none on the branch holds
        * what it read.
        */
-      const reviewedUpTo = (workspaceId: string, dir: string, head: string) =>
+      const reviewedUpTo = (folderId: string, dir: string, head: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [last] = yield* sql<{ commitSha: string | null }>`
-            SELECT s.commit_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+            SELECT s.commit_sha FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
             JOIN nodes n ON n.id = a.node_id
-            WHERE s.workspace_id = ${workspaceId} AND n.node_key = 'review' AND s.commit_sha IS NOT NULL
+            WHERE s.folder_id = ${folderId} AND n.node_key = 'review' AND s.commit_sha IS NOT NULL
               AND a.state = 'succeeded' AND json_extract(a.output, '$.verdict') IS NOT NULL
             ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
           if (last?.commitSha == null) return null
@@ -741,19 +741,27 @@ export class MergeReviews extends Context.Service<
           return row === undefined ? undefined : yield* rowOf(row.url)
         })
 
-      /** The reviewer is done: its session goes once its turn is over, its copy with it, and the next owed starts. */
-      const doneWith = (row: Row, threadId: string) =>
+      /**
+       * The reviewer is done: its session goes once its turn is over, its copy with it, and the next owed starts. Only its own
+       * session: by the time it is idle, the next review of the task's may have started on the thread, its reviewer at work
+       * there, as a retry or a merge read again starts one as soon as this one's state is decided.
+       */
+      const doneWith = (row: Row, reviewer: { readonly threadId: string; readonly sessionId: string | undefined }) =>
         Effect.gen(function* () {
-          yield* sessions.untilIdle(threadId, Duration.minutes(2))
-          yield* Effect.ignore(sessions.stop(threadId))
-          const place = yield* placeOf(row.taskId, row.url)
-          const dir = place === undefined ? null : gitDirOf(place)
-          if (place !== undefined && dir !== null)
-            yield* Effect.ignore(git(dir, 'worktree', 'remove', '--force', mergeCopyOf(place.path, row.number)))
+          yield* sessions.untilIdle(reviewer.threadId, Duration.minutes(2))
           const sql = yield* SqlClient.SqlClient
+          // Under the task's lock, which a review holds as it starts its reviewer (`start`): the session looked at is the one stopped.
           yield* decisions.withLock(
             row.taskId,
             Effect.gen(function* () {
+              const running = yield* sessions.running(reviewer.threadId)
+              if (Option.isSome(running) && running.value.sessionId === reviewer.sessionId)
+                yield* Effect.ignore(sessions.stop(reviewer.threadId))
+              // Its copy goes, unless a review of the same pull request reads it again.
+              const place = yield* placeOf(row.taskId, row.url)
+              const dir = place === undefined ? null : gitDirOf(place)
+              if (place !== undefined && dir !== null && (yield* rowOf(row.url))?.state !== 'running')
+                yield* Effect.ignore(git(dir, 'worktree', 'remove', '--force', mergeCopyOf(place.path, row.number)))
               const next = yield* sql<{ url: string }>`
                 SELECT url FROM merge_reviews WHERE task_id = ${row.taskId} AND state = 'owed' ORDER BY created_at, rowid LIMIT 1`
               for (const one of next) yield* start(one.url)
@@ -810,7 +818,7 @@ export class MergeReviews extends Context.Service<
             }),
           )
           yield* touchTask(row.taskId)
-          yield* background.fork('MergeReviews.done', provide(doneWith(row, access.threadId)), scope)
+          yield* background.fork('MergeReviews.done', provide(doneWith(row, access)), scope)
           return found
             ? 'Althar has your review. The change merged already: the person decides whether the lead fixes what you found.'
             : kept
@@ -1013,7 +1021,13 @@ export class MergeReviews extends Context.Service<
               description: null,
             })
           yield* touchTask(row.taskId)
-          yield* background.fork('MergeReviews.done', provide(doneWith(row, event.threadId)), scope)
+          // The session whose turn this was, which goes: not one started on the thread since.
+          const sql = yield* SqlClient.SqlClient
+          const [turn] = yield* sql<{ providerSessionId: string }>`
+            SELECT provider_session_id FROM turn_deliveries WHERE id = ${event.turnId}`
+          const running = yield* sessions.running(event.threadId)
+          const sessionId = turn?.providerSessionId ?? (Option.isSome(running) ? running.value.sessionId : undefined)
+          yield* background.fork('MergeReviews.done', provide(doneWith(row, { threadId: event.threadId, sessionId })), scope)
         })
       // As what follows from a turn's end (store/records/followUps.ts). After a restart, a review cut short starts again (`retry`), so of a
       // turn's end an earlier launch didn't follow nothing is done twice.

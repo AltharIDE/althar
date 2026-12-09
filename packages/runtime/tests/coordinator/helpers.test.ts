@@ -82,7 +82,7 @@ const opened = (working: string) =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const access: ToolAccess = {
       role: 'lead',
       projectId: project.projectId,
@@ -90,7 +90,7 @@ const opened = (working: string) =>
       sessionId: lead?.id ?? '',
       taskId: card.taskId,
     }
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', access }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', access }
   })
 
 describe('a lead’s helpers', () => {
@@ -933,7 +933,7 @@ describe('a helper that has ended', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working)
-      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
       const at = new Date().toISOString()
       const helper = (id: string, name: string, state: string, more: Record<string, unknown> = {}) =>
         sql`INSERT INTO helpers ${sql.insert({
@@ -941,7 +941,7 @@ describe('a helper that has ended', () => {
           taskId: task.taskId,
           projectId: task.projectId,
           threadId: `thr_${id}`,
-          workspaceId: workspace?.id ?? null,
+          folderId: folder?.id ?? null,
           name,
           brief: 'Read it.',
           agentId: 'claude-code',
@@ -954,7 +954,7 @@ describe('a helper that has ended', () => {
       yield* helper('hlp_stopped', 'Stopped', 'stopped', { letGoAt: at })
       yield* helper('hlp_failed', 'Failed', 'failed', { letGoAt: at })
       yield* helper('hlp_copy', 'Copied', 'done', { copyPath: join(task.path, '..', 'gone') })
-      yield* helper('hlp_away', 'Away', 'done', { workspaceId: 'ws_gone' })
+      yield* helper('hlp_away', 'Away', 'done', { folderId: 'ws_gone' })
       assert.strictEqual(
         yield* ask('Stopped'),
         'Helper "Stopped" was stopped, so it can\'t be asked more: start a new one with start_helper, its brief saying what it needs of what that one found.',

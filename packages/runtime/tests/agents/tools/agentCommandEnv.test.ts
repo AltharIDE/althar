@@ -119,10 +119,10 @@ describe('an agent’s command, as sync runs it', () => {
     },
   )
   it.skipIf(process.platform === 'win32')(
-    'writes through the agents’ commands where Althar keeps them, off the PATH, as on a home with Althar’s own copies',
+    'writes through the agents’ commands where Althar keeps them, off the PATH, as on a workspace with Althar’s own copies',
     async () => {
       const home = homeWith({ claude: { mcpServers: { fromclaude: { type: 'stdio', command: 'one', args: [] } } } })
-      // Nothing on the PATH: the commands are only where Althar keeps them, as a home's service finds them.
+      // Nothing on the PATH: the commands are only where Althar keeps them, as a workspace's service finds them.
       const kept = fakeBin()
       const env = { PATH: mkdtempSync(join(tmpdir(), 'althar-empty-bin-')) }
       const io: SyncIo = {

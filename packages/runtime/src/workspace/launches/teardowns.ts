@@ -54,7 +54,7 @@ export const tornWords = (name: string, ran: { readonly code: number | null; rea
  * Runs the teardown recorded for a worktree's repository in it, before it goes; nothing where there is none, or it
  * isn't one to tear down. Never fails.
  */
-export const tearDown = (workspaceId: string) =>
+export const tearDown = (folderId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
@@ -72,18 +72,18 @@ export const tearDown = (workspaceId: string) =>
     }>`
       SELECT w.project_id, w.task_id, w.binding_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
         (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
-      FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
-      WHERE w.id = ${workspaceId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
+      FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+      WHERE w.id = ${folderId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
         AND (w.access = 'write' OR w.trust = 'full') AND w.setup IS NOT NULL`
     const teardown = recordedOf(one?.recorded ?? null)?.teardown ?? []
     if (one === undefined || teardown.length === 0) return
-    // On a worker, its setup ran there, and nothing of it is in the home's copy to undo.
+    // On a worker, its setup ran there, and nothing of it is in the workspace's copy to undo.
     if ((yield* taskWorker(one.taskId)) !== null) return
     // The task's other changes in this repository, beside it in the task's folder, share its stack: it is undone only as
     // the last of them goes, which would tear it down itself.
     const sharing = yield* sql<{ path: string }>`
-      SELECT path FROM workspaces
-      WHERE task_id = ${one.taskId} AND binding_id = ${one.bindingId} AND device_id = ${instance.deviceId} AND id != ${workspaceId}
+      SELECT path FROM folders
+      WHERE task_id = ${one.taskId} AND binding_id = ${one.bindingId} AND device_id = ${instance.deviceId} AND id != ${folderId}
         AND state = 'ready' AND kind IS NULL AND made_by IS NULL AND (access = 'write' OR trust = 'full') AND setup IS NOT NULL`
     if (sharing.some(({ path }) => dirname(path) === dirname(one.worktree))) return
     const folder = one.within === null ? one.worktree : join(one.worktree, one.within)
@@ -98,9 +98,9 @@ export const tearDown = (workspaceId: string) =>
       shell: options.shell ?? process.env.SHELL,
       env: composeEnvOf(dirname(one.worktree)),
     })
-    if (ran.code === 0) return yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { workspaceId })
+    if (ran.code === 0) return yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { folderId })
     const words = tornWords(one.name, ran)
-    yield* Effect.logWarning(words, { workspaceId, code: ran.code, timedOut: ran.timedOut })
+    yield* Effect.logWarning(words, { folderId, code: ran.code, timedOut: ran.timedOut })
     if (one.threadId !== null)
       yield* addItem({ projectId: one.projectId, threadId: one.threadId }, 'notice', {
         source: 'runtime',

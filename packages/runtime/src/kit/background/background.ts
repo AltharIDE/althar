@@ -1,4 +1,11 @@
+import { ChangeCause } from '@althar/persistence-sqlite'
 import { Cause, Context, Deferred, type Duration, Effect, Exit, type Fiber, Layer, Option, Queue, type Scope } from 'effect'
+
+/**
+ * Background work is Althar's own, whatever started it: a loop a command began, or a round it handed on, names no one
+ * as the maker of what it changes (0122), so an agent's work on a turn a message started isn't the person's.
+ */
+const ownWork = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, ChangeCause, null)
 
 /*
  * The runtime's background work, started by name (docs/plans/refactor.md, 2.1): each loop that wakes on a timer, a
@@ -309,7 +316,7 @@ export const makeBackground = (): BackgroundService => {
         entry.started = true
         change()
       })
-      return known(entry, Effect.forkIn(Effect.andThen(begun, work(loop)), scope))
+      return known(entry, Effect.forkIn(ownWork(Effect.andThen(begun, work(loop))), scope))
     })
 
   const forkOne = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>, scope: Scope.Scope) =>
@@ -320,7 +327,9 @@ export const makeBackground = (): BackgroundService => {
       // Its one round ends as its fiber does, before it goes.
       return known(
         entry,
-        Effect.tap(Effect.forkIn(effect, scope), (fiber) => Effect.sync(() => void fiber.addObserver((exit) => roundEnded(entry, exit)))),
+        Effect.tap(Effect.forkIn(ownWork(effect), scope), (fiber) =>
+          Effect.sync(() => void fiber.addObserver((exit) => roundEnded(entry, exit))),
+        ),
       )
     })
 

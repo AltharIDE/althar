@@ -44,15 +44,15 @@ export const checkpointBeforeTurn = (threadId: string, deliveryId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
-    const workspaces = yield* sql<{ id: string; path: string }>`
-      SELECT w.id, w.path FROM workspaces w JOIN threads t ON t.task_id = w.task_id
+    const folders = yield* sql<{ id: string; path: string }>`
+      SELECT w.id, w.path FROM folders w JOIN threads t ON t.task_id = w.task_id
       WHERE t.id = ${threadId} AND t.kind = 'task' AND w.device_id = ${instance.deviceId}
         AND w.access = 'write' AND w.state = 'ready' AND coalesce(w.kind, 'worktree') = 'worktree' AND w.moving_to IS NULL`
-    if (workspaces.length === 0) return
+    if (folders.length === 0) return
     const points: Array<(typeof TurnCheckpoints.Type)[number]> = []
-    for (const workspace of workspaces) {
-      const before = yield* takeSnapshot(workspace.path, `refs/althar/chat/${deliveryId}/${workspace.id}/before`)
-      points.push({ ...workspace, before })
+    for (const folder of folders) {
+      const before = yield* takeSnapshot(folder.path, `refs/althar/chat/${deliveryId}/${folder.id}/before`)
+      points.push({ ...folder, before })
     }
     yield* sql`UPDATE turn_deliveries SET checkpoints = ${JSON.stringify(points)} WHERE id = ${deliveryId}`
   })
@@ -110,7 +110,7 @@ export const canUndoTask = (taskId: string, threadId: string) =>
     const [busy] = yield* sql<{ n: number }>`SELECT (
       EXISTS (SELECT 1 FROM runs WHERE task_id = ${taskId} AND ended_at IS NULL)
       OR EXISTS (SELECT 1 FROM helpers WHERE task_id = ${taskId} AND state = 'working')
-      OR EXISTS (SELECT 1 FROM workspaces WHERE task_id = ${taskId} AND access = 'write'
+      OR EXISTS (SELECT 1 FROM folders WHERE task_id = ${taskId} AND access = 'write'
         AND (coalesce(kind, 'worktree') <> 'worktree' OR state <> 'ready' OR moving_to IS NOT NULL))
       OR EXISTS (SELECT 1 FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
         WHERE t.task_id = ${taskId} AND t.id <> ${threadId} AND s.state IN ('starting', 'active', 'waiting_approval', 'cancelling')
@@ -119,7 +119,7 @@ export const canUndoTask = (taskId: string, threadId: string) =>
     if (busy?.n === 1) return yield* fail('busy')
     const instance = yield* Instance
     const folders = yield* sql<{ taskId: string; path: string }>`
-      SELECT task_id, path FROM workspaces WHERE device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'`
+      SELECT task_id, path FROM folders WHERE device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'`
     const pathOf = (path: string) => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path))
     for (const own of folders.filter((folder) => folder.taskId === taskId)) {
       const path = pathOf(own.path)
@@ -188,8 +188,8 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
     }
     const instance = yield* Instance
     const current = yield* sql<{ id: string; path: string }>`
-      SELECT id, path FROM workspaces WHERE task_id = ${target.taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'`
-    if (current.length !== byWorkspace.size || current.some((workspace) => byWorkspace.get(workspace.id)?.path !== workspace.path))
+      SELECT id, path FROM folders WHERE task_id = ${target.taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'`
+    if (current.length !== byWorkspace.size || current.some((folder) => byWorkspace.get(folder.id)?.path !== folder.path))
       return yield* fail('changed')
     const plans: RestorePlan[] = []
     for (const [id, point] of byWorkspace) {
@@ -203,7 +203,7 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
       if (groups.size === 0) groups.set('', { before: point.after, after: point.after, paths: [] })
       let n = 0
       for (const group of groups.values()) {
-        // Compare contents with the last turn to touch each path, but HEAD with the latest turn of this workspace.
+        // Compare contents with the last turn to touch each path, but HEAD with the latest turn of this folder.
         const after = { ...group.after, head: point.after.head, branch: point.after.branch }
         plans.push(
           yield* planRestore(
@@ -226,7 +226,7 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
       pictures: message.pictures ?? [],
       files: message.files ?? [],
     }))
-    // No mutation before every workspace and every returned attachment has been checked.
+    // No mutation before every folder and every returned attachment has been checked.
     yield* sql`INSERT OR REPLACE INTO turn_undo_recoveries ${sql.insert({ commandId: input.envelope.commandId, threadId: target.threadId, plans: JSON.stringify(plans), state: 'prepared' })}`
     return yield* Effect.gen(function* () {
       for (const plan of plans) yield* applyRestore(plan)

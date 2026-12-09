@@ -7,19 +7,19 @@ import { useServices } from '../../data/Services'
 import { useNow } from '../../shared/words/time'
 
 /*
- * Pairing a phone with the window's home, wherever the window offers it (the
- * homes menu, Settings › Computers): whether phones reach the home, letting
+ * Pairing a phone with the window's workspace, wherever the window offers it (the
+ * workspaces menu, Settings › Computers): whether phones reach the workspace, letting
  * them in where this window can, a code made as it opens and asked after
  * until a phone uses it or its five minutes run out, and the phones paired.
- * Every press shows its result at once; the home catches up behind, and a
- * refusal comes back in the window's words for its code, else in the home's.
+ * Every press shows its result at once; the workspace catches up behind, and a
+ * refusal comes back in the window's words for its code, else in the workspace's.
  */
 
 const STATUS_EVERY = 1_500
 const ACCESS = ['phones', 'access'] as const
 const DEVICES = ['phones', 'devices'] as const
 
-/** A refusal in the window's words for its code, else the home's; one that says nothing, as the home not answering. */
+/** A refusal in the window's words for its code, else the workspace's; one that says nothing, as the workspace not answering. */
 const problemOf = (error: unknown) => {
   const said =
     error instanceof ApiError
@@ -27,13 +27,14 @@ const problemOf = (error: unknown) => {
       : error instanceof Error
         ? error.message
         : ''
-  return said !== '' ? said : 'The home didn’t answer. Try again.'
+  return said !== '' ? said : 'The workspace didn’t answer. Try again.'
 }
 /**
- * Refusals that trying again won't change: this window may not make codes, as its home says, or as its own client says
- * before asking, where its home doesn't take them from it or doesn't have them, being older.
+ * Refusals that trying again won't change: this window may not make codes, as its workspace says, or as its own client says
+ * before asking, where its workspace doesn't take them from it or doesn't have them, being older.
  */
-const refused = (error: unknown) => refusedAs(error, 'Forbidden') || refusedAs(error, 'HomeKeeps') || refusedAs(error, 'HomeLacks')
+const refused = (error: unknown) =>
+  refusedAs(error, 'Forbidden') || refusedAs(error, 'WorkspaceKeeps') || refusedAs(error, 'WorkspaceLacks')
 
 /** When a device paired, in words: Today, Yesterday, or the day. */
 export const pairedWords = (createdAt: string, now: string) => {
@@ -54,11 +55,11 @@ export const phoneOf = (device: RegisteredClient, now: string, fresh: ReadonlySe
 const pairedOnly = (page: ClientPage) => page.clients.filter((device) => device.role === 'socket' && device.revokedAt === null)
 
 /**
- * What the window's home has paired with a code, kept fresh, with Remove at
- * once. Each removal is held by its device until a fresh read from the home
+ * What the window's workspace has paired with a code, kept fresh, with Remove at
+ * once. Each removal is held by its device until a fresh read from the workspace
  * no longer has it, so a read begun before the press can't bring it back, and
  * a refusal puts back only the device it was for. Not read where the window
- * may not pair one (`reads`), whose home wouldn't list them for it.
+ * may not pair one (`reads`), whose workspace wouldn't list them for it.
  */
 export function usePairedPhones(reads = true) {
   const { client } = useServices()
@@ -99,7 +100,7 @@ export function usePairedPhones(reads = true) {
     },
     onSuccess: async (_done, id) => {
       // A read begun before the press is cancelled for a fresh one. The device shows again only once a fresh list
-      // has landed; where that read fails, the list in hand still has it, so it stays hidden: the home took it off.
+      // has landed; where that read fails, the list in hand still has it, so it stays hidden: the workspace took it off.
       const fresh = await queries
         .refetchQueries({ queryKey: DEVICES }, { throwOnError: true })
         .then(() => true)
@@ -112,7 +113,7 @@ export function usePairedPhones(reads = true) {
     void queries.invalidateQueries({ queryKey: DEVICES })
   }
   const shown = devices.data?.filter((device) => !removing.has(device.deviceId)) ?? null
-  // A list that couldn't be read says so, rather than looking like a home with no phones.
+  // A list that couldn't be read says so, rather than looking like a workspace with no phones.
   const said = problem ?? (devices.isError && devices.data === undefined ? problemOf(devices.error) : null)
   return { devices: shown, fresh, problem: said, remove: (id: string) => removal.mutate(id), paired }
 }
@@ -129,7 +130,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
   const reachable = access.data !== undefined && access.data.origin !== null
   const made = useQuery({
     queryKey: ['phones', 'code', round],
-    // Counted down from what the home says is left, never this window's clock against the home's.
+    // Counted down from what the workspace says is left, never this window's clock against the workspace's.
     queryFn: async () => {
       const made = await client.createPairingCode()
       return { ...made, until: Date.now() + made.left }
@@ -146,7 +147,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
     mutationFn: () => client.setPhoneAccess({ on: true }),
     onSuccess: (now) => queries.setQueryData(ACCESS, now),
   })
-  // Stop letting phones in: closed at once, open again with the home's reason if it refuses.
+  // Stop letting phones in: closed at once, open again with the workspace's reason if it refuses.
   const [shutProblem, setShutProblem] = useState<string | null>(null)
   const shutting = useMutation({
     mutationFn: () => client.setPhoneAccess({ on: false }),
@@ -170,7 +171,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
   const out = code !== undefined && done === null && ranOut !== round ? code : null
   const now = useNow(out !== null)
   const left = out === null ? 0 : Math.max(0, out.until - Date.parse(now))
-  // Out until the home itself says it ran out: a phone may pair in its last second, after this window's count reached 0.
+  // Out until the workspace itself says it ran out: a phone may pair in its last second, after this window's count reached 0.
   const waiting = out
   useQuery({
     queryKey: ['phones', 'status', waiting?.tokenHash ?? null],
@@ -213,7 +214,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
                 : waiting === null
                   ? { kind: 'expired', code: code.code, link: code.link }
                   : { kind: 'waiting', code: code.code, link: code.link, left }
-  // Where phones reach the home, in a line: This Mac's by its name on the Wi-Fi.
+  // Where phones reach the workspace, in a line: This Mac's by its name on the Wi-Fi.
   const host = access.data?.origin == null ? null : new URL(access.data.origin).hostname
   const reach =
     host === null ? null : host.endsWith('.local') ? `Phones on the same Wi-Fi reach it, at ${host}.` : `Phones reach it at ${host}.`

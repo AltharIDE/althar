@@ -144,7 +144,7 @@ coordinator's judge, not another agent.
   iPhone" under a question's answer, or once after them all where there
   are several, "Allowed from iPhone" or "Denied · from iPhone" on a call's
   row, cut short with the whole of it on hover. Here is this window: the
-  person's own on the home, or, in a window on another home, that window's
+  person's own on the home, or, in a window on another workspace, that window's
   own connection.
 
 **Not built yet:** several of Althar's own tools still ask beyond this list
@@ -353,7 +353,7 @@ Some of what a lead needs fails in a sandbox. Althar does it itself, outside
 any sandbox, as tools, so the agent asks Althar rather than stepping out:
 
 - **`install_dependencies`** runs the worktree's recorded setup again, as it
-  ran when the worktree was made ([workspaces and runs](workspaces-and-runs.md)).
+  ran when the worktree was made ([folders and runs](folders-and-runs.md)).
 - **`run_project` and `stop_project`** run the project in the lead's own
   worktree as the person's Run does, with its card in the thread and the
   Running pill. A lead stops only its task's runs.

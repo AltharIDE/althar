@@ -74,7 +74,7 @@ describe('when an automation runs, in words', () => {
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, { every: 'week', days: [1], at: '10:00' })).toBe(false)
   })
 
-  it('says a schedule of a kind a newer home has as a newer kind, and sends back no definition on it', () => {
+  it('says a schedule of a kind a newer workspace has as a newer kind, and sends back no definition on it', () => {
     const unknown = { every: 'unknown' } as const
     expect(whenWords(unknown)).toBe('A newer kind of schedule')
     expect(whenValueOf(unknown)).toBe('own')

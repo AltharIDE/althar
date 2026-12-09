@@ -25,7 +25,7 @@ import s from './TaskMenu.module.css'
  * composer's square stops one turn and the task keeps going; this stops every
  * agent on it until you resume it.
  *
- * Where the home has workers, where it runs is one choice among them: picking
+ * Where the workspace has workers, where it runs is one choice among them: picking
  * another place moves it there, its work coming along, once its lead's turn
  * ends; a place that can't take it now is there, greyed, with why.
  *
@@ -117,7 +117,7 @@ export const taskMenuText: TaskMenuText = {
   runsOnAbout: 'Moves it there once its lead’s turn ends, with its work.',
 }
 
-/** A place a task can run: the home, or one of its workers, with how it stands, and greyed where it can't take the task now. */
+/** A place a task can run: the workspace, or one of its workers, with how it stands, and greyed where it can't take the task now. */
 export interface TaskPlaceOption {
   readonly value: string
   readonly label: string
@@ -170,7 +170,7 @@ export interface TaskMenuProps {
   allowEverything?: { readonly on: boolean; readonly project: boolean; readonly onChange: (on: boolean) => void }
   /** Opens its project's rules: where its project allows everything, the task's held switch opens them. */
   onRules?: () => void
-  /** Where it runs, among the home and its workers: picking another moves it there. Given where it has somewhere to go. */
+  /** Where it runs, among the workspace and its workers: picking another moves it there. Given where it has somewhere to go. */
   runsOn?: { readonly value: string; readonly places: ReadonlyArray<TaskPlaceOption>; readonly onMove: (place: string) => void }
   open?: boolean
   defaultOpen?: boolean
@@ -307,8 +307,8 @@ export function TaskMenu({
             <MenuRadioItem
               key={option.value}
               value={option.value}
-              // The home and its workers, marked as Runs on marks them on a plan.
-              lead={<Icon name={option.value === 'home' ? 'house' : 'worker'} size={13} />}
+              // The workspace and its workers, marked as Runs on marks them on a plan.
+              lead={<Icon name={option.value === 'workspace' ? 'house' : 'worker'} size={13} />}
               {...(option.hint === undefined ? {} : { hint: option.hint })}
               {...(option.value === runsOn.value || option.disabled === true ? {} : { description: t.runsOnAbout })}
               {...(option.disabled === true ? { disabled: true } : {})}

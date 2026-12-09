@@ -6,7 +6,7 @@ import { shortFolder } from '../../shared/words/folders'
 import { ago } from '../../shared/words/time'
 
 /*
- * What other tools left for a project, as the kit's tiles show it (docs/decisions/workspaces-and-runs.md, "Bringing in
+ * What other tools left for a project, as the kit's tiles show it (docs/decisions/folders-and-runs.md, "Bringing in
  * other tools' work"): a tile for each tool, in the order people move from them, with its worktrees, its setup and, for
  * an agent, its conversations. What came in already isn't offered again.
  */

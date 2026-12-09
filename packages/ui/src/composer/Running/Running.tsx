@@ -38,7 +38,7 @@ export interface RunningProcess {
   where?: string
   /** The branch or pull request it runs a copy of: named on the pill and its row, beside what runs. */
   branch?: string
-  /** Where it runs, on one of the home's workers: Linux worker 3f9a2c. Its address is then the home's, and says preview. */
+  /** Where it runs, on one of the workspace's workers: Linux worker 3f9a2c. Its address is then the workspace's, and says preview. */
   on?: string
   /** It exited on its own, with this code; null where the code isn't known. */
   exited?: number | null

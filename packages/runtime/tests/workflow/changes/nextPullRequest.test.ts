@@ -96,8 +96,8 @@ const merged = (working: string, bare: string, github: FakeService) =>
     yield* (yield* Changes).refresh(card.taskId)
     yield* until(cards(project.projectId), (all) => all[0]?.phase === 'settled')
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
-    return { projectId: project.projectId, taskId: card.taskId, path: workspace?.path ?? '' }
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
+    return { projectId: project.projectId, taskId: card.taskId, path: folder?.path ?? '' }
   })
 
 describe('a task whose pull request merges with commits after it', () => {
@@ -114,10 +114,10 @@ describe('a task whose pull request merges with commits after it', () => {
       yield* coordinator.say({ envelope: yield* Runtime.envelope('thread.send', { body }), threadId, body, disposition: 'after_current' })
       const [ready] = yield* until(cards(project.projectId), (all) => all[0]?.phase === 'ready' && all[0].change !== null)
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
       // Two more commits on the task's branch, then the host merges what it had.
-      commitIn(workspace?.path ?? '', 'slider.txt', 'Slider')
-      commitIn(workspace?.path ?? '', 'slider.txt', 'Slider, warmer')
+      commitIn(folder?.path ?? '', 'slider.txt', 'Slider')
+      commitIn(folder?.path ?? '', 'slider.txt', 'Slider, warmer')
       github.mergeByHand(1)
       yield* (yield* Changes).refresh(ready?.taskId ?? '')
       const said = yield* until(notices(ready?.threadId ?? ''), (all) =>

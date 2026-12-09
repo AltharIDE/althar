@@ -143,7 +143,7 @@ const files = {
 export const fileRefused = ({ why, name }: CodeOf<'FileRefused'>): string | undefined =>
   files[why](name === undefined || name === '' ? 'A file' : name)
 
-/** Why a note isn't kept, by why: the home's limit, where it says it. */
+/** Why a note isn't kept, by why: the workspace's limit, where it says it. */
 export const noteRefused = ({ why, most }: CodeOf<'NoteRefused'>): string | undefined =>
   why === 'empty'
     ? 'A note needs some words.'

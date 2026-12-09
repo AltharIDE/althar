@@ -295,7 +295,7 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
 
   const again = (agentId: string, accountId: string) => {
     const mine = leave()
-    // Where Althar runs the agent's login, its ways (from another computer's home, those that can finish from here); elsewhere,
+    // Where Althar runs the agent's login, its ways (from another computer's workspace, those that can finish from here); elsewhere,
     // Terminal at once.
     const agent = agentOf(agentId)
     if (agentId === 'copilot' || (agent === undefined ? 0 : waysFrom(agent, client.connection !== undefined).length) > 0) {

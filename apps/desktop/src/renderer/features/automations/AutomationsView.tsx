@@ -14,7 +14,7 @@ import { platform } from '../../shared/words/device'
 import { PartPending } from '../../shared/window/Pending'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { useNow } from '../../shared/words/time'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { AutomationCardOf } from './AutomationCardOf'
 import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
 import {
@@ -344,16 +344,16 @@ function New({
   )
 }
 
-/** A project's automations, as the window's home shows them: on another computer's home that keeps them from it, a calm line. */
+/** A project's automations, as the window's workspace shows them: on another computer's workspace that keeps them from it, a calm line. */
 export function AutomationsView(props: Parameters<typeof AutomationsRoom>[0]) {
   return (
-    <HomeHolds
+    <WorkspaceHolds
       reads={['GetAutomations', 'GetAutomation']}
       changes={['MakeAutomation', 'ChangeAutomation', 'PauseAutomation', 'DeleteAutomation']}
       unshown={unshown}
     >
       <AutomationsRoom {...props} />
-    </HomeHolds>
+    </WorkspaceHolds>
   )
 }
 

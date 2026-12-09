@@ -52,7 +52,7 @@ export interface PlacesOptions {
   readonly preferences: Pick<HeldPreferences, 'read' | 'now' | 'hold'>
   /** Tells the runtime the folder chosen for new tasks' folders. */
   readonly told: (chosen: string | null) => void
-  /** Whether a window's home, by its web contents' id, is this computer's. */
+  /** Whether a window's workspace, by its web contents' id, is this computer's. */
   readonly onThisComputer: (id: number) => boolean
 }
 
@@ -147,6 +147,6 @@ export const answerPlaces = ({
     if (failed !== '') throw new Error(failed)
   })
 
-  // A picture in a thread, saved on this computer, whatever home the window is on (savePicture.ts).
+  // A picture in a thread, saved on this computer, whatever workspace the window is on (savePicture.ts).
   answerPictureSaves()
 }
