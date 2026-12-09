@@ -1613,8 +1613,8 @@ export class Sessions extends Context.Service<
                 source: 'error',
                 observedAt: yield* timestamp,
               })}`
+              // The account's, which serves every project: on the home's log, which every project's screens hear.
               yield* fact({
-                projectId: running.thread.projectId,
                 aggregateType: 'account_status',
                 aggregateId: id,
                 revision: 1,

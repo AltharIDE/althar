@@ -111,11 +111,12 @@ describe('schema', () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // Ordinary tables: a full-text index is a virtual table, with shadow tables of SQLite's own making.
-      const tables = yield* sql<{ name: string; sql: string }>`
-        SELECT m.name, m.sql FROM sqlite_schema m JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name
+      const tables = yield* sql<{ name: string; strict: number }>`
+        SELECT m.name, l.strict FROM sqlite_schema m JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name
         WHERE l.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name <> 'schema_migrations'`
       assert.isAbove(tables.length, 80)
-      for (const table of tables) assert.isTrue(table.sql.endsWith(') STRICT'), `${table.name} is not STRICT`)
+      // As SQLite reads the table's options, so one made WITHOUT ROWID too is STRICT as well.
+      for (const table of tables) assert.strictEqual(table.strict, 1, `${table.name} is not STRICT`)
     }).pipe(Effect.provide(InMemory)),
   )
 
@@ -774,6 +775,109 @@ describe('schema', () => {
           assert.deepInclude(empty, { changes: [], kept: [], history: [], links: [], steps: [] })
         }),
       ),
+  )
+
+  it.effect('numbers each change of a store from before logs in its log, in the order of its cursor, and each after it next', () =>
+    withFile((filename) =>
+      Effect.gen(function* () {
+        const before = migrations.findIndex((migration) => migration.key === '0121_logs')
+        // The changes, by project ('' for none) and kind, in the order they were made: two projects and the home's own.
+        const history = [
+          ['a', 'project'],
+          ['a', 'task'],
+          ['', 'connection'],
+          ['b', 'project'],
+          ['a', 'thread_item'],
+          ['b', 'task'],
+          ['', 'skill'],
+          ['a', 'project'],
+          ['b', 'thread_item'],
+          ['', 'setting'],
+        ] as const
+        const made = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const { projectId, actorId, createdAt } = yield* seed
+          const other = yield* newId(Ids.project)
+          yield* sql`INSERT INTO projects ${sql.insert({ id: other, name: 'Harbor', slug: 'harbor', createdByActorId: actorId, createdAt })}`
+          const ids = { a: projectId, b: other, '': null }
+          for (const [index, [project, kind]] of history.entries())
+            yield* sql`INSERT INTO change_log ${sql.insert({
+              projectId: ids[project],
+              aggregateType: kind,
+              aggregateId: ids[project] ?? `${kind}-${index}`,
+              aggregateRevision: 1,
+              changedAt: createdAt,
+            })}`
+          return ids
+        }).pipe(Effect.provide(WebCrypto))
+        const ids = yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
+        const read = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const places = () =>
+            sql<{ log: string; sequence: number; cursor: number }>`SELECT log, sequence, cursor FROM change_log_places ORDER BY log, sequence`
+          const migrated = yield* places()
+          // One more for each log, and the home's for a project's change: each the one after its log's last.
+          for (const [project, kind] of [
+            ['b', 'project'],
+            ['', 'connection'],
+            ['a', 'task'],
+          ] as const)
+            yield* sql`INSERT INTO change_log ${sql.insert({
+              projectId: ids[project],
+              aggregateType: kind,
+              aggregateId: ids[project] ?? 'conn',
+              aggregateRevision: 2,
+              changedAt: '2026-12-09T01:00:00.000Z',
+            })}`
+          // A change rolled back takes its place with it.
+          yield* Effect.ignore(
+            sql.withTransaction(
+              Effect.andThen(
+                sql`INSERT INTO change_log ${sql.insert({ projectId: ids.a, aggregateType: 'task', aggregateId: 'x', aggregateRevision: 1, changedAt: '2026-12-09T01:00:00.000Z' })}`,
+                Effect.fail('rolled back'),
+              ),
+            ),
+          )
+          // Two changes can't take one place in the home's log, as SQLite's UNIQUE would let null keys.
+          const twice = yield* succeeds(sql`INSERT INTO change_log_places (log, sequence, cursor) VALUES ('', 1, 1)`)
+          // A log's last place is found by its key, as each change takes the one after it.
+          const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT max(sequence) FROM change_log_places WHERE log = ''`
+          return { migrated, after: yield* places(), twice, plan: plan.map((step) => step.detail).join('\n') }
+        })
+        const { migrated, after, twice, plan } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+        const [a, b] = [ids.a, ids.b]
+        assert.deepStrictEqual(migrated, [
+          { log: '', sequence: 1, cursor: 1 },
+          { log: '', sequence: 2, cursor: 3 },
+          { log: '', sequence: 3, cursor: 4 },
+          { log: '', sequence: 4, cursor: 7 },
+          { log: '', sequence: 5, cursor: 8 },
+          { log: '', sequence: 6, cursor: 10 },
+          ...[
+            { log: a, sequence: 1, cursor: 1 },
+            { log: a, sequence: 2, cursor: 2 },
+            { log: a, sequence: 3, cursor: 5 },
+            { log: a, sequence: 4, cursor: 8 },
+          ],
+          ...[
+            { log: b, sequence: 1, cursor: 4 },
+            { log: b, sequence: 2, cursor: 6 },
+            { log: b, sequence: 3, cursor: 9 },
+          ],
+        ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)))
+        assert.deepStrictEqual(
+          after.filter((place) => !migrated.some((was) => was.log === place.log && was.sequence === place.sequence)),
+          [
+            { log: '', sequence: 7, cursor: 11 },
+            { log: '', sequence: 8, cursor: 12 },
+            { log: a, sequence: 5, cursor: 13 },
+            { log: b, sequence: 4, cursor: 11 },
+          ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)),
+        )
+        assert.isFalse(twice)
+        assert.match(plan, /SEARCH change_log_places USING COVERING INDEX change_log_places_in_log/)
+      }),
+    ),
   )
 
   it.effect('refuses to open a database whose rows point at nothing', () =>

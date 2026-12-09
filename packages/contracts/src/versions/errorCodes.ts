@@ -408,6 +408,7 @@ export const ErrorCode = OpenUnion(
     /**
      * A saved place in the home's history a client can't go on from: unconfirmed, the history moved while it was read,
      * another home's or a newer database's (`elsewhere`), not the history's now (`mismatch`), or older than it keeps.
+     * A watch says it of one log as an event, and goes on with the others; it fails whole only for another home's places.
      */
     Schema.Struct({
       _tag: Schema.Literal('SnapshotRequired'),

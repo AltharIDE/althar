@@ -1,4 +1,12 @@
-import { API_VERSION, type ApiHandlers, type ApiError, type AgentStatus, type WatchEvent, codedError } from '@althar/contracts'
+import {
+  API_VERSION,
+  type ApiHandlers,
+  type ApiError,
+  type AgentStatus,
+  type FeedPosition,
+  type WatchEvent,
+  codedError,
+} from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
 import { Effect, Option, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -99,37 +107,138 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
           entry.definition.id,
         ),
       )
+    /** A log as the wire names it: a project's by its id, the home's own ('' in the store) by the home's. */
+    const wireLog = (log: string) => (log === '' ? instance.homeId : log)
+    const position = (log: string, sequence: number, checkpoint: string | null) => ({
+      homeId: instance.homeId,
+      log: wireLog(log),
+      sequence,
+      checkpoint: sequence === 0 ? null : checkpoint,
+    })
+    /** A log to read again, from `position` on, while the others go on: by why (the contract's `SnapshotRequired`). */
+    const restart = (
+      log: string,
+      why: Extract<WatchEvent, { _tag: 'SnapshotRequired' }>['why'],
+      at: { readonly sequence: number; readonly checkpoint: string | null } | null,
+    ): WatchEvent => ({
+      _tag: 'SnapshotRequired',
+      log: wireLog(log),
+      why,
+      position: at === null ? null : position(log, at.sequence, at.checkpoint),
+    })
     /*
-     * Changes from the store's feed after `since`, or from now: the window
-     * reads again what shows them. It reads when the ledger says the feed grew,
-     * so it is quick when something happens and idle when nothing does, and
-     * once a second in case a signal is ever missed.
+     * Changes from the store's feed, from the cursor `start`, each once for each log it is on, in the order of the
+     * cursor: the window reads again what shows them. In each log, it goes on from the last place it sent (`sent`, by
+     * log), and passes over one at or before it, which the client has, or reads again. A log met after a gap moved
+     * under the watch, and is said to (`moved`), from where it is now. One not in `sent` is a project's made since the
+     * watch began, from its start; a watch from now (`fromNow`) takes it from wherever it meets it. It reads when the
+     * ledger says the feed grew, so it is quick when something happens and idle when nothing does, and once a second in
+     * case a signal is ever missed. The watch begins (`begin`) once it listens, so nothing added in between is missed.
      */
-    const changes = (since: number | undefined, checked = false): Stream.Stream<WatchEvent, ApiError> =>
+    const changes = (
+      begin: Effect.Effect<
+        { readonly start: number; readonly sent: Map<string, number>; readonly said: ReadonlyArray<WatchEvent> },
+        ApiError
+      >,
+      fromNow = false,
+    ): Stream.Stream<WatchEvent, ApiError> =>
       Stream.unwrap(
         api(
           Effect.gen(function* () {
-            // Listening starts before the first read, so nothing added in between is missed.
             const grown = Queue.take(yield* ledger.listen)
-            const start = since ?? (yield* queries.cursor)
-            return Stream.paginate(start, (cursor) =>
+            const { start, sent, said } = yield* begin
+            const read = Stream.paginate(start, (cursor) =>
               api(
                 Effect.gen(function* () {
                   const batch = yield* queries.changesSince(cursor, 500)
                   if (batch.length === 0) yield* Effect.raceFirst(grown, Effect.sleep(FEED_FALLBACK))
-                  const events: ReadonlyArray<WatchEvent> = batch.map(({ checkpoint, renamedTo, renamedByAgent, ...change }) => ({
-                    _tag: 'Changed',
-                    ...change,
-                    ...(renamedTo === null ? {} : { renamedTo, renamedByAgent: renamedByAgent === 1 }),
-                    ...(checked ? { checkpoint } : {}),
-                  }))
+                  const events: Array<WatchEvent> = []
+                  for (const { log, sequence, checkpoint, renamedTo, renamedByAgent, ...change } of batch) {
+                    const last = sent.get(log) ?? (fromNow ? sequence - 1 : 0)
+                    if (sequence <= last) continue
+                    sent.set(log, sequence)
+                    if (sequence > last + 1) {
+                      events.push(restart(log, 'moved', { sequence, checkpoint }))
+                      continue
+                    }
+                    events.push({
+                      _tag: 'Changed',
+                      ...change,
+                      log: wireLog(log),
+                      sequence,
+                      checkpoint,
+                      ...(renamedTo === null ? {} : { renamedTo, renamedByAgent: renamedByAgent === 1 }),
+                    })
+                  }
                   return [events, Option.some(batch.at(-1)?.cursor ?? cursor)] as const
                 }),
               ),
             )
+            return Stream.concat(Stream.fromIterable(said), read)
           }),
         ),
       )
+    /*
+     * Where a watch from a client's places starts in each log the home has. A place it holds goes on from there, if it is
+     * one of the log's; else the log is read again from where it stands now: the place is ahead of it or of no log here
+     * (`elsewhere`), isn't the change it was (`mismatch`), or is older than the log keeps (`too_old`). A log it holds no
+     * place in that began after its place in the home's comes from its start, a project made meanwhile; one there before
+     * is read again (`unheld`), and a removed project's is only followed. The feed is read from the earliest change any
+     * of them goes on after, or from now.
+     */
+    const from = (positions: ReadonlyArray<FeedPosition>) =>
+      Effect.gen(function* () {
+        // Where the feed stands first, then the logs: what lands between is read from the feed, or is in what is read again.
+        const now = yield* cursorNow
+        const logs = new Map((yield* queries.logs).map((log) => [log.log, log]))
+        const sent = new Map<string, number>()
+        const said: Array<WatchEvent> = []
+        // The cursor each log goes on after, and the home's, by which a log the client doesn't hold is new to it.
+        const after: Array<number> = []
+        let homeAt: number | undefined
+        const held = new Set<string>()
+        for (const place of positions) {
+          const log = place.log === instance.homeId ? '' : place.log
+          if (held.has(log)) continue
+          held.add(log)
+          const kept = logs.get(log)
+          if (kept === undefined) {
+            said.push(restart(log, 'elsewhere', null))
+            continue
+          }
+          const head = { sequence: kept.head, checkpoint: kept.headCheckpoint }
+          const found = place.sequence === 0 ? undefined : yield* queries.place(log, place.sequence)
+          const why =
+            place.sequence > kept.head
+              ? 'elsewhere'
+              : (place.sequence === 0 ? place.checkpoint !== null : found?.checkpoint !== place.checkpoint)
+                ? 'mismatch'
+                : kept.oldest !== null && place.sequence < kept.oldest - 1
+                  ? 'too_old'
+                  : undefined
+          if (why !== undefined) {
+            said.push(restart(log, why, head))
+            sent.set(log, kept.head)
+            continue
+          }
+          sent.set(log, place.sequence)
+          const at = found?.cursor ?? (kept.firstCursor === null ? now : kept.firstCursor - 1)
+          after.push(at)
+          if (log === '') homeAt = at
+        }
+        for (const kept of logs.values()) {
+          if (held.has(kept.log)) continue
+          if (kept.removed === 1 || kept.head === 0) sent.set(kept.log, kept.head)
+          else if (homeAt !== undefined && kept.firstCursor !== null && kept.firstCursor > homeAt) {
+            sent.set(kept.log, 0)
+            after.push(kept.firstCursor - 1)
+          } else {
+            said.push(restart(kept.log, 'unheld', { sequence: kept.head, checkpoint: kept.headCheckpoint }))
+            sent.set(kept.log, kept.head)
+          }
+        }
+        return { start: Math.min(now, ...after), sent, said }
+      })
     /*
      * What is happening now, for one watch: an agent's message or thought as
      * far as it has streamed, before the store has all of it; how full its
@@ -159,22 +268,13 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
         }),
       )
     return {
-      WatchFrom: ({ position }) =>
+      WatchFrom: ({ positions, deltas }) =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const latest = yield* api(cursorNow)
-            if (position.homeId !== instance.homeId || position.cursor > latest)
+            // Another home's places, or another database's of this home: none of its logs goes on from them here.
+            if (positions.some((place) => place.homeId !== instance.homeId))
               return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
-            const [entry] = yield* api(sql<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${position.cursor}`)
-            if (
-              (position.cursor === 0 && position.checkpoint !== null) ||
-              (position.cursor > 0 && (position.checkpoint === null || entry === undefined || entry.checkpoint !== position.checkpoint))
-            )
-              return yield* codedError({ _tag: 'SnapshotRequired', why: 'mismatch' })
-            const [oldest] = yield* api(sql<{ cursor: number }>`SELECT min(cursor) AS cursor FROM change_log`)
-            if (oldest?.cursor != null && position.cursor < oldest.cursor - 1)
-              return yield* codedError({ _tag: 'SnapshotRequired', why: 'too_old' })
-            return Stream.merge(changes(position.cursor, true), streaming(false))
+            return Stream.merge(changes(api(from(positions))), streaming(deltas === true))
           }),
         ),
       Status: ({ recheck }) =>
@@ -206,6 +306,10 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
       GetLoad: () => api(machine.now),
       GetPlaces: () => api(busy.places),
       GetMissedReports: () => api(missedReports),
-      Watch: ({ since, deltas }) => Stream.merge(changes(since), streaming(deltas === true)),
+      Watch: ({ deltas }) =>
+        Stream.merge(
+          changes(api(Effect.map(queries.cursor, (start) => ({ start, sent: new Map<string, number>(), said: [] }))), true),
+          streaming(deltas === true),
+        ),
     } satisfies Partial<ApiHandlers>
   })

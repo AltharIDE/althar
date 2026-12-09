@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
 import { SentCanvasComment } from '../canvases/canvases'
 import { GoalControl, ThreadGoal } from '../messages/goals'
-import { FeedPosition } from '../homes/identities'
+import { FeedPositions } from '../homes/identities'
 import { LineComments } from '../messages/lineComments'
 import { KnownArray, KnownOrNull } from '../versions/open'
 import { call, ClientAuthority, command, limit } from './rpc'
@@ -207,7 +207,7 @@ export const ThreadSnapshot = Schema.Struct({
   /** Delivered messages with a complete file checkpoint, eligible for Undo from here. */
   undoable: Schema.optional(Schema.Array(Schema.String)),
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
+  positions: Schema.optional(FeedPositions),
   /** What the task used of each account its agents ran on, in every thread of it, its reviews' too (ADR-084). */
   usage: Schema.optional(Schema.Array(AccountUse)),
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),

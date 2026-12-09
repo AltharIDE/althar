@@ -1,6 +1,5 @@
 import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
-import { SqlClient } from 'effect/sql'
 
 import { CloudAccount } from '../connections/cloudAccount'
 import { DevicePairings } from './clients/devicePairings'
@@ -8,6 +7,8 @@ import { RelayReaches } from './clients/relayReach'
 import { RuntimeConfig } from '../store/instance/config'
 import { Instance } from '../store/instance/instance'
 import { ClientIdentities } from './clients/identities'
+import { Queries } from '../read/queries/queries'
+import { wirePositions } from '../read/queries/feed'
 import { AdminListener, isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
@@ -26,17 +27,15 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
      * The relay is the person's Althar account's, behind its feature flag: off, it reads as one that can't be switched
      * from a window, and a switch is refused before anything of it is kept, the flag asked again as its turn comes.
      */
-    const sql = yield* SqlClient.SqlClient
+    const queries = yield* Queries
     const config = yield* RuntimeConfig
     const listener = yield* AdminListener
     return {
       GetConnectionInfo: () =>
         api(
           Effect.gen(function* () {
-            const [last] = yield* sql<{
-              cursor: number
-              checkpoint: string
-            }>`SELECT cursor, checkpoint FROM change_log ORDER BY cursor DESC LIMIT 1`
+            // Where each log the connection may see stands now: what it watches from, after its first reads.
+            const { places } = yield* queries.positionsAt(yield* queries.cursor)
             // Where the home can be reached away from its network, so a device paired before its relay was on learns it.
             const relays = yield* pairings.relays()
             return {
@@ -44,7 +43,7 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               hostDeviceId: instance.deviceId,
               apiVersion: API_VERSION,
               appVersion: config.appVersion,
-              position: { homeId: instance.homeId, cursor: last?.cursor ?? 0, checkpoint: last?.checkpoint ?? null },
+              positions: wirePositions(instance.homeId, places),
               ...(identity.role === 'socket' ? { calls: [...socketCallsOf(listener && isAdmin(identity, instance))] } : {}),
               // What this home has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],

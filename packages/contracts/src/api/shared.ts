@@ -34,7 +34,10 @@ export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
 export const CommandId = Schema.String.check(Schema.isPattern(/^cmd_[0-9a-f]{32}$/))
 export type CommandId = typeof CommandId.Type
 
-/** A position in the store's change feed. Events after it are the ones a client hasn't seen. */
+/**
+ * Where a read or a change stands in the home's one order of its changes, to tell which of two came after. A client
+ * watches again from its places in the home's logs (`FeedPosition`), never from this.
+ */
 export const Cursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 /** What a project does when an agent reaches its usage limit: moves the work on to the next free agent, waits for the reset, or asks the person. */

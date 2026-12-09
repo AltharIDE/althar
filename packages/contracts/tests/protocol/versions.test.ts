@@ -37,7 +37,7 @@ const info = {
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'test',
-  position: { homeId, cursor: 0, checkpoint: null },
+  positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
 }
 
 /** Serves `group` over a port, and makes a client of this release's whole API on the other end. */
@@ -133,13 +133,23 @@ describe('an older client on a newer home', () => {
             error: ApiError,
           }),
           Rpc.make('Watch', {
-            payload: { since: Schema.optional(Schema.Number), deltas: Schema.optional(Schema.Boolean) },
+            payload: { deltas: Schema.optional(Schema.Boolean) },
             success: Schema.Union([...WatchEvent.members, Weather]),
             error: ApiError,
             stream: true,
           }),
         )
-        const changed = { _tag: 'Changed', cursor: 1, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' } as const
+        const changed = {
+          _tag: 'Changed',
+          cursor: 1,
+          log: homeId,
+          sequence: 1,
+          checkpoint: 'a'.repeat(32),
+          aggregateType: 'connection',
+          aggregateId: 'c1',
+          projectId: null,
+          threadId: null,
+        } as const
         const made = yield* serving(
           Newer,
           Newer.toLayer({

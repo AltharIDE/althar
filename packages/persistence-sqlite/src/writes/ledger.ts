@@ -107,7 +107,10 @@ export class Ledger extends Context.Service<
        * so a change costs one write to its row and index, not two. What it is
        * of, its task and its thread, is kept beside it, in a row of its own
        * worked out from the rows it names as they stand now (`changeOf.ts`):
-       * one a reader meets before that row is worked out as it reads it.
+       * one a reader meets before that row is worked out as it reads it. Its
+       * place in its log, its project's or the home's own, and in the home's
+       * as well for a change of a project itself, the one after the log's last,
+       * is taken in the same statement, by the trigger that keeps them (0121).
        */
       const feed = (change: ChangeInput, changedAt: string) =>
         Effect.gen(function* () {

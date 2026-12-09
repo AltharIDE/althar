@@ -416,6 +416,14 @@ CREATE TRIGGER change_log_checkpoint AFTER INSERT ON change_log WHEN NEW.checkpo
 
 CREATE UNIQUE INDEX change_log_checkpoints ON change_log(checkpoint);
 
+CREATE TRIGGER change_log_place AFTER INSERT ON change_log BEGIN
+    INSERT INTO change_log_places (log, sequence, cursor)
+      SELECT coalesce(NEW.project_id, ''), coalesce(max(sequence), 0) + 1, NEW.cursor FROM change_log_places WHERE log = coalesce(NEW.project_id, '');
+    INSERT INTO change_log_places (log, sequence, cursor)
+      SELECT '', (SELECT coalesce(max(sequence), 0) + 1 FROM change_log_places WHERE log = ''), NEW.cursor
+      WHERE NEW.project_id IS NOT NULL AND NEW.aggregate_type = 'project';
+  END;
+
 CREATE TABLE change_log_history (
   -- Changes before this one have no row of what they are of yet.
   unfilled_before INTEGER NOT NULL
@@ -427,6 +435,17 @@ CREATE TABLE change_log_of (
   task_id TEXT,
   thread_id TEXT
 ) STRICT;
+
+CREATE TABLE change_log_places (
+  cursor INTEGER NOT NULL REFERENCES change_log (cursor),
+  -- The log: a project's id, or '' for the home's own.
+  log TEXT NOT NULL CHECK (log = '' OR (substr(log, 1, 5) = 'proj_' AND length(log) = 37 AND substr(log, 6) NOT GLOB '*[^0-9a-f]*')),
+  -- Its place there: 1 for the log's first change, and one more for each after it.
+  sequence INTEGER NOT NULL CHECK (sequence >= 1),
+  PRIMARY KEY (cursor, log)
+) WITHOUT ROWID, STRICT;
+
+CREATE UNIQUE INDEX change_log_places_in_log ON change_log_places (log, sequence);
 
 CREATE TABLE "change_sets" (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'chg_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),

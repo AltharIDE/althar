@@ -18,13 +18,14 @@ import {
   socketCallsOf,
   socketCanCall,
 } from '../../src/protocol/api'
-import { Load, WatchEvent } from '../../src/api/home'
+import { HeardEvent, Load, WatchEvent } from '../../src/api/home'
 import { NewProjectId } from '../../src/api/projects'
 import { AdminOnly, ClientAuthority, IsCommand, Lane, SocketAllowed } from '../../src/api/rpc'
 import { FOUND_MOST } from '../../src/api/search'
 import { AgentsAtOnce, AtOnceCount } from '../../src/api/settings'
 import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../../src/api/shared'
 import { GraphRound } from '../../src/api/threads'
+import { FeedPosition } from '../../src/homes/identities'
 import { MESSAGE_FILES } from '../../src/messages/files'
 import { MESSAGE_IMAGES } from '../../src/pictures/pictures'
 import { clientProtocol, emitterPort, serverProtocol } from '../../src/protocol/transport'
@@ -335,7 +336,7 @@ describe('the API', () => {
     assert.throws(() => card({ ...plain, kind: 'review', reviewing: { ...brief, verdict: 'request_changes' } }))
   })
 
-  it('takes a command id only in its own shape, and a change with its cursor', () => {
+  it('takes a command id only in its own shape, and a change with its place in its log', () => {
     assert.strictEqual(Schema.decodeUnknownSync(CommandId)(commandId), commandId)
     assert.throws(() => Schema.decodeUnknownSync(CommandId)('cmd_nope'))
     // A new project's id, made by the window, is a project's id in its own shape, and nothing else's.
@@ -344,6 +345,24 @@ describe('the API', () => {
     assert.throws(() =>
       Schema.decodeUnknownSync(WatchEvent)({ _tag: 'Changed', aggregateType: 'task', aggregateId: 't', projectId: null, threadId: null }),
     )
+    // Nor without its place in its log, as a home before logs sent it.
+    const home = `home_${'2'.repeat(32)}`
+    const changed = { _tag: 'Changed', cursor: 7, aggregateType: 'connection', aggregateId: 'c', projectId: null, threadId: null } as const
+    assert.throws(() => Schema.decodeUnknownSync(WatchEvent)({ ...changed, checkpoint: 'a'.repeat(32) }))
+    const placed = { ...changed, log: home, sequence: 3, checkpoint: 'a'.repeat(32) }
+    assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)(placed), placed)
+    assert.throws(() => Schema.decodeUnknownSync(WatchEvent)({ ...placed, sequence: 0 }))
+    // A log to read again, with where the watch goes on in it, or none where the home has no such log.
+    const restart = {
+      _tag: 'SnapshotRequired',
+      log: home,
+      why: 'mismatch',
+      position: { homeId: home, log: home, sequence: 3, checkpoint: 'a'.repeat(32) },
+    } as const
+    assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)(restart), restart)
+    assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)({ ...restart, position: null }), { ...restart, position: null })
+    // A why a newer home says, as `unknown`.
+    assert.strictEqual((Schema.decodeUnknownSync(HeardEvent)({ ...restart, why: 'split' }) as { readonly why: string }).why, 'unknown')
     assert.strictEqual(PAGE, 100)
   })
 
@@ -636,15 +655,20 @@ describe('the API', () => {
               ClearLaunch: () => Effect.void,
               PreferIssueCards: () => Effect.void,
               SetTaskIssuePart: () => Effect.void,
-              Watch: ({ since }) =>
-                Stream.make({
-                  _tag: 'Changed' as const,
-                  cursor: (since ?? 0) + 1,
-                  aggregateType: 'task',
-                  aggregateId: 't1',
-                  projectId: 'p1',
-                  threadId: 'th1',
-                }),
+              WatchFrom: ({ positions }) =>
+                Stream.fromIterable(
+                  positions.map((position) => ({
+                    _tag: 'Changed' as const,
+                    cursor: 42,
+                    log: position.log,
+                    sequence: position.sequence + 1,
+                    checkpoint: 'c'.repeat(32),
+                    aggregateType: 'task',
+                    aggregateId: 't1',
+                    projectId: position.log,
+                    threadId: 'th1',
+                  })),
+                ),
             }),
           ),
         )
@@ -679,10 +703,20 @@ describe('the API', () => {
         assert.isTrue((yield* Effect.exit(client.SearchTasks({ text: 'x'.repeat(501) })))._tag === 'Failure')
         const refused = yield* Effect.flip(client.OpenProject({ commandId, grant: 'g1' }))
         assert.strictEqual(refused.message, 'No folder was chosen as g1.')
+        // A watch from a place in each log, which goes on in each from the one after it.
+        const project = `proj_${'1'.repeat(32)}`
         assert.deepStrictEqual(
-          (yield* Stream.runCollect(client.Watch({ since: 41 }))).map((event) => event._tag === 'Changed' && event.cursor),
-          [42],
+          (yield* Stream.runCollect(
+            client.WatchFrom({ positions: [{ homeId: `home_${'2'.repeat(32)}`, log: project, sequence: 41, checkpoint: 'b'.repeat(32) }] }),
+          )).map((event) => event._tag === 'Changed' && [event.log, event.sequence]),
+          [[project, 42]],
         )
+        // A place is in one log, by whose it is, with the change at it; none before the log's first.
+        const position = { homeId: `home_${'2'.repeat(32)}`, log: project, sequence: 0, checkpoint: null }
+        assert.deepStrictEqual(Schema.decodeUnknownSync(FeedPosition)(position), position)
+        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ ...position, log: 'p1' }))
+        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ ...position, sequence: -1 }))
+        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ homeId: position.homeId, cursor: 3, checkpoint: null }))
         // Images cross the port with what was said, bytes and digests alike.
         const echoed = yield* Effect.flip(
           client.Send({

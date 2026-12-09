@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../homes/identities'
+import { FeedPositions } from '../homes/identities'
 import { KnownArray } from '../versions/open'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import { ApiError, Cursor, Product } from './shared'
@@ -74,7 +74,7 @@ export type ConnectPlace = typeof ConnectPlace.Type
 
 export const ConnectionList = Schema.Struct({
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
+  positions: Schema.optional(FeedPositions),
   /** Each of a product a newer home connects to and this client doesn't know is left out, here and below. */
   connections: KnownArray('product', [ConnectionSummary]),
   products: KnownArray('product', [ProductOption]),

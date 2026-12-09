@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../homes/identities'
+import { FeedPositions } from '../homes/identities'
 import { call, ClientAuthority, command, limit } from './rpc'
 import { AccountUse, Cursor, Launch, PlanStep, Product, Runnable, SessionSummary, ThreadItems, TurnTime } from './shared'
 
@@ -35,7 +35,7 @@ export const CoordinatorSnapshot = Schema.Struct({
   /** The runtime's placement for a new message, including work between sessions. */
   accepting: Schema.optional(Schema.Literals(['now', 'queued'])),
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
+  positions: Schema.optional(FeedPositions),
   /** What the coordinator used today, since this computer's midnight, of each account it ran on (ADR-084). */
   usage: Schema.optional(Schema.Array(AccountUse)),
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),

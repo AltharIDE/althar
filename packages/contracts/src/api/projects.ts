@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { BroughtIn, Elsewhere } from '../elsewhere/elsewhere'
-import { FeedPosition } from '../homes/identities'
+import { FeedPositions } from '../homes/identities'
 import { DRAFT_LINK_PROJECT } from '../projects/draftLinks'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import {
@@ -24,7 +24,7 @@ export type NewProjectId = typeof NewProjectId.Type
 
 export const ProjectList = Schema.Struct({
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
+  positions: Schema.optional(FeedPositions),
   projects: Schema.Array(ProjectSummary),
 })
 

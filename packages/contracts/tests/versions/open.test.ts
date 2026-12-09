@@ -160,14 +160,24 @@ describe('a client of an older version', () => {
         const Weather = Schema.Struct({ _tag: Schema.Literal('Weather'), sky: Schema.String })
         const Newer = RpcGroup.make(
           Rpc.make('Watch', {
-            payload: { since: Schema.optional(Schema.Number), deltas: Schema.optional(Schema.Boolean) },
+            payload: { deltas: Schema.optional(Schema.Boolean) },
             success: Schema.Union([...WatchEvent.members, Weather]),
             error: ApiError,
             stream: true,
           }),
         )
         const changed = (cursor: number) =>
-          ({ _tag: 'Changed', cursor, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' }) as const
+          ({
+            _tag: 'Changed',
+            cursor,
+            log: `proj_${'1'.repeat(32)}`,
+            sequence: cursor,
+            checkpoint: String(cursor).repeat(32),
+            aggregateType: 'task',
+            aggregateId: 't1',
+            projectId: `proj_${'1'.repeat(32)}`,
+            threadId: 'th1',
+          }) as const
         const channel = new MessageChannel()
         yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
         yield* Effect.forkScoped(

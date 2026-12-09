@@ -53,9 +53,10 @@ export type MessageSender =
  * reads what a newer home adds through the contract's open unions, and a newer client makes no call its home doesn't
  * say it has (`homeHas`). It goes up only for a change no client of another release survives, which the wire check
  * finds (`.github/scripts/wire.py`); a client and a home of another one refuse each other as they connect, saying which
- * to update (`homeVersionWords`).
+ * to update (`homeVersionWords`). 2, from 9 Dec 2026: a client's place in the feed is one in each of the home's logs
+ * (`FeedPosition`), and a watch resumes from them (docs/plans/shape.md, 1.1).
  */
-export const API_VERSION = 1
+export const API_VERSION = 2
 
 /** The header every client request carries, naming the API version the client speaks. Compatibility is the same major version. */
 export const API_VERSION_HEADER = 'x-althar-api-version'

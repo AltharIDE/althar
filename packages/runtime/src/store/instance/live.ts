@@ -105,8 +105,8 @@ export type LiveEvent =
       readonly setAside?: { readonly title: string; readonly decision: 'allow' | 'reject' }
     }
 
-/** What a watch is sent of what happens now, beside the store's changes, which come by their cursor. */
-export type Watched = Exclude<WatchEvent, { readonly _tag: 'Changed' }>
+/** What a watch is sent of what happens now, beside the store's changes, which come by their places in the logs. */
+export type Watched = Exclude<WatchEvent, { readonly _tag: 'Changed' | 'SnapshotRequired' }>
 
 /**
  * What a client watching is sent of an event: an agent's message or thought

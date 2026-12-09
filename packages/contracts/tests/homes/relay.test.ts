@@ -212,7 +212,7 @@ describe('relay names travel to clients as fields older ones ignore', () => {
       hostDeviceId: `dev_${'3'.repeat(32)}`,
       apiVersion: 1,
       appVersion: 'test',
-      position: { homeId: home, cursor: 0, checkpoint: null },
+      positions: [{ homeId: home, log: home, sequence: 0, checkpoint: null }],
     }
     expect(Schema.decodeUnknownSync(ConnectionInfo)({ ...info, relays }).relays).toEqual(relays)
     expect(Schema.decodeUnknownSync(ConnectionInfo)(info).relays).toBeUndefined()

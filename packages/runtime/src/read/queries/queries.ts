@@ -33,7 +33,7 @@ import { boardReads } from './board'
 import { cardReads } from './cards'
 import { watchCards } from './cardWatcher'
 import { codeReads } from './code'
-import { type ThreadChange, feedReads } from './feed'
+import { type LogHead, type LogPlace, type ThreadChange, feedReads } from './feed'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
@@ -48,9 +48,10 @@ import { workerReads } from './workers'
  * one watcher that keeps the board's cards (cardWatcher.ts): nothing
  * else here writes or starts anything.
  *
- * Each read says the change-feed cursor it read at, taken before the rows: a
- * client that watches from there sees every change after, and at worst one
- * it already has.
+ * Each read says the change-feed cursor it read at, taken before the rows,
+ * and the API says where each log stood then (`positionsAt`): a client that
+ * watches from there sees every change after, and at worst one it already
+ * has.
  *
  * What a screen reads runs on the store's readers (`onReaders` in
  * kit.ts), off the thread that answers the person, and so does the
@@ -129,8 +130,17 @@ export class Queries extends Context.Service<
       projectId: string,
       page?: { readonly before?: number; readonly limit?: number },
     ): Effect.Effect<CoordinatorSnapshot, unknown>
-    /** Changes after `cursor`, oldest first, each with its thread. */
+    /** The `limit` changes after `cursor`, oldest first, each once for each log it is on, with its place there and its thread. */
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
+    /** Every log of the home's, its own and each project's, as it stands now. */
+    readonly logs: Effect.Effect<ReadonlyArray<LogHead>, SqlError.SqlError>
+    /** The change at a place in a log, if the log has one there. */
+    place(
+      log: string,
+      sequence: number,
+    ): Effect.Effect<{ readonly cursor: number; readonly checkpoint: string } | undefined, SqlError.SqlError>
+    /** Where each log a client may see stood at `cursor`, and whether its change is there: what a read says it read at. */
+    positionsAt(cursor: number): Effect.Effect<{ readonly found: boolean; readonly places: ReadonlyArray<LogPlace> }, SqlError.SqlError>
     /** The newest cursor in the feed. */
     readonly cursor: Effect.Effect<number, SqlError.SqlError>
     /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */

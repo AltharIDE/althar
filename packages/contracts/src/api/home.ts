@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../homes/identities'
+import { FeedCheckpoint, FeedLog, FeedPosition, FeedPositions } from '../homes/identities'
 import { KnownArray, OpenLiterals, OpenUnion } from '../versions/open'
 import { call, ClientAuthority, command, stream } from './rpc'
 import {
@@ -165,7 +165,7 @@ export type HomeEvent = typeof HomeEvent.Type
  */
 export const HomeSnapshot = Schema.Struct({
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
+  positions: Schema.optional(FeedPositions),
   /** When the person last left the home on this Mac; null before they ever did. */
   looked: Schema.NullOr(Schema.String),
   /** What the loop did is read from: when they last left the home, unless the window says. */
@@ -178,13 +178,15 @@ export const HomeSnapshot = Schema.Struct({
 export type HomeSnapshot = typeof HomeSnapshot.Type
 
 /**
- * What changes, as it happens. `Changed` says a record changed, from the
- * store's change feed, with its cursor and, when it belongs to one, its
- * thread: a client reads again what shows it. `Streaming` is an agent's
- * message or thought as far as it has come, whole each time, before the store
- * has all of it: a client shows it in place of the item's text. `Context` is
- * how full the context of the agent on a thread is, as it last said. Neither
- * is in the feed, so they have no cursor.
+ * What changes, as it happens. `Changed` says a record changed, from one of
+ * the home's logs, with its place there and, when it belongs to one, its
+ * thread: a client reads again what shows it, and keeps the place as the
+ * log's position. `SnapshotRequired` says a log can't be gone on with from
+ * where the client stood in it. `Streaming` is an agent's message or thought
+ * as far as it has come, whole each time, before the store has all of it: a
+ * client shows it in place of the item's text. `Context` is how full the
+ * context of the agent on a thread is, as it last said. Neither is in a log,
+ * so they have no place.
  */
 /** Who does a step of a plan being drafted, once the coordinator has written it and Althar knows the model. */
 export const DraftStep = Schema.Struct({
@@ -225,9 +227,15 @@ export type Draft = typeof Draft.Type
 export const WatchEvent = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Changed'),
+    /** Where the change is in the home's one order, to tell which of two came first. A client watches again from its positions, never from this. */
     cursor: Cursor,
-    /** Present on WatchFrom. Carry this into the next saved FeedPosition. */
-    checkpoint: Schema.optional(Schema.String),
+    /**
+     * The log it is on, and its place there, one after the place before it: what a client keeps as the log's position.
+     * A project's own change is on two, its project's and the home's, and comes once for each.
+     */
+    log: FeedLog,
+    sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    checkpoint: FeedCheckpoint,
     aggregateType: Schema.String,
     aggregateId: Schema.String,
     projectId: Schema.NullOr(Schema.String),
@@ -253,6 +261,21 @@ export const WatchEvent = Schema.Union([
      * as the first time an item streams on that watch.
      */
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+  /**
+   * A log a watch can't go on with from where the client stood in it, while every other goes on: the client reads
+   * again what the log shows (a project's screens; for the home's own, the projects, the home, connections and
+   * settings) and keeps `position`, where the watch goes on in it. Its place there was another database's or ahead of
+   * the log (`elsewhere`), isn't the log's change there now (`mismatch`), or is older than the log keeps (`too_old`);
+   * the log moved under the watch (`moved`); or the client held no place in a log that was there before its place in
+   * the home's (`unheld`).
+   */
+  Schema.Struct({
+    _tag: Schema.Literal('SnapshotRequired'),
+    log: FeedLog,
+    why: OpenLiterals(['moved', 'elsewhere', 'mismatch', 'too_old', 'unheld'], 'unknown'),
+    /** Where the watch goes on in the log; null where the home has no such log, which the client forgets. */
+    position: Schema.NullOr(FeedPosition),
   }),
   Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields }),
   /** What the session on a thread has left running, whole each time it changes. */
@@ -364,7 +387,15 @@ export type Load = typeof Load.Type
  * Machine, load, places and missed reports; leaving the home screen.
  */
 export const HomeApi = RpcGroup.make(
-  stream('WatchFrom', { position: FeedPosition }, HeardEvent, { socket: true }),
+  /**
+   * Every log the connection may see, from where the client stands in each (`positions`, one a log, as a read or
+   * `GetConnectionInfo` says them): what it missed of each, in order, then what changes as it happens. A log it holds
+   * no place in that began after its place in the home's, a project made meanwhile, comes from its start, as does one
+   * made while it watches, which the home's log tells of first. A log its place can't go on from is said
+   * (`SnapshotRequired`) and goes on from now, the others as they were. Refused whole, as `SnapshotRequired`
+   * (`elsewhere`), for places of another home. With `deltas`, as `Watch`.
+   */
+  stream('WatchFrom', { positions: FeedPositions, deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
   /** The runtime's version and the agents on this machine. Sign-in is checked at most once a minute, unless `recheck`. */
   call('Status', { recheck: Schema.optional(Schema.Boolean) }, Status, { socket: true }),
   /** What the home's computer is: its system, cores, memory, room and git. */
@@ -383,9 +414,9 @@ export const HomeApi = RpcGroup.make(
   /** Each model that ended steps without its report in the last week, once reminded, with how often. */
   call('GetMissedReports', {}, Schema.Array(MissedReports), { socket: true }),
   /**
-   * What changes after `since`, or from now without it. With `deltas`, an
-   * agent's message as it streams comes as what was added since this watch
-   * last sent it (`Streaming`'s `offset`), not whole each time.
+   * What changes from now, on every log, for a client that holds no places: one that resumes watches from them
+   * (`WatchFrom`). With `deltas`, an agent's message as it streams comes as what was added since this watch last sent
+   * it (`Streaming`'s `offset`), not whole each time.
    */
-  stream('Watch', { since: Schema.optional(Cursor), deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
+  stream('Watch', { deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
 ).middleware(ClientAuthority)

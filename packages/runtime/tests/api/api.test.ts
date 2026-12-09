@@ -729,12 +729,12 @@ describe('the API', () => {
           [['say-hello', null, null, null]],
         )
 
-        // Watching from the list's cursor: what changed since, each change with its thread when it has one.
+        // Watching from where the list left each log: what changed since, each change with its thread when it has one.
         const changed = yield* Effect.forkChild(
           Stream.runCollect(
             Stream.take(
               Stream.filter(
-                client.Watch({ since: listed.cursor }),
+                client.WatchFrom({ positions: listed.positions ?? [] }),
                 (event) => event._tag === 'Changed' && event.threadId === task.threadId,
               ),
               1,
@@ -1068,11 +1068,11 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
-        const { cursor } = yield* client.ListProjects()
+        const { positions } = yield* client.ListProjects()
         // What the watch hears changed, as it hears it.
         const heard = yield* Queue.unbounded<string>()
         yield* Effect.forkChild(
-          Stream.runForEach(client.Watch({ since: cursor }), (event) =>
+          Stream.runForEach(client.WatchFrom({ positions: positions ?? [] }), (event) =>
             event._tag === 'Changed' ? Queue.offer(heard, event.aggregateId) : Effect.void,
           ),
         )
@@ -2341,17 +2341,27 @@ describe('a project’s menu, through the API', () => {
 
         // Its mark is drawn in the ink the person picks, which stays; the drawing, from its id, is the same.
         const other = named?.ink === 'rose' ? 'umber' : 'rose'
-        const { cursor } = yield* client.ListProjects()
+        const { positions } = yield* client.ListProjects()
         yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: other })
         const inked = (yield* client.ListProjects()).projects.find((summary) => summary.id === project.id)
         assert.deepStrictEqual([inked?.ink, inked?.name], [other, 'Refunds v2'])
-        // Every window hears the project changed, and reads it again.
-        const heard = yield* Stream.runHead(
-          Stream.filter(client.Watch({ since: cursor }), (event) => event._tag === 'Changed' && event.aggregateType === 'project'),
+        // Every window hears the project changed, and reads it again: on the home's log, which lists the projects, and on the project's own.
+        const heard = yield* Stream.runCollect(
+          Stream.take(
+            Stream.filter(
+              client.WatchFrom({ positions: positions ?? [] }),
+              (event) => event._tag === 'Changed' && event.aggregateType === 'project',
+            ),
+            2,
+          ),
         )
+        const { homeId } = (yield* client.GetConnectionInfo({})).identity
         assert.deepStrictEqual(
-          Option.map(heard, (event) => (event._tag === 'Changed' ? [event.aggregateId, event.projectId] : [])),
-          Option.some([project.id, project.id]),
+          heard.map((event) => (event._tag === 'Changed' ? [event.log, event.aggregateId, event.projectId] : [])),
+          [
+            [homeId, project.id, project.id],
+            [project.id, project.id, project.id],
+          ],
         )
         assert.strictEqual(
           (yield* Effect.flip(client.SetProjectInk({ commandId: commandId(), projectId: 'project_gone', ink: 'teal' }))).message,

@@ -31,6 +31,7 @@ import { AdminListener, CurrentClient, isAdmin, senderOf } from '../store/instan
 import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
+import { wirePositions } from '../read/queries/feed'
 import { Foreground } from '../kit/machine/spawner'
 import * as Runtime from '../runtime'
 import { AnswersFrom, apiKit, ConnectionSender } from './kit'
@@ -185,12 +186,12 @@ export const connection = (
       const identities = yield* ClientIdentities
       const commands = yield* ApiCommands
       /*
-       * Where an answer stands in the feed is read on the store's readers, so a write under way never holds a read up
-       * after it is done: the cursor an answer gives is committed by then (read on a reader, or by a handler outside any
-       * transaction), and a reader sees everything committed before its statement, so it finds the cursor's row where
-       * the writer would, and not where the writer wouldn't either.
+       * Where an answer stands in each log is read on the store's readers (`positionsAt`), so a write under way never
+       * holds a read up after it is done: the cursor an answer gives is committed by then (read on a reader, or by a
+       * handler outside any transaction), and a reader sees everything committed before its statement, so it finds the
+       * cursor's row, and each log's last place at or before it, where the writer would, and not where it wouldn't either.
        */
-      const reads = (yield* Database.ReadLane).client
+      const queries = yield* Queries
       const behind = yield* Behind
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
@@ -266,11 +267,11 @@ export const connection = (
                   return Effect.succeed(value)
                 const cursor = value.cursor
                 return Effect.gen(function* () {
-                  const [entry] = yield* reads<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
-                    Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })),
-                  )
-                  if (cursor > 0 && entry === undefined) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
-                  return { ...value, position: { homeId: instance.homeId, cursor, checkpoint: entry?.checkpoint ?? null } }
+                  const { found, places } = yield* queries
+                    .positionsAt(cursor)
+                    .pipe(Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })))
+                  if (!found) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
+                  return { ...value, positions: wirePositions(instance.homeId, places) }
                 })
               }).pipe(
                 Effect.provideService(Foreground, !background),

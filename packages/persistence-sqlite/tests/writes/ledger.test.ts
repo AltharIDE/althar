@@ -190,6 +190,65 @@ describe('Ledger', () => {
     }).pipe(Effect.provide(Env)),
   )
 
+  it.effect('puts each change in its log, the one after its last, written at once or rolled back with what it came with', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const sql = yield* SqlClient.SqlClient
+      const { actorId, projectId } = yield* seed
+      const other = yield* newId(Ids.project)
+      yield* sql`INSERT INTO projects ${sql.insert({ id: other, name: 'Harbor', slug: 'harbor', createdByActorId: actorId, createdAt: '2026-12-09T01:00:00.000Z' })}`
+      // Changes of two projects and of none, at once from many fibers; every fifth in a transaction that fails.
+      const logs = [projectId, other, undefined] as const
+      yield* Effect.forEach(
+        Array.from({ length: 60 }, (_, n) => n),
+        (n) => {
+          const write =
+            n % 2 === 0
+              ? ledger.notify({ projectId: logs[n % 3], aggregateType: 'thread_item', aggregateId: `item_${n}`, aggregateRevision: 1 })
+              : ledger.record({
+                  projectId: logs[n % 3],
+                  aggregateType: logs[n % 3] === undefined ? 'connection' : 'task',
+                  aggregateId: `of_${n}`,
+                  aggregateRevision: 1,
+                  type: 'task.made',
+                  payload: {},
+                  actorId,
+                })
+          return n % 5 === 4 ? Effect.ignore(sql.withTransaction(Effect.andThen(write, Effect.fail('failed')))) : write
+        },
+        { concurrency: 'unbounded', discard: true },
+      )
+      // A project's own change is on the home's log too.
+      yield* ledger.notify({ projectId: other, aggregateType: 'project', aggregateId: other, aggregateRevision: 2 })
+      const places = yield* sql<{ log: string; sequence: number; cursor: number; projectId: string | null; type: string }>`
+        SELECT p.log, p.sequence, p.cursor, c.project_id, c.aggregate_type AS type
+        FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor ORDER BY p.log, p.sequence`
+      const kept = yield* sql<{ cursor: number }>`SELECT cursor FROM change_log ORDER BY cursor`
+      // 48 kept: 16 of each, and the project's own change on two.
+      assert.lengthOf(kept, 49)
+      for (const log of [projectId, other, '']) {
+        const of = places.filter((place) => place.log === log)
+        // Gapless from 1, in the order of the cursor.
+        assert.deepStrictEqual(
+          of.map((place) => place.sequence),
+          of.map((_, n) => n + 1),
+        )
+        assert.deepStrictEqual(
+          of.map((place) => place.cursor),
+          of.map((place) => place.cursor).toSorted((a, b) => a - b),
+        )
+        assert.isTrue(of.every((place) => (place.projectId ?? '') === log || (log === '' && place.type === 'project')))
+      }
+      assert.deepStrictEqual(
+        places.filter((place) => place.cursor === kept.at(-1)?.cursor).map((place) => [place.log, place.sequence]),
+        [
+          ['', 17],
+          [other, 17],
+        ],
+      )
+    }).pipe(Effect.provide(Env)),
+  )
+
   it.effect('refuses a malformed fact', () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger

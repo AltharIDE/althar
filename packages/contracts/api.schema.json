@@ -2864,10 +2864,10 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -2982,10 +2982,10 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -3372,10 +3372,10 @@
         "cursor": {
           "$ref": "#/$defs/Cursor"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -7149,8 +7149,8 @@
         "identity": {
           "$ref": "#/$defs/ClientIdentity"
         },
-        "position": {
-          "$ref": "#/$defs/FeedPosition"
+        "positions": {
+          "$ref": "#/$defs/FeedPositions"
         },
         "relays": {
           "anyOf": [
@@ -7163,7 +7163,7 @@
           ]
         }
       },
-      "required": ["identity", "hostDeviceId", "apiVersion", "appVersion", "position"],
+      "required": ["identity", "hostDeviceId", "apiVersion", "appVersion", "positions"],
       "type": "object"
     },
     "ConnectionList": {
@@ -7246,10 +7246,10 @@
           },
           "type": "array"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -7610,10 +7610,10 @@
           },
           "type": "array"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -12050,30 +12050,45 @@
       "required": ["revision", "shots"],
       "type": "object"
     },
+    "FeedCheckpoint": {
+      "type": "string"
+    },
+    "FeedLog": {
+      "type": "string"
+    },
     "FeedPosition": {
       "additionalProperties": true,
       "properties": {
         "checkpoint": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/FeedCheckpoint"
             },
             {
               "type": "null"
             }
           ]
         },
-        "cursor": {
+        "homeId": {
+          "$ref": "#/$defs/HomeId"
+        },
+        "log": {
+          "$ref": "#/$defs/FeedLog"
+        },
+        "sequence": {
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
-        },
-        "homeId": {
-          "$ref": "#/$defs/HomeId"
         }
       },
-      "required": ["homeId", "cursor", "checkpoint"],
+      "required": ["homeId", "log", "sequence", "checkpoint"],
       "type": "object"
+    },
+    "FeedPositions": {
+      "items": {
+        "$ref": "#/$defs/FeedPosition"
+      },
+      "type": "array"
     },
     "FieldAnswer": {
       "additionalProperties": true,
@@ -13449,17 +13464,13 @@
               "type": "string"
             },
             "checkpoint": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/$defs/FeedCheckpoint"
             },
             "cursor": {
               "$ref": "#/$defs/Cursor"
+            },
+            "log": {
+              "$ref": "#/$defs/FeedLog"
             },
             "projectId": {
               "anyOf": [
@@ -13491,6 +13502,11 @@
                 }
               ]
             },
+            "sequence": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
             "threadId": {
               "anyOf": [
                 {
@@ -13502,7 +13518,7 @@
               ]
             }
           },
-          "required": ["_tag", "cursor", "aggregateType", "aggregateId", "projectId", "threadId"],
+          "required": ["_tag", "cursor", "log", "sequence", "checkpoint", "aggregateType", "aggregateId", "projectId", "threadId"],
           "type": "object"
         },
         {
@@ -13561,6 +13577,48 @@
             }
           },
           "required": ["_tag", "threadId", "itemId", "sequence", "kind", "agentId", "text"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SnapshotRequired"],
+              "type": "string"
+            },
+            "log": {
+              "$ref": "#/$defs/FeedLog"
+            },
+            "position": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FeedPosition"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["moved", "elsewhere", "mismatch", "too_old", "unheld"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["moved", "elsewhere", "mismatch", "too_old", "unheld"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "log", "why", "position"],
           "type": "object"
         },
         {
@@ -13745,6 +13803,7 @@
                     "enum": [
                       "Changed",
                       "Streaming",
+                      "SnapshotRequired",
                       "Context",
                       "Background",
                       "Launches",
@@ -14788,10 +14847,10 @@
             }
           ]
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -20032,10 +20091,10 @@
         "cursor": {
           "$ref": "#/$defs/Cursor"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -26712,10 +26771,10 @@
         "cursor": {
           "$ref": "#/$defs/Cursor"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -27332,10 +27391,10 @@
           },
           "type": "array"
         },
-        "position": {
+        "positions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FeedPosition"
+              "$ref": "#/$defs/FeedPositions"
             },
             {
               "type": "null"
@@ -30256,7 +30315,7 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "apiVersion": 1,
+  "apiVersion": 2,
   "rpcs": {
     "AbandonTask": {
       "admin": false,
@@ -41951,16 +42010,6 @@
                 "type": "null"
               }
             ]
-          },
-          "since": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Cursor"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "type": "object"
@@ -41997,11 +42046,21 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
-          "position": {
-            "$ref": "#/$defs/FeedPosition"
+          "deltas": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positions": {
+            "$ref": "#/$defs/FeedPositions"
           }
         },
-        "required": ["position"],
+        "required": ["positions"],
         "type": "object"
       },
       "socket": true,
