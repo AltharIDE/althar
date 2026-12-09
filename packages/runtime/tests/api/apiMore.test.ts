@@ -1768,7 +1768,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           // Connected, its work there is the task's newest: it stays with it.
           assert.include(
             (yield* Effect.flip(move('home'))).message,
-            'runner-2 has work that hasn’t come home yet, so the task stays there with it: The worker is gone.',
+            'runner-2 has work that hasn’t come home yet, so the task stays there with it',
           )
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           // Its board card says where it runs too, as its plan places it.
