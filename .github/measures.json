@@ -32,7 +32,7 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 179,
       "detail": {
-        "it.live": 3547,
+        "it.live": 3569,
         "it.effect": 713
       }
     },
@@ -86,7 +86,7 @@
     },
     "desktop-presses-that-wait": {
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
-      "baseline": 140
+      "baseline": 139
     },
     "client-decisions-by-words": {
       "what": "Places the window, its main process and the command line decide by what an error says rather than its code, in apps/desktop/src and apps/cli/src, tests and stories apart: an error's `reason`, `why` or `message` (of a `failure`, an `error`, `e`, `cause` and the like) compared with words, a template, a constant or another value, searched (includes, a regex's test), looked for among others (a list's includes, a set's has), or switched on; a reason or why taken out of one and compared; and what a client says of an error (`messageOf`, `errorWords`) searched. A client decides by its code (the contract's `refusalOf` and `refusedAs`), which reads a home of the release before codes by the reason, why and words it sent, in that one place (docs/plans/refactor.md, 3.6). Rough: an error held in a variable named otherwise isn't seen; a check of its type, or of it being empty, isn't a decision.",
