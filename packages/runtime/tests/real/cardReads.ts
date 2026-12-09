@@ -30,12 +30,30 @@ const madeIn = () => {
   return WHERE.exec(stack)?.[1]
 }
 
+/**
+ * Who read the time in place, without an effect (`currentTimeMillisUnsafe`), where no module of ours did: the first
+ * frame outside this file, as its file and function, `Pool.js item`. Effect's own machinery reads it so (a pool's idle
+ * times, a cache's expiry, a log line's date), as code that decides by the time reads it through an effect.
+ */
+const caller = () => {
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = 8
+  const lines = (new Error().stack ?? '').split('\n').slice(1)
+  Error.stackTraceLimit = limit
+  const frame = lines.find((line) => !line.includes('cardReads.ts')) ?? ''
+  const named = /at (?:async )?([^ ]+) \((?:.*\/)?([^/]+?):\d+:\d+\)/.exec(frame)
+  if (named !== null) return `${named[2]} ${named[1]}`
+  return /(?:.*\/)?([^/]+?):\d+:\d+\)?$/.exec(frame)?.[1] ?? 'unknown'
+}
+
 /** The span the reading fiber is in, as `span Queries.card`, or the outermost one, as `in GetBoard`; none outside any. */
 const spannedIn = () => {
   let span: Tracer.AnySpan | undefined = Fiber.getCurrent()?.cache.span
+  const innermost = span?._tag === 'Span' ? span.name : undefined
   let outermost: string | undefined
   while (span !== undefined && span._tag === 'Span') {
-    if (span.name.startsWith('Queries.')) return `span ${span.name}`
+    if (span.name.startsWith('Queries.'))
+      return innermost === span.name ? `span ${span.name}` : `span ${span.name}, within ${innermost?.split(' ').slice(0, 3).join(' ')}`
     outermost = span.name
     span = Option.getOrUndefined(span.parent)
   }
@@ -60,7 +78,7 @@ export const cardReads = () => {
   /** The time, counted as read wherever it is read in milliseconds: what a rule decides by; a span's own times are nanoseconds. */
   const timed = (clock: Clock.Clock): Clock.Clock => ({
     currentTimeMillisUnsafe: () => {
-      note('time')
+      note(madeIn() === undefined ? `time, in place, by ${caller()}` : 'time')
       return clock.currentTimeMillisUnsafe()
     },
     currentTimeMillis: Effect.suspend(() => {

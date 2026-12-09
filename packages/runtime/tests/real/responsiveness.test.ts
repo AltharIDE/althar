@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
@@ -150,6 +151,17 @@ const RAMP_PROBES = new Set(setting('ALTHAR_RAMP_PROBES', 'rename,board,task').s
  * costs without the windows' reads is what the agents and the feed cost; the difference is what the windows add.
  */
 const RAMP_STILL = setting('ALTHAR_RAMP_STILL', '0') === '1'
+/**
+ * A command that keeps the steps' times to the run alone, on a machine others share (`ALTHAR_RAMP_QUIET`): run with
+ * `wait` before each step, it returns once nothing else is at work; with `since <ms>` after, it fails where something
+ * else was, and the step is taken again, at most three times in all. None unless said.
+ */
+const RAMP_QUIET = setting('ALTHAR_RAMP_QUIET', '')
+/** Whether `ALTHAR_RAMP_QUIET` answered with success, given these words. */
+const quietly = (words: string) =>
+  Effect.promise(
+    () => new Promise<boolean>((resolve) => execFile('bash', ['-c', `${RAMP_QUIET} ${words}`], (error) => resolve(error === null))),
+  )
 /** Count what Queries reads besides the store (cardReads.ts): a run that counts, not one that times. */
 const COUNT_READS = setting('ALTHAR_COUNT_READS', '0') === '1'
 /** The project as the objects a client would hold, read and weighed once the store is made (objects.ts). */
@@ -573,11 +585,14 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
         const read = (method: string, payload?: unknown, want = false) => windows.call(0, method, payload, want)
 
         // Agents at work in steps, idle, with only a rename, a board and a task opened again once a second besides.
-        for (const [step, still] of RAMP.flatMap((step) =>
-          RAMP_STILL ? [[step, false] as const, [step, true] as const] : [[step, false] as const],
-        )) {
+        const plan = RAMP.flatMap((step) => (RAMP_STILL ? [[step, false] as const, [step, true] as const] : [[step, false] as const]))
+        const tries = new Map<string, number>()
+        for (let next = 0; next < plan.length; next += 1) {
+          const [step, still] = plan[next]!
           const phase = still ? `ramp-${step}-still` : `ramp-${step}`
           const at = agents.slice(0, step)
+          if (RAMP_QUIET !== '') yield* quietly('wait')
+          const wall = Date.now()
           yield* windows.still(still)
           yield* windows.stats(true)
           counting?.read(true)
@@ -626,8 +641,17 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
             spawned: started.top(10),
             ...(counting === undefined ? {} : { cardReads: counting.read(true) }),
           }
-          results[phase] = measured
-          say(JSON.stringify({ phase, ...measured }, null, 1))
+          const tried = (tries.get(phase) ?? 0) + 1
+          tries.set(phase, tried)
+          if (RAMP_QUIET !== '' && tried < 3 && !(yield* quietly(`since ${wall}`))) {
+            say(`${phase}: something else was at work, so it is taken again`)
+            for (const one of at) yield* idle(one.threadId)
+            yield* Effect.sleep(Duration.seconds(2))
+            next -= 1
+            continue
+          }
+          results[phase] = { ...measured, tries: tried }
+          say(JSON.stringify({ phase, tries: tried, ...measured }, null, 1))
           rows.push(
             ...loop(phase, 'loop', loopDelay),
             timed(phase, 'command', 'rename', summary(times.get('rename') ?? [])),
@@ -1048,6 +1072,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           rampSeconds: RAMP_SECONDS,
           rampProbes: [...RAMP_PROBES],
           rampStill: RAMP_STILL,
+          rampQuiet: RAMP_QUIET !== '',
           countReads: COUNT_READS,
           storm: { calls: CALLS, chunks: CHUNKS, size: SIZE, every: EVERY },
           burst: BURST,

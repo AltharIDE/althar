@@ -12,28 +12,29 @@ nothing else at work.
 
 ## In short
 
-- **0.1 Commits.** SQLite alone took 13,259 a second at NORMAL, near the
-  plan's 12,000, but with the file locked exclusively, as the live writer
-  doesn't lock it; the rerun without that lock is to come. Through the
-  store, approximately as the runtime writes, a commit costs 144 µs:
-  4,577 a second at NORMAL, 3,305 at FULL. With the disk busy, FULL falls
-  to 570, at 20 ms p99. No commit took a second; `fullfsync` can't be
-  measured here, and the bench runs on a Mac as it is.
+- **0.1 Commits.** SQLite alone took 12,645 a second at NORMAL, as the
+  live writer locks the file, near the plan's 12,000. Through the store,
+  approximately as the runtime writes, a commit costs about 100 µs: 6,230
+  a second at NORMAL, 3,387 at FULL, give or take a quarter from run to
+  run on this machine. With the disk busy, FULL falls to 463, at 23 ms
+  p99. No commit took a second; `fullfsync` can't be measured here, and
+  the bench runs on a Mac as it is.
 - **0.2 Per agent.** A scripted agent at work makes about 550 commits and
   480 change rows a minute, 70% of them `thread_item`. At 160 agents
   each makes a little over a quarter of what it made at 8 in the same run,
   as the runtime slows them. SQL for a
   person's own store is below.
-- **0.3 A card's reads.** The time is the busiest, at least 20 reads a
-  card (a lower bound; the recount is to come).
+- **0.3 A card's reads.** Sessions is the busiest, about 6.6 reads a
+  card; its rules read the time about 2.4 times a card (the first pass's
+  20 were the store's own reads of it).
   Five reads the log doesn't hold: the time, Sessions' state in memory, a
   pull request about to open, Busy's places and workers, and git. A git
   look at 300,000 files takes 0.2 to 0.4 s a command, 0.7 s under load;
   the runtime runs about 0.34 a tool call of each of a look's commands.
-- **0.5 A project in memory.** The run's project is 7,920 objects: 2.67
-  MB of JSON, 4.6 MB of heap. Items are 87% of it; its tasks and cards
-  are 327 KB. Objects load in 22 ms; today's queries take 5.1 s for the
-  same, and 30 s for a project of 164 open tasks.
+- **0.5 A project in memory.** 7,920 to 8,984 objects: 2.7 to 3.3 MB of
+  JSON, 4.6 to 5.5 MB of heap, with 11 or 163 tasks open. Items are 84 to
+  87% of it; tasks and cards are 0.3 to 0.5 MB. Objects load in 22 to 27
+  ms; today's queries take 5 to 27 s for the same.
 - **0.7 A team's size.** On 4 cores, with the scripted agents on the
   runtime's own thread, today's runtime breaks the budgets at 8 agents,
   and past 80 it makes no more progress, at about 200 commits a second,
@@ -93,15 +94,11 @@ nothing else at work.
 commit changes one thread item and writes its change, as a streamed chunk
 does. Two ways:
 
-- **SQLite alone:** node:sqlite with WAL and foreign keys. Each commit is
-  the item's update, its `change_log` row and `change_log_of` row, between
-  `BEGIN IMMEDIATE` and `COMMIT`. These figures were taken with
-  `locking_mode = EXCLUSIVE`, which the runtime's live writer doesn't use:
-  only the migrations hold the file exclusively, the writer runs beside
-  the read lane's readers (`database.ts`), and the runtime's ownership is
-  a lock on `althar.sqlite.owner`. The bench now opens a reader beside the
-  writer, as the read lane does, and no exclusive lock; its rerun is to
-  come, and may be slower.
+- **SQLite alone:** node:sqlite with WAL and foreign keys, as the live
+  writer opens the store (`database.ts`), with a reader open beside it,
+  as the read lane keeps them. Each commit is the item's update, its
+  `change_log` row and `change_log_of` row, between `BEGIN IMMEDIATE` and
+  `COMMIT`.
 - **Through the store:** the same change through the store's client,
   `withTransaction` and the ledger's `notify`, with the read lane open.
   It is near what the runtime writes, not the same: the runtime's
@@ -112,58 +109,75 @@ Each ran idle, and with the disk busy as the responsiveness run's load
 makes it: two processes each writing 32 MiB, syncing it and starting
 again, without end. The last rows add a busy loop on every core.
 
+The store was made by the tree's migrations, which then held step 1.1's
+log places as they were being written (`0121_logs.ts`, a row more for
+each change, which its author puts at about 15 µs). The bench ran in six
+parts, each run again until no other test, build or bench was seen on the
+machine while it ran (sampled every 2 seconds).
+
 **One change a commit:**
 
 | Way | Setting | Load | Commits a second | Median | p99 | Longest |
 |---|---|---|---:|---:|---:|---:|
-| SQLite alone | NORMAL | idle | 13,259 | 37 µs | 0.3 ms | 13 ms |
-| SQLite alone | FULL | idle | 7,306 | 112 µs | 0.4 ms | 4 ms |
-| Through the store | NORMAL | idle | 4,577 | 144 µs | 2.1 ms | 14 ms |
-| Through the store | FULL | idle | 3,305 | 244 µs | 2.3 ms | 5 ms |
-| SQLite alone | NORMAL | the disk busy | 5,245 | 40 µs | 0.4 ms | 42 ms |
-| SQLite alone | FULL | the disk busy | 1,207 | 143 µs | 18 ms | 53 ms |
-| Through the store | NORMAL | the disk busy | 2,925 | 153 µs | 2.6 ms | 48 ms |
-| Through the store | FULL | the disk busy | 570 | 327 µs | 20 ms | 34 ms |
-| SQLite alone | NORMAL | disk and cores busy | 2,932 | 40 µs | 7.3 ms | 102 ms |
-| SQLite alone | FULL | disk and cores busy | 899 | 143 µs | 19 ms | 31 ms |
-| Through the store | NORMAL | disk and cores busy | 1,703 | 129 µs | 9.1 ms | 89 ms |
-| Through the store | FULL | disk and cores busy | 494 | 294 µs | 21 ms | 45 ms |
+| SQLite alone | NORMAL | idle | 12,645 | 34 µs | 0.5 ms | 26 ms |
+| SQLite alone | FULL | idle | 6,468 | 117 µs | 1.6 ms | 6 ms |
+| Through the store | NORMAL | idle | 6,230 | 95 µs | 2.6 ms | 11 ms |
+| Through the store | FULL | idle | 3,387 | 238 µs | 2.1 ms | 6 ms |
+| SQLite alone | NORMAL | the disk busy | 4,090 | 41 µs | 9.7 ms | 52 ms |
+| SQLite alone | FULL | the disk busy | 630 | 187 µs | 21 ms | 26 ms |
+| Through the store | NORMAL | the disk busy | 2,555 | 136 µs | 10 ms | 34 ms |
+| Through the store | FULL | the disk busy | 463 | 363 µs | 23 ms | 38 ms |
+| SQLite alone | NORMAL | disk and cores busy | 2,836 | 35 µs | 11 ms | 50 ms |
+| SQLite alone | FULL | disk and cores busy | 696 | 170 µs | 19 ms | 30 ms |
+| Through the store | NORMAL | disk and cores busy | 1,732 | 134 µs | 11 ms | 57 ms |
+| Through the store | FULL | disk and cores busy | 377 | 350 µs | 22 ms | 26 ms |
 
 **In groups** (changes a second, through the store; the median commit in
 brackets):
 
 | Setting | Load | 1 | 4 | 16 | 64 | 256 |
 |---|---|---:|---:|---:|---:|---:|
-| NORMAL | idle | 4,577 (0.1 ms) | 7,827 | 8,766 | 11,071 | 10,785 (22 ms) |
-| FULL | idle | 3,305 (0.2 ms) | 6,051 | 8,900 | 10,368 | 10,530 (23 ms) |
-| NORMAL | disk and cores busy | 1,703 (0.1 ms) | 3,410 | 3,839 | 4,025 | 4,988 (46 ms) |
-| FULL | disk and cores busy | 494 (0.3 ms) | 850 | 1,852 | 2,831 | 4,215 (56 ms) |
+| NORMAL | idle | 6,230 (0.1 ms) | 9,190 | 11,297 | 12,469 | 13,109 (17 ms) |
+| FULL | idle | 3,387 (0.2 ms) | 6,885 | 9,808 | 10,319 | 13,055 (18 ms) |
+| NORMAL | disk and cores busy | 1,732 (0.1 ms) | 3,367 | 4,617 | 4,066 | 5,846 (39 ms) |
+| FULL | disk and cores busy | 377 (0.4 ms) | 809 | 1,483 | 2,785 | 4,816 (49 ms) |
 
-SQLite alone in groups of 256 took 24,817 changes a second at NORMAL and
-21,668 at FULL, idle.
+SQLite alone in groups of 256 took 22,758 changes a second at NORMAL and
+21,733 at FULL, idle.
+
+**How much the figures move:** this container is shared, and the same
+bench a few minutes apart differs by a quarter or more. Idle, at NORMAL,
+SQLite alone took 12,645 and 17,072 a second in two runs of pass 2
+(the second can't be shown clean of another bench's disk writes, so it
+is left out), and through the store 6,230 and 6,464. The first pass,
+with the file locked exclusively and the store at its committed
+migrations, took 13,259 and 4,577. Dropping the exclusive lock made no
+difference this bench can see; the store's way is faster than in the
+first pass for no change this run can name, so take the machine's mood
+as the likeliest cause, and a commit through the store as 100 to 150 µs.
 
 **What it says:**
 
-- **SQLite alone, locked exclusively, took 13,259 a second,** near the
-  plan's 12,000. Whether that holds as the live writer locks the file is
-  for the rerun. The plan's 3,600 at FULL is close to a commit through the
-  store (3,305).
-- **A commit through the store took 144 µs, the bare statements 37 µs.**
+- **SQLite alone took about 12,600 a second as the live writer locks the
+  file,** near the plan's 12,000. The plan's 3,600 at FULL is close to a
+  commit through the store (3,387).
+- **A commit through the store took 95 µs, the bare statements 34 µs.**
   The difference is the client, the ledger's statements as the store makes
-  them, Effect, and whatever the exclusive lock saved the bare case; this
-  run can't tell them apart. About 4,600 a second through the store is the
-  ceiling measured for one writer.
-- **A busy disk hurts FULL most:** 570 a second, 20 ms at p99. NORMAL keeps
-  2,925. With the cores busy too, NORMAL falls to 1,703 and its longest
-  commit is 89 ms.
+  them and Effect; this run can't tell them apart. About 6,000 a second
+  through the store, at NORMAL, idle, is the ceiling measured for one
+  writer, and under 2,000 with the disk and the cores busy.
+- **A busy disk hurts FULL most:** 463 a second through the store, 23 ms
+  at p99. NORMAL keeps 2,555. With the cores busy too, NORMAL falls to
+  1,732 and FULL to 377.
 - **No commit took a second here.** With one change a commit, the longest
-  was 102 ms (SQLite alone, NORMAL, disk and cores busy); in groups of
-  256, 131.7 ms alone and 123.7 ms through the store. The plan's "up to a
-  second" came from a Mac, with `fullfsync`, which this container can't
-  do. It is not confirmed or refuted here.
-- **Groups pay at FULL under load:** from 494 to 4,215 changes a second at
-  256 a group, but each commit then takes 56 ms. Idle, groups past 64 gain
-  nothing.
+  was 57 ms (through the store, NORMAL, disk and cores busy); in groups of
+  256, 151 ms (SQLite alone, NORMAL, the disk busy) and 122 ms through
+  the store. In the first pass the longest were 102 ms and 131.7 ms. The
+  plan's "up to a second" came from a Mac, with `fullfsync`, which this
+  container can't do. It is not confirmed or refuted here.
+- **Groups pay at FULL under load:** from 377 to 4,816 changes a second at
+  256 a group, but each commit then takes 49 ms. Idle, groups past 16 gain
+  little at NORMAL.
 - Agents make about 70 commits a second at 8 agents (0.2), and the
   runtime made at most about 200 a second at 160 (0.7). Neither is near
   these ceilings.
@@ -307,41 +321,58 @@ places, the line and its workers), Changes (what a task's change holds and
 opens) and the time. The run had 8 agents at work, two windows and the
 edge, at the full store.
 
-**Reads a second, with 8 agents at work** (31 seconds; 21 cards worked
-out a second):
+**Reads a second, with 8 agents at work** (31 seconds; 14.5 cards worked
+out a second, fewer than the 21 of a run that doesn't count, as counting
+slows the runtime):
 
 | Read | By the card (`cards.ts`) | By its standing (`standing.ts`, `kit.ts`) | On the log? |
 |---|---:|---:|---|
-| The time | 25 | 435 (`kit/git/standsOn.ts`) | No |
-| `sessions.running` | 46 | 59 | Partly: a turn's start and end are `turn_delivery` rows |
-| `sessions.onTasks` | 42 | | Partly, as above |
-| `changes.openingNext` | 37 | 21 | No: a set in memory |
-| `changes.holds` | | 21 | Yes: `workspaces.held_at` |
-| `changes.conflictStanding` | | 21 | Yes |
-| `changes.inHands` | | 21 | Partly: checks are observations, not on the log |
-| `changes.fixing` | | 21 | Partly, as above |
-| `changes.unshipped` | | 17 | No: git, ahead of what was pushed |
-| `changes.pushing` | | 17 | Partly: the time, a session in memory, observations |
-| `changes.nothingBuilt` | 4 | | No: git |
-| `changes.aheadOfOpen` | | 2 | No: git |
+| `sessions.running` | 30 | 41 | Partly: a turn's start and end are `turn_delivery` rows |
+| `changes.openingNext` | 26 | 14 | No: a set in memory |
+| `sessions.onTasks` | 25 | | Partly, as `sessions.running` |
+| The time | 16 | 18 (`kit/git/standsOn.ts`) | No |
+| `changes.holds` | | 15 | Yes: `workspaces.held_at` |
+| `changes.conflictStanding` | | 15 | Yes |
+| `changes.inHands` | | 15 | Partly: checks are observations, not on the log |
+| `changes.fixing` | | 15 | Partly, as above |
+| `changes.unshipped` | | 12 | No: git, ahead of what was pushed |
+| `changes.pushing` | | 12 | Partly: the time, a session in memory, observations |
+| `changes.nothingBuilt` | 2.4 | | No: git |
+| `changes.aheadOfOpen` | | 1.2 | No: git |
 | Busy: `now`, `line`, `held`, `waitsForWorker`, `workers` | | 0 | `held`, `waitsForWorker` and `workers` are in memory |
 
 A thread's screen read Sessions and Changes too, under one a second each.
+`ALTHAR_COUNT_READS` now counts every read of the time in the runtime,
+by the module on the stack where there is one, and else by the reading
+fiber's span; the figures above are of a run with it (pass 2).
 
-With the machine busy as well (the run's load phase), 6.9 cards were
-worked out a second, against 15.2 in its idle phase and 21 in this step.
-Most reads fell with them, by half or more against the idle phase.
-`changes.aheadOfOpen` rose instead, from 1.8 a second here to 5.3.
+**The time is read about 2.4 times a card by the card's own rules,** in
+`cards.ts` and in `standsOn.ts`'s `nowFor`. Around them, the store reads
+it far more, for itself: in a card's span, about 78 reads a card are the read
+lane timing each read's wait for a reader (two a read, through an
+effect: `readLane.ts`) and the SQLite client's statement cache checking
+an entry's age (a short run that split them found 57 and 20 a card).
+Those decide nothing a card shows, so a client's store need not hold
+them. The rest of the runtime read it about 1,450 times a second, the
+agents' writes, the windows' reads and the read lane among them; a
+screen's own reads of it (`boardProjections.ts`, `home.ts`, `thread.ts`)
+can't be told from its store reads' in this count.
 
-**The time's row is a lower bound.** The count takes the module from the
-stack as the read is made. A read of the time made through an effect
-(`Clock.currentTimeMillis`, `DateTime.now`, the domain's `now`) runs after
-its generator has yielded, with no module of `read/queries` on the stack,
-so it went uncounted: among them `boardProjections.ts`, `cardWatcher.ts`,
-`home.ts`, `thread.ts` and `workers.ts`. Only the direct reads of
-`standsOn.ts` and the cards' `timeNow` were counted. The count now falls
-back on the reading fiber's span, and wraps the clock for the whole
-runtime; the recount is to come.
+The first pass counted 435 reads a second by `standsOn.ts`, 20 a card,
+and called the time a card's busiest read. It gave the counting clock to
+Queries' layer alone, so it counted only the reads of services made with
+that clock, and by the module on the stack. The recount, with the clock
+wrapped for the whole runtime, finds 18 a second by `standsOn.ts`, and
+about 20 a card by the statement cache, so those were most likely the
+cache's reads made while `standsOn.ts` was on the stack. Sessions is the
+card's busiest read: `sessions.running` and `sessions.onTasks` together
+about 6.6 a card.
+
+With the machine busy as well (the run's load phase), 4.6 cards were
+worked out a second, against 10.7 in its idle phase and 14.5 in this
+step, and the reads fell with them. `changes.aheadOfOpen` follows the
+Ships the phases press: 8.2 a second idle and 3.6 under load, against
+1.2 in the step.
 
 **Busy is read only for a task that waits.** A card asks for the places
 and the line only where its task waits for a place. In these runs places
@@ -391,9 +422,10 @@ load. Each repository had 1,000 files to a folder, 5 edited and 2 new.
 
 **What it says:**
 
-- **The time is the card's busiest read,** about 20 a card. A card that
-  changes when a moment passes needs its deadline in its object, as
-  shape 1.2 says.
+- **Sessions is the card's busiest read,** about 6.6 a card; the time is
+  read about 2.4 times a card by its rules. A card that changes when a
+  moment passes still needs its deadline in its object, as shape 1.2
+  says, but it is few reads, not the most.
 - **Five reads the log doesn't hold:**
   1. the time;
   2. Sessions' state in memory: whether it is stopping, handing over,
@@ -466,30 +498,55 @@ left out. The 40 notes were added for the measure; the run makes none.
 The machine was shared with another helper's tests during this recount,
 so its times are rough.
 
+**A project with 163 open tasks** (the 160-agent run's, with 100,000
+changes, weighed after seeding, before its agents started):
+
+| Kind | Objects | JSON | Mean | Largest | On the heap |
+|---|---:|---:|---:|---:|---:|
+| Project | 1 | 0.5 KB | 467 B | 467 B | 1.9 KB |
+| Tasks | 400 | 123 KB | 307 B | 338 B | 170 KB |
+| Cards | 400 | 379 KB | 948 B | 1.6 KB | 443 KB |
+| Items | 8,143 | 2.78 MB | 342 B | 703 B | 4.16 MB |
+| Notes | 40 | 9.6 KB | 241 B | 241 B | 12 KB |
+| **All** | **8,984** | **3.29 MB** | | | **5.5 MB** |
+
+Its items are those of 327 threads, 830 of the coordinator's naming a
+task.
+
+| Load | Time |
+|---|---:|
+| Through today's queries | 27.0 s |
+| of it, the cards | 6.5 s |
+| of it, every thread's items | 20.5 s, the coordinator's 7.4 s of it |
+| From the table of objects, decoded | 27 ms (24 to 36) |
+| The table on disk | 5.4 MB |
+
+Another helper's test run was on the machine for about the last ten
+seconds before this was weighed, so the read through today's queries may
+be a little long.
+
 **Before the recount,** each coordinator `task` item held its whole card.
-The figures were then 7,944 objects and 3.03 MB of JSON for this project,
-and 8,990 objects, 4.22 MB of JSON and 6.5 MB of heap for the 160-agent
-run's project, with 164 open tasks, whose cards averaged 949 B. That
-project's recount is to come, with its 0.7 rerun. Read through today's
-queries, before its agents started, it took 30.2 s (6.4 s of cards, 23.8
-s of items); from the table of objects, 59 ms.
+The figures were then 7,944 objects and 3.03 MB of JSON for the run's
+project, and 8,990 objects, 4.22 MB of JSON and 6.5 MB of heap for the
+larger one, which took 30.2 s through today's queries and 59 ms from the
+table of objects.
 
 **What it says:**
 
-- **The run's project is 2.7 MB of JSON and 4.6 MB of heap.** The heap is
-  about 1.7 times the JSON. A phone can hold it whole; so can a window, for
-  a few projects.
-- **Items are 87% of it.** A thread's items are what a client's store must
-  bound, as the sync plan's lazy pages do. Cards, tasks and the project
-  together are 327 KB: every card of a project fits in memory on any
-  client.
-- **A project with more open tasks has larger cards:** 949 B on average
-  with 164 open, against 527 B with 11: an open card carries its change,
+- **A project is 2.7 to 3.3 MB of JSON and 4.6 to 5.5 MB of heap,** with
+  11 or 163 tasks open. The heap is about 1.7 times the JSON. A phone can
+  hold one whole; so can a window, for a few projects.
+- **Items are 84 to 87% of it.** A thread's items are what a client's
+  store must bound, as the sync plan's lazy pages do. Cards, tasks and
+  the project together are 327 to 503 KB: every card of a project fits
+  in memory on any client.
+- **A project with more open tasks has larger cards:** 948 B on average
+  with 163 open, against 527 B with 11: an open card carries its change,
   its checks and its places.
-- **Loading objects is two orders of magnitude faster than reading
-  through today's queries:** 22 ms to 5.1 s here, 59 ms to 30 s for the
-  larger project. The queries work every card out again, with its git
-  look, and read every thread page by page.
+- **Loading objects is two to three orders of magnitude faster than
+  reading through today's queries:** 22 ms to 5.1 s, and 27 ms to 27 s
+  for the larger project. The queries work every card out again, with
+  its git look, and read every thread page by page.
 
 **Command:**
 
