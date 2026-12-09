@@ -327,7 +327,9 @@ export const makeBackground = (): BackgroundService => {
       // Its one round ends as its fiber does, before it goes.
       return known(
         entry,
-        Effect.tap(Effect.forkIn(ownWork(effect), scope), (fiber) => Effect.sync(() => void fiber.addObserver((exit) => roundEnded(entry, exit)))),
+        Effect.tap(Effect.forkIn(ownWork(effect), scope), (fiber) =>
+          Effect.sync(() => void fiber.addObserver((exit) => roundEnded(entry, exit))),
+        ),
       )
     })
 

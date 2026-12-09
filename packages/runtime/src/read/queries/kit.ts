@@ -201,6 +201,11 @@ export const queriesKit = Effect.gen(function* () {
    */
   const movedAt = new Map<string, { readonly cursor: number; readonly projectId: string }>()
   const projectMovedAt = new Map<string, number>()
+  /**
+   * The last command that moved each task, or a project's own calls, by the task's or the project's id, with who sent it
+   * (0122): what the watcher's `card` names as its cause, so a client holding the press lets go on the card it moved.
+   */
+  const causedBy = new Map<string, { readonly cursor: number; readonly actorId: string; readonly commandId: string }>()
   /** How far the feed is read for what it moved (`readUpTo`), and its latest change of no project. */
   const feed = { readTo: 0, anyMovedAt: 0 }
   const reading = yield* Semaphore.make(1)
@@ -212,17 +217,27 @@ export const queriesKit = Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             while (feed.readTo < to) {
               // Each change with its task, as the ledger wrote it, or worked out where the feed's history isn't filled yet.
-              const rows = yield* sql<{ cursor: number; projectId: string | null; taskId: string | null }>`
-                SELECT c.cursor, c.project_id, ${sql.unsafe(taskOfChange)} AS task_id
-                FROM change_log c
+              const rows = yield* sql<{
+                cursor: number
+                projectId: string | null
+                taskId: string | null
+                actorId: string | null
+                commandId: string | null
+              }>`
+                SELECT c.cursor, c.project_id, ${sql.unsafe(taskOfChange)} AS task_id, k.actor_id, k.command_id
+                FROM change_log c LEFT JOIN change_log_causes k ON k.cursor = c.cursor
                 WHERE c.cursor > ${feed.readTo} AND c.cursor <= ${to} AND c.aggregate_type <> 'card' ORDER BY c.cursor LIMIT ${CARD_CHANGES}`
               const moved = new Map<string, number>()
-              for (const row of rows)
+              for (const row of rows) {
                 if (row.projectId === null) feed.anyMovedAt = row.cursor
                 else if (row.taskId !== null) {
                   movedAt.set(row.taskId, { cursor: row.cursor, projectId: row.projectId })
                   moved.set(row.taskId, row.cursor)
                 } else projectMovedAt.set(row.projectId, row.cursor)
+                const of = row.taskId ?? row.projectId
+                if (of !== null && row.actorId !== null && row.commandId !== null)
+                  causedBy.set(of, { cursor: row.cursor, actorId: row.actorId, commandId: row.commandId })
+              }
               // A task's card says how the tasks it waits for stand, and which wait for it (workspace/tasks/waits.ts): as one moves, so do
               // the cards of those it is linked with, kept or not.
               const changed = [...moved.keys()]
@@ -590,6 +605,7 @@ export const queriesKit = Effect.gen(function* () {
     cursor,
     movedAt,
     projectMovedAt,
+    causedBy,
     feed,
     readUpTo,
     readAt,

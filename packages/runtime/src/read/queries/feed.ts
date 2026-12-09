@@ -22,6 +22,9 @@ export interface ThreadChange {
   /** A task's rename this change is, by its recorded event: the title, and whether an agent gave it (1) or the person (0). */
   readonly renamedTo: string | null
   readonly renamedByAgent: number | null
+  /** Who made it and the command that caused it, where anyone did (0122); null for Althar's own work. */
+  readonly actorId: string | null
+  readonly commandId: string | null
 }
 
 /** One of the home's logs as it stands: its last place, the cursor of its first change, and the oldest place it keeps. */
@@ -69,9 +72,11 @@ export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
             AND e.aggregate_id = c.aggregate_id AND e.aggregate_revision = c.aggregate_revision AND e.type = 'task.renamed' LIMIT 1) AS renamed_to,
           (SELECT e.actor_id NOT IN (${instance.personId}, ${instance.systemId}) FROM record_events e WHERE c.aggregate_type = 'task'
             AND e.aggregate_type = 'task' AND e.aggregate_id = c.aggregate_id AND e.aggregate_revision = c.aggregate_revision
-            AND e.type = 'task.renamed' LIMIT 1) AS renamed_by_agent
+            AND e.type = 'task.renamed' LIMIT 1) AS renamed_by_agent,
+          k.actor_id, k.command_id
         FROM (SELECT * FROM change_log WHERE cursor > ${after} ORDER BY cursor LIMIT ${limit}) c
         JOIN change_log_places p ON p.cursor = c.cursor
+        LEFT JOIN change_log_causes k ON k.cursor = c.cursor
         ORDER BY c.cursor`
     })
 

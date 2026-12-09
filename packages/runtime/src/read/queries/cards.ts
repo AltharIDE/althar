@@ -381,6 +381,15 @@ export const cardReads = (kit: QueriesKit) => {
         : { id: row.id, sequence: row.sequence, agentId: null, createdAt: row.createdAt, kind: 'task', content },
     )
 
+  /**
+   * When the clock alone moves a task's card next, as kept: a rule it read turns then (kit/git/standsOn.ts). Null where
+   * none is kept, as one that can't be told so isn't, or nothing it read turns on the time.
+   */
+  const turnsAt = (taskId: string) => {
+    const until = keptCards.get(taskId)?.on.until
+    return until === undefined || !Number.isFinite(until) ? null : until
+  }
+
   return {
     /** A task's card, as its board shows it: where it stands and what it makes. */
     card: (taskId: string) =>
@@ -397,6 +406,7 @@ export const cardReads = (kit: QueriesKit) => {
     onBoard,
     getProjected,
     homeTasks,
+    turnsAt,
   }
 }
 

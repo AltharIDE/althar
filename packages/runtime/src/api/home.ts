@@ -4,6 +4,7 @@ import {
   type ApiError,
   type AgentStatus,
   type FeedPosition,
+  type ObjectsWanted,
   type WatchEvent,
   codedError,
 } from '@althar/contracts'
@@ -133,12 +134,15 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
      * watch began, from its start; a watch from now (`fromNow`) takes it from wherever it meets it. It reads when the
      * ledger says the feed grew, so it is quick when something happens and idle when nothing does, and once a second in
      * case a signal is ever missed. The watch begins (`begin`) once it listens, so nothing added in between is missed.
+     * Asked for objects (`wanted`), each change comes with what it moved of them, made once for every watch
+     * (read/queries/objects.ts); and to the client of whoever made it, with the command that caused it.
      */
     const changes = (
       begin: Effect.Effect<
         { readonly start: number; readonly sent: Map<string, number>; readonly said: ReadonlyArray<WatchEvent> },
         ApiError
       >,
+      wanted: ObjectsWanted | undefined,
       fromNow = false,
     ): Stream.Stream<WatchEvent, ApiError> =>
       Stream.unwrap(
@@ -152,7 +156,10 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
                   const batch = yield* queries.changesSince(cursor, 500)
                   if (batch.length === 0) yield* Effect.raceFirst(grown, Effect.sleep(FEED_FALLBACK))
                   const events: Array<WatchEvent> = []
-                  for (const { log, sequence, checkpoint, renamedTo, renamedByAgent, ...change } of batch) {
+                  // The changes it sends: one passed over, which the client has, or in a log said moved, moved nothing it holds.
+                  const going: Array<(typeof batch)[number]> = []
+                  for (const one of batch) {
+                    const { log, sequence, checkpoint, renamedTo, renamedByAgent, actorId, commandId, ...change } = one
                     const last = sent.get(log) ?? (fromNow ? sequence - 1 : 0)
                     if (sequence <= last) continue
                     sent.set(log, sequence)
@@ -160,6 +167,7 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
                       events.push(restart(log, 'moved', { sequence, checkpoint }))
                       continue
                     }
+                    going.push(one)
                     events.push({
                       _tag: 'Changed',
                       ...change,
@@ -167,9 +175,19 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
                       sequence,
                       checkpoint,
                       ...(renamedTo === null ? {} : { renamedTo, renamedByAgent: renamedByAgent === 1 }),
+                      ...(commandId !== null && actorId === identity.actorId ? { command: commandId } : {}),
                     })
                   }
-                  return [events, Option.some(batch.at(-1)?.cursor ?? cursor)] as const
+                  // What they moved of the objects it asked for, each with the last change that moved it.
+                  const objects = wanted === undefined || going.length === 0 ? undefined : yield* queries.objectsFor(going, wanted)
+                  const told =
+                    objects === undefined || objects.size === 0
+                      ? events
+                      : events.map((event) => {
+                          const moved = event._tag === 'Changed' ? objects.get(event.cursor) : undefined
+                          return moved === undefined ? event : { ...event, objects: [...moved] }
+                        })
+                  return [told, Option.some(batch.at(-1)?.cursor ?? cursor)] as const
                 }),
               ),
             )
@@ -265,12 +283,12 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
         }),
       )
     return {
-      WatchFrom: ({ positions, deltas }) =>
+      WatchFrom: ({ positions, deltas, objects }) =>
         Stream.unwrap(
           Effect.gen(function* () {
             // Another home's places, or another database's of this home: none of its logs goes on from them here.
             if (positions.homeId !== instance.homeId) return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
-            return Stream.merge(changes(api(from(positions.logs))), streaming(deltas === true))
+            return Stream.merge(changes(api(from(positions.logs)), objects), streaming(deltas === true))
           }),
         ),
       Status: ({ recheck }) =>
@@ -302,9 +320,9 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
       GetLoad: () => api(machine.now),
       GetPlaces: () => api(busy.places),
       GetMissedReports: () => api(missedReports),
-      Watch: ({ deltas }) =>
+      Watch: ({ deltas, objects }) =>
         Stream.merge(
-          changes(api(Effect.map(queries.cursor, (start) => ({ start, sent: new Map<string, number>(), said: [] }))), true),
+          changes(api(Effect.map(queries.cursor, (start) => ({ start, sent: new Map<string, number>(), said: [] }))), objects, true),
           streaming(deltas === true),
         ),
     } satisfies Partial<ApiHandlers>

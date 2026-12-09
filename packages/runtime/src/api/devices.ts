@@ -9,6 +9,7 @@ import { Instance } from '../store/instance/instance'
 import { ClientIdentities } from './clients/identities'
 import { Queries } from '../read/queries/queries'
 import { wirePositions } from '../read/queries/feed'
+import { PROJECTIONS } from '../read/queries/objects'
 import { AdminListener, isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
@@ -48,6 +49,8 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               // What this home has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],
               ...(relays.length === 0 ? {} : { relays: [...relays] }),
+              // How each kind of object the feed sends is worked out: a client drops a kind whose number moved.
+              projections: { ...PROJECTIONS },
             }
           }),
         ),

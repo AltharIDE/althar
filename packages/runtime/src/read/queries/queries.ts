@@ -5,11 +5,14 @@ import type {
   CodeText,
   CoordinatorSnapshot,
   DocumentText,
+  FeedObject,
   HomeSnapshot,
   HomeWorkers,
   LineComment,
+  ObjectsWanted,
   OutputText,
   ProjectList,
+  ProjectSummary,
   ProjectWorker,
   TablePage,
   TablePlace,
@@ -38,6 +41,7 @@ import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
 import { linkReads } from './links'
+import { objectReads } from './objects'
 import { taskReads } from './tasks'
 import { threadReads } from './thread'
 import { workerReads } from './workers'
@@ -72,6 +76,10 @@ export class Queries extends Context.Service<
   Queries,
   {
     projects: Effect.Effect<ProjectList, SqlError.SqlError>
+    /** One project as the projects list it, and how many tasks it settled; none where it is archived or gone. */
+    projectListed(
+      projectId: string,
+    ): Effect.Effect<{ readonly project: ProjectSummary; readonly settledTotal: number } | undefined, SqlError.SqlError>
     tasks(projectId: string): Effect.Effect<TaskList, SqlError.SqlError>
     task(taskId: string): Effect.Effect<TaskSummary, SqlError.SqlError | NotFound>
     /** The thread, with the newest `limit` items before `before`; `fresh` reads the files its task changed from git, whatever is kept. */
@@ -144,6 +152,11 @@ export class Queries extends Context.Service<
     positionsAt(cursor: number): Effect.Effect<{ readonly found: boolean; readonly places: ReadonlyArray<LogPlace> }, SqlError.SqlError>
     /** The newest cursor in the feed. */
     readonly cursor: Effect.Effect<number, SqlError.SqlError>
+    /**
+     * What a watch's batch of changes moved of the objects it asked for (objects.ts), made once on the readers however
+     * many watch: by the cursor of the change each goes with, the last of the batch that moved it.
+     */
+    objectsFor(changes: ReadonlyArray<ThreadChange>, wanted: ObjectsWanted): Effect.Effect<ReadonlyMap<number, ReadonlyArray<FeedObject>>>
     /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
     readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
     /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
@@ -155,7 +168,11 @@ export class Queries extends Context.Service<
     Effect.gen(function* () {
       const kit = yield* queriesKit
       const cards = cardReads(kit)
-      yield* watchCards(kit, cards)
+      const items = itemReads(kit, cards)
+      const home = homeReads(kit, cards)
+      // What the feed sends a watch that asks for objects: the cards as the watcher works them out, and what reads make.
+      const objects = objectReads(kit, cards, items, home)
+      yield* watchCards(kit, cards, objects)
 
       // The coordinator's list_tasks and read_task say how each task's pull request stands, from the same reads as the card.
       yield* (yield* Coordinator).reading((taskId) => kit.run(kit.pullRequestsOf(taskId)).pipe(Effect.orElseSucceed(() => undefined)))
@@ -163,11 +180,12 @@ export class Queries extends Context.Service<
       return Queries.of({
         ...taskReads(kit),
         ...threadReads(kit, cards),
-        ...itemReads(kit, cards),
+        ...items,
         ...codeReads(kit),
         card: cards.card,
         ...boardReads(kit, cards),
-        ...homeReads(kit, cards),
+        ...home,
+        objectsFor: objects.objectsFor,
         ...linkReads(kit),
         ...feedReads(kit),
         ...(yield* workerReads(kit)),
