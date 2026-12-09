@@ -16032,6 +16032,24 @@
           },
           "type": "array"
         },
+        "activity": {
+          "anyOf": [
+            {
+              "enum": ["idle", "working", "updating"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["idle", "working", "updating"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
         "anyProject": {
           "type": "boolean"
         },
@@ -29913,6 +29931,11 @@
         "cpuCores": {
           "maximum": 65535,
           "minimum": 1,
+          "type": "integer"
+        },
+        "cpuPercent": {
+          "maximum": 100,
+          "minimum": 0,
           "type": "integer"
         },
         "freeDiskMib": {

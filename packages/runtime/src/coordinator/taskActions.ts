@@ -477,7 +477,7 @@ export class TaskActions extends Context.Service<
                 return nothing(`${task.slug}’s lead isn’t in a turn, nor waiting to take one: there is nothing to stop.`)
               }
               yield* changes.leadStopped({ threadId: task.threadId }, 'interrupted')
-              yield* sessions.interrupt(task.threadId)
+              yield* sessions.interrupt(task.threadId, 'task_stop')
               return did(`Stopped the lead’s turn on ${task.slug}: it waits for the next message.`)
             }
             case 'hold': {

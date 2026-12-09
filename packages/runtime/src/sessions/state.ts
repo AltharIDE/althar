@@ -16,7 +16,7 @@ import type { FollowUps, Owed } from '../store/records/followUps'
 import type { Instance } from '../store/instance/instance'
 import type { LeftRunning } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
-import type { Live } from '../store/instance/live'
+import type { Live, TurnStopper } from '../store/instance/live'
 import type { TimeTold } from '../kit/time/localTime'
 import { type Models, modelsOf } from '../agents/models/models'
 import type { Permissions, RequestContext } from '../policy/permissions/permissions'
@@ -401,8 +401,8 @@ export interface Running {
   settleBetween: Effect.Effect<void, never, Store>
   /** What records its events now: its turn's, or the one between turns. */
   recording: { readonly outputOf: (itemId: string) => OutputSoFar | undefined } | undefined
-  /** The person stopped the turn running (`interrupt`): its end says so. */
-  stoppedByPerson: boolean
+  /** Who stopped the turn running (`interrupt`), where it said: its end says so, and the person's in the thread. */
+  stoppedBy: TurnStopper | undefined
   /**
    * The ports its process tree listened on as its latest turn began, once
    * read: what a command it leaves running in that turn is told apart from
