@@ -7,7 +7,7 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 import { agents, type SignInCheck } from '@althar/provider-adapters'
 import { fakeAgent, type FakeAgentOptions } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts, SignOutFailed } from '../../../src/agents/accounts/accounts'
@@ -364,6 +364,54 @@ describe('accounts', () => {
       assert.notDeepInclude(yield* accounts.found('codex'), { path: usualFolder, name: 'main', tool: 'Fake codex' })
       // Back in use, it is the usual folder again: adding it a second time is refused as before.
       assert.strictEqual(yield* refusal(accounts.add({ agentId: 'codex', name: 'Usual', folder: usualFolder })), 'usual')
+    }).pipe(Effect.provide(withAccounts())),
+  )
+
+  it.effect('make the usual folder’s account once, for two first reads at once', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [one, two] = yield* Effect.all([accounts.of('codex'), accounts.of('codex')], { concurrency: 'unbounded' })
+      assert.deepStrictEqual(
+        one?.map((account) => [account.id, account.home]),
+        two?.map((account) => [account.id, account.home]),
+      )
+      assert.deepStrictEqual(
+        (yield* accounts.of('codex')).map((account) => account.home),
+        [null],
+      )
+    }).pipe(Effect.provide(withAccounts())),
+  )
+
+  it.effect('are read inside a write while a read outside it waits for that write, as a lead given back reads them', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const sql = yield* SqlClient.SqlClient
+      const [usual] = yield* accounts.of('codex')
+      const open = yield* Deferred.make<void>()
+      const waiting = yield* Deferred.make<void>()
+      const inside = yield* Effect.forkChild(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* Deferred.succeed(open, undefined)
+            yield* Deferred.await(waiting)
+            return yield* accounts.of('codex')
+          }),
+        ),
+      )
+      yield* Deferred.await(open)
+      // Outside the write, the read waits for the writer, which the write holds until it has read them too.
+      const outside = yield* Effect.forkChild(accounts.of('codex'))
+      yield* Effect.yieldNow
+      yield* Effect.yieldNow
+      yield* Deferred.succeed(waiting, undefined)
+      assert.deepStrictEqual(
+        (yield* Fiber.join(inside)).map((account) => account.id),
+        [usual?.id],
+      )
+      assert.deepStrictEqual(
+        (yield* Fiber.join(outside)).map((account) => account.id),
+        [usual?.id],
+      )
     }).pipe(Effect.provide(withAccounts())),
   )
 
