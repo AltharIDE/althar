@@ -65,11 +65,15 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Workers get a task’s code from your code host, then review it and push its branch themselves, with your sign-in lent to them.',
+        text: 'Updated workers get a task’s code from your code host, with your home’s sign-in lent where it has one, and can review it and push its branch from there.',
       },
       {
         kind: 'new',
-        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection or however long the home is away.',
+        text: 'A worker keeps each task’s folder, so its builds stay and a setup that passed usually isn’t run again.',
+      },
+      {
+        kind: 'new',
+        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and on an updated one a lead carries on through a dropped connection or however long the home is away.',
       },
       {
         kind: 'new',
@@ -137,7 +141,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A merge you ask a lead or the coordinator for uses GitHub’s auto-merge where the repository allows it, and waits for required checks that haven’t started.',
+        text: 'On a GitHub branch without a merge queue, a merge you ask a lead or the coordinator for uses auto-merge where allowed, and waits for required checks that haven’t started.',
       },
       {
         kind: 'improved',
@@ -193,7 +197,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A worker moves to your Althar’s release once its tasks are done, or at once with Update anyway; one already on 0.4.0 needs this version of Althar.',
+        text: 'A worker moves to its home’s release once its tasks are done, or with Update anyway, which stops what runs there. Update the home first: a 0.4.0 worker needs a 0.4.0 home or this app.',
       },
       {
         kind: 'improved',
@@ -225,7 +229,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'Every compaction line says its token counts.',
+        text: 'Finished compactions, an agent’s own too, say their token counts where the agent reports them.',
       },
       {
         kind: 'fixed',
