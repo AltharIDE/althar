@@ -3814,8 +3814,10 @@ export class Sessions extends Context.Service<
           Effect.suspend(() => {
             const running = threads.get(threadId)
             if (running === undefined) return Effect.fail(new NoSession({ threadId }))
-            // Who stops a turn running: its end says so, and the person's stop in the thread.
-            if (by !== undefined && running.turnRunning) running.stoppedBy = by
+            // Who stops a turn running: its end says so, and the person's stop in the thread. The first stop's cancellation is
+            // the one the agent answers, so a stop asked while it is still answering it (the person's Stop after a stall's,
+            // or the other way about) never takes its cause.
+            if (by !== undefined && running.turnRunning && running.stoppedBy === undefined) running.stoppedBy = by
             // Asked to stop before the prompt has reached the agent, there is nothing to cancel yet: the agent would take
             // the stop for the turn before this one, or lose it, while its prompt goes on. Wait until it has the prompt.
             const sent = running.promptSent

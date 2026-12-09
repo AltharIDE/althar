@@ -1978,10 +1978,11 @@ export class Runs extends Context.Service<
           )
             return
           const on = yield* stepOn(event.threadId)
-          // A turn someone stopped is theirs to carry on; a round of work it left with nothing new goes back where it was. One
-          // the agent ended itself, as an agent whose every refusal ends its turn does, owes its report as any other: it is
-          // reminded in the same session, then handed on, below.
-          if (event._tag === 'TurnEnded' && event.state === 'interrupted' && event.stoppedBy !== 'agent') {
+          // A turn someone stopped is theirs to carry on; a round of work it left with nothing new goes back where it was. A
+          // reviewer's turn its agent ended itself, as an agent whose every refusal ends its turn does, owes its report as any
+          // other: it is reminded in the same session, then handed on, below. Another step's, a lead's, stays where it ended.
+          const reviewerEndedIt = event._tag === 'TurnEnded' && event.stoppedBy === 'agent' && on?.step === 'review'
+          if (event._tag === 'TurnEnded' && event.state === 'interrupted' && !reviewerEndedIt) {
             // Another agent is taking the thread over: its own session ending says so, and the step carries on there.
             const [ended] = yield* sql<{ sessionId: string | null; agentId: string | null }>`
               SELECT d.provider_session_id AS sessionId, s.agent_id AS agentId FROM turn_deliveries d
@@ -1996,7 +1997,8 @@ export class Runs extends Context.Service<
               if (waiting !== undefined) return
               // Said to be the person's only where they stopped it, and as whoever else stopped it named it; in neutral words
               // where nothing said (an older release's end). Review again.
-              const why = STOPPED_REVIEW[event.stoppedBy ?? 'unsaid']
+              // (A reviewer's turn its agent ended went on to its report, above.)
+              const why = STOPPED_REVIEW[event.stoppedBy === undefined || event.stoppedBy === 'agent' ? 'unsaid' : event.stoppedBy]
               yield* addItem({ projectId: on.run.projectId, threadId: on.run.threadId }, 'notice', {
                 source: 'runtime',
                 severity: 'info',
