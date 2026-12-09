@@ -10,7 +10,7 @@ import type { ApiKit } from './kit'
  * Finished tasks' folders on this computer and the storage Althar takes.
  * Cleaning them up, removing one, and when they go.
  */
-export const foldersHandlers = ({ actorId, api }: ApiKit) =>
+export const foldersHandlers = ({ actorId, api, settingLogged }: ApiKit) =>
   Effect.gen(function* () {
     const cleanup = yield* FolderCleanup
     const config = yield* RuntimeConfig
@@ -21,7 +21,7 @@ export const foldersHandlers = ({ actorId, api }: ApiKit) =>
         : storageSizes({ profile: config.storage.profile, logs: config.storage.logs, worktrees: config.worktreeRoot })
     const sizesChanged = Effect.sync(() => sizes?.forget('worktrees'))
     return {
-      SetFolderWait: ({ wait }) => api(cleanup.setWait(wait)),
+      SetFolderWait: ({ wait }) => api(settingLogged('folderWait')(cleanup.setWait(wait))),
       GetTaskFolders: () => api(cleanup.list),
       GetStorageSize: ({ place, refresh }) =>
         api(

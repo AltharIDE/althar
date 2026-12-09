@@ -37,16 +37,7 @@ describe('touches', () => {
 
   it('moves every thread of a project, its tracker and its connections, as the project is renamed', () => {
     const places = touches(change('project', { aggregateId: 'prj_1' }))
-    assert.deepStrictEqual(kinds(places), [
-      'board',
-      'connections',
-      'coordinator',
-      'home',
-      'projects',
-      'repositories',
-      'threads',
-      'tracker',
-    ])
+    assert.deepStrictEqual(kinds(places), ['board', 'connections', 'coordinator', 'home', 'projects', 'repositories', 'threads', 'tracker'])
   })
 
   it('moves every project’s code, its tracker and every coordinator as a connection changes, and no board', () => {
@@ -58,7 +49,9 @@ describe('touches', () => {
   })
 
   it('moves an automation’s page by its id, and every one of the project’s for one of its runs', () => {
-    assert.isTrue(touches(change('automation', { aggregateId: 'aut_1' })).some((one) => one.place === 'automation' && one.automationId === 'aut_1'))
+    assert.isTrue(
+      touches(change('automation', { aggregateId: 'aut_1' })).some((one) => one.place === 'automation' && one.automationId === 'aut_1'),
+    )
     assert.isTrue(touches(change('automation_occurrence')).some((one) => one.place === 'automation' && one.automationId === null))
   })
 

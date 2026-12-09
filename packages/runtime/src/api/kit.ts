@@ -270,6 +270,18 @@ export const apiKit = Effect.gen(function* () {
         }),
       )
     })
+  /**
+   * A setting of the person's written, then said on the feed, on the home's own log (docs/research/what-spans-projects.md,
+   * "Written but logged nowhere"): every other window, a phone, and a client catching up from its places hears it, as the
+   * window that made it reads it again. By what of the settings it is (`settings:coAuthor`, as the settings read names
+   * them), and as the command that made it, which the API names (0122). Said once the write is done, outside a
+   * transaction of its own, as some start work in the background as they write that mustn't run inside one; nothing counts
+   * their revisions, so each is the first.
+   */
+  const settingLogged =
+    (what: string) =>
+    <A, E, R>(write: Effect.Effect<A, E, R>) =>
+      Effect.tap(write, () => ledger.notify({ aggregateType: 'setting', aggregateId: `settings:${what}`, aggregateRevision: 1 }))
   /** The issue a task comes from, read before the task is made, so its key can go in the task's branch. */
   const issueFor = (projectId: string, issue: string | undefined) =>
     issue === undefined ? Effect.succeed(undefined) : issues.read(issue, projectId)
@@ -327,6 +339,7 @@ export const apiKit = Effect.gen(function* () {
     commentsSaid,
     closedElsewhere,
     skillAct,
+    settingLogged,
     issueFor,
     accountStatus,
   }

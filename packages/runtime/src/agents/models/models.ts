@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Ids, newId } from '@althar/domain'
-import type { Ledger } from '@althar/persistence-sqlite'
+import { Ledger } from '@althar/persistence-sqlite'
 import { type AgentDefinition, type AgentSession, cleanUp, type ConfigOption, connect } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Duration, Effect, Exit, Layer } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -689,6 +689,14 @@ export class Models extends Context.Service<
           return { ...merged, ...now, defaults, blocked, off: false, probing: asking }
         })
 
+      /**
+       * The person's preferences of an agent's models changed: said on the home's own log, by the agent, so every picker
+       * on every client offers what they do now (docs/research/what-spans-projects.md). Nothing counts them: each is the first.
+       */
+      const preferred = (agentId: string) =>
+        Effect.gen(function* () {
+          yield* (yield* Ledger).notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 })
+        })
       return Models.of({
         catalog: Effect.provide(
           Effect.suspend(() => Effect.flatMap(agentsOff, (off) => Effect.forEach(agents.list, (entry) => of(entry, off)))),
@@ -699,16 +707,19 @@ export class Models extends Context.Service<
             const entry = yield* agents.get(input.agentId)
             if (input.effort === null) yield* clearDefaultEffort(entry.definition.id, input.model)
             else yield* setDefaultEffort(entry.definition.id, input.model, input.effort)
+            yield* preferred(entry.definition.id)
           }).pipe(Effect.provide(context)),
         setModelBlocked: (input) =>
           Effect.gen(function* () {
             const entry = yield* agents.get(input.agentId)
             yield* setModelBlocked(entry.definition.id, input.model, input.blocked)
+            yield* preferred(entry.definition.id)
           }).pipe(Effect.provide(context)),
         setAgentOff: (input) =>
           Effect.gen(function* () {
             const entry = yield* agents.get(input.agentId)
             yield* setAgentOff(entry.definition.id, input.off)
+            yield* preferred(entry.definition.id)
           }).pipe(Effect.provide(context)),
         forget: (agentId) => signIns.forget(agentId).pipe(Effect.andThen(Effect.sync(() => forgetAsked(agentId)))),
         refresh: (agentId) =>

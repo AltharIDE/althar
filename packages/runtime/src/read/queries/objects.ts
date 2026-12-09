@@ -19,7 +19,7 @@ import { NotFound } from '../../kit/errors/errors'
 import type { ThreadChange } from './feed'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
-import type { QueriesKit } from './kit'
+import type { QueriesKit, Store } from './kit'
 import type { Queries } from './queries'
 
 /*
@@ -215,7 +215,7 @@ export const objectReads = (
       }
       const done = Deferred.makeUnsafe<FeedObject | undefined>()
       making.set(key, done)
-      const make =
+      const make: Effect.Effect<FeedObject, unknown, Store> =
         moved.kind === 'card'
           ? makeCard(moved.id)
           : moved.kind === 'item'

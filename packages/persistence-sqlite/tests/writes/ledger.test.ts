@@ -42,10 +42,26 @@ describe('Ledger', () => {
         .pipe(Effect.provideService(ChangeCause, { actorId, commandId }))
       // A fact names its own actor and command; one with none takes the command answered, by the same actor.
       yield* ledger
-        .record({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: 1, type: 'project.renamed', payload: {}, actorId })
+        .record({
+          projectId,
+          aggregateType: 'project',
+          aggregateId: projectId,
+          aggregateRevision: 1,
+          type: 'project.renamed',
+          payload: {},
+          actorId,
+        })
         .pipe(Effect.provideService(ChangeCause, { actorId, commandId }))
       // And a fact with no command, out of any, its actor alone.
-      yield* ledger.record({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: 2, type: 'project.renamed', payload: {}, actorId })
+      yield* ledger.record({
+        projectId,
+        aggregateType: 'project',
+        aggregateId: projectId,
+        aggregateRevision: 2,
+        type: 'project.renamed',
+        payload: {},
+        actorId,
+      })
       const causes = yield* sql<{ cursor: number; actorId: string; commandId: string | null }>`
         SELECT cursor, actor_id, command_id FROM change_log_causes ORDER BY cursor`
       assert.isTrue(streamed > 0 && answered === streamed + 1)
@@ -231,7 +247,7 @@ describe('Ledger', () => {
       yield* Effect.forEach(
         Array.from({ length: 60 }, (_, n) => n),
         (n) => {
-          const write =
+          const write: Effect.Effect<unknown, unknown> =
             n % 2 === 0
               ? ledger.notify({ projectId: logs[n % 3], aggregateType: 'thread_item', aggregateId: `item_${n}`, aggregateRevision: 1 })
               : ledger.record({

@@ -1,6 +1,7 @@
 import { Ids, newId, type ActorId, type ProjectId } from '@althar/domain'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { Ledger } from '@althar/persistence-sqlite'
 
 import { ChangeRefused, NotFound } from '../../kit/errors/errors'
 import type { ModelPick, PresetModels, ReviewerPick } from './presetModels'
@@ -151,6 +152,20 @@ export const builtInPresets = Effect.gen(function* () {
 })
 
 /**
+ * A preset kept, changed or removed: said on the log of the project it is kept to, else on the home's own (docs/research/
+ * what-spans-projects.md), so every client lists what the person has. Nothing counts them: each is the first.
+ */
+const presetChanged = (id: string, projectId: string | null) =>
+  Effect.gen(function* () {
+    yield* (yield* Ledger).notify({
+      ...(projectId === null ? {} : { projectId: projectId as ProjectId }),
+      aggregateType: 'preset',
+      aggregateId: id,
+      aggregateRevision: 1,
+    })
+  })
+
+/**
  * Tunes a built-in preset as the person's own, from Settings or on their word to the coordinator or a lead: its lead and
  * reviewer (`agent/model`), their efforts, and its brief. Only what differs from the built-in is kept; nothing differing,
  * it is back to its default. The built-in itself stays as it is, naming no model.
@@ -171,11 +186,13 @@ export const tunePreset = (id: string, tuning: PresetTuning) =>
     }
     if (Object.keys(kept).length === 0) {
       yield* sql`DELETE FROM preset_tunings WHERE preset_id = ${preset.id}`
+      yield* presetChanged(preset.id, null)
       return preset
     }
     yield* sql`
       INSERT INTO preset_tunings ${sql.insert({ presetId: preset.id, parts: JSON.stringify(kept), updatedAt: yield* timestamp })}
       ON CONFLICT (preset_id) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at`
+    yield* presetChanged(preset.id, null)
     return tunedOf(preset, kept)
   })
 
@@ -186,6 +203,7 @@ export const resetPreset = (id: string) =>
     const preset = BUILT_IN.find((one) => one.id === id || one.name.toLowerCase() === id.trim().toLowerCase())
     if (preset === undefined) return yield* new NotFound({ kind: 'preset', id })
     yield* sql`DELETE FROM preset_tunings WHERE preset_id = ${preset.id}`
+    yield* presetChanged(preset.id, null)
     return preset
   })
 
@@ -245,6 +263,9 @@ export const editPreset = (input: {
       UPDATE presets SET name = ${name === '' ? 'Preset' : name}, parts = ${JSON.stringify(input.parts)}, project_id = ${projectId},
         updated_at = ${yield* timestamp}
       WHERE id = ${input.id}`
+    // Kept to a project or taken from one, the log it leaves hears it too.
+    yield* presetChanged(input.id, projectId)
+    if (row.projectId !== projectId) yield* presetChanged(input.id, row.projectId)
   })
 
 /**
@@ -360,7 +381,7 @@ export const savePreset = (input: {
     }
     const id = yield* newId(Ids.artifact)
     const at = yield* timestamp
-    yield* sql`
+    const [saved] = yield* sql<{ id: string }>`
       INSERT INTO presets ${sql.insert({
         id: `pst_${id.slice(4)}`,
         name,
@@ -370,7 +391,9 @@ export const savePreset = (input: {
         createdAt: at,
         updatedAt: at,
       })}
-      ON CONFLICT (coalesce(project_id, ''), lower(name)) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at`
+      ON CONFLICT (coalesce(project_id, ''), lower(name)) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at
+      RETURNING id`
+    if (saved !== undefined) yield* presetChanged(saved.id, input.projectId)
     // Kept from a task, its card, which may have offered it, says so.
     if (input.fromTaskId !== null) yield* touchCard(input.fromTaskId)
     return { name }
@@ -399,8 +422,10 @@ export const partsOfTask = (taskId: string) =>
 export const removePreset = (id: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [from] = yield* sql<{ fromTaskId: string | null }>`SELECT from_task_id FROM presets WHERE id = ${id} AND builtin = 0`
+    const [from] = yield* sql<{ fromTaskId: string | null; projectId: string | null }>`
+      SELECT from_task_id, project_id FROM presets WHERE id = ${id} AND builtin = 0`
     yield* sql`DELETE FROM presets WHERE id = ${id} AND builtin = 0`
+    if (from !== undefined) yield* presetChanged(id, from.projectId)
     // Kept from a task's offer, its card offers it again.
     if (from?.fromTaskId != null) yield* touchCard(from.fromTaskId)
   })

@@ -440,10 +440,5 @@ export const HomeApi = RpcGroup.make(
    * asked for, and of a thread's items those of the threads named, which a client puts in what it holds rather than read
    * again; a kind it doesn't know is passed over. A client that asks for none is sent none.
    */
-  stream(
-    'Watch',
-    { deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted) },
-    HeardEvent,
-    { socket: true },
-  ),
+  stream('Watch', { deltas: Schema.optional(Schema.Boolean), objects: Schema.optional(ObjectsWanted) }, HeardEvent, { socket: true }),
 ).middleware(ClientAuthority)

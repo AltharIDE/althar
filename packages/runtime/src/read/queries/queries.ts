@@ -171,7 +171,7 @@ export class Queries extends Context.Service<
       const items = itemReads(kit, cards)
       const home = homeReads(kit, cards)
       // What the feed sends a watch that asks for objects: the cards as the watcher works them out, and what reads make.
-      const objects = objectReads(kit, cards, items, home)
+      const objects = objectReads(kit, cards, { shown: items.shown, projectListed: home.projectListed })
       yield* watchCards(kit, cards, objects)
 
       // The coordinator's list_tasks and read_task say how each task's pull request stands, from the same reads as the card.
