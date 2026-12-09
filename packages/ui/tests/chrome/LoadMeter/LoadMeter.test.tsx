@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { heldSteps, percent } from '../../../src/chrome/LoadMeter/load'
 import { LoadMeter } from '../../../src/chrome/LoadMeter/LoadMeter'
+import { LoadPeek } from '../../../src/chrome/LoadMeter/LoadPeek'
 import { LOAD_IDLE } from '../../../src/fixtures/home/load'
 
 /* How many of the CPU meter's steps are lit, Althar's part and the rest. */
@@ -41,5 +42,24 @@ describe('the load meter', () => {
 
   it('rounds a share to a whole percent, within 0 to 100', () => {
     expect([percent(-0.1), percent(0.555), percent(2)]).toEqual([0, 56, 100])
+  })
+})
+
+describe('a worker in the load peek', () => {
+  it('says an update waits there, alone when idle and after its count while tasks run', () => {
+    const peek = render(
+      <LoadPeek
+        load={LOAD_IDLE}
+        agents={null}
+        workers={[
+          { id: 'w1', name: 'hermes-box', state: 'free', agents: { running: 0, atOnce: 3 }, updateNext: true },
+          { id: 'w2', name: 'athena', state: 'working', agents: { running: 2, atOnce: 3 }, updateNext: true },
+          { id: 'w3', name: 'build-box', state: 'free', agents: { running: 0, atOnce: 3 } },
+        ]}
+      />,
+    )
+    expect(peek.getByText('Update next')).toBeTruthy()
+    expect(peek.getByText('2 of 3 · Update next')).toBeTruthy()
+    expect(peek.getByText('Free')).toBeTruthy()
   })
 })

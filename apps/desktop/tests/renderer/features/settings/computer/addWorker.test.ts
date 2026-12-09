@@ -206,6 +206,21 @@ describe('a worker, as the window lists it', () => {
     expect(loadWorkerOf({ ...updating, connected: false }).state).toBe('offline')
     expect(loadWorkerOf(updating)).not.toHaveProperty('agents')
     expect(loadWorkerOf({ ...worker, capacity: { ...capacity, freeDiskMib: 0 } }).state).toBe('full')
+    // An update asked for or waiting on its tasks: it says so, idle or at work, and keeps its count.
+    const pending = { ...worker, atOnce, update: { state: 'waiting' } } as const
+    expect(loadWorkerOf({ ...pending, activity: 'idle', busy: true })).toMatchObject({
+      state: 'free',
+      updateNext: true,
+      agents: { running: 0, atOnce: 3 },
+    })
+    expect(loadWorkerOf({ ...pending, activity: 'working', tasks: [task], task })).toMatchObject({
+      state: 'working',
+      updateNext: true,
+      agents: { running: 1, atOnce: 3 },
+    })
+    expect(loadWorkerOf({ ...pending, update: { state: 'asked' }, activity: 'idle' })).toMatchObject({ updateNext: true })
+    expect(loadWorkerOf({ ...worker, atOnce, activity: 'idle' })).not.toHaveProperty('updateNext')
+    expect(loadWorkerOf({ ...pending, connected: false })).not.toHaveProperty('updateNext')
     // Offline: since when it left, where the home says.
     const now = new Date('2026-12-01T12:00:00Z')
     const left = { ...worker, connected: false, seen: { connectedAt: '2026-12-01T09:00:00Z', leftAt: '2026-12-01T11:48:00Z' } }

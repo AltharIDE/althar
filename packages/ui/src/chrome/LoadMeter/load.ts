@@ -102,6 +102,8 @@ export interface LoadWorker {
   away?: string
   /** Not ready: why, in words (Claude Code couldn’t start). */
   why?: string
+  /** An update waits to start there, once its tasks are done: it takes no new task meanwhile. */
+  updateNext?: true
 }
 
 /** Fewer than the number may work for now, and why; null while as many may as it says. */
