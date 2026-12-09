@@ -4417,7 +4417,14 @@ describe('the skills page', () => {
   it.live('puts a connection, an agent’s account, a skill and a setting of no project on the home’s log alone', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, grant, store: record } = yield* connected({ skills: yield* Effect.promise(store) })
+        const {
+          client,
+          grant,
+          store: record,
+        } = yield* connected({
+          skills: yield* Effect.promise(store),
+          connectors: fakeConnectors({ github: makeFakeService() }),
+        })
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
         yield* client.ConnectToken({ commandId: commandId(), product: 'github', webUrl: HOST, token: 'ghp_x' })
         yield* client.AddAccount({ commandId: commandId(), agentId: 'codex', name: 'work' })

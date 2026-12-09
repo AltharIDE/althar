@@ -85,6 +85,8 @@ type Told = readonly ['changed', string, number, string] | readonly ['restart', 
 /**
  * What a watch hears, from now until the test ends: the next `n` changes of the test's own making (made by `changeOf`, or
  * a project's own) and logs to read again, as they come; and the place it last heard in each log, as a client keeps it.
+ * Not a project's calls, which the card watcher says on its log as its first change of no task comes (`card`), when it
+ * comes to it.
  */
 const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
   Effect.gen(function* () {
@@ -94,7 +96,7 @@ const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
       Stream.runForEach(stream, (event) => {
         if (event._tag === 'Changed') {
           kept.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
-          return /^(x_|proj_)/.test(event.aggregateId)
+          return /^(x_|proj_)/.test(event.aggregateId) && event.aggregateType !== 'card'
             ? Queue.offer(heard, ['changed', event.log, event.sequence, event.aggregateId])
             : Effect.void
         }
@@ -739,26 +741,31 @@ describe('the authenticated private API', () => {
       const api = yield* overSocket
       const { positions } = yield* api.ListProjects()
       assert.isDefined(positions)
+      const home = (yield* api.GetConnectionInfo({})).identity.homeId
       const watching = yield* hearing(api.WatchFrom({ positions }))
+      // Once it hears a change of the home's, the watch is open.
+      yield* changeOf(undefined, 'x_0')
+      assert.deepStrictEqual(yield* watching.next(1), [['changed', home, placesOf(positions)(home) + 1, 'x_0']])
       const c = yield* project('Gamma')
       yield* changeOf(c, c, 'project')
       yield* changeOf(c, 'x_1')
-      // Its own log alone: the client learns of the project there.
-      assert.deepStrictEqual(yield* watching.next(2), [
-        ['changed', c, 1, c],
-        ['changed', c, 2, 'x_1'],
-      ])
+      // Its own log alone, from its start: the client learns of the project there.
+      const [made, then] = yield* watching.next(2)
+      assert.deepStrictEqual(made, ['changed', c, 1, c])
+      assert.deepStrictEqual([then?.[0], then?.[1], then?.[3]], ['changed', c, 'x_1'])
       // A client that stood before it was made, coming back, holds no place in it: it is told to read it, from where it
-      // stands, and it goes on from there; a project with no change yet comes from its start.
+      // stands, and it goes on from there, the home's log from its place; a project with no change yet comes from its start.
       const d = yield* project('Delta')
       const back = yield* hearing(api.WatchFrom({ positions }))
-      assert.deepStrictEqual(yield* back.next(1), [['restart', c, 'unheld', 2]])
+      const [told] = yield* back.next(1)
+      assert.deepStrictEqual(told?.slice(0, 3), ['restart', c, 'unheld'])
       yield* changeOf(c, 'x_2')
       yield* changeOf(d, 'x_3')
-      assert.deepStrictEqual(yield* back.next(2), [
-        ['changed', c, 3, 'x_2'],
-        ['changed', d, 1, 'x_3'],
-      ])
+      const [missed, onC, onD] = yield* back.next(3)
+      assert.deepStrictEqual(missed, ['changed', home, placesOf(positions)(home) + 1, 'x_0'])
+      assert.deepStrictEqual([onC?.[1], onC?.[3]], [c, 'x_2'])
+      assert.isAbove(Number(onC?.[2]), Number(told?.[3]))
+      assert.deepStrictEqual(onD, ['changed', d, 1, 'x_3'])
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
