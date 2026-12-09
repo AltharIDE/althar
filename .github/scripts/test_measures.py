@@ -194,6 +194,7 @@ class Counts(unittest.TestCase):
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
+            'desktop-kinds-decided-by-hand': 0,
             'client-decisions-by-words': 0,
             'runtime-unnamed-forks': 2,
             'runtime-live-listeners': 3,
@@ -223,6 +224,20 @@ class Counts(unittest.TestCase):
                     "// oxlint-disable-next-line althar/layers -- not a press"]),
                 'apps/desktop/src/renderer/features/board/Lane.test.tsx': "// oxlint-disable-next-line althar/press-at-once -- a test's"}
         self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-presses-that-wait'], 2)
+
+    def test_counts_the_window_deciding_by_a_changes_kind(self):
+        tree = {'apps/desktop/src/renderer/features/board/useBoard.ts': "\n".join([
+                    "if (change.aggregateType === 'thread') return",
+                    "const other = 'task' !== event?.aggregateType",
+                    "if (KINDS.has(change.aggregateType)) refresh()",
+                    "switch (change.aggregateType) {",
+                    # Not decisions: a kind read, named or passed on.
+                    "const { aggregateType } = change",
+                    "send({ aggregateType: 'task', id })",
+                    "return touches(change)"]),
+                'apps/desktop/src/renderer/features/board/useBoard.test.ts': "expect(change.aggregateType === 'task').toBe(true)",
+                'apps/desktop/src/renderer/features/board/Lane.stories.tsx': "if (change.aggregateType === 'task') return"}
+        self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-kinds-decided-by-hand'], 4)
 
     def test_counts_where_the_fake_agent_reads_althars_words(self):
         self.assertEqual(Tree({**RUNTIME, **FAKE}).count()['fake-agent-reads'], 3)
