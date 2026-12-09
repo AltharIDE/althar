@@ -105,15 +105,18 @@ export interface PermissionDecision {
   readonly decidedBy?: 'coordinator' | 'rules'
 }
 
-/** What an agent is told when a request was refused and its provider could not say who by or why. */
-export const refusalSaid = (title: string, decided: PermissionDecision): string => {
+/** A refusal, who by and why, as it is said: `refusalSaid` to the agent, alone where the person reads why a turn stopped. */
+export const refusalLine = (title: string, decided: PermissionDecision): string => {
   const why = decided.reason === undefined || decided.reason === '' ? '' : `: ${decided.reason.replace(/\.$/, '')}`
   return decided.decidedBy === 'rules'
-    ? `Althar's rules refused this (${title})${why}. Carry on without it.`
+    ? `Althar's rules refused this (${title})${why}.`
     : decided.decidedBy === 'coordinator'
-      ? `${title} was not allowed by the coordinator${why}. Carry on without it.`
-      : `The person declined ${title}${why}. Carry on without it.`
+      ? `${title} was not allowed by the coordinator${why}.`
+      : `The person declined ${title}${why}.`
 }
+
+/** What an agent is told when a request was refused and its provider could not say who by or why. */
+export const refusalSaid = (title: string, decided: PermissionDecision): string => `${refusalLine(title, decided)} Carry on without it.`
 
 /** What was sent back for a decision: an option (and how far it reaches), or a cancelled request. */
 export interface PermissionAnswer {
@@ -131,9 +134,10 @@ const NO_MEANINGS: PermissionMeanings = { rejectAndContinue: [], rejectAndStop: 
  * Althar.
  * - Allow: an option for this action; failing that, one for the rest of the
  *   turn; failing that, the request is cancelled.
- * - Reject: an option that skips the action and carries on; failing that, one
- *   that stops the turn; failing that, the request is cancelled, which also
- *   stops it.
+ * - Reject: an option that skips the action and carries on, the one the
+ *   agent's entry says it takes (`carryOn`) where none is offered; failing
+ *   that, one that stops the turn; failing that, the request is cancelled,
+ *   which also stops it.
  */
 export const answerFor = (
   options: ReadonlyArray<PermissionOption>,
@@ -152,7 +156,10 @@ export const answerFor = (
   const stops = (option: PermissionOption) => meanings.rejectAndStop.includes(option.optionId)
   const rejections = options.filter((option) => option.kind === 'reject_once')
   const carriesOn =
-    rejections.find((option) => meanings.rejectAndContinue.includes(option.optionId)) ?? rejections.find((option) => !stops(option))
+    rejections.find((option) => meanings.rejectAndContinue.includes(option.optionId)) ??
+    rejections.find((option) => !stops(option)) ??
+    // The one it takes, offered or not, before one that would end its turn.
+    (meanings.carryOn === undefined ? undefined : { optionId: meanings.carryOn, name: meanings.carryOn, kind: 'reject_once' as const })
   const stopping = rejections.find(stops)
   const chosen = carriesOn ?? stopping
   return chosen === undefined
@@ -425,6 +432,8 @@ interface Turn {
   /** A stopping rejection or coordinator denial to explain at the next turn boundary. */
   resumeWith: string | undefined
   refusedBecause: string | undefined
+  /** The last refusal, as the person reads it: why the turn ended, where the agent ended it on one. */
+  refusal: string | undefined
   /** A rejection that stopped the turn was among those explained. */
   stoppedByRefusal: boolean
   resumes: number
@@ -446,6 +455,8 @@ type Inbound =
       readonly event: SessionEvent
       readonly resumeWith?: string
       readonly refusedBecause?: string
+      /** The refusal as the person reads it. */
+      readonly refusal?: string
       readonly stops?: boolean
     }
   | { readonly _tag: 'Stopped'; readonly response: acp.PromptResponse }
@@ -531,7 +542,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           _tag: 'Event',
           event: { _tag: 'PermissionAnswered', toolCallId: request.toolCallId, decision, ...chosen },
           ...(explain ? { resumeWith: refusalSaid(request.title, decided), stops: chosen.stopsTurn } : {}),
-          ...(decision === 'reject' ? { refusedBecause: refusalSaid(request.title, decided) } : {}),
+          ...(decision === 'reject'
+            ? { refusedBecause: refusalSaid(request.title, decided), refusal: refusalLine(request.title, decided) }
+            : {}),
         })
         return chosen.optionId === null
           ? CANCELLED
@@ -1061,6 +1074,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           Effect.flatMap(Ref.get(state.current), (turn) => {
             if (!Option.isSome(turn)) return Effect.asVoid(PubSub.publish(state.between, event))
             if (event._tag === 'AgentMessage') turn.value.spoke = true
+            // A tool call done since it was carried on past a refusal: at work, as an action allowed says (below).
+            if (event._tag === 'ToolCallUpdate' && event.status === 'completed') turn.value.resumes = 0
             return Effect.asVoid(Queue.offer(turn.value.queue, event))
           })
 
@@ -1155,6 +1170,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                   stopReason: response.stopReason,
                   ...(usage === undefined ? {} : { usage }),
                   ...(turn.failure === undefined ? {} : { failure: turn.failure }),
+                  // Cut short with no stop of Althar's: the agent's own end, on the refusal it ended on where there was one.
+                  ...(response.stopReason === 'cancelled' && !turn.cancelled
+                    ? { stoppedItself: turn.refusal === undefined ? {} : { refused: turn.refusal } }
+                    : {}),
                 })
                 yield* Queue.end(turn.queue)
               }),
@@ -1173,6 +1192,11 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                   return
                 case 'Event':
                   if (turn !== undefined && inbound.refusedBecause !== undefined) turn.refusedBecause = inbound.refusedBecause
+                  if (turn !== undefined && inbound.refusal !== undefined) turn.refusal = inbound.refusal
+                  // Allowed something since it was last carried on past a refusal, it is at work: what it is carried on past
+                  // counts afresh, so only a run of refusals with nothing done between leaves its turn stopped.
+                  if (turn !== undefined && inbound.event._tag === 'PermissionAnswered' && inbound.event.decision === 'allow')
+                    turn.resumes = 0
                   if (turn !== undefined && inbound.event._tag === 'PermissionAnswered' && inbound.event.decision === 'reject')
                     turn.refused = true
                   if (turn !== undefined && inbound.resumeWith !== undefined) {
@@ -1214,6 +1238,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                 done: yield* Deferred.make<void>(),
                 resumeWith: undefined,
                 refusedBecause: undefined,
+                refusal: undefined,
                 stoppedByRefusal: false,
                 resumes: 0,
                 cancelled: false,

@@ -12,6 +12,8 @@ import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { script } from '@althar/provider-adapters/testing'
+
 import { callTool, notices, repository, runtime, toolDescriptions, turns, until, withWork } from '../../support/support'
 
 /*
@@ -60,7 +62,10 @@ const stuckCall = (taskId: string) =>
         SELECT id, payload FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' AND state = 'open'`,
       (rows) => rows.length === 1,
     )
-    return { id: call?.id ?? '', ...(JSON.parse(call?.payload ?? '{}') as { step: string; why: string; detail: string | null }) }
+    return {
+      id: call?.id ?? '',
+      ...(JSON.parse(call?.payload ?? '{}') as { step: string; why: string; detail: string | null; agentId: string | null }),
+    }
   })
 
 /** The steps the task's plan has admitted, and where each stands. */
@@ -194,7 +199,7 @@ describe('a lead waiting on the person', () => {
         Effect.map(sessions.running(thread?.id ?? ''), (running) => Option.exists(running, (one) => one.turnRunning)),
         (running) => running,
       )
-      yield* sessions.interrupt(thread?.id ?? '')
+      yield* sessions.interrupt(thread?.id ?? '', 'person')
       const said = yield* until(notices(task.threadId), (all) =>
         all.some((notice) => notice.title?.includes('The review stopped: you interrupted it') === true),
       )
@@ -202,8 +207,27 @@ describe('a lead waiting on the person', () => {
         said.map((notice) => notice.title),
         'The review stopped: you interrupted it. It waits for you to start it again.',
       )
+      // Reviewed again on its own reviewer, from its card.
+      const call = yield* stuckCall(task.taskId)
+      assert.deepStrictEqual([call.step, call.why, call.detail, call.agentId], ['review', 'session_ended', 'You interrupted it.', 'codex'])
     }).pipe(Effect.provide(withQueries())),
   )
+
+  it.live('says the reviewer ended its own turn, never that the person interrupted it, and offers to review again', () => {
+    // As Codex ends its turn on its `cancel`: nobody stopped it (9 Dec, "ive not interrupted shit").
+    const reviewer = script({ reviewer: [[{ uses: 'Read packages/runtime/src/workflow/runs/runs.ts' }, { end: 'cancelled' }]] })
+    return Effect.gen(function* () {
+      const task = yield* planned('Build it. [lead:finish] [lead:edit]')
+      const call = yield* stuckCall(task.taskId)
+      assert.deepStrictEqual(
+        [call.step, call.why, call.detail, call.agentId],
+        ['review', 'session_ended', 'The reviewer ended its turn itself, before it reported.', 'codex'],
+      )
+      const said = (yield* notices(task.threadId)).map((notice) => notice.title ?? '')
+      assert.include(said, 'The review stopped: the reviewer ended its turn itself. It waits for you to start it again.')
+      assert.isFalse(said.some((title) => title.includes('interrupted')))
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { script: reviewer } } })))
+  })
 
   it.live('says the review stopped when another agent takes it over, rather than vanishing', () =>
     Effect.gen(function* () {

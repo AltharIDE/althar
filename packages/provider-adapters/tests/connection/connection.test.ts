@@ -21,14 +21,19 @@ import {
   scenarios,
   WHY,
 } from '../../src/testing'
+import { agents } from '../../src/registry/registry'
 import { type ContractSubject, type Decide, text, withConnection } from '../contract'
+
+// An agent with no refusal that carries its turn on beyond those it offers, so a refusal of its file edit stops its turn
+// and Althar resumes it.
+const { carryOn: _carryOn, ...stopsWhereOffered } = codexLikeMeanings
 
 const fake: ContractSubject = {
   name: 'fake agent',
   transport: () => ({ _tag: 'InProcess', agent: fakeAgent() }),
   cwd: '/tmp',
   modes: { ask: 'ask', readOnly: 'read-only' },
-  permissions: codexLikeMeanings,
+  permissions: stopsWhereOffered,
   model: { optionId: 'model', switchTo: 'large' },
   prompts: { short: scenarios.hello, long: scenarios.slow, command: scenarios.commandChoices, question: scenarios.questions },
   asks: 'form',
@@ -580,6 +585,24 @@ describe('AgentConnection', () => {
         assert.strictEqual(text(events), 'chosen=cancelcarrying on without it')
         assert.strictEqual(stopReason(events), 'end_turn')
       }),
+    )
+
+    // On 9 Dec Codex offered only its `cancel` for a reviewer's `sed`; taking it ended the review, said to be the person's.
+    it.live('refuses with the refusal its entry says carries the turn on, where the agent offers only one that stops it', () =>
+      withConnection(
+        { ...fake, permissions: codexLikeMeanings },
+        (connection) =>
+          Effect.gen(function* () {
+            const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+            const events = yield* Stream.runCollect(session.prompt(scenarios.fileEdit))
+            assert.deepInclude(find(events, 'PermissionAnswered')[0], { optionId: 'decline', stopsTurn: false })
+            // The agent carried on itself: nothing ended its turn, so Althar never had to start it again.
+            assert.lengthOf(find(events, 'Resumed'), 0)
+            assert.strictEqual(text(events), 'chosen=decline')
+            assert.strictEqual(stopReason(events), 'end_turn')
+          }),
+        () => Effect.succeed({ decision: 'reject', reason: 'not now' }),
+      ),
     )
 
     for (const scenario of [scenarios.commandChoices, scenarios.fileEdit])
@@ -1384,6 +1407,21 @@ describe('answerFor', () => {
       scope: 'once',
       stopsTurn: false,
     })
+  })
+
+  it("refuses Codex's command and file change as its entry says carries the turn on, where Codex offers only its cancel", () => {
+    // As Codex 0.169 asks through codex-acp 2.13.0 for most commands (9 Dec: a refused `sed` ended a review this way).
+    const codexRule = [
+      option('allow_once', 'allow_once'),
+      option('accept_execpolicy_amendment', 'allow_always'),
+      option('cancel', 'reject_once'),
+    ]
+    for (const options of [codexRule, codexEdit])
+      assert.deepStrictEqual(answerFor(options, 'reject', agents.codex.permissions), {
+        optionId: 'decline',
+        scope: 'once',
+        stopsTurn: false,
+      })
   })
 
   it('stops the turn when that is the only rejection on offer', () => {

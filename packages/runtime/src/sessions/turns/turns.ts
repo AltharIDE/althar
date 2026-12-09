@@ -1087,6 +1087,17 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         ...(errorClass === undefined ? {} : { errorClass }),
         ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
         ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
+        // Who stopped it: the person's own stop, the agent ending its turn itself (on a refusal, say), else Althar's.
+        ...(state !== 'interrupted'
+          ? {}
+          : running.stoppedByPerson
+            ? { stoppedBy: 'person' as const }
+            : !prevented && ended?.stoppedItself !== undefined
+              ? {
+                  stoppedBy: 'agent' as const,
+                  ...(ended.stoppedItself.refused === undefined ? {} : { refused: ended.stoppedItself.refused }),
+                }
+              : { stoppedBy: 'althar' as const }),
       }
       // What the turn did to its agent's context is in its thread before the turn reads as over, so one that reads the
       // thread once it is over reads that too: its compaction's line, settled and saying how far it took the context, or one

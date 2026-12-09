@@ -87,6 +87,14 @@ const READS: Readonly<Record<string, Flags | 'any' | 'git' | 'find' | 'sed' | 'e
   true: 'any',
   cd: 'any',
   seq: 'any',
+  // What a file holds, as a sum or against another, only looks.
+  cmp: 'any',
+  shasum: 'any',
+  sha1sum: 'any',
+  sha256sum: 'any',
+  md5: 'any',
+  md5sum: 'any',
+  cksum: 'any',
   test: 'test',
   '[': 'test',
   '[[': 'test',
@@ -281,20 +289,32 @@ const TRUSTED_READS: Readonly<Record<string, Flags | 'any'>> = {
 }
 
 /**
- * `git tag`'s flags that only list, for a trusted reader: with `-l`, or one
- * that implies it, its other words are patterns. Not `-v`, which runs gpg,
- * nor any that makes a tag.
+ * The flags of `git tag` and `git branch` that only list, or lay out the list; with `-l`, or one that implies it, their
+ * other words are patterns. Not `git tag -v`, which runs gpg, nor any that makes, moves or removes one.
  */
-const GIT_TAG_LISTS =
-  /^(-l|--list|-n\d*|--sort(=.*)?|--format(=.*)?|--points-at(=.*)?|--contains(=.*)?|--no-contains(=.*)?|--merged(=.*)?|--no-merged(=.*)?|--column(=.*)?|--no-column|-i|--ignore-case|--omit-empty|--color(=.*)?)$/
-
-const GIT_TAG_IMPLIES_LIST = /^(-l|--list|-n\d*|--points-at(=.*)?|--contains(=.*)?|--no-contains(=.*)?|--merged(=.*)?|--no-merged(=.*)?)$/
+const GIT_LISTINGS = {
+  tag: {
+    lists:
+      /^(-l|--list|-n\d*|--sort(=.*)?|--format(=.*)?|--points-at(=.*)?|--contains(=.*)?|--no-contains(=.*)?|--merged(=.*)?|--no-merged(=.*)?|--column(=.*)?|--no-column|-i|--ignore-case|--omit-empty|--color(=.*)?)$/,
+    implies: /^(-l|--list|-n\d*|--points-at(=.*)?|--contains(=.*)?|--no-contains(=.*)?|--merged(=.*)?|--no-merged(=.*)?)$/,
+    changes: '`git tag {flag}` makes, removes or verifies a tag',
+    named: '`git tag` with a name makes a tag; list them with `git tag -l` and a pattern',
+  },
+  branch: {
+    lists:
+      /^(-a|--all|-r|--remotes|-v|-vv|--verbose|-l|--list|--show-current|--contains(=.*)?|--no-contains(=.*)?|--merged(=.*)?|--no-merged(=.*)?|--points-at(=.*)?|--sort(=.*)?|--format(=.*)?|--column(=.*)?|--no-column|-i|--ignore-case|--omit-empty|--color(=.*)?|--no-color|--abbrev(=.*)?|--no-abbrev)$/,
+    implies: /^(-l|--list|--points-at(=.*)?|--contains(=.*)?|--no-contains(=.*)?|--merged(=.*)?|--no-merged(=.*)?)$/,
+    changes: '`git branch {flag}` makes, moves or removes a branch',
+    named: '`git branch` with a name makes a branch; list them with `git branch --list` and a pattern',
+  },
+} as const
 
 /** The flags whose value is the next word, where it isn't joined with `=`. */
-const GIT_TAG_WITH_VALUE = /^(--sort|--format|--points-at)$/
+const GIT_LISTING_WITH_VALUE = /^(--sort|--format|--points-at)$/
 
-/** Why a trusted reader's `git tag` would make or remove a tag, or verify one, or nothing when it only lists. */
-const gitTagReason = (args: ReadonlyArray<string>): string | undefined => {
+/** Why a `git tag` or `git branch` would make, move or remove one, or verify a tag, or nothing when it only lists. */
+const gitListingReason = (subcommand: 'tag' | 'branch', args: ReadonlyArray<string>): string | undefined => {
+  const listing = GIT_LISTINGS[subcommand]
   let operands = 0
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
@@ -303,15 +323,13 @@ const gitTagReason = (args: ReadonlyArray<string>): string | undefined => {
       break
     }
     if (arg.startsWith('-')) {
-      if (!GIT_TAG_LISTS.test(arg)) return `\`git tag ${arg}\` makes, removes or verifies a tag, and this role only reads.`
-      if (GIT_TAG_WITH_VALUE.test(arg)) index += 1
+      if (!listing.lists.test(arg)) return `${listing.changes.replace('{flag}', arg)}, and this role only reads.`
+      if (GIT_LISTING_WITH_VALUE.test(arg)) index += 1
       continue
     }
     operands += 1
   }
-  return operands === 0 || args.some((arg) => GIT_TAG_IMPLIES_LIST.test(arg))
-    ? undefined
-    : '`git tag` with a name makes a tag; list them with `git tag -l` and a pattern, as this role only reads.'
+  return operands === 0 || args.some((arg) => listing.implies.test(arg)) ? undefined : `${listing.named}, as this role only reads.`
 }
 
 /** Why a command's flags go beyond what a reader may use, or nothing when they don't. */
@@ -399,8 +417,85 @@ const FIND_LOOKS = new Set([
   '-s',
 ])
 
-/** A `sed` script that only prints lines: `1,40p`, `$p`, `/re/p`, `12,+8p`. Anything else (`w`, `e`, `r`) is refused. */
-const SED_PRINTS = /^((\d+|\$|\/[^/]*\/)(,(\d+|\$|\/[^/]*\/|[+~]\d+))?)?p$/
+/** The `sed` commands that only print or move on: a line (`p`, `l`), its number (`=`), the next (`n`), or stop (`q`). */
+const SED_PRINT_COMMANDS = new Set(['p', 'l', '=', 'n', 'q', 'Q'])
+
+/**
+ * Whether a `sed` script only prints lines, however many and wherever: `1,40p`, `$p`, `/re/,/^## /p`, `12,+8p`,
+ * `1850,1885p;2035,2060p`, `455,535{=;p;}`. Any other command (`w`, `e`, `r`, `s`, which can write or run one) refuses it.
+ */
+const sedPrintsOnly = (script: string): boolean => {
+  let at = 0
+  let depth = 0
+  let commands = 0
+  const digits = () => {
+    const from = at
+    while (/\d/.test(script[at] ?? '')) at += 1
+    return at > from
+  }
+  const address = (): boolean => {
+    const char = script[at]
+    if (char === '$') at += 1
+    else if (char !== undefined && /\d/.test(char)) {
+      digits()
+      if (script[at] === '~') {
+        at += 1
+        if (!digits()) return false
+      }
+    } else if (char === '/') {
+      at += 1
+      while (at < script.length && script[at] !== '/') {
+        if (script[at] === '\n') return false
+        at += script[at] === '\\' ? 2 : 1
+      }
+      if (script[at] !== '/') return false
+      at += 1
+      while (script[at] === 'I' || script[at] === 'M') at += 1
+    }
+    return true
+  }
+  const spaces = () => {
+    while (script[at] === ' ' || script[at] === '\t') at += 1
+  }
+  while (at < script.length) {
+    spaces()
+    const char = script[at]
+    if (char === undefined) break
+    if (char === ';' || char === '\n') {
+      at += 1
+      continue
+    }
+    if (char === '}') {
+      if ((depth -= 1) < 0) return false
+      at += 1
+      continue
+    }
+    if (!address()) return false
+    if (script[at] === ',') {
+      at += 1
+      if (script[at] === '+' || script[at] === '~') {
+        at += 1
+        if (!digits()) return false
+      } else if (!address()) return false
+    }
+    spaces()
+    if (script[at] === '!') at += 1
+    spaces()
+    const command = script[at]
+    if (command === '{') {
+      depth += 1
+      at += 1
+      continue
+    }
+    if (command === undefined || !SED_PRINT_COMMANDS.has(command)) return false
+    at += 1
+    commands += 1
+    if (command === 'q' || command === 'Q') digits()
+    spaces()
+    if (at < script.length && !/[;\n}]/.test(script[at]!)) return false
+  }
+  return depth === 0 && commands > 0
+}
 
 /**
  * The shell's own commands that set a variable, an alias or a function, or
@@ -536,48 +631,20 @@ const GIT_LOOKS = new Set([
   'name-rev',
   'for-each-ref',
   'count-objects',
+  'diff-tree',
+  'diff-index',
+  'diff-files',
+  'range-diff',
+  'cherry',
+  'show-branch',
+  'check-ignore',
+  'check-attr',
+  // It writes the merge's objects, which no ref names, and no ref: the repository reads as it did.
+  'merge-tree',
 ])
 
-/** Subcommands that only look when they only list: `git branch -a`, not `git branch -D old`. */
-const GIT_LISTS = new Set(['branch', 'tag', 'remote'])
-
-const GIT_LIST_FLAGS = new Set([
-  '-a',
-  '-r',
-  '-v',
-  '-vv',
-  '-l',
-  '--list',
-  '--all',
-  '--remotes',
-  '--show-current',
-  '--verbose',
-  '--contains',
-  '--merged',
-  '--no-merged',
-])
-
-/** How a listing is laid out, which takes a value: `--format=%(refname:short)`, `--sort -committerdate`. */
-const GIT_LIST_LAYOUT = /^(--format|--sort|--points-at|--column)(=.*)?$/
-
-/**
- * Whether `git branch`, `tag` or `remote` only lists: every word a flag that
- * lists, or, for `git branch`, lays out the list, and the values those take.
- * A trusted reader's `git tag` is read more closely (`gitTagReason`).
- */
-const onlyLists = (subcommand: string, args: ReadonlyArray<string>): boolean => {
-  const laidOut = subcommand === 'branch'
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    // `show` is a subcommand of `git remote`'s; to `git branch` or `git tag` it is the name of one to make.
-    if (GIT_LIST_FLAGS.has(arg) || (arg === 'show' && subcommand === 'remote')) continue
-    if (!laidOut) return false
-    if (arg === '--no-column' || arg === '-i' || arg === '--ignore-case' || arg === '--omit-empty') continue
-    if (!GIT_LIST_LAYOUT.test(arg)) return false
-    if (!arg.includes('=') && arg !== '--column') index += 1
-  }
-  return true
-}
+/** Whether `git remote` only lists its remotes: `git remote -v`, `git remote show`, not `git remote add`. */
+const remoteLists = (args: ReadonlyArray<string>): boolean => args.every((arg) => arg === '-v' || arg === '--verbose' || arg === 'show')
 
 /**
  * How far a reader is trusted: not at all, as a review's lead; `true`, as the
@@ -622,8 +689,11 @@ const gitReason = (words: ReadonlyArray<string>, trusted: Trust): string | undef
   const flag = call.args.find((arg) => GIT_FLAG_WRITES.test(arg))
   if (flag !== undefined) return `\`git ${call.subcommand} ${flag}\` writes a file or runs a program, and this role only reads.`
   if (GIT_LOOKS.has(call.subcommand)) return undefined
-  if (GIT_LISTS.has(call.subcommand) && onlyLists(call.subcommand, call.args)) return undefined
-  if (trusted && call.subcommand === 'tag') return gitTagReason(call.args)
+  if (call.subcommand === 'tag' || call.subcommand === 'branch') return gitListingReason(call.subcommand, call.args)
+  if (call.subcommand === 'remote' && remoteLists(call.args)) return undefined
+  // Its list of worktrees, and of submodules, only looks.
+  if ((call.subcommand === 'worktree' && call.args[0] === 'list') || (call.subcommand === 'submodule' && call.args[0] === 'status'))
+    return undefined
   // Its sandbox keeps a fetch in its copy, from the mirror, whatever runs it: so it may fetch in a loop, as it may on a line of its own.
   if (trusted === 'contained' && call.subcommand === 'fetch') return gitFetchReason(call.args)
   // A stash or the reflog only looks when listed or shown: `git stash` alone stashes the lead's work.
@@ -847,6 +917,41 @@ const onlyNames = (word: string) => {
   if (!word.includes(NAMES)) return false
   const rest = word.replaceAll(NAMES, 'x')
   return !/[*?[$]/.test(rest) && !/\{[^{}]*(,|\.\.)[^{}]*\}/.test(rest)
+}
+
+/**
+ * A first character every name a glob or a brace keeps as it is, and that no flag starts with: what
+ * `packages/src/*.ts` or `../notes/{a,b}.md` expands to starts so too, so none of it can be a flag. A tilde becomes a
+ * folder, which starts with `/`.
+ */
+const KEPT_START = /^[A-Za-z0-9_./~@:,+]/
+
+/** The alternatives of the brace a word starts with, each with what follows the brace, or nothing where it starts with none. */
+const braceAlternatives = (word: string): ReadonlyArray<string> | undefined => {
+  if (!word.startsWith('{')) return undefined
+  let depth = 0
+  const cuts: Array<number> = []
+  for (let at = 0; at < word.length; at += 1) {
+    const char = word[at]!
+    if (char === '{') depth += 1
+    else if (char === ',' && depth === 1) cuts.push(at)
+    else if (char === '}' && (depth -= 1) === 0) {
+      const inner = word.slice(1, at)
+      const rest = word.slice(at + 1)
+      // A sequence, `{1..9}`: its ends say how each name starts.
+      if (cuts.length === 0) return inner.includes('..') ? inner.split('..').map((end) => end + rest) : undefined
+      const bounds = [0, ...cuts, at]
+      return bounds.slice(1).map((to, index) => word.slice(bounds[index]! + 1, to) + rest)
+    }
+  }
+  return undefined
+}
+
+/** Whether nothing the shell makes of a word, its globs and braces, can start with a dash: so a program never takes it for a flag. */
+const neverAFlag = (word: string, depth = 0): boolean => {
+  if (KEPT_START.test(word)) return true
+  const alternatives = depth < 4 ? braceAlternatives(word) : undefined
+  return alternatives !== undefined && alternatives.every((each) => neverAFlag(each, depth + 1))
 }
 
 /*
@@ -1214,7 +1319,7 @@ export const readerWordsReason = (words: ReadonlyArray<string>, trusted: Trust =
         const [script] = args.filter((arg) => !arg.startsWith('-'))
         if (flags.some((flag) => !['-n', '-E', '-r', '--quiet', '--silent'].includes(flag)))
           return '`sed` with those flags can edit files or run commands, and this role only reads.'
-        return script !== undefined && SED_PRINTS.test(script.replaceAll(' ', ''))
+        return script !== undefined && sedPrintsOnly(script)
           ? undefined
           : '`sed` may only print lines here, as in `sed -n 1,40p`, and this role only reads.'
       }
@@ -1310,7 +1415,15 @@ const readerCommandReason = (
       const ends = inner.indexOf('--')
       const at = [...expanded[index]!]
         .map((each) => movedTo.get(each)! - from)
-        .find((each) => each >= 1 && (ends === -1 || each < ends) && !REDIRECTS.includes(inner[each - 1]!) && !onlyNames(inner[each]!))
+        .find(
+          (each) =>
+            each >= 1 &&
+            (ends === -1 || each < ends) &&
+            !REDIRECTS.includes(inner[each - 1]!) &&
+            !onlyNames(inner[each]!) &&
+            // What a substitution printed is read below, wherever it stands in the word.
+            (SUBSTITUTED.test(inner[each]!) || !neverAFlag(inner[each]!)),
+        )
       // As `sed`'s script it is worse than a flag; digits alone are neither.
       if (at !== undefined && program === 'sed' && at === 1 + args.findIndex((arg) => !arg.startsWith('-')) && SUBSTITUTED.test(inner[at]!))
         return SED_OUTPUT

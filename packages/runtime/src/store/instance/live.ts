@@ -88,6 +88,13 @@ export type LiveEvent =
       readonly failure?: string
       /** Why the agent stopped, as it said: `max_tokens` when its output ran out, say. */
       readonly stopReason?: string
+      /**
+       * Who stopped a turn that was interrupted: the person, Althar for a reason it says itself (a message to read, a
+       * stall, a limit, another agent taking over), or the agent on its own, on `refused` where a refusal was why.
+       * None in what an older release owed.
+       */
+      readonly stoppedBy?: 'person' | 'althar' | 'agent'
+      readonly refused?: string
     }
   | {
       readonly _tag: 'AttentionNeeded'

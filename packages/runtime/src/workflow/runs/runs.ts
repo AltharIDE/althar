@@ -1965,8 +1965,9 @@ export class Runs extends Context.Service<
           // A turn the person interrupted is theirs to carry on; a round of work it left with nothing new goes back where it was.
           if (event._tag === 'TurnEnded' && event.state === 'interrupted') {
             // Another agent is taking the thread over: its own session ending says so, and the step carries on there.
-            const [ended] = yield* sql<{ sessionId: string | null }>`
-              SELECT provider_session_id AS sessionId FROM turn_deliveries WHERE id = ${event.turnId}`
+            const [ended] = yield* sql<{ sessionId: string | null; agentId: string | null }>`
+              SELECT d.provider_session_id AS sessionId, s.agent_id AS agentId FROM turn_deliveries d
+              LEFT JOIN provider_sessions s ON s.id = d.provider_session_id WHERE d.id = ${event.turnId}`
             const [newer] = yield* sql<{ id: string }>`
               SELECT id FROM provider_sessions WHERE thread_id = ${event.threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
             if (ended?.sessionId != null && newer !== undefined && newer.id !== ended.sessionId) return
@@ -1975,10 +1976,24 @@ export class Runs extends Context.Service<
               SELECT id FROM user_inputs WHERE thread_id = ${event.threadId} AND state = 'queued' LIMIT 1`
             if (on !== undefined && on.step === 'review') {
               if (waiting !== undefined) return
+              // Said to be the person's only where they stopped it (an older release's end says nobody, and was theirs): the
+              // reviewer ending its turn itself, on a refusal say, or Althar stopping it, is said as it was. Review again.
+              const stoppedBy = event.stoppedBy ?? 'person'
+              const why =
+                stoppedBy === 'person'
+                  ? { title: 'you interrupted it', detail: 'You interrupted it.' }
+                  : stoppedBy === 'agent'
+                    ? event.refused === undefined
+                      ? { title: 'the reviewer ended its turn itself', detail: 'The reviewer ended its turn itself, before it reported.' }
+                      : {
+                          title: 'the reviewer ended its turn itself after a refusal',
+                          detail: `The reviewer ended its turn itself after a refusal. ${event.refused}`,
+                        }
+                    : { title: 'Althar stopped its turn', detail: 'Althar stopped its turn before it reported.' }
               yield* addItem({ projectId: on.run.projectId, threadId: on.run.threadId }, 'notice', {
                 source: 'runtime',
                 severity: 'info',
-                title: 'The review stopped: you interrupted it. It waits for you to start it again.',
+                title: `The review stopped: ${why.title}. It waits for you to start it again.`,
               })
               yield* stuck(
                 on.run,
@@ -1986,8 +2001,8 @@ export class Runs extends Context.Service<
                 {
                   step: 'review',
                   why: 'session_ended',
-                  detail: 'You interrupted it.',
-                  agentId: null,
+                  detail: why.detail,
+                  agentId: ended?.agentId ?? null,
                   round: on.iteration,
                   open: 0,
                 },
