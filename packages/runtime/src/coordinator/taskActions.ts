@@ -538,7 +538,9 @@ export class TaskActions extends Context.Service<
                 return nothing(
                   `${task.slug} reviews a pull request: it settles once its draft is posted, which the person does, or discards, on its draft. To set it aside, keep it for later instead.`,
                 )
-              if (task.change === 1)
+              // A change that built nothing, no commits and no pull request, has nothing to merge: Done settles it as its card's
+              // does (Tasks.markDone), once its lead has finished. One that built something is done once it merges (DEV-328).
+              if (task.change === 1 && !(yield* changes.nothingBuilt(task.id).pipe(Effect.orElseSucceed(() => false))))
                 return nothing(
                   `${task.slug} is a change: it is done once its pull request merges. Merge it, or discard it to settle it without.`,
                 )

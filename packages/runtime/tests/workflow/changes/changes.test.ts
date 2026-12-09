@@ -20,6 +20,8 @@ import { words } from '../../../src/store/words/words'
 import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
+import { Queries } from '../../../src/read/queries/queries'
 import { taskShown } from '../../../src/store/artifacts/evidence'
 import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
@@ -301,7 +303,10 @@ describe('a task that ends in a pull request', () => {
       assert.isNull(ready?.change)
       assert.lengthOf(github.changes, 0)
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
-      assert.strictEqual(published?.content.summary, 'The branch has no commits to propose, so nothing was pushed.')
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
@@ -334,7 +339,101 @@ describe('a task that ends in a pull request', () => {
       assert.isNull(ready?.change)
       assert.lengthOf(github.changes, 0)
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
-      assert.strictEqual(published?.content.summary, 'The branch has no commits to propose, so nothing was pushed.')
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  /**
+   * A change whose lead did ops work and committed nothing, its branch only taking in main as the host has it, past this Mac's
+   * own main, which the person hasn't pulled (DEV-328): the task's lead finishes once main moved on, and its branch takes that in.
+   */
+  const tookInMain = (working: string, bare: string, fetched: boolean) =>
+    Effect.gen(function* () {
+      const projectId = yield* ask(
+        working,
+        'Set up the server. [coordinator:plan-no-review] [coordinator:plan] [lead:wait-for-person] [lead:finish]',
+      )
+      const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
+      const sql = yield* SqlClient.SqlClient
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${waiting?.taskId ?? ''}`
+      // Main moves on on the host, by a commit this Mac's own main doesn't have.
+      const tree = git(working, 'rev-parse', 'HEAD^{tree}')
+      const moved = git(
+        working,
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@althar.test',
+        'commit-tree',
+        tree,
+        '-p',
+        'HEAD',
+        '-m',
+        'Move on',
+      )
+      git(working, 'push', '-q', bare, `${moved}:refs/heads/main`)
+      if (fetched) {
+        // Fetched here into origin/main, as the lead's own fetch does. The task started from origin/main, as one does where the
+        // remote answers: the test's host is a fake address, so it started from main here, and is said to have started there.
+        git(working, 'update-ref', 'refs/remotes/origin/main', moved)
+        yield* sql`UPDATE workspaces SET base_ref = 'origin/main' WHERE task_id = ${waiting?.taskId ?? ''}`
+      } else git(working, 'update-ref', 'refs/althar-test/moved', moved)
+      git(worktree?.path ?? '', 'merge', '-q', '--ff-only', fetched ? 'refs/remotes/origin/main' : 'refs/althar-test/moved')
+      assert.notStrictEqual(git(working, 'rev-parse', 'refs/heads/main'), moved)
+      yield* (yield* Sessions).send({
+        envelope: yield* Runtime.envelope('thread.send', { threadId: waiting?.threadId ?? '' }),
+        threadId: waiting?.threadId ?? '',
+        body: 'Go on.',
+        sender: { kind: 'window' },
+      })
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
+      return { projectId, ready, published }
+    })
+
+  it.live('opens no pull request for a branch that only took in main as its remote has it, and offers Done, which settles it', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const { projectId, ready, published } = yield* tookInMain(working, bare, true)
+      // No pull request asked of the host, no stuck step: the thread says there was nothing to publish, and the card offers Done.
+      assert.lengthOf(github.changes, 0)
+      assert.isNull(ready?.change)
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
+      const taskId = ready?.taskId ?? ''
+      const board = Effect.map(Effect.orDie((yield* Queries).board(projectId)), ({ tasks }) => tasks.find((one) => one.taskId === taskId))
+      const card = yield* board
+      assert.deepInclude(card, { phase: 'ready', nothingBuilt: true })
+      // Its card's Done settles it.
+      assert.isTrue(
+        yield* (yield* Tasks).markDone({ envelope: yield* Runtime.envelope('task.mark_done', { taskId }), taskId, clear: true }),
+      )
+      assert.strictEqual((yield* board)?.state, 'done')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('opens no pull request for a branch that took in main as only the host has it, never fetched into origin/main', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      // The lead fetched main by its address alone: neither main here nor origin/main has it, but the host's main does.
+      const { ready, published } = yield* tookInMain(working, bare, false)
+      assert.lengthOf(github.changes, 0)
+      assert.isNull(ready?.change)
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

@@ -34,6 +34,7 @@ import {
   countBetween,
   git,
   gitOutcome,
+  inBranchOrItsRemote,
   isUnder,
   namedRemotes,
   remoteTip,
@@ -501,12 +502,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (base === null) return false
         // Anything it changed and didn't commit is work, whatever its branch holds.
         if ((yield* uncommittedFiles(worktree.path)).some((file) => !pictures(worktree.path, file))) return false
-        // Its branch is in the default branch already, so it has nothing of its own, whatever it started from.
+        // Its branch is in the default branch already, here or on its remote, so it has nothing of its own, whatever it started from.
         const head = yield* commitOf(worktree.path, 'HEAD').pipe(Effect.orElseSucceed(() => ''))
-        if (head !== '' && worktree.root !== null && worktree.defaultBase !== null) {
-          const inDefault = yield* gitOutcome(worktree.root, 'merge-base', '--is-ancestor', head, `refs/heads/${worktree.defaultBase}`)
-          if (inDefault.code === 0) continue
-        }
+        if (head !== '' && worktree.root !== null && worktree.defaultBase !== null)
+          if (yield* inBranchOrItsRemote(worktree.root, head, worktree.defaultBase)) continue
         if ((yield* commitsAhead(worktree.path, base)) > 0) return false
       }
       return true
