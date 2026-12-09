@@ -230,6 +230,9 @@ describe('a worker, as the window lists it', () => {
       expect(workerStateOf(failing)).toBe('unready')
       expect(failedStartsOf(failing)).toEqual([{ providerId: 'claude-code', problem: 'Invalid API key · Please run /login' }])
       expect(loadWorkerOf(failing, names)).toMatchObject({ state: 'unready', why: 'Claude Code couldn’t start' })
+      // Idle, though a stopped task's folder is kept there: still not ready, and why.
+      const kept = { ...failing, activity: 'idle', busy: true, tasks: [task], task } as const
+      expect(loadWorkerOf(kept, names)).toMatchObject({ state: 'unready', why: 'Claude Code couldn’t start' })
       // Each named, where several are signed in and none started.
       const both = {
         ...added,
