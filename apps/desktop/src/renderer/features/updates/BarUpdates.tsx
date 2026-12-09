@@ -9,7 +9,7 @@ import { LAST_WITHOUT_HOME_SETTINGS, newer } from '../../../homes/homes'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { useUpdate } from '../../shared/window/useUpdate'
-import { updating, updatingWorkersOf, useNewestWorkerRelease, usePressed, useWorkerUpdates } from '../../shared/computers/workerUpdates'
+import { updating, updatingWorkersOf, usePressed, useWorkerRelease, useWorkerUpdates } from '../../shared/computers/workerUpdates'
 import { useHomeName, useHomeUpdating } from '../homes/useHomes'
 import { hideUpdate, useHiddenUpdates } from './hidden'
 import { appRow, homeRow, whereStill, workersRow } from './rows'
@@ -52,7 +52,7 @@ export function BarUpdates() {
   const home = useHomeUpdating(homeBehind, undefined, homeVersion ?? LAST_WITHOUT_HOME_SETTINGS)
   const [asking, setAsking] = useState(false)
 
-  // The home's workers, against the newest worker release.
+  // The home's workers, against the release it brings them to.
   const workersRead = useQuery({
     queryKey: keys.workers,
     queryFn: () => client.getWorkers(),
@@ -62,7 +62,7 @@ export function BarUpdates() {
     retry: false,
   })
   const workers = workersRead.data ?? null
-  const newest = useNewestWorkerRelease((workers?.workers ?? []).some((one) => one.release !== undefined))
+  const newest = useWorkerRelease(workers)
   const pressed = usePressed()
   const updates = useWorkerUpdates()
   const list = updatingWorkersOf(workers, newest, pressed)
@@ -94,7 +94,7 @@ export function BarUpdates() {
           onAsk: setAsking,
         })
       : null,
-    workersRow(fleetUpdate(list), counted, updates.update, updates.cancel),
+    workersRow(fleetUpdate(list), counted, updates.update, updates.cancel, (ids) => updates.update(ids, true)),
   ].filter((row): row is UpdateRow => row !== null && !(row.hides && hidden[row.kind] === versions[row.kind]))
 
   const place = still === null ? null : whereStill[still]

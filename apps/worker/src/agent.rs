@@ -60,10 +60,10 @@ use crate::{
         AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunReconcile,
         AgentRunResume, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest,
         AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat,
-        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
-        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
-        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
-        agent_worker_frame::Payload as WorkerMessage,
+        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdate,
+        AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
+        AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -1297,9 +1297,14 @@ async fn send_snapshot(
     Ok(())
 }
 
-/// Asked by its home between runs: its updater, as its timer would run it, its heartbeats going meanwhile; then how it
-/// went. On success the updater restarts it into its new release, and this never returns.
-async fn update_now(slot: &mut Slot) -> Result<(), Failure> {
+/// Asked by its home: the release it names, kept where its updater reads it (`update::ask`), and its updater run, its
+/// heartbeats going meanwhile; then how it went. On success the updater restarts it into that release, and this never
+/// returns.
+async fn update_now(
+    slot: &mut Slot,
+    config: &AgentConfig,
+    asked: AgentWorkerUpdate,
+) -> Result<(), Failure> {
     let said = |outcome: AgentWorkerUpdateOutcome, version: String, message: String| {
         WorkerMessage::UpdateState(AgentWorkerUpdateState {
             outcome: outcome.into(),
@@ -1319,6 +1324,24 @@ async fn update_now(slot: &mut Slot) -> Result<(), Failure> {
         ),
     )
     .await??;
+    if let Err(error) = config.signed_in.as_ref().map_or(Ok(()), |signed_in| {
+        update::ask(
+            &signed_in.with_file_name(update::ASKED),
+            &asked.release,
+            asked.anyway,
+        )
+    }) {
+        let message = format!("It couldn't keep the release its home named: {error}");
+        timeout(
+            REPLY_TIMEOUT,
+            send(
+                &slot.outgoing,
+                said(AgentWorkerUpdateOutcome::Failed, String::new(), message),
+            ),
+        )
+        .await??;
+        return Ok(());
+    }
     let tools = update::Tools::default();
     let reply = match slot.alongside(update::run(&tools)).await? {
         update::Outcome::Current { version } => {
@@ -1452,6 +1475,8 @@ async fn watch_slot(
             release: config.release.clone(),
             readiness: config.readiness(),
             updates_on_request: update::available(),
+            // Its updater takes the release its home names, and moves anyway where asked (update.rs).
+            takes_named_release: update::available(),
             // It keeps each project's history, so the home sends only what that copy lacks.
             keeps_history: true,
             histories: Vec::new(),
@@ -1483,13 +1508,6 @@ async fn watch_slot(
             || hello.version != PROTOCOL_VERSION
         {
             return Err(invalid("The home did not accept the agent worker").into());
-        }
-        // The protocol its home speaks, for its updater: no release past it (update.rs).
-        if let Some(signed_in) = &config.signed_in {
-            update::keep_home_protocol(
-                &signed_in.with_file_name(update::HOME_PROTOCOL),
-                hello.home_version,
-            );
         }
         let mut send_heartbeat = interval(HEARTBEAT_EVERY);
         send_heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1545,8 +1563,8 @@ async fn watch_slot(
         };
         break match message {
             // Only ever sent between runs, to a worker whose hello says it can: then the next instruction, on this stream.
-            HomeMessage::Update(_) => {
-                update_now(&mut slot).await?;
+            HomeMessage::Update(asked) => {
+                update_now(&mut slot, config, asked).await?;
                 continue;
             }
             HomeMessage::Start(run) => {

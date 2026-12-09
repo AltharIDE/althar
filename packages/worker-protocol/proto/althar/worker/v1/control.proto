@@ -73,9 +73,10 @@ message AgentHomeFrame {
     // computer. Sent between runs, or instead of a hello to a worker the home
     // removed while it was away.
     AgentWorkerRemoved removed = 19;
-    // The person asked the worker to update now: it runs its own updater, as
-    // its hourly timer would. Sent between runs, and only to a worker whose
-    // hello says it updates on request.
+    // The home brings the worker to its own release: as it connects on another,
+    // or the person asks again. It runs its own updater for that release. Sent
+    // between runs, or beside them where the person said to update anyway, and
+    // only to a worker whose hello says it updates on request.
     AgentWorkerUpdate update = 20;
     // A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
     // frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
@@ -146,9 +147,13 @@ message AgentWorkerHello {
   // of its streams once it goes quiet, and those of a worker's older connection once a newer one says hello. None from
   // a worker of version 1, whose each stream is a connection of its own, with its own heartbeat and lease.
   string connection_id = 18;
+  // Its updater takes the release its home names (AgentWorkerUpdate.release), older ones too, and moves anyway where
+  // asked: the home names its own as the worker connects. One of 0.3.4 or before updates to the newest release it
+  // finds, whatever its home names, and only between runs.
+  bool takes_named_release = 19;
   // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
   // the folder goes. A worker that doesn't say so is asked for none, as before.
-  bool brings_home = 19;
+  bool brings_home = 20;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -259,9 +264,9 @@ message AgentHomeHello {
   // It takes up a kept run's helper agents again after its stream for them ends (AgentRunResume.helpers), so a worker
   // that keeps them (kept_helpers) keeps them going meanwhile. An older home doesn't: theirs stop with the stream.
   bool keeps_helpers = 7;
-  // The protocol version it speaks itself, which `version` is where it serves a worker a version behind. A worker's
-  // updater takes no release speaking a newer one, so it never gets ahead of its home. None from an older home: the
-  // worker takes it to speak its own.
+  // The protocol version it speaks itself, which `version` is where it serves a worker a version behind. An older
+  // worker's updater took no release speaking a newer one; a worker now takes the release its home names
+  // (AgentWorkerUpdate.release). None from an older home: the worker takes it to speak its own.
   uint32 home_version = 8;
 }
 
@@ -796,12 +801,19 @@ message DiagnosticLog {
 
 message AgentWorkerRemoved {}
 
-message AgentWorkerUpdate {}
+// The release the home brings the worker to: its own. An older home names none, and the worker then has none to take.
+message AgentWorkerUpdate {
+  // The release, as its version (0.3.5): the worker's updater gets that one exactly, signed by the key it was installed
+  // with, into a folder of its own, and moves to it.
+  string release = 1;
+  // The person said to update anyway: the worker stops what runs there and moves now, rather than once it's free.
+  bool anyway = 2;
+}
 
 // Where an update the home asked for got to, as the worker's updater said.
 message AgentWorkerUpdateState {
   AgentWorkerUpdateOutcome outcome = 1;
-  // The newest release its updater found, where it says.
+  // The release its updater found, where it says.
   string version = 2;
   // Why it failed, in the updater's own words; at most 512 characters.
   string message = 3;
@@ -811,7 +823,7 @@ enum AgentWorkerUpdateOutcome {
   AGENT_WORKER_UPDATE_OUTCOME_UNSPECIFIED = 0;
   // Its updater started: it restarts into the new release once it has it.
   AGENT_WORKER_UPDATE_OUTCOME_STARTED = 1;
-  // No newer release it trusts.
+  // It runs the release named already, or was named none.
   AGENT_WORKER_UPDATE_OUTCOME_CURRENT = 2;
   // Something of its own runs: it updates later, between runs.
   AGENT_WORKER_UPDATE_OUTCOME_WAITING = 3;

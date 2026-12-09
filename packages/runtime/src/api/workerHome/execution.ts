@@ -235,13 +235,25 @@ export interface WorkerLedger {
  * home's ledger (`ledger`), its own list of every worker it enrolled, connected or not, and taking one out.
  */
 export const workerExecution = (
-  active: () => AgentWorkerPool | undefined,
+  activePool: () => AgentWorkerPool | undefined,
   ledger?: () => WorkerLedger | undefined,
   /** Opens the home's worker port, now, where it isn't open: where given, the home adds workers itself. */
   open?: () => Effect.Effect<WorkerLedger, string>,
   /** How long a folder taken up again after a restart stays open with nothing using it (`TAKEN_UP_FOR`). */
   takenUpFor: Duration.Duration = TAKEN_UP_FOR,
 ): WorkerExecutionPlatform => {
+  /** What holds a worker's update back: a task the home readies there. It's told once that's let go (`retryUpdate`). */
+  const updateHeld = (workerId: string) => readying(workerId).length > 0
+  let told: AgentWorkerPool | undefined
+  /** Its workers' pool, told what holds their updates back the first time the home reaches it. */
+  const active = () => {
+    const found = activePool()
+    if (found !== undefined && found !== told) {
+      found.holdUpdatesWhile(updateHeld)
+      told = found
+    }
+    return found
+  }
   /**
    * A task's folder open on a worker: the run the home started there for it, and everything of the task that works in it.
    * A worker on a release that starts agents beside its run's own (`shared`) keeps it open while anything of the task uses
@@ -1659,6 +1671,7 @@ export const workerExecution = (
       return active()?.stopRun(workerId) ?? false
     },
     addresses: () => ledger?.()?.addresses?.() ?? null,
+    release: () => active()?.release,
     adds: () => {
       const listening = ledger?.()
       return admin !== undefined && (listening === undefined || listening.managed !== undefined)
@@ -1729,6 +1742,7 @@ export const workerExecution = (
           ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
           ...(worker.release === undefined ? {} : { release: worker.release }),
           ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+          ...(worker.takesNamedRelease === true ? { takesNamedRelease: true } : {}),
           ...(worker.behind === true ? { behind: 'worker' as const } : {}),
           ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
           ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
@@ -1758,15 +1772,15 @@ export const workerExecution = (
         },
         catch: (error) => (error instanceof Error ? error.message : 'Could not remove the worker.'),
       }),
-    update: (workerId) =>
+    update: (workerId, anyway = false) =>
       Effect.try({
         try: () => {
-          const pool = active()
+          const workers = active()
           const listing = ledger?.()
-          if (pool === undefined || listing === undefined) throw new Error('This home takes no workers.')
+          if (workers === undefined || listing === undefined) throw new Error('This home takes no workers.')
           if (!listing.workers().some((one) => one.workerId === workerId)) throw new Error('This home has no such worker.')
-          // Not while the home readies it for a task: told once that's let go, or after the run, between runs.
-          if (!pool.update(workerId, undefined, (id) => readying(id).length > 0)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
+          // Not while the home readies it for a task: told once that's let go, or after the run, between runs; anyway, now.
+          if (!workers.update(workerId, undefined, updateHeld, anyway)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
           // It updates before its next task: a folder taken up again after a restart, held there only in case its lead or a
           // command joins it, is let go now, its work brought home first, so the update doesn't wait out that time.
           for (const hold of holdsOn(workerId)) {
