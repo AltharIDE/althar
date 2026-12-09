@@ -15,8 +15,8 @@ In Althar it's kept as the run **Chrome and settings lab**.
 ## The bar along the bottom
 
 - **1–8** pick the item, and the window goes where it shows.
-- **0** is today's; **A, B, C, D** are the item's directions; **P** is Settings' parts.
-- **F** puts the window in full screen (no traffic lights); **N** narrows it; **M** shows two automations instead of one.
+- **0** is today's; **A–F** are the item's directions; **P** is Settings' parts.
+- **Z** puts the window in full screen (no traffic lights); **N** narrows it; **M** shows two automations instead of one.
 
 Every item keeps its own pick, so picks add up: a This Mac picked under 1 stays while 4 is looked at. The address can
 pick too, for a screenshot: `?item=merge&merge=b`, `&fs=1` for full screen, `&section=tasks` for a project settings
@@ -30,7 +30,8 @@ to stop motion.
    **D Tile**: a raised tile, like the tab you're on.
 2. **Merges after checks** (a task's Outputs, Ship under way at its merge stop, checks running). **A One control**:
    where it is and Don't merge as one control the size of Ship. **B Checks line**: Ship as it is, a quiet line of check
-   ticks, how many are left, and Don't merge as a link, in place of the pill. **C Route lit**: no button where nothing
+   ticks, how many are left, and Don't merge as a link, in place of the pill; Ship itself sunk into the card while it
+   waits (no paper, no lift, quiet words), only its chevron live. **C Route lit**: no button where nothing
    can be pressed. Its route is shown as the task's own step bars, with Merge lit.
 3. **Full screen** (F). **A Shift left**: This Mac and the tabs move into the room the traffic lights leave.
 4. **The coordinator's bar**. **A Refined**: today's bar, but it never reorders, and a conversation's width doesn't
@@ -39,11 +40,16 @@ to stop motion.
 5. **The Run menu's words**. **A Gone**. **B One line**. **C Info**: an ⓘ in the field holds them.
 6. **Artifacts' header** (fuzzy search: it matches letters in order, best at word starts, and highlights them).
    **A One row**. **B Search first**: a wide field with the kinds inside it. **C Shelf**: the kinds as a shelf of tabs
-   with counts.
+   with counts. **D Spotlight**: one row; typing drops the best matches under the field, ↑ ↓ and Return to open.
+   **E Rail**: what narrows them is a column at the left (kinds with counts, what to show, who made them).
+   **F Sentence**: the page says what it shows (“Showing all 12 artifacts, newest first.”), each part of it a menu.
 7. **Automations** with one or two. **A Week**: a strip of the week's runs on each card. **B Ideas**: starters
-   beside yours. **C Wide**: one wide card that says more.
+   beside yours. **C Wide**: one wide card that says more. **D Ghost**: a dashed tile where the next would go, writing
+   out ideas as if typed. **E Posters**: each card topped with its week, its days filled at its hour. **F Lately**: the
+   cards stacked on the left, their runs as a feed on the right.
 8. **Settings, all of it**. **A The system**: every settings page made of the same parts, Althar's own and each
-   project's. **P Its parts**: each part live, with the rule it keeps.
+   project's. **B Grouped**: the same parts with a hierarchy and fewer words (below). **P Its parts**: each part
+   live, with the rule it keeps (as A draws them).
 
 ## The settings system
 
@@ -68,6 +74,25 @@ inside it lose their borders (`looks.css`), and the rules' sentences take a row'
 The project's General, Tasks and Running pages are drawn again (`LabSectionBody.tsx`), on the real models: renaming,
 inks, the switches, Work toward, setup and what Run starts all work. Rules keeps its sentences, with its sandbox and its
 last 14 days in Tokens and Tally. The quick cards are gone from a project's side.
+
+## B · Grouped
+
+What the person said of A: too much text, no hierarchy (a section's name and a row's name the same size), hairlines
+everywhere, the two rules around When they finish, a heavy tally, and "Runs outside the sandbox" unclear. B keeps A's
+parts and changes how they sit:
+
+- **Four levels, no more**: the page's title on the canvas (22), a section's name (15), a row's name in its panel
+  (13.5), a row's line (12.5, quiet). 32px above a section's name, 8px under it, so it belongs to what follows.
+- **No sheet**: the page is on the canvas; a section's rows are one white panel, the only card. Hairlines only between
+  rows inside a panel. Rows in separate wrappers still join into one panel (`looks.css`).
+- **Fewer words**: no page lede, no section lede, no summary sentence. A row's line longer than 64 characters goes
+  under its ⓘ, which shows only as the row is pointed at.
+- **General**: where the project shows (its tab, its home card, its phone icon) drawn live under the palette, in place
+  of the sentence saying so.
+- **Rules**: Allow everything joins Agents may; the sandbox is "Commands with full access" and "Sites without asking",
+  each a line of counted groups that opens to the list; the last 14 days are three figures and the one thing most
+  refused.
+- **When they finish**: the sentence set apart had a margin and a hairline of its own; both go (in A too).
 
 ## What's the lab's own
 

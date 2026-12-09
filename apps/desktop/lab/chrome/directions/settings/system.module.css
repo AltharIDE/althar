@@ -579,3 +579,175 @@
   border-radius: 99px;
   background: var(--signal);
 }
+
+/*
+ * B · Grouped. Four levels and no more: the page's title on the canvas (22), a section's name over its panel (15), a
+ * row's name inside it (13.5), a row's line (12.5, quiet). The panel is the only card; hairlines are only between rows in
+ * it; sections are apart by space alone.
+ */
+:global(html[data-lab-settings='b']) .section + .section,
+:global(html[data-lab-settings='b']) * + .section {
+  margin-top: 32px;
+  padding-top: 0;
+  border-top: 0;
+}
+:global(html[data-lab-settings='b']) .sectionHead {
+  align-items: center;
+  margin: 0 2px 0;
+  min-height: 28px;
+}
+:global(html[data-lab-settings='b']) .sectionTitle {
+  font-size: 15px;
+  letter-spacing: -0.005em;
+}
+:global(html[data-lab-settings='b']) .rows {
+  display: grid;
+}
+/* rows close up into one panel, wherever they sit */
+:global(html[data-lab-settings='b']) .section {
+  gap: 0;
+}
+:global(html[data-lab-settings='b']) .sectionHead {
+  margin-bottom: 8px;
+}
+:global(html[data-lab-settings='b']) .section > .sectionHead + * {
+  margin-top: 0;
+}
+:global(html[data-lab-settings='b']) .section > * + *:not(.row) {
+  margin-top: 10px;
+}
+:global(html[data-lab-settings='b']) :has(> .row + .row) {
+  row-gap: 0 !important;
+}
+
+/* a long list, folded: its groups as counted chips in one line; open, the list */
+:global(html[data-lab-settings='b']) .tokens:not([data-open]) .tokenGroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:global(html[data-lab-settings='b']) .tokens:not([data-open]) .tokenGroup {
+  display: inline-flex;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:global(html[data-lab-settings='b']) .tokens:not([data-open]) .tokenList {
+  display: none;
+}
+
+/* a run of rows is one panel */
+:global(html[data-lab-settings='b']) .row {
+  min-height: 48px;
+  padding: 10px 16px;
+  background: var(--paper);
+  box-shadow:
+    inset 1px 0 var(--line-2),
+    inset -1px 0 var(--line-2);
+}
+:global(html[data-lab-settings='b']) .row + .row,
+:global(html[data-lab-settings='b']) .rows > * + .row {
+  border-top: 0;
+  background:
+    linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px,
+    var(--paper);
+}
+:global(html[data-lab-settings='b']) .row:not(.row + .row) {
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
+  box-shadow:
+    inset 1px 0 var(--line-2),
+    inset -1px 0 var(--line-2),
+    inset 0 1px var(--line-2);
+}
+:global(html[data-lab-settings='b']) .row:not(:has(+ .row)) {
+  border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px;
+  box-shadow:
+    inset 1px 0 var(--line-2),
+    inset -1px 0 var(--line-2),
+    inset 0 -1px var(--line-2);
+}
+:global(html[data-lab-settings='b']) .row:not(.row + .row):not(:has(+ .row)) {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+:global(html[data-lab-settings='b']) .label {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+:global(html[data-lab-settings='b']) .line {
+  font-size: 12.5px;
+}
+:global(html[data-lab-settings='b']) .row[data-indent] {
+  padding-left: 36px;
+}
+:global(html[data-lab-settings='b']) .row[data-indent]::before {
+  left: 22px;
+}
+:global(html[data-lab-settings='b']) .row[data-sentence] {
+  padding: 12px 16px 14px;
+}
+
+/* a table is a panel too */
+:global(html[data-lab-settings='b']) .table {
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--paper);
+  overflow: hidden;
+}
+:global(html[data-lab-settings='b']) .tr {
+  padding-inline: 16px;
+}
+:global(html[data-lab-settings='b']) .tr[data-head] {
+  background: var(--n-1);
+  border-bottom: 1px solid var(--line);
+}
+:global(html[data-lab-settings='b']) .open {
+  padding-inline: 16px;
+}
+:global(html[data-lab-settings='b']) .tableFoot {
+  margin: 0;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* B's tally: three figures, one line on what's behind them */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.stat {
+  display: grid;
+  gap: 2px;
+  padding: 14px 16px;
+}
+.stat + .stat {
+  box-shadow: inset 1px 0 var(--line);
+}
+.statFigure {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-1);
+}
+.statName {
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.statFoot {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.statFoot b {
+  font-weight: 500;
+  color: var(--t-1);
+}

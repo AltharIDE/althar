@@ -14,7 +14,7 @@ import { useWorkToward } from '../../../../src/renderer/shared/repositories/useW
 import { shortFolder } from '../../../../src/renderer/shared/words/folders'
 import { usePick } from '../../state.ts'
 import { Parts } from './Parts'
-import { More, Row, RowActions, Rows, Section, Summary, Table, Tally, Tokens, Well } from './system'
+import { Info, More, Row, RowActions, Rows, Section, Summary, Table, Tally, Tokens, useGrouped, Well } from './system'
 import p from './pages.module.css'
 
 /*
@@ -56,11 +56,14 @@ const ALTHAR_LEDES: Record<string, string> = {
 }
 
 /** Althar's own page's lede, under the system. */
-export const useAltharLede = (section: string) => (usePick('settings') === 'today' ? {} : { lede: ALTHAR_LEDES[section] ?? '' })
+export const useAltharLede = (section: string) => {
+  const pick = usePick('settings')
+  return pick === 'today' || pick === 'b' ? {} : { lede: ALTHAR_LEDES[section] ?? '' }
+}
 
 /** The page's title and lede, as the system gives them: Its parts under P. */
 export const labHead = (pick: string, section: string, title: string, project: string) =>
-  pick === 'today'
+  pick === 'today' || pick === 'b'
     ? { title }
     : pick === 'parts'
       ? { title: 'Its parts', lede: 'The settings system, part by part.' }
@@ -125,6 +128,8 @@ function General({ model, projectId, repositories, onSection }: BodyProps) {
   const inkName = own?.name ?? projectIdentityText.inks[ink]
   const style = own === null ? undefined : ({ '--mark-ink': own.hex } as never)
   const names = (repositories ?? []).map((one) => one.name)
+  const grouped = useGrouped()
+  const shownName = draft ?? name
   return (
     <>
       <Section title="Identity" lede="How it shows on its tab, on the home and on your phone.">
@@ -150,6 +155,11 @@ function General({ model, projectId, repositories, onSection }: BodyProps) {
             />
             <span className={p.fieldLabel}>
               Colour <span className={p.inkName}>{inkName}</span>
+              {grouped && (
+                <Info>
+                  Its mark is drawn from the project itself, so it stays as you rename it. A colour another project has says whose on hover.
+                </Info>
+              )}
             </span>
             <div className={p.palette} role="radiogroup" aria-label="Colour">
               {INKS.map((one) => (
@@ -193,11 +203,34 @@ function General({ model, projectId, repositories, onSection }: BodyProps) {
                 </Tooltip>
               ))}
             </div>
-            <span className={p.fieldNote}>
-              Its mark is drawn from the project itself, so it stays as you rename it. A colour another project has says whose on hover.
-            </span>
+            {!grouped && (
+              <span className={p.fieldNote}>
+                Its mark is drawn from the project itself, so it stays as you rename it. A colour another project has says whose on hover.
+              </span>
+            )}
           </div>
         </div>
+        {grouped && (
+          <div className={p.shows} aria-label="Where it shows">
+            <span className={p.showsTab}>
+              <ProjectMark seed={projectId} ink={ink} size={18} style={style} />
+              {shownName}
+            </span>
+            <span className={p.showsHome}>
+              <ProjectMark seed={projectId} ink={ink} size={28} style={style} />
+              <span className={p.showsHomeWords}>
+                <b>{shownName}</b>
+                <span>3 running · 1 needs you</span>
+              </span>
+            </span>
+            <span className={p.showsPhone}>
+              <span className={p.showsIcon}>
+                <ProjectMark seed={projectId} ink={ink} size={40} style={style} />
+              </span>
+              <span>{shownName}</span>
+            </span>
+          </div>
+        )}
       </Section>
       <Section title="Where it lives">
         <Rows>
@@ -216,7 +249,11 @@ function General({ model, projectId, repositories, onSection }: BodyProps) {
               </Button>
             }
           />
-          <Row label="Home" line="This Mac: its tasks run here, and its agents use this Mac’s accounts." />
+          <Row
+            label="Home"
+            line={grouped ? 'This Mac' : 'This Mac: its tasks run here, and its agents use this Mac’s accounts.'}
+            {...(grouped ? { tip: 'The computer its tasks run on, whose accounts its agents use.' } : {})}
+          />
         </Rows>
       </Section>
     </>
@@ -647,6 +684,7 @@ export function LabProjectRules({
   unknown
 >) {
   const pick = useLabPick()
+  const grouped = pick === 'b'
   if (pick === 'today') return <Real {...(props as Record<string, unknown>)} />
   const { sandbox, tally, ...rest } = props
   const t = projectRulesText
@@ -663,8 +701,12 @@ export function LabProjectRules({
         >
           <Rows>
             <Row
-              label="Runs outside the sandbox"
-              line={`${sandbox.commands.length} commands, by what they’re for: however they’re run.`}
+              label={grouped ? 'Commands with full access' : 'Runs outside the sandbox'}
+              line={
+                grouped
+                  ? `${sandbox.commands.length} commands that run on your Mac as you would`
+                  : `${sandbox.commands.length} commands, by what they’re for: however they’re run.`
+              }
               under={
                 <Tokens
                   groups={commandGroups(sandbox.commands)}
@@ -676,8 +718,8 @@ export function LabProjectRules({
               }
             />
             <Row
-              label="Reaches without asking"
-              line={`${sandbox.hosts.length} sites, by whose they are.`}
+              label={grouped ? 'Sites without asking' : 'Reaches without asking'}
+              line={grouped ? `${sandbox.hosts.length} sites agents reach freely` : `${sandbox.hosts.length} sites, by whose they are.`}
               under={
                 <Tokens
                   groups={hostGroups(sandbox.hosts)}

@@ -185,3 +185,109 @@ html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [cl
 html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='RepositoryMap-module__worktrees'] {
   display: none;
 }
+
+/* 8 B · Grouped: the page on the canvas, no sheet; the kit's own cards and sentences as panels */
+html[data-lab-settings='b'] [class*='SettingsLayout-module__main'] > [class*='Panel-module__panel'] {
+  background: none;
+  box-shadow: none;
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__main'] > [class*='Panel-module__panel'] > header {
+  padding: 6px 2px 18px;
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__main'] > [class*='Panel-module__panel'] > header h1,
+html[data-lab-settings='b'] [class*='SettingsLayout-module__main'] > [class*='Panel-module__panel'] > header h2 {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] {
+  gap: 0;
+  padding: 0 0 24px;
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='Charter-module__clause'] {
+  padding: 12px 16px 14px;
+  border: 0;
+  background: var(--paper);
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2);
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='Charter-module__clause'] + [class*='Charter-module__clause'] {
+  background: linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px, var(--paper);
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='Charter-module__clause']:first-child {
+  border-radius: 10px 10px 0 0;
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2), inset 0 1px var(--line-2);
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='Charter-module__clause']:last-child {
+  border-radius: 0 0 10px 10px;
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2), inset 0 -1px var(--line-2);
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='Charter-module__clause']:first-child:last-child {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='Charter-module__label'] {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+/* a sentence set apart had a margin and a hairline of its own: the two rules around When they finish */
+html:not([data-lab-settings='today']) [class*='SettingsLayout-module__body'] [class*='Charter-module__apart'] {
+  margin-top: 0;
+  border-top: 0;
+}
+/* an empty state on a page is a panel like any other */
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='EmptyState-module__flush'] {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+html[data-lab-settings='b'] [class*='SettingsLayout-module__body'] [class*='EmptyState-module__line'] {
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+/* Rules: Allow everything joins Agents may's panel, the rules' own head goes, its sentences a section apart */
+html[data-lab-settings='b'] [class*='system-module__section']:has(+ [class*='ProjectRules-module__rules']) [class*='system-module__row'] {
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2), inset 0 1px var(--line-2) !important;
+}
+html[data-lab-settings='b'] [class*='ProjectRules-module__rules'] > [class*='ProjectRules-module__head'] {
+  display: none;
+}
+html[data-lab-settings='b'] [class*='ProjectRules-module__allowAll'] [class*='system-module__row'] {
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+  background: linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px, var(--paper) !important;
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2), inset 0 -1px var(--line-2) !important;
+}
+html[data-lab-settings='b'] [class*='ProjectRules-module__rules'] {
+  display: grid;
+  gap: 0;
+}
+html[data-lab-settings='b'] [class*='ProjectRules-module__rules'] > [class*='Charter-module__charter'] {
+  margin-top: 32px;
+}
+html[data-lab-settings='b'] [class*='ProjectRules-module__allowAll'] {
+  position: relative;
+  margin-top: -2px;
+}
+/*
+ * Any two wrappers of rows, one after the other (a row or a list of them last, a row or a list first), are one panel.
+ * :has() can't nest, so the first can't know what follows it: the next slides up over its rounded foot instead, its
+ * hairline where the first one ends.
+ */
+html[data-lab-settings='b'] :is(:has(> [class*='system-module__row']:last-child), :has(> :last-child > [class*='system-module__row']:last-child)) + :is(:has(> [class*='system-module__row']:first-child), :has(> :first-child > [class*='system-module__row']:first-child)) {
+  position: relative;
+  margin-top: -12px !important;
+}
+html[data-lab-settings='b'] :is(:has(> [class*='system-module__row']:last-child), :has(> :last-child > [class*='system-module__row']:last-child)) + :is(:has(> [class*='system-module__row']:first-child), :has(> :first-child > [class*='system-module__row']:first-child)) > [class*='system-module__row']:first-child,
+html[data-lab-settings='b'] :is(:has(> [class*='system-module__row']:last-child), :has(> :last-child > [class*='system-module__row']:last-child)) + :is(:has(> [class*='system-module__row']:first-child), :has(> :first-child > [class*='system-module__row']:first-child)) > :first-child > [class*='system-module__row']:first-child {
+  padding-top: 22px !important;
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+  background: linear-gradient(var(--line), var(--line)) no-repeat 16px 10px / calc(100% - 32px) 1px, var(--paper) !important;
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2) !important;
+}
+html[data-lab-settings='b'] :is(:has(> [class*='system-module__row']:last-child), :has(> :last-child > [class*='system-module__row']:last-child)) + :is(:has(> [class*='system-module__row']:first-child), :has(> :first-child > [class*='system-module__row']:first-child)) > [class*='system-module__row']:first-child:last-child,
+html[data-lab-settings='b'] :is(:has(> [class*='system-module__row']:last-child), :has(> :last-child > [class*='system-module__row']:last-child)) + :is(:has(> [class*='system-module__row']:first-child), :has(> :first-child > [class*='system-module__row']:first-child)) > :first-child:last-child > [class*='system-module__row']:first-child:last-child {
+  box-shadow: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2), inset 0 -1px var(--line-2) !important;
+}

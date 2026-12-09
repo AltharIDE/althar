@@ -29,6 +29,16 @@ import s from './system.module.css'
 /** Whether the system is picked: the kit's settings parts become its parts. */
 export const useSystem = () => usePick('settings') !== 'today'
 
+/**
+ * B · Grouped: the same parts, with a hierarchy and fewer words. The page sits on the canvas, not a sheet; a section is
+ * a heading over a panel of its rows, and the only hairlines are between rows inside a panel. No page or section
+ * lede, no summary: a row says one short line at most, the rest under an ⓘ that shows as the row is pointed at.
+ */
+export const useGrouped = () => usePick('settings') === 'b'
+
+/** In B, a row's line is short: one longer goes under its ⓘ. */
+const SHORT = 64
+
 /** A note, split for a row: its first sentence shown, the rest under the ⓘ. */
 export const splitNote = (note: ReactNode): { readonly line: ReactNode; readonly rest: string | null } => {
   if (typeof note !== 'string') return { line: note, rest: null }
@@ -50,6 +60,7 @@ export function Info({ children, label = 'More about this' }: { readonly childre
 
 /** The page read back in a sentence, as it stands. */
 export function Summary({ children }: { readonly children: ReactNode }) {
+  if (useGrouped()) return null
   return <p className={s.summary}>{children}</p>
 }
 
@@ -70,6 +81,7 @@ export function Section({
   readonly children?: ReactNode
 }) {
   const id = useId()
+  const grouped = useGrouped()
   return (
     <section className={s.section} aria-labelledby={id}>
       <header className={s.sectionHead}>
@@ -79,7 +91,7 @@ export function Section({
             {title}
             {tip != null && <Info label={`More about ${title.toLowerCase()}`}>{tip}</Info>}
           </h3>
-          {lede != null && <p className={s.lede}>{lede}</p>}
+          {lede != null && !grouped && <p className={s.lede}>{lede}</p>}
         </div>
         {action != null && <div className={s.sectionAction}>{action}</div>}
       </header>
@@ -96,8 +108,8 @@ export function Rows({ children }: { readonly children: ReactNode }) {
 /** One setting: its name, a line, its ⓘ, its control at the end. */
 export function Row({
   label,
-  line,
-  tip,
+  line: givenLine,
+  tip: givenTip,
   control,
   under,
   mark,
@@ -114,6 +126,13 @@ export function Row({
   readonly indent?: boolean
   readonly ids?: { readonly labelledBy: string; readonly describedBy?: string }
 }) {
+  const grouped = useGrouped()
+  let line = givenLine
+  let tip = givenTip
+  if (grouped && typeof line === 'string' && line.length > SHORT) {
+    tip = tip == null ? line : `${line} ${typeof tip === 'string' ? tip : ''}`
+    line = undefined
+  }
   return (
     <div className={s.row} data-indent={indent || undefined}>
       <div className={s.words}>
@@ -258,6 +277,8 @@ export function Tokens({
   readonly onAdd?: (typed: string) => string | undefined
   readonly addLabel?: string
 }) {
+  const grouped = useGrouped()
+  const folded = grouped ? 0 : fold
   const [open, setOpen] = useState(false)
   const [find, setFind] = useState('')
   const [adding, setAdding] = useState<string | null>(null)
@@ -268,7 +289,7 @@ export function Tokens({
     .map((g) => ({ ...g, items: needle === '' ? g.items : g.items.filter((one) => one.toLowerCase().includes(needle)) }))
     .filter((g) => g.items.length > 0)
   return (
-    <div className={s.tokens}>
+    <div className={s.tokens} data-open={open || undefined}>
       {open && (
         <div className={s.tokenFind}>
           <Icon name="search" size={13} className={s.tokenFindIcon} />
@@ -283,7 +304,7 @@ export function Tokens({
       )}
       <div className={s.tokenGroups}>
         {shown.map((group) => {
-          const items = open ? group.items : group.items.slice(0, fold)
+          const items = open ? group.items : group.items.slice(0, folded)
           const left = group.items.length - items.length
           return (
             <div key={group.name} className={s.tokenGroup}>
@@ -364,7 +385,9 @@ export function Tally({
   }>
   readonly none: string
 }) {
+  const grouped = useGrouped()
   if (rows.length === 0) return <p className={s.lede}>{none}</p>
+  if (grouped) return <TallyGrouped rows={rows} />
   const most = Math.max(...rows.map((one) => Math.max(one.asked, one.refused)), 1)
   const bar = (n: number, of: number, tone: 'ask' | 'refuse') => (
     <span className={s.bar} data-tone={tone}>
@@ -411,6 +434,43 @@ export function Tally({
           </span>
         </div>
       ))}
+    </div>
+  )
+}
+
+/** B's tally: three figures, and the one thing behind most of them in a line. */
+function TallyGrouped({
+  rows,
+}: {
+  readonly rows: ReadonlyArray<{
+    readonly name: string
+    readonly asked: number
+    readonly allowed: number
+    readonly refused: number
+    readonly around: number
+  }>
+}) {
+  const sum = (key: 'asked' | 'refused' | 'around') => rows.reduce((n, one) => n + one[key], 0)
+  const top = [...rows].sort((a, b) => b.refused - a.refused)[0]
+  return (
+    <div className={s.stats}>
+      <div className={s.stat}>
+        <span className={s.statFigure}>{sum('asked')}</span>
+        <span className={s.statName}>times it asked you</span>
+      </div>
+      <div className={s.stat}>
+        <span className={s.statFigure}>{sum('refused')}</span>
+        <span className={s.statName}>refused</span>
+      </div>
+      <div className={s.stat}>
+        <span className={s.statFigure}>{sum('around')}</span>
+        <span className={s.statName}>found another way</span>
+      </div>
+      {top !== undefined && top.refused > 0 && (
+        <p className={s.statFoot}>
+          Most refused: <b>{top.name.toLowerCase()}</b>, {top.refused} times.
+        </p>
+      )}
     </div>
   )
 }

@@ -102,7 +102,12 @@ export const ITEMS = [
     id: 'settings',
     key: '8',
     name: 'Settings',
-    directions: [today, { id: 'a', key: 'A', name: 'The system' }, { id: 'parts', key: 'P', name: 'Its parts' }],
+    directions: [
+      today,
+      { id: 'a', key: 'A', name: 'The system' },
+      { id: 'b', key: 'B', name: 'Grouped' },
+      { id: 'parts', key: 'P', name: 'Its parts' },
+    ],
   },
 ] as const satisfies ReadonlyArray<Omit<Item, 'id'> & { id: string }>
 
