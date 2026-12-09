@@ -415,6 +415,48 @@ describe('updating itself', () => {
     // That release, exactly, from its own tag: no listing of releases, no feed.
     expect(asked).toEqual([manifestAt(version)])
   })
+
+  it('knows the release it has by its manifest, not by the updater that reads it', async () => {
+    const folder = release()
+    await install(folder, out)
+    const sealed = seal('1.2.3', 1)
+    const body = Buffer.from(
+      JSON.stringify({
+        ...(JSON.parse(Buffer.from(JSON.parse(sealed.envelope).payload, 'base64url').toString('utf8')) as object),
+        product: 'worker',
+      }),
+    )
+    writeFileSync(
+      join(folder, '.manifest'),
+      JSON.stringify({
+        format: 1,
+        keyId: releaseIdentity(sealed.publicKey),
+        payload: body.toString('base64url'),
+        signature: sign(null, body, sealed.pair.privateKey).toString('base64url'),
+      }),
+      { mode: 0o600 },
+    )
+    writeFileSync(join(folder, '.release-key'), sealed.publicKey, { mode: 0o600 })
+    const asked: string[] = []
+    const answer = (async (input: string) => {
+      asked.push(input)
+      return new Response('', { status: 404 })
+    }) as unknown as typeof fetch
+    // The one it has: nothing to get.
+    ask('1.2.3')
+    await update(out, answer)
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
+    expect(asked).toEqual([])
+    // This updater's own release isn't the one it has: it looks for it, and says what it runs on where it isn't there.
+    ask(HOST_VERSION)
+    await update(out, answer)
+    expect(asked).toEqual([manifestAt(HOST_VERSION)])
+    expect(said.at(-1)).toMatchObject({
+      state: 'failed',
+      code: 'NoRelease',
+      message: `Release ${HOST_VERSION} isn’t published for this worker, so it runs on 1.2.3.`,
+    })
+  })
 })
 
 describe('its command line', () => {

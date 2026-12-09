@@ -894,9 +894,10 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   const current = await fs.realpath(join(program, 'current'))
   const keys = [(await fs.readFile(join(current, '.release-key'), 'utf8')).trim()]
   const installed = authenticateRelease(await fs.readFile(join(current, '.manifest')), keys, ARCH)
-  // The one it runs: nothing to move to. A worker installed from a home's release, before workers had their own, moves
-  // to the worker's own of the same release.
-  if (asked.release === HOST_VERSION && installed.manifest.product === 'worker') {
+  // The one installed: nothing to move to. A worker installed from a home’s release, before workers had their own, moves
+  // to the worker’s own of the same release.
+  const on = installed.manifest.version
+  if (asked.release === on && installed.manifest.product === 'worker') {
     await fs.rm(join(folder, ASKED), { force: true })
     return noUpdate(out)
   }
@@ -907,7 +908,7 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
   try {
     bytes = await getUpdateBytes(await manifestAddress(folder, asked.release), 262_144, fetcher)
   } catch {
-    return failure('NoRelease', `Release ${asked.release} isn’t published for this worker, so it runs on ${HOST_VERSION}.`)
+    return failure('NoRelease', `Release ${asked.release} isn’t published for this worker, so it runs on ${on}.`)
   }
   let verified: ReturnType<typeof authenticateRelease>
   try {
@@ -921,7 +922,7 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     )
       throw new Error('Not the release asked for.')
   } catch {
-    return failure('ReleaseRejected', `Release ${asked.release} failed its check here, so the worker runs on ${HOST_VERSION}.`)
+    return failure('ReleaseRejected', `Release ${asked.release} failed its check here, so the worker runs on ${on}.`)
   }
   // One that couldn't start here, or didn't stay up, isn't tried again: its home names another once it updates.
   if ((await readPrivate(join(folder, DID_NOT_START), 64).catch(() => null))?.toString('utf8').trim() === asked.release)
