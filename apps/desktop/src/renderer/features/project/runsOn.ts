@@ -72,6 +72,8 @@ export const runsOnText = {
         return 'No git'
       case 'repositories':
         return unfit.count === 0 ? 'No repository' : unfit.limit === 1 ? 'One repository' : `Up to ${unfit.limit} repositories`
+      case 'fetch':
+        return `Can’t fetch ${unfit.repository}`
     }
   },
   note: (home: string) => `The setup and lead run on the worker, the review on ${home}.`,

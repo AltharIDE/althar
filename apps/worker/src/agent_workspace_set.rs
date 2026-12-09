@@ -7,9 +7,9 @@ use std::{
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 
 use crate::{
-    agent_workspace::{WorkspaceTransfer, private_directory},
+    agent_workspace::{WorkspaceTransfer, private_directory, set_aside_in},
     valid_id,
-    wire::{AgentWorkspaceRepository, AgentWorkspaceSource},
+    wire::{AgentSetAside, AgentWorkspaceRepository, AgentWorkspaceSource},
 };
 
 const MAX_REPOSITORIES: usize = 8;
@@ -57,6 +57,30 @@ impl AgentWorkspace {
         }
         self.checkout(workspace)
     }
+
+    /// What the task's folder kept here has set aside in each of its repositories that its home hasn't taken yet
+    /// (`set_aside_in`), this run's and any earlier one's, as its ready says it: by repository, none for a folder of one.
+    pub(crate) async fn set_aside(&self) -> Vec<AgentSetAside> {
+        let mut found = Vec::new();
+        let each: Vec<(&str, &Path)> = if self.repositories.is_empty() {
+            vec![("", self.root.as_path())]
+        } else {
+            self.repositories
+                .iter()
+                .map(|(id, path)| (id.as_str(), path.as_path()))
+                .collect()
+        };
+        for (workspace_id, path) in each {
+            for (run_id, commit) in set_aside_in(path).await {
+                found.push(AgentSetAside {
+                    workspace_id: workspace_id.to_owned(),
+                    commit,
+                    run_id,
+                });
+            }
+        }
+        found
+    }
 }
 
 pub(crate) struct WorkspaceSet {
@@ -65,6 +89,10 @@ pub(crate) struct WorkspaceSet {
     project: PathBuf,
     destination: PathBuf,
     installed: AgentWorkspace,
+    /// The task's own folder, kept here from an earlier run: each repository's send is brought into it where it is.
+    kept: bool,
+    /// The run it is for: what a kept repository had that its home didn't is set aside under its name.
+    run_id: String,
 }
 
 impl WorkspaceSet {
@@ -73,6 +101,27 @@ impl WorkspaceSet {
         run_id: &str,
         primary: &str,
         repos: &[AgentWorkspaceRepository],
+    ) -> io::Result<Self> {
+        Self::make(destination, run_id, primary, repos, false)
+    }
+
+    /// A set for a task's own folder, which the worker keeps across the task's runs: where it is here already, each of
+    /// its repositories is brought to its send in place, and one it lacks is made there.
+    pub(crate) fn for_task(
+        destination: PathBuf,
+        run_id: &str,
+        primary: &str,
+        repos: &[AgentWorkspaceRepository],
+    ) -> io::Result<Self> {
+        Self::make(destination, run_id, primary, repos, true)
+    }
+
+    fn make(
+        destination: PathBuf,
+        run_id: &str,
+        primary: &str,
+        repos: &[AgentWorkspaceRepository],
+        keeps: bool,
     ) -> io::Result<Self> {
         if !(2..=MAX_REPOSITORIES).contains(&repos.len()) {
             return Err(invalid());
@@ -109,12 +158,17 @@ impl WorkspaceSet {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error),
         }
-        if project.canonicalize()? != project
-            || !project.is_dir()
-            || fs::symlink_metadata(&destination).is_ok()
-        {
+        if project.canonicalize()? != project || !project.is_dir() {
             return Err(invalid());
         }
+        let kept = match fs::symlink_metadata(&destination) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Ok(found) if keeps && found.is_dir() && destination.canonicalize()? == destination => {
+                true
+            }
+            Ok(_) => return Err(invalid()),
+            Err(error) => return Err(error),
+        };
         let staging = project.join(format!(".{run_id}.workspaces"));
         private_directory(&staging)?;
         let installed = AgentWorkspace {
@@ -126,7 +180,14 @@ impl WorkspaceSet {
             project: project.to_owned(),
             destination,
             installed,
+            kept,
+            run_id: run_id.to_owned(),
         })
+    }
+
+    /// Whether the task's folder was here already, kept from an earlier run.
+    pub(crate) fn kept(&self) -> bool {
+        self.kept
     }
 
     pub(crate) fn uploads<'a>(
@@ -137,18 +198,35 @@ impl WorkspaceSet {
             .iter()
             .map(|entry| {
                 let source = entry.source.as_ref().ok_or_else(invalid)?;
-                let transfer = WorkspaceTransfer::create(
-                    self.staging.join(&entry.directory),
-                    &entry.workspace_id,
-                    source,
-                    &self.project,
-                )?;
+                let transfer = if self.kept {
+                    WorkspaceTransfer::for_task(
+                        self.destination.join(&entry.directory),
+                        self.staging.join(format!(".{}.import", entry.workspace_id)),
+                        &self.run_id,
+                        source,
+                        &self.project,
+                    )?
+                } else {
+                    WorkspaceTransfer::create(
+                        self.staging.join(&entry.directory),
+                        &entry.workspace_id,
+                        source,
+                        &self.project,
+                    )?
+                };
                 Ok((transfer, source))
             })
             .collect()
     }
 
     pub(crate) fn publish(self) -> io::Result<AgentWorkspace> {
+        // Kept, each repository was brought, or made, where it is.
+        if self.kept {
+            return Ok(AgentWorkspace {
+                root: self.installed.root.clone(),
+                repositories: self.installed.repositories.clone(),
+            });
+        }
         renameat_with(
             CWD,
             &self.staging,

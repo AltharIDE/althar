@@ -150,6 +150,35 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     )
   })
 
+  it('greys out a worker whose git can’t fetch the project’s repository, and says how to sign it in there', () => {
+    const problem = 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled'
+    const workers: ReadonlyArray<ProjectWorker> = [
+      checked({
+        access: [
+          { projectId: 'proj_1', repository: 'meridian/web', fetches: true },
+          {
+            projectId: 'proj_1',
+            repository: 'meridian/api',
+            host: 'GitHub',
+            fetches: false,
+            problem,
+            signIn: ['gh auth login', 'gh auth setup-git'],
+          },
+        ],
+      }),
+      checked({ workerId: id('b'), access: [{ projectId: 'proj_1', repository: 'meridian/api', fetches: true }] }),
+    ]
+    expect(hints(placementOf({ ...base, workers })).slice(2)).toEqual([
+      ['Linux worker aaaaaa', 'Can’t fetch meridian/api', true],
+      ['Linux worker bbbbbb', '12 GB free', false],
+    ])
+    expect(placementOf({ ...base, workers, selected: id('a') }).problem).toBe(
+      `Linux worker aaaaaa can’t fetch meridian/api from GitHub: ${problem}. Sign its git in there: run gh auth login, then gh auth setup-git.`,
+    )
+    // Any free worker takes the one that fetches.
+    expect(placementOf({ ...base, workers, selected: 'auto' }).problem).toBeUndefined()
+  })
+
   it('says a worker that hasn’t checked itself yet, and an agent that won’t start or wasn’t tried there', () => {
     const workers: ReadonlyArray<ProjectWorker> = [
       checked({ readiness: undefined }),
