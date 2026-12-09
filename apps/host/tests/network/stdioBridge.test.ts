@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 
+import { API_VERSION } from '@althar/contracts'
 import { Agents } from '@althar/runtime'
 import { apiClient, receiveBridgeIdentity, streamPort } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
@@ -27,7 +28,7 @@ const fixture = () =>
     yield* Deferred.await(ready)
     return { root, options, initialized }
   })
-const bridge = (profile: string, homeId: string, apiVersion = 1) =>
+const bridge = (profile: string, homeId: string, apiVersion = API_VERSION) =>
   Effect.gen(function* () {
     const input = new PassThrough()
     const output = new PassThrough()
@@ -78,9 +79,9 @@ describe('host SSH stdio bridge', () => {
       Effect.gen(function* () {
         const at = yield* fixture()
         for (const [profile, homeId, version, reason] of [
-          [at.options.profile, `home_${'2'.repeat(32)}`, 1, 'HomeMismatch'],
-          [at.options.profile, at.initialized.homeId, 2, 'ApiVersionMismatch'],
-          [join(at.root, 'missing'), at.initialized.homeId, 1, 'UnsafeEndpoint'],
+          [at.options.profile, `home_${'2'.repeat(32)}`, API_VERSION, 'HomeMismatch'],
+          [at.options.profile, at.initialized.homeId, API_VERSION + 1, 'ApiVersionMismatch'],
+          [join(at.root, 'missing'), at.initialized.homeId, API_VERSION, 'UnsafeEndpoint'],
         ] as const) {
           const peer = yield* bridge(profile, homeId, version)
           const error = yield* Effect.flip(receiveBridgeIdentity(peer.port, homeId))
