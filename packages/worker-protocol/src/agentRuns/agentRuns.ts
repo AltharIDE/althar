@@ -43,6 +43,7 @@ import {
   sourceOf,
   transferMsOf,
   validCheckout,
+  validRemoteHeader,
   validRemoteUrl,
   type WorkerCheckout,
 } from './agentCheckout.ts'
@@ -171,6 +172,7 @@ export {
   MAX_WORKER_HISTORY_BYTES,
   sendLimitOf,
   sendSizeWords,
+  validRemoteHeader,
   validRemoteUrl,
   type WorkerCheckout,
   type WorkerRemote,
@@ -548,7 +550,7 @@ interface Slot {
    */
   readonly stopRun: () => boolean
   /** Asks its worker whether it can fetch a repository from its code host (version 2): it answers on this stream. */
-  readonly checkRepository: (url: string) => Promise<RepositoryAccess>
+  readonly checkRepository: (url: string, header?: string) => Promise<RepositoryAccess>
 }
 
 /** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
@@ -1762,10 +1764,12 @@ export const makeAgentWorkerPool = (
               sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema) })
               return true
             },
-            checkRepository: (url) => {
+            checkRepository: (url, header) => {
               if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
               if (speaks < 2) return Promise.reject(new Error('Update this worker: it fetches from code hosts from its next release.'))
               if (!validRemoteUrl(url)) return Promise.reject(new Error('That isn’t an address a worker fetches from.'))
+              if (header !== undefined && !validRemoteHeader(header))
+                return Promise.reject(new Error('That isn’t a sign-in a worker’s git sends.'))
               const checkId = `wrc_${randomUUID().replaceAll('-', '')}`
               const answer = deferred<RepositoryAccess>()
               const timer = setTimeout(() => {
@@ -1778,7 +1782,7 @@ export const makeAgentWorkerPool = (
                 () => clearTimeout(timer),
               )
               checks.set(checkId, answer)
-              sendControl({ case: 'repositoryCheck', value: create(AgentRepositoryCheckSchema, { checkId, url }) })
+              sendControl({ case: 'repositoryCheck', value: create(AgentRepositoryCheckSchema, { checkId, url, header: header ?? '' }) })
               return answer.promise
             },
           }
@@ -2344,11 +2348,11 @@ export const makeAgentWorkerPool = (
      * its stream that waits for work, or any other of it. Rejected where it isn't connected, is of version 1, or doesn't
      * answer in time.
      */
-    checkRepository: (workerId: string, url: string): Promise<RepositoryAccess> => {
+    checkRepository: (workerId: string, url: string, header?: string): Promise<RepositoryAccess> => {
       const streams = streamsOf(workerId)
       const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
       if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))
-      return slot.checkRepository(url)
+      return slot.checkRepository(url, header)
     },
     stopRun: (workerId: string): boolean => {
       const worker = workerOf(workerId)

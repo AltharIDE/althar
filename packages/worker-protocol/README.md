@@ -76,7 +76,7 @@ A worker of version 1 is served as before. Each of its streams is a connection o
 
 ## A worker fetches from its code host
 
-From version 2 a worker fetches a task's repository from its code host itself, with its own git sign-in, and the home sends only what the host hasn't. The checkout's source names where (`remote.url`, an HTTPS address, `ssh://`, or `user@host:path`) and the host's commits the task builds on (`remote.have`, at most 64). The worker fetches the host's branches into its copy of the project's history, and each `have` it lacks by its id, then takes the bundle on them. A source of size 0 carries no bundle: the task is the host's commit at `head`, with nothing changed or staged. The worktree gets `origin` and its branches, so a lead fetches as it would anywhere. Git runs as the worker's own account, with no prompt (`GIT_TERMINAL_PROMPT=0`), so a sign-in that's missing fails in git's words rather than waiting.
+From version 2 a worker fetches a task's repository from its code host itself, and the home sends only what the host hasn't. It needs no sign-in of its own: the home lends it the one it has (`remote.header`, `repository_check.header`), its code host connection's or its own git's, as one header git sends (`http.extraHeader`). The worker gives it to git in its environment for that one command and never writes it down. Where the home has none to lend, the header is empty and the worker's git signs in as its account does. The checkout's source names where (`remote.url`, an HTTPS address, `ssh://`, or `user@host:path`) and the host's commits the task builds on (`remote.have`, at most 64). The worker fetches the host's branches into its copy of the project's history, and each `have` it lacks by its id, then takes the bundle on them. A source of size 0 carries no bundle: the task is the host's commit at `head`, with nothing changed or staged. The worktree gets `origin` and its branches, so a lead fetches as it would anywhere. Git runs as the worker's own account, with no prompt (`GIT_TERMINAL_PROMPT=0`), so a sign-in that's missing fails in git's words rather than waiting.
 
 The home asks a worker whether it can fetch a repository with `repository_check` (`wrc_…`, the address), on any of its streams; the worker answers `repository_checked` with whether `git ls-remote` reached it and, where not, git's words. A check takes at most 30 seconds on the worker. A worker of version 1 is never asked, and takes all of a task's code from the home as before.
 
@@ -85,10 +85,10 @@ sequenceDiagram
     participant W as Rust worker
     participant H as Node home
     participant G as Code host
-    H-->>W: repository_check (address)
-    W->>G: git ls-remote, its own sign-in
+    H-->>W: repository_check (address, lent sign-in)
+    W->>G: git ls-remote, with the sign-in the home lends
     W->>H: repository_checked (fetches, or git's words)
-    H-->>W: Source: head, remote (address, have), bundle of what the host hasn't, or none
+    H-->>W: Source: head, remote (address, have, lent sign-in), bundle of what the host hasn't, or none
     W->>G: git fetch branches, and each have it lacks
     W->>W: Take the bundle, make the worktree with origin
 ```

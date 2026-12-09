@@ -790,7 +790,7 @@ impl Slot {
         }
         let outgoing = self.outgoing.clone();
         tokio::spawn(async move {
-            let found = crate::agent_remote::check(&check.url).await;
+            let found = crate::agent_remote::check(&check.url, &check.header).await;
             let answer = WorkerMessage::RepositoryChecked(AgentRepositoryChecked {
                 check_id: check.check_id,
                 fetches: found.is_ok(),

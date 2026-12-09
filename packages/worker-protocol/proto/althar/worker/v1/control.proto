@@ -375,14 +375,21 @@ message AgentWorkspaceSource {
 message AgentRepositoryRemote {
   string url = 1;
   repeated string have = 2;
+  // The sign-in the home lends for this fetch alone, as git sends it: one HTTP
+  // header (`http.extraHeader`, `Authorization: …`), its code host connection's
+  // or its own git's. Empty where it has none to lend, and the worker fetches
+  // with its own. The worker never writes it down.
+  string header = 3;
 }
 
-// Whether the worker can fetch a repository from its code host with its own
-// sign-in, without writing anything: its project check. Sent on the stream
+// Whether the worker can fetch a repository from its code host, with the
+// sign-in its home lends or else its own, without writing anything: its project check. Sent on the stream
 // that waits for work, only to a worker of version 2.
 message AgentRepositoryCheck {
   string check_id = 1;
   string url = 2;
+  // The sign-in the home lends for the check, as `AgentRepositoryRemote.header`.
+  string header = 3;
 }
 
 message AgentRepositoryChecked {

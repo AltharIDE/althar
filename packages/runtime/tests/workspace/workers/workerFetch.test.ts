@@ -6,7 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { accessOf, ACCESS_STANDS, fetchSourceOf, keptAccess, REFUSAL_STANDS } from '../../../src/workspace/workers/workerFetch'
+import { accessOf, ACCESS_STANDS, fetchSourceOf, httpsOf, keptAccess, REFUSAL_STANDS } from '../../../src/workspace/workers/workerFetch'
 import { connect, runtimeWith } from '../../support/changesSupport'
 import { repository } from '../../support/support'
 
@@ -24,7 +24,10 @@ const remoteIn = (url: string) => {
 
 describe('where a worker fetches a repository from', () => {
   it.live('is its code host’s address as the connection names it, with the host and how to sign a computer in to it', () => {
-    const github = makeFakeService({ pushUrl: (path) => `https://git.meridian.dev/${path.join('/')}.git` })
+    const github = makeFakeService({
+      pushUrl: (path) => `https://git.meridian.dev/${path.join('/')}.git`,
+      pushHeader: 'Authorization: Basic eDp5',
+    })
     github.addRepository(['meridian', 'api'])
     return Effect.gen(function* () {
       yield* connect('github', 'https://git.meridian.dev/')
@@ -36,6 +39,8 @@ describe('where a worker fetches a repository from', () => {
         repository: 'meridian/api',
         host: 'GitHub',
         signIn: ['gh auth login', 'gh auth setup-git'],
+        // The connection's sign-in, lent to the worker's git for each fetch: it needs none of its own.
+        header: 'Authorization: Basic eDp5',
       })
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
@@ -48,6 +53,33 @@ describe('where a worker fetches a repository from', () => {
       assert.isNull(yield* fetchSourceOf(remoteIn('/a/folder/here')))
     }).pipe(Effect.provide(runtimeWith({}))),
   )
+})
+
+describe('the sign-in a worker borrows', () => {
+  it.live('is the home’s own git’s where no connection reaches the repository, over HTTPS; none where it has none', () =>
+    Effect.gen(function* () {
+      // The home's git signs in to its host by a credential helper, as `gh auth setup-git` or the keychain's does.
+      const signed = remoteIn('git@git.example.com:team/app.git')
+      execFileSync('git', ['config', 'credential.helper', '!f() { echo username=someone; echo password=secret; }; f'], { cwd: signed })
+      assert.deepStrictEqual(yield* fetchSourceOf(signed), {
+        url: 'https://git.example.com/team/app.git',
+        remote: 'origin',
+        repository: 'git@git.example.com:team/app.git',
+        header: `Authorization: Basic ${Buffer.from('someone:secret').toString('base64')}`,
+      })
+      // None to lend: the remote as written, which the worker reaches with its own sign-in.
+      const own = 'git@git.example.com:team/other.git'
+      assert.deepStrictEqual(yield* fetchSourceOf(remoteIn(own)), { url: own, remote: 'origin', repository: own })
+    }).pipe(Effect.provide(runtimeWith({}))),
+  )
+
+  it('is asked for at a remote’s address over HTTPS', () => {
+    assert.strictEqual(httpsOf('git@github.com:meridian/api.git'), 'https://github.com/meridian/api.git')
+    assert.strictEqual(httpsOf('ssh://git@git.example.com:2222/team/app.git'), 'https://git.example.com/team/app.git')
+    assert.strictEqual(httpsOf('https://github.com/meridian/api.git'), 'https://github.com/meridian/api.git')
+    assert.isUndefined(httpsOf('/a/folder/here'))
+    assert.isUndefined(httpsOf('file:///a/folder'))
+  })
 })
 
 describe('a worker that can’t fetch', () => {

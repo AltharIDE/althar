@@ -71,7 +71,7 @@ export interface WorkerSendLimits {
    * address, and the remote here whose branches say what the host has. The send then leaves out all the host has, and is
    * nothing at all where it has the task's commit and nothing changed since.
    */
-  readonly remote?: { readonly url: string; readonly name: string }
+  readonly remote?: { readonly url: string; readonly name: string; readonly header?: string }
   /** It fetches a repository from its code host itself, where the home names one (`remote`). */
   readonly fetches?: boolean
 }
@@ -199,7 +199,10 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
     }
     // What the code host has, which the worker fetches from there itself: nothing of it goes from here.
     const have = limits.remote === undefined ? [] : yield* publishedOf(worktree, head, limits.remote.name)
-    const remote = limits.remote === undefined ? undefined : { url: limits.remote.url, have }
+    const remote =
+      limits.remote === undefined
+        ? undefined
+        : { url: limits.remote.url, have, ...(limits.remote.header === undefined ? {} : { header: limits.remote.header }) }
     if (remote !== undefined && have.length === 1 && have[0] === head) {
       const headTree = yield* git(worktree, 'rev-parse', '--verify', 'HEAD^{tree}')
       // The host has the task's commit, and nothing changed since, staged or not: nothing to send.

@@ -46,7 +46,15 @@ export interface WorkerCheckout {
 export interface WorkerRemote {
   readonly url: string
   readonly have: ReadonlyArray<string>
+  /**
+   * The sign-in the home lends for this fetch alone, as git sends it (`http.extraHeader`, `Authorization: …`): its code
+   * host connection's or its own git's. None where it has none to lend: the worker fetches with its own.
+   */
+  readonly header?: string
 }
+
+/** A header the home lends a worker's git: one line, `Name: value`, no longer than any host's token needs. */
+export const validRemoteHeader = (header: string): boolean => header.length <= 8192 && /^[A-Za-z0-9-]+:[^\r\n\0]*$/u.test(header)
 
 /** The most commits a send names as what it builds on. */
 export const MAX_REMOTE_HAVE = 64
@@ -63,7 +71,10 @@ export const validRemoteUrl = (url: string): boolean =>
     /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^/]/u.test(url))
 
 const validRemote = (remote: WorkerRemote): boolean =>
-  validRemoteUrl(remote.url) && remote.have.length <= MAX_REMOTE_HAVE && remote.have.every((commit) => gitObjectId.test(commit))
+  validRemoteUrl(remote.url) &&
+  remote.have.length <= MAX_REMOTE_HAVE &&
+  remote.have.every((commit) => gitObjectId.test(commit)) &&
+  (remote.header === undefined || validRemoteHeader(remote.header))
 
 /** What one send to a worker may be: whole and small for one that doesn't keep history, up to 4 GiB for one that does. */
 export const sendLimitOf = (keepsHistory: boolean): number => (keepsHistory ? MAX_WORKER_HISTORY_BYTES : MAX_WORKER_BUNDLE_BYTES)
@@ -85,5 +96,7 @@ export const sourceOf = (checkout: WorkerCheckout) => ({
   sha256: checkout.sha256,
   head: checkout.head,
   ...(checkout.staged === undefined ? {} : { index: checkout.staged }),
-  ...(checkout.remote === undefined ? {} : { remote: { url: checkout.remote.url, have: [...checkout.remote.have] } }),
+  ...(checkout.remote === undefined
+    ? {}
+    : { remote: { url: checkout.remote.url, have: [...checkout.remote.have], header: checkout.remote.header ?? '' } }),
 })

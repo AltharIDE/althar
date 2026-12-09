@@ -144,6 +144,11 @@ export interface WorkerFetchSource {
   readonly repository: string
   readonly host?: string
   readonly signIn?: ReadonlyArray<string>
+  /**
+   * The sign-in the home lends the worker's git for each fetch and check, as git sends it (`http.extraHeader`): its code
+   * host connection's, or its own git's. None where it has none for that address: the worker fetches with its own.
+   */
+  readonly header?: string
 }
 
 export interface AssignedRepository {
@@ -291,12 +296,14 @@ export interface WorkerExecutionPlatform {
    */
   readonly fetchesFrom?: (find: (worktree: string) => Promise<WorkerFetchSource | null>) => void
   /**
-   * Whether a connected worker can fetch a repository from its code host with its own sign-in, as it finds now: its check
-   * of a project. Fails with words where it can't be asked (not connected, or a release that takes its code from its home).
+   * Whether a connected worker can fetch a repository from its code host, with the sign-in the home lends it (`header`) or
+   * else its own, as it finds now: its check of a project. Fails with words where it can't be asked (not connected, or a
+   * release that takes its code from its home).
    */
   readonly checkRepository?: (
     workerId: string,
     url: string,
+    header?: string,
   ) => Effect.Effect<{ readonly fetches: boolean; readonly problem?: string }, string>
   /**
    * What holds the task folder a worker has open for this home now, where it has one: none where nothing of a task holds

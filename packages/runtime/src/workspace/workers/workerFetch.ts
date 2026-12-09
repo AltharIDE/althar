@@ -5,18 +5,21 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../connections/connections'
 import { Background } from '../../kit/background/background'
-import { namedRemotes } from '../../kit/git/git'
+import { gitSignInFor, namedRemotes } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import type { WorkerExecutionPlatform, WorkerFetchSource } from '../../store/plans/workerExecution'
 
 /*
  * A worker gets a task's code from its code host, as T3 Code and Orca make a remote task's worktree (ADR-103, 9 Dec): it
- * fetches the project's repository there with its own sign-in, and the home sends only what the host hasn't. Here is
- * where from, by the home's worktree of it: its code host as the home's connection names it (HTTPS, which
- * `gh auth setup-git` signs git in for), or the remote's own address where no connection knows it. And the worker's check
- * of each of a project's repositories, whether it can fetch it there, kept a while and asked again behind the lists that
- * show it (Settings › Computers, Runs on): never on their way.
+ * fetches the project's repository there, and the home sends only what the host hasn't. It needs no sign-in of its own:
+ * the home lends it its own for each fetch and check, the code host connection's or, where none reaches the repository,
+ * what its own git signs in with, as one header git sends, never written down there. Here is where from, by the home's
+ * worktree of it: its code host as the home's connection names it, or the remote's own address where no connection knows
+ * it, over HTTPS where the home's git has a sign-in for that. And the worker's check of each of a project's repositories,
+ * whether it can fetch it there, kept a while and asked again behind the lists that show it (Settings › Computers, Runs
+ * on): never on their way. Where the home has nothing to lend (it reaches the host by an SSH key alone), the worker fetches
+ * with its own sign-in, and its check says how to give it one.
  */
 
 /** How long a check that found a worker can fetch a repository stands before a list asks again, behind it. */
@@ -31,10 +34,20 @@ const remoteNamed = (remotes: ReadonlyArray<{ readonly name: string; readonly ur
   return remotes.find((remote) => remote.name === name)
 }
 
+/** A remote's address over HTTPS, as git's credential helpers know it: its SSH form's host and path; none for a folder. */
+export const httpsOf = (url: string): string | undefined => {
+  const scp = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(?!\/)(.+)$/u.exec(url)
+  if (scp !== null) return `https://${scp[1]}/${scp[2]}`
+  const ssh = /^ssh:\/\/(?:[^@/]+@)?([^:/]+)(?::\d+)?\/(.+)$/u.exec(url)
+  if (ssh !== null) return `https://${ssh[1]}/${ssh[2]}`
+  return url.startsWith('https://') ? url : undefined
+}
+
 /**
- * Where a worker fetches a worktree's repository from: its code host's address, as the home's connection to it names it,
- * with the host's name and the commands that sign a computer's git in to it; or, where no connection knows it, the
- * remote's own address as it is written, where a worker may fetch from it. None where it has no such remote.
+ * Where a worker fetches a worktree's repository from, and the sign-in the home lends it there: its code host's address,
+ * as the home's connection to it names it, with the connection's sign-in, the host's name and the commands that sign a
+ * computer's git in to it; or, where no connection knows it, the remote's address over HTTPS with what the home's own git
+ * signs in with, else as it is written, where a worker may fetch from it. None where it has no such remote.
  */
 export const fetchSourceOf = (worktree: string): Effect.Effect<WorkerFetchSource | null, never, Connections> =>
   Effect.gen(function* () {
@@ -49,15 +62,20 @@ export const fetchSourceOf = (worktree: string): Effect.Effect<WorkerFetchSource
       const url = target?.url
       if (url !== undefined && validRemoteUrl(url)) {
         const { gitSignIn } = found.host.hosting
+        const header = target?.header ?? (yield* gitSignInFor(worktree, url))
         return {
           url,
           remote: remote.name,
           repository: found.path.join('/'),
           host: found.host.hosting.service,
           ...(gitSignIn === null ? {} : { signIn: gitSignIn }),
+          ...(header === null ? {} : { header }),
         }
       }
     }
+    const https = httpsOf(remote.url)
+    const header = https === undefined || !validRemoteUrl(https) ? null : yield* gitSignInFor(worktree, https)
+    if (https !== undefined && header !== null) return { url: https, remote: remote.name, repository: remote.url, header }
     return validRemoteUrl(remote.url) ? { url: remote.url, remote: remote.name, repository: remote.url } : null
   })
 
@@ -100,7 +118,7 @@ export const checkAccess = (platform: WorkerExecutionPlatform, workerId: string,
     const checked = yield* Effect.forEach(
       sources.filter((source) => source !== null),
       (source) =>
-        check(workerId, source.url).pipe(
+        check(workerId, source.url, source.header).pipe(
           Effect.map((found) => [accessOf(projectId, source, found)]),
           Effect.orElseSucceed((): ReadonlyArray<RepositoryAccess> => []),
         ),

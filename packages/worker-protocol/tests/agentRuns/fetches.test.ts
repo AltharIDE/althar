@@ -48,6 +48,15 @@ describe('a worker’s check of a repository', () => {
     })
     await expect(refused).resolves.toEqual({ fetches: false, problem: 'fatal: could not read Username for https://github.com' })
 
+    // With the sign-in the home lends it, which goes with the check alone.
+    const lent = pool.checkRepository(workerId, url, 'Authorization: Basic eDp5')
+    const signed = last(call, 'repositoryCheck').value
+    expect(signed.header).toBe('Authorization: Basic eDp5')
+    send(call, { case: 'repositoryChecked', value: { checkId: signed.checkId, fetches: true } })
+    await expect(lent).resolves.toEqual({ fetches: true })
+    expect(asked.header).toBe('')
+    await expect(pool.checkRepository(workerId, url, 'Authorization: x\r\nHost: elsewhere')).rejects.toThrow('That isn’t a sign-in')
+
     const unsaid = pool.checkRepository(workerId, url)
     send(call, { case: 'repositoryChecked', value: { checkId: last(call, 'repositoryCheck').value.checkId, fetches: false } })
     await expect(unsaid).resolves.toEqual({ fetches: false, problem: 'Git didn’t say why.' })
@@ -87,10 +96,19 @@ describe('a start on a worker that fetches from the code host', () => {
     void opening.catch(() => undefined)
     await settle()
     const start = last(call, 'start').value
-    expect(start.source).toMatchObject({ size: 0, head, remote: { url, have: [head] } })
+    expect(start.source).toMatchObject({ size: 0, head, remote: { url, have: [head], header: '' } })
     send(call, { case: 'ready', value: { runId: start.runId, workspacePath: '/private/worker/workspace' } })
     await opening
     expect(kinds(call)).not.toContain('checkout')
+  })
+
+  it('lends the worker the home’s sign-in for the fetch, with the source', async () => {
+    const { pool } = home()
+    const call = connect(pool, { ...current, capabilities })
+    const lent = { ...nothing, remote: { url, have: [head], header: 'Authorization: Basic eDp5' } }
+    void pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout: lent }).catch(() => undefined)
+    await settle()
+    expect(last(call, 'start').value.source?.remote?.header).toBe('Authorization: Basic eDp5')
   })
 
   it('is refused for a worker of version 1, which takes all of it from its home', async () => {
@@ -107,6 +125,9 @@ describe('a start on a worker that fetches from the code host', () => {
     expect(validCheckout(alone)).toBe(false)
     expect(validCheckout({ ...nothing, remote: { url: '--upload-pack=x', have: [head] } })).toBe(false)
     expect(validCheckout({ ...nothing, remote: { url, have: ['not a commit'] } })).toBe(false)
+    expect(validCheckout({ ...nothing, remote: { url, have: [head], header: 'Authorization: Bearer t' } })).toBe(true)
+    for (const header of ['Authorization: x\nHost: y', 'no colon', 'Bad Name: x', `Authorization: ${'a'.repeat(9000)}`])
+      expect(validCheckout({ ...nothing, remote: { url, have: [head], header } })).toBe(false)
     expect(validCheckout({ ...nothing, remote: { url, have: Array.from({ length: MAX_REMOTE_HAVE + 1 }, () => head) } })).toBe(false)
     for (const good of [url, 'git@github.com:AltharIDE/althar.git', 'ssh://git@host/a.git', 'file:///srv/a'])
       expect(validRemoteUrl(good)).toBe(true)

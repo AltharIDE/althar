@@ -1,9 +1,11 @@
-//! A project's repository fetched from its code host, as T3 Code and Orca make a remote task's worktree: with this
-//! computer's own sign-in, never one its home lends it.
+//! A project's repository fetched from its code host, as T3 Code and Orca make a remote task's worktree there: with the
+//! sign-in its home lends for that one command, so a worker needs none of its own, or else this computer's own.
 //!
-//! The worker's git runs as the person set it up here, their global configuration and credential helpers included
-//! (`gh auth setup-git` writes one), and never asks: with no terminal, a helper that would prompt fails, and git's own
-//! words say why. A fetch only reads: nothing of the task's goes to the host from here (`install_git_guard`).
+//! What the home lends is one HTTP header git sends (`http.extraHeader`), its code host connection's or its own git's,
+//! given to git in its environment for the one command and never written down here. Without it, the worker's git runs
+//! as the person set it up here, their global configuration and credential helpers included (`gh auth setup-git` writes
+//! one). Either way it never asks: with no terminal, a helper that would prompt fails, and git's own words say why. A
+//! fetch only reads: nothing of the task's goes to the host from here (`install_git_guard`).
 
 use std::{
     env, io,
@@ -59,6 +61,16 @@ pub(crate) fn valid_url(url: &str) -> bool {
             || scp_like(url))
 }
 
+/// A header the home lends, as git sends it: one line, `Name: value`, no longer than any host's token needs.
+pub(crate) fn valid_header(header: &str) -> bool {
+    header.is_empty()
+        || (header.len() <= 8192
+            && header.split_once(':').is_some_and(|(name, _)| {
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            && !header.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)))
+}
+
 /// The folders git finds the person's credential helpers in (`gh` where its installer puts it), as the worker's runs do.
 fn search_path() -> std::ffi::OsString {
     let mut folders: Vec<PathBuf> = Vec::new();
@@ -73,14 +85,21 @@ fn search_path() -> std::ffi::OsString {
         .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
-/// Git as the person signed it in here: their own configuration and helpers, never a prompt, nothing run from a hook.
-pub(crate) fn signed_in_git(directory: &Path) -> Command {
+/// Git signed in with what the home lends (`header`, in its environment, never on its command line or on disk), or as the
+/// person signed it in here: their own configuration and helpers, never a prompt, nothing run from a hook.
+pub(crate) fn signed_in_git(directory: &Path, header: &str) -> Command {
     let mut command = Command::new("/usr/bin/git");
     command.env_clear().env("PATH", search_path());
     for name in ["HOME", "LANG", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK"] {
         if let Some(value) = env::var_os(name) {
             command.env(name, value);
         }
+    }
+    if !header.is_empty() {
+        command
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env("GIT_CONFIG_VALUE_0", header);
     }
     command
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -142,14 +161,17 @@ async fn run(mut git: Command, limit: Duration) -> Result<String, String> {
     }
 }
 
-/// Whether this worker can fetch `url` with its own sign-in, as its check of a project asks: the host lists its
-/// branches, which needs read access and writes nothing. Where it can't, git's words.
-pub(crate) async fn check(url: &str) -> Result<(), String> {
+/// Whether this worker can fetch `url`, with the sign-in its home lends (`header`) or else its own, as its check of a
+/// project asks: the host lists its branches, which needs read access and writes nothing. Where it can't, git's words.
+pub(crate) async fn check(url: &str, header: &str) -> Result<(), String> {
     if !valid_url(url) {
         return Err("That isn't an address a worker fetches from.".to_owned());
     }
+    if !valid_header(header) {
+        return Err("That isn't a sign-in git sends.".to_owned());
+    }
     let home = env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
-    let mut git = signed_in_git(&home);
+    let mut git = signed_in_git(&home, header);
     git.args(["ls-remote", "--heads", "--", url]);
     run(git, CHECK_TIME).await.map(drop)
 }
@@ -164,12 +186,13 @@ async fn has(copy: &Path, commit: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Fetches the project's branches from its code host into `copy`, a bare repository, as `origin`'s, and makes sure it
-/// has each of `have`, fetching by its id any of them a branch no longer brings. Where it can't, why, with git's words,
-/// for the task's card.
-pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String]) -> io::Result<()> {
+/// Fetches the project's branches from its code host into `copy`, a bare repository, as `origin`'s, with the sign-in its
+/// home lends (`header`) or else its own, and makes sure it has each of `have`, fetching by its id any of them a branch
+/// no longer brings. Where it can't, why, with git's words, for the task's card.
+pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str) -> io::Result<()> {
     let refuse = |words: String| io::Error::new(io::ErrorKind::PermissionDenied, words);
     if !valid_url(url)
+        || !valid_header(header)
         || have
             .iter()
             .any(|commit| !crate::agent_history::object_id(commit))
@@ -180,7 +203,7 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String]) -> io::Result
         ));
     }
     let branches = || {
-        let mut git = signed_in_git(copy);
+        let mut git = signed_in_git(copy, header);
         git.args([
             "fetch",
             "--quiet",
@@ -206,7 +229,7 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String]) -> io::Result
             continue;
         }
         // On no branch now (pushed over since the home fetched, say): the host may still have it by its id.
-        let mut git = signed_in_git(copy);
+        let mut git = signed_in_git(copy, header);
         git.args([
             "fetch",
             "--quiet",
@@ -299,14 +322,14 @@ mod tests {
     #[tokio::test]
     async fn checks_a_repository_it_can_read_and_says_why_where_it_cannot() {
         let (_temp, url, _) = host().await;
-        assert_eq!(check(&url).await, Ok(()));
+        assert_eq!(check(&url, "").await, Ok(()));
         let missing = format!("{url}-gone");
-        let refused = check(&missing).await.unwrap_err();
+        let refused = check(&missing, "").await.unwrap_err();
         assert!(
             !refused.is_empty() && refused != "Git didn't say why.",
             "{refused}"
         );
-        assert!(check("ext::sh").await.is_err());
+        assert!(check("ext::sh", "").await.is_err());
     }
 
     #[tokio::test]
@@ -315,9 +338,14 @@ mod tests {
         let copy = temp.path().join("copy.git");
         std::fs::create_dir(&copy).unwrap();
         git(&copy, &["init", "--quiet", "--bare"]).await;
-        fetch(&copy, &url, std::slice::from_ref(&head))
-            .await
-            .unwrap();
+        fetch(
+            &copy,
+            &url,
+            std::slice::from_ref(&head),
+            "Authorization: Basic eDp5",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             git(&copy, &["rev-parse", "refs/remotes/origin/main"]).await,
             head
@@ -329,23 +357,75 @@ mod tests {
         let dropped = git(&work, &["rev-parse", "HEAD"]).await;
         git(&work, &["reset", "--quiet", "--hard", &head]).await;
         git(&work, &["config", "uploadpack.allowAnySHA1InWant", "true"]).await;
-        fetch(&copy, &url, std::slice::from_ref(&dropped))
+        fetch(&copy, &url, std::slice::from_ref(&dropped), "")
             .await
             .unwrap();
         assert!(has(&copy, &dropped).await);
         // One the host hasn't: refused, saying which.
         let unknown = "1".repeat(40);
-        let refused = fetch(&copy, &url, std::slice::from_ref(&unknown))
+        let refused = fetch(&copy, &url, std::slice::from_ref(&unknown), "")
             .await
             .unwrap_err();
         assert!(refused.to_string().contains(&unknown), "{refused}");
         // A host it can't reach: git's words, and the address.
-        let refused = fetch(&copy, &format!("{url}-gone"), &[]).await.unwrap_err();
+        let refused = fetch(&copy, &format!("{url}-gone"), &[], "")
+            .await
+            .unwrap_err();
         assert!(
             refused
                 .to_string()
                 .starts_with("This worker couldn't fetch"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn lends_git_the_homes_sign_in_in_its_environment_alone_and_only_a_header() {
+        let lent = "Authorization: Basic eDp5";
+        let git = signed_in_git(Path::new("/"), lent);
+        let envs: Vec<(String, String)> = git
+            .as_std()
+            .get_envs()
+            .filter_map(|(key, value)| {
+                Some((key.to_str()?.to_owned(), value?.to_str()?.to_owned()))
+            })
+            .collect();
+        for pair in [
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+            ("GIT_CONFIG_VALUE_0", lent),
+        ] {
+            assert!(
+                envs.contains(&(pair.0.to_owned(), pair.1.to_owned())),
+                "{pair:?}"
+            );
+        }
+        // Never on its command line, which anyone on the computer can read.
+        assert!(
+            !git.as_std()
+                .get_args()
+                .any(|arg| arg.to_string_lossy().contains("eDp5"))
+        );
+        // None lent: the worker's own sign-in, nothing set.
+        let own = signed_in_git(Path::new("/"), "");
+        assert!(
+            !own.as_std()
+                .get_envs()
+                .any(|(key, _)| key == "GIT_CONFIG_COUNT")
+        );
+        assert!(valid_header(""));
+        assert!(valid_header(lent));
+        for bad in [
+            "Authorization: Basic eDp5\r\nX-Other: 1",
+            "no colon",
+            ": empty name",
+            "Bad Name: x",
+        ] {
+            assert!(!valid_header(bad), "{bad}");
+        }
+        assert!(!valid_header(&format!(
+            "Authorization: {}",
+            "a".repeat(9000)
+        )));
     }
 }

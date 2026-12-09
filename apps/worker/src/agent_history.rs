@@ -163,8 +163,13 @@ impl History {
 
     /// Fetches the project's branches from its code host into the copy, with this worker's own sign-in, and each commit
     /// of `have` a send builds on (agent_remote.rs).
-    pub(crate) async fn fetch_remote(&self, url: &str, have: &[String]) -> io::Result<()> {
-        crate::agent_remote::fetch(&self.path, url, have).await
+    pub(crate) async fn fetch_remote(
+        &self,
+        url: &str,
+        have: &[String],
+        header: &str,
+    ) -> io::Result<()> {
+        crate::agent_remote::fetch(&self.path, url, have, header).await
     }
 
     /// Takes `head` as a send of nothing: the copy has it from the code host, and the checkout is made at it.

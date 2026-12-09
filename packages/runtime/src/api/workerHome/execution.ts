@@ -1344,10 +1344,15 @@ export const workerExecution = (
       const access =
         pool === undefined
           ? undefined
-          : yield* Effect.tryPromise(() => pool.checkRepository(workerId, source.url)).pipe(Effect.orElseSucceed(() => undefined))
+          : yield* Effect.tryPromise(() => pool.checkRepository(workerId, source.url, source.header)).pipe(
+              Effect.orElseSucceed(() => undefined),
+            )
       if (access?.fetches === false)
         return yield* Effect.fail(new Error(cantFetchWords(nameOf(workerId, true), { ...source, problem: access.problem })))
-      return { ...limits, remote: { url: source.url, name: source.remote } }
+      return {
+        ...limits,
+        remote: { url: source.url, name: source.remote, ...(source.header === undefined ? {} : { header: source.header }) },
+      }
     })
   /** The workspaces each worker is being readied for, by worker: an older release is held to that one task meanwhile. */
   const preparing = new Map<string, Set<string>>()
@@ -1698,12 +1703,12 @@ export const workerExecution = (
     fetchesFrom: (find) => {
       findSource = find
     },
-    checkRepository: (workerId, url) =>
+    checkRepository: (workerId, url, header) =>
       Effect.tryPromise({
         try: async () => {
           const pool = active()
           if (pool === undefined) throw new Error('The home’s worker listener is unavailable.')
-          return await pool.checkRepository(workerId, url)
+          return await pool.checkRepository(workerId, url, header)
         },
         catch: (error) => unavailable(error),
       }),

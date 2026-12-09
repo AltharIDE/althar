@@ -2051,8 +2051,10 @@ void test(
       if (pool.list(projectId).some((slot) => !slot.busy)) break
     }
     ok(pool.history(workerId, projectId)?.fetches, stderr)
-    // Its check: git ls-remote with its own sign-in, git's words where it can't.
+    // Its check: git ls-remote, with a sign-in the home lends it or its own, git's words where it can't.
+    const lent = 'Authorization: Basic eDp5'
     deepEqual(await pool.checkRepository(workerId, url), { fetches: true })
+    deepEqual(await pool.checkRepository(workerId, url, lent), { fetches: true })
     const refused = await pool.checkRepository(workerId, `file://${join(root, 'nowhere')}`)
     ok(!refused.fetches && /does not appear to be a git repository|not found/iu.test(refused.problem), JSON.stringify(refused))
     // The task's folder, from the host alone: nothing sent, its head the host's, origin there for its leads to fetch.
@@ -2061,7 +2063,7 @@ void test(
         size: 0,
         head,
         sha256: new Uint8Array(),
-        remote: { url, have: [head] },
+        remote: { url, have: [head], header: lent },
         contents: async function* () {},
       },
     })
@@ -2070,7 +2072,9 @@ void test(
     const command = await folder.startCommand({
       id: 'proc_' + 'f'.repeat(32),
       directory: '',
-      command: 'cat README.md; git rev-parse HEAD; git remote get-url origin; git rev-parse origin/main',
+      // What it lent was for the fetch alone: nothing of it is kept in the folder's git.
+      command:
+        'cat README.md; git rev-parse HEAD; git remote get-url origin; git rev-parse origin/main; git config --get-regexp extraheader || true',
       output: (bytes) => void (said += Buffer.from(bytes).toString()),
     })
     await command.exit

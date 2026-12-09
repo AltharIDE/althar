@@ -486,7 +486,7 @@ it.live(
         fetches: false,
         problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
       }
-      const checked: string[] = []
+      const checked: Array<[string, string | undefined]> = []
       const started: Array<WorkerCheckout | undefined> = []
       const pool: AgentWorkerPool = {
         connect: () => assert.fail('No transport fixture needed'),
@@ -498,8 +498,8 @@ it.live(
         connected: () => [],
         openTools: () => undefined,
         history: () => ({ keeps: true, commits: [], maxBytes: 64 * 1024 * 1024, fetches: true }),
-        checkRepository: async (_, url) => {
-          checked.push(url)
+        checkRepository: async (_, url, header) => {
+          checked.push([url, header])
           return access
         },
         remove: () => false,
@@ -526,6 +526,7 @@ it.live(
               repository: 'meridian/api',
               host: 'GitHub',
               signIn: ['gh auth login', 'gh auth setup-git'],
+              header: 'Authorization: Basic eDp5',
             }
           : null,
       )
@@ -538,9 +539,14 @@ it.live(
       assert.deepStrictEqual(started, [])
       access = { fetches: true }
       assert.strictEqual((yield* Effect.scoped(Effect.flip(service.open(input)))).reason, 'Asked no further here.')
-      assert.deepStrictEqual(checked, [`file://${host}`, `file://${host}`])
+      // Each check with the sign-in the home lends.
+      const lent = 'Authorization: Basic eDp5'
+      assert.deepStrictEqual(checked, [
+        [`file://${host}`, lent],
+        [`file://${host}`, lent],
+      ])
       // The host has all of it: nothing sent, only where to fetch it and what it is.
-      assert.deepInclude(started[0], { head, size: 0, remote: { url: `file://${host}`, have: [head] } })
+      assert.deepInclude(started[0], { head, size: 0, remote: { url: `file://${host}`, have: [head], header: lent } })
     }),
 )
 

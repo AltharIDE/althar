@@ -155,7 +155,9 @@ impl WorkspaceTransfer {
         }
         // From its code host first, with this worker's own sign-in: what a send builds on, and all else the host has.
         if let Some(remote) = &source.remote {
-            history.fetch_remote(&remote.url, &remote.have).await?;
+            history
+                .fetch_remote(&remote.url, &remote.have, &remote.header)
+                .await?;
         }
         let taken = if source.size == 0 {
             history.take_head(&source.head).await?
@@ -657,6 +659,7 @@ mod tests {
         let remote = crate::wire::AgentRepositoryRemote {
             url: url.clone(),
             have: vec![published.clone()],
+            header: String::new(),
         };
 
         // Nothing the host lacks: nothing sent, and the checkout is the published commit, origin and all.
@@ -773,6 +776,7 @@ mod tests {
         unreadable.remote = Some(crate::wire::AgentRepositoryRemote {
             url: format!("{url}-gone"),
             have: vec![published],
+            header: String::new(),
         });
         let third = fixture.path().join("third");
         private_directory(&third)?;
@@ -1008,7 +1012,7 @@ mod tests {
     async fn makes_a_checkout_from_a_real_code_host() -> io::Result<()> {
         let url = std::env::var("ALTHAR_REMOTE_URL")
             .map_err(|_| io::Error::other("Name the repository in ALTHAR_REMOTE_URL."))?;
-        if let Err(problem) = crate::agent_remote::check(&url).await {
+        if let Err(problem) = crate::agent_remote::check(&url, "").await {
             println!("check: can't fetch {url}: {problem}");
             return Err(io::Error::other(problem));
         }
@@ -1033,6 +1037,7 @@ mod tests {
             remote: Some(crate::wire::AgentRepositoryRemote {
                 url: url.clone(),
                 have: vec![head.clone()],
+                header: String::new(),
             }),
         };
         let started = std::time::Instant::now();
