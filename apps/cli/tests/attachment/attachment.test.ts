@@ -20,7 +20,10 @@ const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot =>
   ({
     threadId,
     cursor: 0,
-    position: { homeId, cursor: 0, checkpoint: null },
+    positions: [
+      { homeId, log: homeId, sequence: 0, checkpoint: null },
+      { homeId, log: projectId, sequence: 2, checkpoint: '2'.repeat(32) },
+    ],
     conversationVersion: 1,
     session: null,
     attention: [],
@@ -201,7 +204,10 @@ describe('attached CLI', () => {
           'ConnectionClosed',
         )
         const wrong = fixture({
-          GetThread: () => Effect.succeed(snapshot({ position: { homeId: `home_${'9'.repeat(32)}`, cursor: 0, checkpoint: null } })),
+          GetThread: () =>
+            Effect.succeed(
+              snapshot({ positions: [{ homeId: `home_${'9'.repeat(32)}`, log: `home_${'9'.repeat(32)}`, sequence: 0, checkpoint: null }] }),
+            ),
         })
         assert.strictEqual(
           ((yield* Effect.flip(attachedSession(wrong.api, homeId, { threadId }, wrong.io))) as ApiError).reason,
@@ -244,6 +250,8 @@ describe('attached CLI', () => {
                 {
                   _tag: 'Changed' as const,
                   cursor: 1,
+                  log: homeId,
+                  sequence: 1,
                   checkpoint: 'a'.repeat(32),
                   threadId,
                   projectId: null,
@@ -253,6 +261,8 @@ describe('attached CLI', () => {
                 {
                   _tag: 'Changed' as const,
                   cursor: 2,
+                  log: homeId,
+                  sequence: 2,
                   checkpoint: 'b'.repeat(32),
                   threadId: null,
                   projectId: null,
@@ -272,6 +282,46 @@ describe('attached CLI', () => {
         assert.include(at.output(), 'hello')
         assert.notInclude(at.output(), 'hidden')
         assert.isTrue(at.input.destroyed)
+      }),
+    ),
+  )
+  it.live('watches each log from its own place, and reads the thread again for a log the home can’t go on with or that skipped', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let read = 0
+        const watched: Array<unknown> = []
+        const other = { threadId: null, projectId: null, aggregateType: 'other', aggregateId: 'other' }
+        const at = fixture({
+          GetThread: () =>
+            Effect.sync(() => {
+              read++
+              return snapshot()
+            }),
+          WatchFrom: (payload: unknown) => {
+            watched.push(payload)
+            return Stream.concat(
+              Stream.fromIterable([
+                // The project's log, read again from its fifth change; then the home's next, and one past the one after.
+                {
+                  _tag: 'SnapshotRequired' as const,
+                  log: projectId,
+                  why: 'too_old' as const,
+                  position: { homeId, log: projectId, sequence: 5, checkpoint: '5'.repeat(32) },
+                },
+                { _tag: 'Changed' as const, cursor: 6, log: homeId, sequence: 1, checkpoint: '6'.repeat(32), ...other },
+                { _tag: 'Changed' as const, cursor: 8, log: homeId, sequence: 3, checkpoint: '8'.repeat(32), ...other },
+              ]),
+              Stream.never,
+            )
+          },
+        })
+        const running = yield* Effect.forkScoped(attachedSession(at.api, homeId, { threadId }, at.io))
+        yield* until(
+          Effect.sync(() => read),
+          (count) => count === 3,
+        )
+        yield* Fiber.interrupt(running)
+        assert.deepStrictEqual(watched, [{ positions: snapshot().positions }])
       }),
     ),
   )

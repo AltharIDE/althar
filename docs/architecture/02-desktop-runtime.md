@@ -484,17 +484,22 @@ old writers and invalidate outstanding client command retries before serving
 the restored home. Feed checkpoints detect projection divergence; they do not
 make an external push or deployment transactional with SQLite.
 
-Snapshots carrying a cursor also carry an optional `position` for additive
-compatibility: home, cursor and a random persistent checkpoint for that exact
-change-log entry. New clients save the snapshot's position and use
-`WatchFrom`, advancing it with each durable `Changed` event's checkpoint.
-`SnapshotRequired` means discard the saved projection and read fresh
-snapshots, then resume from their positions. Cursor zero has a null checkpoint.
-Home mismatch, a cursor ahead of the database, missing retained history or a
-checkpoint mismatch refuses resume. The checkpoint detects divergent regrowth
-after restoring a backup even if numeric cursors are reused. Transient token
-and attention events are not replayed; asks remain in snapshots and threads.
-Legacy local `Watch` keeps its numeric cursor behavior.
+The change log is read in logs: the home's own, for what is of no project,
+and each project's, a project's own change on both. Snapshots carry
+`positions`, a place in each log the client may see: home, log, how many of
+its changes came by then, and a random persistent checkpoint for the last of
+them. Clients save the places and use `WatchFrom`, advancing each with the
+`Changed` events of its log; a project made since the client's place in the
+home's log comes from its start. A log that can't be resumed (a place ahead of
+it or of no log here, a checkpoint mismatch, missing retained history, a log
+that moved under the watch, or one the client held no place in) comes as a
+`SnapshotRequired` event for that log alone, with where the watch goes on:
+discard what was read of it and read it again, while the other logs stream on.
+Places of another home refuse the watch whole. Place zero has a null
+checkpoint. The checkpoint detects divergent regrowth after restoring a backup
+even if numbers are reused. Transient token and attention events are not
+replayed; asks remain in snapshots and threads. `Watch` starts from now; the
+numeric cursor orders changes inside the home and is never resumed from.
 
 The CLI still starts its own runtime. A headless host, SSH bootstrap, phone,
 relay and project-scoped multiplayer access remain future work

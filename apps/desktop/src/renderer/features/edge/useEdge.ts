@@ -51,7 +51,11 @@ const seen = () => typeof document === 'undefined' || document.visibilityState !
 export const followEdge = (feed: Feed, cache: QueryClient, behind: <A>(start: () => A) => A = (start) => start()) => {
   let gathering: ReturnType<typeof setTimeout> | undefined
   return feed.listen((event) => {
-    if (event._tag !== 'Changed' || !HOME.has(event.aggregateType) || HOME_SHOWN.has(event.aggregateType)) return
+    // A log read again may have moved any of it.
+    const moves =
+      event._tag === 'SnapshotRequired' ||
+      (event._tag === 'Changed' && HOME.has(event.aggregateType) && !HOME_SHOWN.has(event.aggregateType))
+    if (!moves) return
     gathering ??= setTimeout(() => {
       gathering = undefined
       behind(() => void cache.invalidateQueries(seen() ? { queryKey: edgeKey } : { queryKey: edgeKey, refetchType: 'none' }))

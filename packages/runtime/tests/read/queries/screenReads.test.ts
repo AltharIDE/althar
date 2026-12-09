@@ -453,8 +453,9 @@ describe('a screen’s reads, through the API', () => {
             [home, cachedHome].map((one) => one.projects.length),
             [1, 1],
           )
-          // Each says where it stands in the feed, as checked on the readers.
-          for (const answer of read) assert.match(answer.position?.checkpoint ?? '', /^[0-9a-f]{32}$/)
+          // Each says where each log stands, its project's among them, as checked on the readers.
+          for (const answer of read)
+            assert.match(answer.positions?.find((place) => place.log === projectId)?.checkpoint ?? '', /^[0-9a-f]{32}$/)
         }),
       ),
     ).pipe(Effect.provide(cards.layer))

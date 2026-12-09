@@ -1,4 +1,4 @@
-import { ApiError, type HeardEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
+import { ApiError, type FeedPosition, type FeedPositions, type HeardEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Stream } from 'effect'
@@ -19,8 +19,29 @@ const reading = (...itemIds: ReadonlyArray<string>) => {
   out.read(thread({ items: itemIds.map((id) => ({ id, kind: 'agent_message', sequence: 0, content: { text: '' } })) }))
   return out
 }
-const changed = (cursor: number, threadId: string | null = 't') =>
-  ({ _tag: 'Changed', cursor, aggregateType: 'thread_item', aggregateId: 'x', projectId: null, threadId }) as WatchEvent
+/** The home, whose id names its own log, and a project's log. */
+const HOME = `home_${'1'.repeat(32)}`
+const PROJECT = `proj_${'2'.repeat(32)}`
+/** A place in a log: the home's own, unless another is named. */
+const place = (sequence: number, log = HOME): FeedPosition => ({
+  homeId: HOME,
+  log,
+  sequence,
+  checkpoint: sequence === 0 ? null : String(sequence % 10).repeat(32),
+})
+/** The change at a place in a log, of a thread. */
+const changed = (sequence: number, threadId: string | null = 't', log = HOME) =>
+  ({
+    _tag: 'Changed',
+    cursor: sequence,
+    log,
+    sequence,
+    checkpoint: String(sequence % 10).repeat(32),
+    aggregateType: 'thread_item',
+    aggregateId: 'x',
+    projectId: null,
+    threadId,
+  }) as WatchEvent
 
 describe('following the thread', () => {
   it.live('prints what it heard after a change once the change is read, and reads changes in a row once', () =>
@@ -340,7 +361,7 @@ describe('following the thread', () => {
   it.live('watches again from the last change it heard, saying once that it stopped and once that it is back', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const since: Array<number> = []
+        const since: Array<number | undefined> = []
         const steps: Array<Step> = []
         const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
         // It hears a change and breaks; breaks again at once; then hears again and stays.
@@ -349,12 +370,12 @@ describe('following the thread', () => {
           Stream.fail(gone),
           Stream.concat(Stream.make(streaming('m', 'Hi'), changed(6)), Stream.never),
         ]
-        const watch = (from: number) => {
-          since.push(from)
+        const watch = (from: FeedPositions) => {
+          since.push(from.find((at) => at.log === HOME)?.sequence)
           return runs[since.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, 3, 't', (step) => steps.push(step), messageOf, {
+          watching(watch, [place(3)], 't', (step) => steps.push(step), messageOf, {
             first: Duration.millis(1),
             most: Duration.millis(2),
             steady: Duration.seconds(30),
@@ -378,6 +399,47 @@ describe('following the thread', () => {
     ),
   )
 
+  it.live('reads the thread again for a log the home can’t go on with, or one that went on without it, then watches from there', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const watched: Array<FeedPositions> = []
+        const steps: Array<Step> = []
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
+        // The project's log is read again from its ninth change; then the home's goes on past its next, and the watch breaks.
+        const runs: ReadonlyArray<Stream.Stream<HeardEvent, ApiError>> = [
+          Stream.concat(
+            Stream.make(
+              { _tag: 'SnapshotRequired', log: PROJECT, why: 'too_old', position: place(9, PROJECT) } as HeardEvent,
+              changed(4, 'other'),
+              changed(7, 'other'),
+              changed(10, 'other', PROJECT),
+            ),
+            Stream.fail(gone),
+          ),
+        ]
+        const watch = (from: FeedPositions) => {
+          watched.push(from)
+          return runs[watched.length - 1] ?? Stream.never
+        }
+        yield* Effect.forkScoped(
+          watching(watch, [place(3), place(2, PROJECT)], 't', (step) => steps.push(step), messageOf, {
+            first: Duration.millis(1),
+            most: Duration.millis(2),
+            steady: Duration.seconds(30),
+          }),
+        )
+        yield* until(
+          Effect.sync(() => watched.length),
+          (count) => count === 2,
+          'the watch to start again',
+        )
+        // Read again for each, not for another thread's change that follows its last.
+        assert.deepStrictEqual(steps.slice(0, 2), [{ _tag: 'Changed' }, { _tag: 'Changed' }])
+        assert.deepStrictEqual(watched[1], [place(7), place(10, PROJECT)])
+      }),
+    ),
+  )
+
   it.effect('waits twice as long each time the watch breaks again, up to its most', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -388,7 +450,7 @@ describe('following the thread', () => {
           return Stream.fail(gone)
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', () => undefined, messageOf, {
+          watching(watch, [place(0)], 't', () => undefined, messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -420,7 +482,7 @@ describe('following the thread', () => {
           return Stream.concat(Stream.make(drafting), Stream.fail(gone))
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', (step) => steps.push(step), messageOf, {
+          watching(watch, [place(0)], 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -448,7 +510,7 @@ describe('following the thread', () => {
           return watched === 1 ? Stream.fail(gone) : Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', (step) => steps.push(step), messageOf, {
+          watching(watch, [place(0)], 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),

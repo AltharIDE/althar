@@ -678,7 +678,7 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
-        assert.strictEqual(status.apiVersion, 1)
+        assert.strictEqual(status.apiVersion, 2)
         // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
         assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(

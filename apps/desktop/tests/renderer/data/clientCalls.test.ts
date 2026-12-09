@@ -1,9 +1,11 @@
 // @vitest-environment node
 import {
+  API_VERSION,
   apiLayer,
   ClientAuthority,
   Api,
   ApiError,
+  type ConnectionInfo,
   type DomMessagePort,
   emitterPort,
   type PlanStep,
@@ -37,7 +39,21 @@ interface Heard {
   readonly payload: Record<string, unknown>
 }
 
-/** A runtime that hears every call, refuses it, and, asked to watch, says one change and ends. */
+const home = `home_${'1'.repeat(32)}`
+/** Where the home's own log stands, as the stand-in says it. */
+const place = { homeId: home, log: home, sequence: 4, checkpoint: '4'.repeat(32) }
+const connection: ConnectionInfo = {
+  identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
+  hostDeviceId: `dev_${'3'.repeat(32)}`,
+  apiVersion: API_VERSION,
+  appVersion: 'fixture',
+  positions: [place],
+}
+
+/**
+ * A runtime that hears every call and refuses it, but saying where its logs stand; asked to watch, it says one change and
+ * ends.
+ */
 const standIn = async (): Promise<{ client: Client; heard: Array<Heard> }> => {
   const channel = new MessageChannel()
   const heard: Array<Heard> = []
@@ -46,10 +62,14 @@ const standIn = async (): Promise<{ client: Client; heard: Array<Heard> }> => {
     {
       get: (_, tag: string) => (payload: Record<string, unknown>) => {
         heard.push({ tag, payload })
-        if (tag === 'Watch')
+        if (tag === 'GetConnectionInfo') return Effect.succeed(connection)
+        if (tag === 'WatchFrom')
           return Stream.make({
             _tag: 'Changed' as const,
             cursor: 7,
+            log: home,
+            sequence: 5,
+            checkpoint: '5'.repeat(32),
             aggregateType: 'task',
             aggregateId: 't1',
             projectId: 'p1',
@@ -298,13 +318,13 @@ describe('what the client sends', () => {
     expect(heard[2]?.payload.commandId).toMatch(/^cmd_/)
   })
 
-  it('watches from the start when it has heard nothing yet, its streamed words as they grow', async () => {
+  it('watches from where each log stands when it has read nothing yet, its streamed words as they grow', async () => {
     const { client, heard } = await standIn()
     const events: Array<WatchEvent> = []
     const unwatch = client.watch((event) => events.push(event))
     await waitFor(() => events.length)
     unwatch()
-    expect(heard.find((one) => one.tag === 'Watch')?.payload).toEqual({ deltas: true })
-    expect(events[0]).toMatchObject({ _tag: 'Changed', cursor: 7 })
+    expect(heard.find((one) => one.tag === 'WatchFrom')?.payload).toEqual({ positions: [place], deltas: true })
+    expect(events[0]).toMatchObject({ _tag: 'Changed', cursor: 7, sequence: 5 })
   })
 })

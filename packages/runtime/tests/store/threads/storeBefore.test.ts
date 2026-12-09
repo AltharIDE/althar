@@ -30,6 +30,9 @@ import { repository, runtime, tick } from '../../support/support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'DROP TRIGGER change_log_place',
+  'DROP TABLE change_log_places',
+  'DELETE FROM schema_migrations WHERE migration_id = 121',
   'DROP TABLE instructions',
   'DELETE FROM schema_migrations WHERE migration_id = 120',
   'ALTER TABLE helpers DROP COLUMN unanswered',
@@ -245,7 +248,8 @@ describe('a store the release before made', () => {
               SELECT unfilled_before FROM change_log_history`
             assert.isAbove(unfilledBefore, 1)
             const feed = Effect.gen(function* () {
-              const changes = yield* queries.changesSince(0, 1000)
+              // Each change once, though a project's own is on two logs, its project's and the home's.
+              const changes = (yield* queries.changesSince(0, 1000)).filter((change, n, all) => all[n - 1]?.cursor !== change.cursor)
               const tasks = yield* sql<{ cursor: number; taskId: string | null }>`
                 SELECT c.cursor, ${sql.unsafe(taskOfChange)} AS task_id FROM change_log c ORDER BY c.cursor`
               return changes.map((change, n) => ({

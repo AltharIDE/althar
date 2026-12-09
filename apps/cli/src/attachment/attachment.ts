@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Readable } from 'node:stream'
 
-import { ApiError, errorWords, type FeedPosition, refusedAs } from '@althar/contracts'
+import { ApiError, errorWords, type FeedPosition, type FeedPositions, refusedAs } from '@althar/contracts'
 import { apiClient, inspectSshHost, openLocalConnection, openSshConnection, transportError } from '@althar/transport-node'
 import { Effect, Stream } from 'effect'
 
@@ -50,29 +50,46 @@ export const attachedSession = (
     }
     yield* io.write(`Thread: ${terminalText(threadId)}\n${ATTACH_USAGE}\n`)
     const out = attachmentPrinter()
-    let position: FeedPosition
+    /** Where the attachment stands in each of the home's logs: watched again from there, each its home's. */
+    const places = new Map<string, FeedPosition>()
+    const keep = (place: FeedPosition) =>
+      place.homeId === homeId
+        ? Effect.sync(() => void places.set(place.log, place))
+        : transportError('HomeMismatch', 'The home returned a position belonging to another home.')
     const refresh = Effect.gen(function* () {
       const snapshot = yield* api.GetThread({ threadId, limit: 100 })
-      if (snapshot.position === undefined || snapshot.position.homeId !== homeId)
-        return yield* transportError('HomeMismatch', 'The thread did not return a position belonging to this home.')
+      if (snapshot.positions === undefined || snapshot.positions.some((place) => place.homeId !== homeId))
+        return yield* transportError('HomeMismatch', 'The thread did not return positions belonging to this home.')
       yield* io.write(out.snapshot(snapshot))
-      return snapshot.position
+      return snapshot.positions
     })
-    position = yield* refresh
+    const from = (positions: FeedPositions) =>
+      Effect.sync(() => {
+        places.clear()
+        for (const place of positions) places.set(place.log, place)
+      })
+    yield* from(yield* refresh)
     if (start !== undefined) yield* api.StartSession({ threadId, ...start })
     const watch = Effect.gen(function* () {
       let refreshed = false
       for (;;) {
-        const failure = yield* api.WatchFrom({ position }).pipe(
+        const failure = yield* api.WatchFrom({ positions: [...places.values()] }).pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
               refreshed = false
               if (event._tag === 'Streaming' && event.threadId === threadId) yield* io.write(out.streaming(event))
+              // A log the home can't go on with from where this stood: anything of the thread may have been missed there.
+              if (event._tag === 'SnapshotRequired') {
+                if (event.position === null) places.delete(event.log)
+                else yield* keep(event.position)
+                yield* refresh
+              }
               if (event._tag === 'Changed') {
-                if (event.checkpoint === undefined)
-                  return yield* transportError('ConnectionClosed', 'The host omitted its durable feed checkpoint.')
-                position = { homeId, cursor: event.cursor, checkpoint: event.checkpoint }
-                if (event.threadId === threadId || event.projectId !== null) yield* refresh
+                const held = places.get(event.log)?.sequence ?? 0
+                if (event.sequence <= held) return
+                yield* keep({ homeId, log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
+                // One past the next went on without this watch, as a restart would say.
+                if (event.threadId === threadId || event.projectId !== null || event.sequence > held + 1) yield* refresh
               }
             }),
           ),
@@ -81,7 +98,7 @@ export const attachedSession = (
         if (refusedAs(failure, 'SnapshotRequired') && !refreshed) {
           refreshed = true
           yield* io.write('\n[Feed changed; reading a fresh snapshot]\n')
-          position = yield* refresh
+          yield* from(yield* refresh)
         } else
           return yield* Effect.fail(
             failure ?? transportError('ConnectionClosed', 'The home disconnected. Its work continues; reattach with --thread.'),

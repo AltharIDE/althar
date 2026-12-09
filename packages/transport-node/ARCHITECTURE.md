@@ -29,7 +29,7 @@ sequenceDiagram
     Home-->>Bridge: Authenticated socket identity
     Bridge-->>Client: Public identity + API version (no secret)
     Client->>Home: GetConnectionInfo through bounded framed bridge
-    Home-->>Client: Same identity + home-scoped history position
+    Home-->>Client: Same identity + a place in each of the home's logs
     Client->>Home: Normal versioned queries, commands and WatchFrom
     Client--xSSH: Quit / EOF / cancellation
     Note over Home: Host owns sessions, work continues
@@ -57,8 +57,11 @@ socket. Diagnostic memory is bounded and failures expose constant messages.
 POSIX cleanup terminates its own process group; Windows uses the native process
 tree cleanup. Connect/auth/status deadlines and keepalives bound stalled
 connections. A disconnected command has an uncertain outcome: callers keep
-command IDs and never automatically replay commands. Feed recovery uses a
-snapshot's checked `FeedPosition`, never a cursor from a different home.
+command IDs and never automatically replay commands. Feed recovery uses the
+checked `FeedPosition`s a snapshot says, one for each log it may see (the
+home's own and each project's), every one of the expected home, never a cursor
+or a place from a different home; `apiClient` refuses an endpoint whose
+connection info says a place of another.
 
 SSH proves access as the remote OS account. That account already has access to
 the local private endpoint and its socket authority. This is a personal trusted
@@ -94,7 +97,7 @@ Compression is off; clock-driven ping/pong detects half-open peers. The caller
 checks the authenticated identity, API version and RPC identity before commands.
 `untilPortCloses` releases connection-owned RPC layers and subscriptions while
 admitted commands remain owned by the runtime. Commands are not replayed on
-reconnect; the shared checked history positions remain required.
+reconnect; the shared checked places in each log remain required.
 
 A `HomeDial` has a client connect to another address than its origin's while
 TLS and `Host` still name the origin: a home's relay name, dialled at its

@@ -814,7 +814,11 @@ describe('schema', () => {
         const read = Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const places = () =>
-            sql<{ log: string; sequence: number; cursor: number }>`SELECT log, sequence, cursor FROM change_log_places ORDER BY log, sequence`
+            sql<{
+              log: string
+              sequence: number
+              cursor: number
+            }>`SELECT log, sequence, cursor FROM change_log_places ORDER BY log, sequence`
           const migrated = yield* places()
           // One more for each log, and the home's for a project's change: each the one after its log's last.
           for (const [project, kind] of [
@@ -846,25 +850,24 @@ describe('schema', () => {
         })
         const { migrated, after, twice, plan } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
         const [a, b] = [ids.a, ids.b]
-        assert.deepStrictEqual(migrated, [
-          { log: '', sequence: 1, cursor: 1 },
-          { log: '', sequence: 2, cursor: 3 },
-          { log: '', sequence: 3, cursor: 4 },
-          { log: '', sequence: 4, cursor: 7 },
-          { log: '', sequence: 5, cursor: 8 },
-          { log: '', sequence: 6, cursor: 10 },
-          ...[
+        assert.deepStrictEqual(
+          migrated,
+          [
+            { log: '', sequence: 1, cursor: 1 },
+            { log: '', sequence: 2, cursor: 3 },
+            { log: '', sequence: 3, cursor: 4 },
+            { log: '', sequence: 4, cursor: 7 },
+            { log: '', sequence: 5, cursor: 8 },
+            { log: '', sequence: 6, cursor: 10 },
             { log: a, sequence: 1, cursor: 1 },
             { log: a, sequence: 2, cursor: 2 },
             { log: a, sequence: 3, cursor: 5 },
             { log: a, sequence: 4, cursor: 8 },
-          ],
-          ...[
             { log: b, sequence: 1, cursor: 4 },
             { log: b, sequence: 2, cursor: 6 },
             { log: b, sequence: 3, cursor: 9 },
-          ],
-        ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)))
+          ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)),
+        )
         assert.deepStrictEqual(
           after.filter((place) => !migrated.some((was) => was.log === place.log && was.sequence === place.sequence)),
           [

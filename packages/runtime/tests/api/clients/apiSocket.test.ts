@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
-import { API_VERSION, Api, type ApiError, clientProtocol, emitterPort, type FeedPosition, type HeardEvent } from '@althar/contracts'
+import { API_VERSION, Api, clientProtocol, emitterPort, type FeedPosition, type HeardEvent } from '@althar/contracts'
 import type { AggregateType, ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
 import { makeFakeService } from '@althar/connectors/testing'
 import { holds, SCREENSHOT_PNG } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Scope, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 import { authenticateApiClient, openApiSocket } from '@althar/transport-node'
@@ -84,7 +84,7 @@ type Told = readonly ['changed', string, number, string] | readonly ['restart', 
  * What a watch hears, from now until the test ends: the next `n` changes of the test's own making (made by `changeOf`, or
  * a project's own) and logs to read again, as they come; and the place it last heard in each log, as a client keeps it.
  */
-const hearing = (stream: Stream.Stream<HeardEvent, ApiError>) =>
+const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
   Effect.gen(function* () {
     const heard = yield* Queue.unbounded<Told>()
     const kept = new Map<string, FeedPosition>()
@@ -92,7 +92,7 @@ const hearing = (stream: Stream.Stream<HeardEvent, ApiError>) =>
       Stream.runForEach(stream, (event) => {
         if (event._tag === 'Changed') {
           kept.set(event.log, {
-            homeId: kept.get(event.log)?.homeId ?? '',
+            homeId: kept.get(event.log)?.homeId ?? homeId,
             log: event.log,
             sequence: event.sequence,
             checkpoint: event.checkpoint,
@@ -625,7 +625,7 @@ describe('the authenticated private API', () => {
       yield* changeOf(a, 'x_4')
       // A project's own change: on the home's log, which tells of it, then on its own.
       yield* changeOf(b, b, 'project')
-      const replayed = yield* hearing(api.WatchFrom({ positions: positions ?? [] }))
+      const replayed = yield* hearing(api.WatchFrom({ positions: positions ?? [] }), home)
       assert.deepStrictEqual(yield* replayed.next(6), [
         ['changed', a, at(a) + 1, 'x_1'],
         ['changed', b, at(b) + 1, 'x_2'],
@@ -700,7 +700,9 @@ describe('the authenticated private API', () => {
       const { positions } = yield* api.GetConnectionInfo({})
       const at = placesOf(positions)
       const heard = yield* hearing(api.WatchFrom({ positions }))
-      // a's next change lands ten places on, as a log moved elsewhere and back would.
+      // Once the watch is live, a's next change lands ten places on, as a log moved elsewhere and back would.
+      yield* changeOf(b, 'x_0')
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', b, at(b) + 1, 'x_0']])
       yield* sql.withTransaction(
         Effect.andThen(
           changeOf(a, 'x_1'),
@@ -713,7 +715,7 @@ describe('the authenticated private API', () => {
         (yield* heard.next(3)).map((event) => event.slice(0, 4)),
         [
           ['restart', a, 'moved', at(a) + 11],
-          ['changed', b, at(b) + 1, 'x_2'],
+          ['changed', b, at(b) + 2, 'x_2'],
           ['changed', a, at(a) + 12, 'x_3'],
         ],
       )
@@ -730,7 +732,7 @@ describe('the authenticated private API', () => {
       const c = yield* project('Gamma')
       yield* changeOf(c, c, 'project')
       yield* changeOf(c, 'x_1')
-      const told = [
+      const told: ReadonlyArray<Told> = [
         ['changed', home, at(home) + 1, c],
         ['changed', c, 1, c],
         ['changed', c, 2, 'x_1'],
@@ -782,7 +784,7 @@ describe('the authenticated private API', () => {
       // In the store too, the home's with no project's changes alone.
       const kept = yield* sql<{ log: string; type: string; projectId: string | null }>`
         SELECT p.log, c.aggregate_type AS type, c.project_id FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor
-        WHERE c.aggregate_id LIKE 'x\_%' ESCAPE '\'`
+        WHERE c.aggregate_id LIKE 'x!_%' ESCAPE '!'`
       assert.isTrue(
         kept.every((row) => (row.log === '') === (row.projectId === null) && (row.log === '') === kinds.some((kind) => kind === row.type)),
       )

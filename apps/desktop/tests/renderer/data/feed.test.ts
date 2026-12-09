@@ -30,10 +30,22 @@ afterEach(() => void vi.useRealTimers())
 
 const settle = () => vi.advanceTimersByTimeAsync(GATHER + 10)
 
+/** The home's id, which names its own log; and where the window started in it. */
+const HOME = `home_${'1'.repeat(32)}`
+const FROM = [{ homeId: HOME, log: HOME, sequence: 7, checkpoint: '7'.repeat(32) }]
+
+/** A log the home can't go on with from where the window stood in it, to be read again from its ninth change. */
+const restart = (log: string): WatchEvent => ({
+  _tag: 'SnapshotRequired',
+  log,
+  why: 'too_old',
+  position: { homeId: HOME, log, sequence: 9, checkpoint: '9'.repeat(32) },
+})
+
 const opened = () => {
   const fake = fakeClient()
   const cache = makeQueryClient()
-  const feed = follow(fake.client, cache, 7)
+  const feed = follow(fake.client, cache, FROM)
   const read = reads(fake.client)
   return { ...fake, cache, feed, read }
 }
@@ -48,7 +60,7 @@ const later = <A>() => {
 describe('the window’s watch', () => {
   it('watches from where the window started, and passes every change to whoever listens, from then on', () => {
     const { feed, emit, watching } = opened()
-    expect(watching).toEqual([7])
+    expect(watching).toEqual([FROM])
     const heard: Array<string> = []
     emit(changed('task', 't0'))
     const stop = feed.listen((event) =>
@@ -179,7 +191,7 @@ describe('the window’s watch', () => {
       },
     })
     const cache = makeQueryClient()
-    follow(fake.client, cache, 7)
+    follow(fake.client, cache, FROM)
     const read = reads(fake.client)
     const lane = (name: string) => () => void lanes.push([name, behind])
     vi.mocked(fake.client.getBoard).mockImplementation(async () => {
@@ -411,6 +423,45 @@ describe('the window’s watch', () => {
     expect(cache.getQueryState(keys.thread('th1'))?.isInvalidated).toBe(false)
   })
 
+  it('reads again only what a log the home can’t go on with moves, a project’s or the home’s own, the rest as they were', async () => {
+    const { client, cache, emit, read } = opened()
+    await Promise.all([
+      cache.fetchQuery(read.projects()),
+      cache.fetchQuery(read.home()),
+      cache.fetchQuery(read.board('p1')),
+      cache.fetchQuery(read.board('p2')),
+      cache.fetchQuery(read.connections()),
+      cache.fetchQuery(read.thread('th1')),
+      cache.fetchQuery(read.coordinator('p1')),
+    ])
+    const showing = [
+      new QueryObserver(cache, read.projects()),
+      new QueryObserver(cache, read.home()),
+      new QueryObserver(cache, read.board('p1')),
+      new QueryObserver(cache, read.board('p2')),
+      new QueryObserver(cache, read.connections()),
+      new QueryObserver(cache, read.thread('th1')),
+    ].map((shown) => shown.subscribe(() => undefined))
+    const boards = (projectId: string) => vi.mocked(client.getBoard).mock.calls.filter(([asked]) => asked.projectId === projectId)
+    // p1's: its board, its thread whole, its coordinator for its next visit, and the projects and the home, which show its
+    // cards; not p2's board, nor the connections.
+    emit(restart('p1'))
+    await settle()
+    expect([boards('p1').length, boards('p2').length]).toEqual([2, 1])
+    expect(client.getThread).toHaveBeenCalledTimes(2)
+    expect(cache.getQueryState(keys.coordinator('p1'))?.isInvalidated).toBe(true)
+    expect([vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]).toEqual([2, 2])
+    expect(client.listConnections).toHaveBeenCalledTimes(1)
+    // The home's own: the projects, the home and the connections, and no project's board or thread.
+    emit(restart(HOME))
+    await settle()
+    expect([vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]).toEqual([3, 3])
+    expect(client.listConnections).toHaveBeenCalledTimes(2)
+    expect(client.getBoard).toHaveBeenCalledTimes(3)
+    expect(client.getThread).toHaveBeenCalledTimes(2)
+    for (const stop of showing) stop()
+  })
+
   it('reads once more what was being read when a change touched it, while it shows; marks it, where it doesn’t', async () => {
     const { client, cache, emit, read } = opened()
     const first = later<ProjectList>()
@@ -527,21 +578,28 @@ describe('the window’s watch', () => {
     expect(feed.missed(before, of)).toBe(false)
   })
 
-  it('says a screen missed anything once the watch broke or the history was restored, as what came between is unknown', () => {
-    const { feed, rewatch } = opened()
+  it('says a screen missed anything once the watch broke, the home refused it whole or its project’s log was read again', () => {
+    const { feed, rewatch, emit } = opened()
     const of = { threadId: 'th1', projectId: 'p1' }
     const hid = feed.now()
     rewatch()
     expect(feed.missed(hid, of)).toBe(true)
     expect(feed.missed(feed.now(), of)).toBe(false)
+    // Another project's log, or the home's own, read again is not its own.
+    const shown = feed.now()
+    emit(restart('p2'))
+    emit(restart(HOME))
+    expect(feed.missed(shown, of)).toBe(false)
+    emit(restart('p1'))
+    expect(feed.missed(shown, of)).toBe(true)
     let reset = () => {}
     const { client } = fakeClient({
-      watch: (_listener, _since, _watching, onReset) => {
+      watch: (_listener, _from, _watching, onReset) => {
         reset = onReset ?? reset
         return () => {}
       },
     })
-    const restored = follow(client, makeQueryClient(), 7)
+    const restored = follow(client, makeQueryClient(), FROM)
     const before = restored.now()
     reset()
     expect(restored.missed(before, of)).toBe(true)

@@ -40,7 +40,7 @@ const open = async () => {
   const cache = makeQueryClient()
   // Watched from where the first read was: nothing after it is missed.
   const first = await cache.fetchQuery(edgeRead(client)).catch(() => null)
-  const feed = follow(client, cache, first?.cursor)
+  const feed = follow(client, cache, first?.positions)
   followEdge(feed, cache, client.behind)
   // The menu bar's sheet is kept hidden between clicks: shown, it reads again, whatever it heard meanwhile.
   document.addEventListener('visibilitychange', () => {

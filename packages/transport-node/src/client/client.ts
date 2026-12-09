@@ -56,7 +56,7 @@ export const apiClient = (connection: ApiConnection) =>
     )
       return yield* transportError('AuthenticationFailed', 'The API endpoint changed its authenticated identity.')
     if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(info.apiVersion))
-    if (info.position.homeId !== expected.homeId)
+    if (info.positions.some((place) => place.homeId !== expected.homeId))
       return yield* transportError('HomeMismatch', 'The API endpoint returned history from another home.')
     const api = refusingCalls(made, (tag) => (homeTooOldFor(info, tag) ? homeLacks(tag) : undefined))
     return { api, info }

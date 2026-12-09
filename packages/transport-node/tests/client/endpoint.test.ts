@@ -2,6 +2,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, write
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { API_VERSION } from '@althar/contracts'
 import { Effect } from 'effect'
 import { afterEach, describe, expect, it } from 'vitest'
 import { removeTreeSync } from '@althar/testing'
@@ -16,7 +17,13 @@ const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), 'althar-client-endpoint-'))
   roots.push(root)
   mkdirSync(join(root, 'api'), { mode: 0o700 })
-  const endpoint = { protocol: 1, homeId: `home_${'1'.repeat(32)}`, apiVersion: 1, address: join(root, 'api.sock'), secret: 'a'.repeat(64) }
+  const endpoint = {
+    protocol: 1,
+    homeId: `home_${'1'.repeat(32)}`,
+    apiVersion: API_VERSION,
+    address: join(root, 'api.sock'),
+    secret: 'a'.repeat(64),
+  }
   const file = join(root, 'api/endpoint.json')
   writeFileSync(file, JSON.stringify(endpoint), { mode: 0o600 })
   return { root, file, endpoint }
@@ -28,7 +35,7 @@ describe('private endpoint discovery', () => {
     expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root, `home_${'2'.repeat(32)}`)))).toMatchObject({
       reason: 'HomeMismatch',
     })
-    writeFileSync(at.file, JSON.stringify({ ...at.endpoint, apiVersion: 2 }))
+    writeFileSync(at.file, JSON.stringify({ ...at.endpoint, apiVersion: API_VERSION + 1 }))
     expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({
       reason: 'ApiVersionMismatch',
       message: 'This home runs a newer Althar than this one. Update this one, then connect again.',

@@ -416,8 +416,9 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
       // A command's output as far as it has come is useOutputs'; plan usage is the plan gauge's and the pickers'; what the
       // coordinator drafts is useDrafts'; what its agent is still saying is useStreamed's; the terminals are the status
       // line's; what Althar and an agent leave running is the screen's to hear, where it shows it; the Althar account is
-      // Settings'.
+      // Settings'; a log read again is the feed's, which reads the threads it moves whole again.
       if (
+        event._tag === 'SnapshotRequired' ||
         event._tag === 'Output' ||
         event._tag === 'PlanUsage' ||
         event._tag === 'CloudAccount' ||

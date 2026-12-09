@@ -1,4 +1,11 @@
-import { type HeardEvent, isKnownEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
+import {
+  type FeedPosition,
+  type FeedPositions,
+  type HeardEvent,
+  isKnownEvent,
+  type ThreadSnapshot,
+  type WatchEvent,
+} from '@althar/contracts'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from 'effect'
 
 import type { Printer } from '../terminal/printer'
@@ -160,21 +167,26 @@ export const inOrder = (
 export const REWATCH = { first: Duration.seconds(1), most: Duration.seconds(30), steady: Duration.seconds(30) }
 
 /**
- * The thread watched from `since`, told step by step: a change to it as a change, the rest as heard. A watch that breaks,
- * or ends, is watched again from the last change it heard, so nothing in between is missed, after a pause that doubles
- * while it keeps breaking. It is back once it hears a change, or stays up a while: a watch replays what is being drafted as
- * it starts, which says nothing of whether the changes come. The person is told once that it broke, and once it is back.
+ * The thread watched from `from`, where it was read in each of the home's logs, told step by step: a change to it as a
+ * change, the rest as heard; and as a change too, a log the home can't go on with from where the watch stood
+ * (`SnapshotRequired`), or one that went on without it, as anything of the thread may have been missed there. A watch
+ * that breaks, or ends, is watched again from the last change it heard in each log, so nothing in between is missed,
+ * after a pause that doubles while it keeps breaking. It is back once it hears a change, or stays up a while: a watch
+ * replays what is being drafted as it starts, which says nothing of whether the changes come. The person is told once
+ * that it broke, and once it is back.
  */
 export const watching = (
-  watch: (since: number) => Stream.Stream<HeardEvent, unknown>,
-  since: number,
+  watch: (from: FeedPositions) => Stream.Stream<HeardEvent, unknown>,
+  from: FeedPositions,
   threadId: string,
   tell: (step: Step) => void,
   failed: (cause: Cause.Cause<unknown>) => string,
   pauses: { readonly first: Duration.Duration; readonly most: Duration.Duration; readonly steady: Duration.Duration } = REWATCH,
 ) =>
   Effect.gen(function* () {
-    let cursor = since
+    // Each log's place, the home's own among them, so the places kept are of the home they were read from.
+    const places = new Map<string, FeedPosition>(from.map((place) => [place.log, place]))
+    let homeId = from[0]?.homeId
     let pause = pauses.first
     let broken = false
     /** The watch is back: the next break waits the least again, and the person hears it, if they heard it broke. */
@@ -187,15 +199,24 @@ export const watching = (
     for (;;) {
       const steady = yield* Effect.forkChild(Effect.delay(Effect.sync(back), pauses.steady))
       const exit = yield* Effect.exit(
-        watch(cursor).pipe(
+        watch([...places.values()]).pipe(
           Stream.filter(isKnownEvent),
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              if (event._tag !== 'Changed') tell({ _tag: 'Heard', event })
+              if (event._tag === 'SnapshotRequired') {
+                homeId ??= event.position?.homeId
+                if (event.position === null) places.delete(event.log)
+                else places.set(event.log, event.position)
+                tell({ _tag: 'Changed' })
+              } else if (event._tag !== 'Changed') tell({ _tag: 'Heard', event })
               else {
                 back()
-                cursor = event.cursor
-                if (event.threadId === threadId) tell({ _tag: 'Changed' })
+                const held = places.get(event.log)?.sequence ?? 0
+                if (event.sequence <= held) return
+                if (homeId !== undefined)
+                  places.set(event.log, { homeId, log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
+                // A log that went on without the watch may have said anything of the thread.
+                if (event.threadId === threadId || event.sequence > held + 1) tell({ _tag: 'Changed' })
               }
             }),
           ),

@@ -1,6 +1,15 @@
 import { hashKey, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { Schema } from 'effect'
 
-import type { AutomationSnapshot, CoordinatorSnapshot, FeedPosition, ThreadSnapshot, WatchEvent } from '@althar/contracts'
+import {
+  type AutomationSnapshot,
+  type CanvasDetail,
+  type CoordinatorSnapshot,
+  type FeedPositions,
+  HomeId,
+  type ThreadSnapshot,
+  type WatchEvent,
+} from '@althar/contracts'
 
 import { heardRename } from './agentRenames'
 import type { Client } from './client'
@@ -34,7 +43,11 @@ import { keys } from './reads'
  * - a thread (a task's, or a project's coordinator) is only marked out of
  *   date. The screen showing it reads what changed item by item, as it hears
  *   the same change; one that isn't showing is read again when it is next
- *   opened.
+ *   opened;
+ * - a log the home can't go on with from where the window stood in it (a
+ *   project's, or the home's own) is read again on its own, the others going
+ *   on: what its changes move, a project's screens and its threads whole, as
+ *   if each had changed (`restartReads`).
  *
  * A read the feed starts for what shows goes at once; one that also reads
  * what doesn't show goes behind (`client.behind`), where nobody waits on it,
@@ -114,8 +127,8 @@ export interface Feed {
   readonly now: () => number
   /**
    * Whether anything was said since `since` (from `now`) of a thread, or of its project as each of its threads holds it:
-   * what a screen that stopped listening then may have missed. Anything, where the watch broke or the history was
-   * restored meanwhile, as what came between is unknown.
+   * what a screen that stopped listening then may have missed. Anything, where the watch broke or the home refused it
+   * whole meanwhile, or of a project whose log was read again, as what came between is unknown.
    */
   readonly missed: (since: number, of: { readonly threadId: string; readonly projectId: string }) => boolean
   readonly stop: () => void
@@ -250,10 +263,51 @@ const threadReads = (cache: QueryClient, event: Changed): ReadonlyArray<QueryKey
   return [...(event.threadId === null ? [] : [keys.thread(event.threadId)]), ...coordinators, ...renamed]
 }
 
+/** The reads of no project a change on the home's own log moves, and those of every project a connection does. */
+const HOME_LOG = new Set([
+  'home',
+  'projects',
+  'connections',
+  'settings',
+  'skills',
+  'status',
+  'agentCatalog',
+  'folders',
+  'repositories',
+  'projectTracker',
+])
+
+/** The reads of a project or (null) of none: on the home's log, those of none. */
+const EITHER = new Set(['settingChanges', 'instructions', 'agentTools', 'search'])
+
+/**
+ * The reads a log the window is to read again may have moved (`SnapshotRequired`), and none of the other logs'. A
+ * project's: its own, by their keys and by what they hold (its threads, automations and canvases), with the home and
+ * the projects, which show its cards. The home's own: what changes of no project move, the home, the projects, the
+ * connections and where each project's code and tracker are, the settings, the skills and the agents.
+ */
+const restartReads = (cache: QueryClient, log: string): ReadonlyArray<QueryKey> => {
+  const home = Schema.is(HomeId)(log)
+  return cache
+    .getQueryCache()
+    .getAll()
+    .filter(({ queryKey: [name, of], state }) => {
+      if (home) return HOME_LOG.has(String(name)) || (EITHER.has(String(name)) && of === null)
+      if (name === 'home' || name === 'projects' || of === log) return true
+      if (name === 'thread') return (state.data as ThreadSnapshot | undefined)?.project.id === log
+      if (name === 'automation') return (state.data as AutomationSnapshot | undefined)?.automation.projectId === log
+      return name === 'canvas' && (state.data as CanvasDetail | undefined)?.summary.projectId === log
+    })
+    .map((query) => query.queryKey)
+}
+
 const isThread = (key: QueryKey) => key[0] === 'thread' || key[0] === 'coordinator'
 
-/** Starts watching the runtime's changes after `since` (or from now), keeping `cache` up to date, until `stop`. */
-export const follow = (client: Client, cache: QueryClient, since?: number | FeedPosition): Feed => {
+/**
+ * Starts watching the runtime's changes after `from`, where a read said each of the home's logs stood (or from now),
+ * keeping `cache` up to date, until `stop`.
+ */
+export const follow = (client: Client, cache: QueryClient, from?: FeedPositions): Feed => {
   const listeners = new Set<(event: WatchEvent) => void>()
   const rewatching = new Set<() => void>()
   // Changes heard so far; for each read, by its key's hash, how many had been heard when a change last touched it, and when it last began.
@@ -285,9 +339,10 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
   /*
    * What a screen that stopped listening may have missed (`missed`): how many things the feed had said by the last it said
    * of each thread, anything on it, and of each project, what each of its threads holds of it: its name, its rules, what
-   * Althar runs of it. A screen kept hidden hears nothing, and shown again reads itself again only where something of its
-   * own came meanwhile. Forgotten whole, past a size no window reaches, as the watch breaks, where what streams only to
-   * those listening may have gone by, and as the history is restored: every screen shown again then reads itself again.
+   * Althar runs of it, or its log read again. A screen kept hidden hears nothing, and shown again reads itself again only
+   * where something of its own came meanwhile. Forgotten whole, past a size no window reaches, as the watch breaks, where
+   * what streams only to those listening may have gone by, and as the home refuses it whole: every screen shown again
+   * then reads itself again.
    */
   let said = 0
   let forgotten = 0
@@ -306,6 +361,8 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
       (event._tag === 'Changed' && event.projectId !== null && (event.aggregateType === 'project' || event.aggregateType === 'policy'))
     )
       lastSaid.set(`project:${event.projectId}`, said)
+    // A project's log read again: anything of it may have been missed.
+    if (event._tag === 'SnapshotRequired') lastSaid.set(`project:${event.log}`, said)
   }
 
   // A read under way when a change touched it is read once more; one begun after the change holds it. A read the cache let go is forgotten.
@@ -350,6 +407,15 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
       }
       if (due.size > 0) timer ??= setTimeout(readDue, GATHER)
     }
+    // A log to read again, the others going on: what it moves is read again whole, at once where it shows, threads too, and
+    // as it next opens where it doesn't; one under way, once more as it lands.
+    if (event._tag === 'SnapshotRequired') {
+      heardSoFar += 1
+      for (const queryKey of restartReads(cache, event.log)) {
+        touched.set(hashKey(queryKey), heardSoFar)
+        void cache.invalidateQueries({ queryKey, exact: true, refetchType: 'active' }, { cancelRefetch: false })
+      }
+    }
     if (event._tag === 'Changed') {
       if (event.renamedTo !== undefined) heardRename(event.aggregateId, event.renamedTo, event.renamedByAgent === true)
       // A thread on screen reads its own changes item by item, and its head as its project's rules change; a project's new name it reads again whole, at once.
@@ -374,7 +440,7 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
   let watched = false
   const unwatch = client.watch(
     heard,
-    since,
+    from,
     () => {
       // A watch that broke may have missed a plan usage, which only the feed says changed: read again if it shows.
       if (watched) {
@@ -387,7 +453,8 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
       for (const listener of rewatching) listener()
     },
     () => {
-      // A restored history invalidates every old read. Cancel in-flight reads before resetting so none can land afterwards.
+      // The home refused the watch whole, and it goes on from a fresh read: every old read goes. Cancel in-flight reads
+      // before resetting so none can land afterwards.
       void cache.cancelQueries().then(() => cache.resetQueries())
       touched.clear()
       begun.clear()

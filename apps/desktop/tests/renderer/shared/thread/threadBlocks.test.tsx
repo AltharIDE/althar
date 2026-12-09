@@ -219,7 +219,7 @@ describe('an answer given elsewhere than this window', () => {
         hostDeviceId: 'dev_mac',
         apiVersion: 1,
         appVersion: 'test',
-        position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+        positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
       },
     })
     const thread = [

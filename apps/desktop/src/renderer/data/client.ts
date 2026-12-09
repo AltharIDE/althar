@@ -12,12 +12,12 @@ import {
   socketCanCall,
   type ClientIdentity,
   type ConnectionInfo,
-  type FeedPosition,
+  type FeedPositions,
   type FinderQuery,
   type GoalSetBy,
   type SearchDocuments,
 } from '@althar/contracts'
-import { checkedPosition, checkedWatch } from './checkedWatch'
+import { checkedPositions, checkedWatch, keptPlaces } from './checkedWatch'
 
 import {
   type TerminalChunk,
@@ -64,7 +64,8 @@ import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
  * (the runtime didn't answer, rather than said no), it is tried once more
  * with the same id, and the runtime answers the retry from the first one's
  * receipt instead of doing it twice. Remote commands are sent once and never replayed automatically.
- * A local `watch` picks up after a broken stream; remote watches use checked home positions.
+ * A watch goes on in each of the home's logs from the window's own place in it: a local one picks up after a broken
+ * stream; a remote one checks each place is its home's.
  */
 
 /** What may change of a project's rules at once: any of it. */
@@ -182,17 +183,13 @@ interface Written {
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
   /**
-   * Calls `listener` with each change after `since` (or from now) until the
-   * returned function is called; and `onWatching` each time it starts
-   * listening, at first and again after it broke, when what streams only to
-   * those listening (an agent's words, a command's output) may have been missed.
+   * Calls `listener` with each change after `from`, where a read said each of the home's logs stood (or from now), until
+   * the returned function is called, and a log the window is to read again as `SnapshotRequired`; and `onWatching` each
+   * time it starts listening, at first and again after it broke, when what streams only to those listening (an agent's
+   * words, a command's output) may have been missed. `onReset` where the home refused the watch whole, and everything is
+   * read again.
    */
-  readonly watch: (
-    listener: (event: WatchEvent) => void,
-    since?: number | FeedPosition,
-    onWatching?: () => void,
-    onReset?: () => void,
-  ) => () => void
+  readonly watch: (listener: (event: WatchEvent) => void, from?: FeedPositions, onWatching?: () => void, onReset?: () => void) => () => void
   /** Closes the connection. */
   readonly close: () => Promise<void>
 }
@@ -370,7 +367,7 @@ export const connect = async (
         connection.identity.deviceId !== expected.deviceId
       )
         throw new ApiError({ reason: 'AuthenticationFailed', message: 'This connection changed its expected home or authority.' })
-      checkedPosition(connection.position, expected.homeId)
+      checkedPositions(connection.positions, expected.homeId)
     }
   } catch (error) {
     await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -444,13 +441,15 @@ export const connect = async (
       )
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
-    watch: (listener, since, onWatching, onReset) => {
+    watch: (listener, from, onWatching, onReset) => {
       if (expected !== undefined) {
-        const position = checkedPosition(since, expected.homeId)
         const watching = checkedWatch(
-          { watch: (position) => Stream.filter(api.WatchFrom({ position }), isKnownEvent), snapshot: () => api.ListProjects() },
+          {
+            watch: (positions) => Stream.filter(api.WatchFrom({ positions }), isKnownEvent),
+            snapshot: () => api.ListProjects(),
+          },
           expected.homeId,
-          position,
+          checkedPositions(from, expected.homeId),
           listener,
           onWatching,
           onReset,
@@ -458,23 +457,26 @@ export const connect = async (
         const fiber = Effect.runFork(Effect.catchCause(watching, () => Scope.close(scope, Exit.void)))
         return () => void Effect.runFork(Fiber.interrupt(fiber))
       }
-      let cursor = typeof since === 'number' ? since : since?.cursor
-      // A stream that ends or breaks starts again from the last change heard, so nothing in between is missed.
+      // Each log's place, from what was read or, from now, as the watch first begins.
+      let kept = from === undefined || from[0] === undefined ? undefined : keptPlaces(from[0].homeId, from)
+      const places = Effect.suspend(() =>
+        kept !== undefined
+          ? Effect.succeed(kept)
+          : Effect.map(api.GetConnectionInfo({}), (info) => (kept = keptPlaces(info.identity.homeId, info.positions))),
+      )
+      // A stream that ends or breaks starts again from each log's last change heard, so nothing in between is missed.
       // Said once the watch's request has gone, a moment after it starts, so a read made then comes after it on the port.
       const started = Effect.sync(() => void setTimeout(() => onWatching?.(), 0))
       // An agent's message comes as what was added since this run of the watch last sent it, and goes to listeners whole.
-      const heard = Effect.suspend(() => {
+      const heard = Effect.flatMap(places, (at) => {
         const whole = wholeAgain()
         return Stream.runForEach(
           // An event of a type a newer home sends, and this window doesn't know, is passed over.
-          Stream.onStart(
-            Stream.filter(api.Watch(cursor === undefined ? { deltas: true } : { since: cursor, deltas: true }), isKnownEvent),
-            started,
-          ),
+          Stream.onStart(Stream.filter(api.WatchFrom({ positions: at.positions(), deltas: true }), isKnownEvent), started),
           (event) =>
             Effect.sync(() => {
-              if (event._tag === 'Changed') cursor = event.cursor
-              const shown = whole(event)
+              const placed = at.heard(event)
+              const shown = placed === undefined ? undefined : whole(placed)
               if (shown !== undefined) listener(shown)
             }),
         )

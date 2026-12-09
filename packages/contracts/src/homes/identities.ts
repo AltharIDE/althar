@@ -86,6 +86,7 @@ export type FeedPosition = typeof FeedPosition.Type
  * says them as it read, so a client that watches from them misses nothing after it.
  */
 export const FeedPositions = Schema.Array(FeedPosition)
+export type FeedPositions = typeof FeedPositions.Type
 
 export const ClientChallenge = Schema.Struct({
   protocol: Schema.Literal(1),

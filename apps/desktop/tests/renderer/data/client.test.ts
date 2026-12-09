@@ -112,7 +112,7 @@ describe('the client', () => {
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => events.push(event), listed.cursor)
+    const unwatch = client.watch((event) => events.push(event), listed.positions)
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
     expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
@@ -247,6 +247,7 @@ describe('the client', () => {
 
   it('tries a command once more, under the same id, when the runtime gave no answer; and watches again from the last change', async () => {
     const commands: Array<string> = []
+    const home = `home_${'1'.repeat(32)}`
     const watches: Array<number | undefined> = []
     const refuse = (): Effect.Effect<never, ApiError> =>
       Effect.fail(new ApiError({ reason: 'NoSession', message: 'No agent is working on this task.' }))
@@ -261,14 +262,19 @@ describe('the client', () => {
         commands.push(commandId)
         return refuse()
       },
-      Watch: ({ since }) => {
-        watches.push(since)
+      // Each watch hears the home's log's next change, and ends.
+      WatchFrom: ({ positions }) => {
+        const at = positions.find((place) => place.log === home)?.sequence
+        watches.push(at)
         return Stream.make({
           _tag: 'Changed' as const,
-          cursor: (since ?? 0) + 5,
+          cursor: (at ?? 0) + 5,
+          log: home,
+          sequence: (at ?? 0) + 1,
+          checkpoint: '2'.repeat(32),
           aggregateType: 'task',
           aggregateId: 't1',
-          projectId: 'p1',
+          projectId: null,
           threadId: 'th1',
         })
       },
@@ -286,7 +292,7 @@ describe('the client', () => {
     let listening = 0
     const unwatch = client.watch(
       (event) => heard.push(event),
-      10,
+      [{ homeId: home, log: home, sequence: 10, checkpoint: '1'.repeat(32) }],
       () => {
         listening += 1
       },
@@ -296,8 +302,8 @@ describe('the client', () => {
       ([seen, said]) => (seen ?? 0) >= 2 && (said ?? 0) >= 2,
     )
     unwatch()
-    expect(watches.slice(0, 2)).toEqual([10, 15])
-    expect(heard[0]?._tag === 'Changed' && heard[0].cursor).toBe(15)
+    expect(watches.slice(0, 2)).toEqual([10, 11])
+    expect(heard[0]?._tag === 'Changed' && heard[0].sequence).toBe(11)
     await client.close()
   })
 
@@ -354,7 +360,7 @@ describe('the client', () => {
       hostDeviceId: identity.deviceId,
       apiVersion: API_VERSION,
       appVersion: 'fixture',
-      position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+      positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
     }
     const machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
     const heard: Array<string> = []
@@ -613,8 +619,29 @@ describe('the client’s calls', () => {
       text,
       offset,
     })
+    const home = `home_${'1'.repeat(32)}`
+    const at = { homeId: home, log: home, sequence: 0, checkpoint: null }
+    const changed = {
+      _tag: 'Changed' as const,
+      cursor: 9,
+      log: home,
+      sequence: 1,
+      checkpoint: '2'.repeat(32),
+      aggregateType: 'task',
+      aggregateId: 't1',
+      projectId: null,
+      threadId: 'th1',
+    }
     const { client, sent } = await recording({
-      Watch: () =>
+      // Watched from now: from where each log stands as it begins.
+      GetConnectionInfo: {
+        identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
+        hostDeviceId: `dev_${'3'.repeat(32)}`,
+        apiVersion: API_VERSION,
+        appVersion: 'fixture',
+        positions: [at],
+      },
+      WatchFrom: () =>
         Stream.make(
           streamed('Look', 0),
           streamed('ing at', 4),
@@ -623,7 +650,7 @@ describe('the client’s calls', () => {
           streamed(' it.', 10),
           // Sent whole again, as after the runtime forgot it.
           streamed('Looking at it. Done.', 0),
-          { _tag: 'Changed' as const, cursor: 9, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' },
+          changed,
         ),
     })
     const heard: Array<WatchEvent> = []
@@ -633,14 +660,17 @@ describe('the client’s calls', () => {
       (events) => events.some((event) => event._tag === 'Changed'),
     )
     unwatch()
-    expect(sent[0]).toEqual(['Watch', { deltas: true }])
+    expect(sent.slice(0, 2)).toEqual([
+      ['GetConnectionInfo', {}],
+      ['WatchFrom', { positions: [at], deltas: true }],
+    ])
     expect(heard.slice(0, 5)).toEqual(
       [
         { ...streamed('Look', 0), offset: undefined },
         { ...streamed('Looking at', 0), offset: undefined },
         { ...streamed('Looking at it.', 0), offset: undefined },
         { ...streamed('Looking at it. Done.', 0), offset: undefined },
-        { _tag: 'Changed', cursor: 9, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' },
+        changed,
       ].map((event) => Object.fromEntries(Object.entries(event).filter(([, value]) => value !== undefined))),
     )
     await client.close()

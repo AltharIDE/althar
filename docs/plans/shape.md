@@ -492,8 +492,11 @@ service on its plan.
 
 ## Where it stands
 
-Decided on 8 December 2026. Nothing is built. The sync plan's Phase 0 can
-start now; it needs none of this.
+Decided on 8 December 2026. The sync plan's Phase 0 can start now; it needs
+none of this.
+
+1.1 is built: a log per project and the home's own (migration 0121), and
+`WatchFrom` from a place in each, a log read again on its own (API version 2).
 
 ## Sources
 

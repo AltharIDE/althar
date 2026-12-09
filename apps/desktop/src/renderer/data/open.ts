@@ -1,7 +1,7 @@
 import type { HomeState } from '../../homes/homes'
 import { ApiError, type DomMessagePort, errorWords, refusedAs } from '@althar/contracts'
 
-import { checkedPosition } from './checkedWatch'
+import { checkedPositions } from './checkedWatch'
 import { tabsStoreOf } from '../features/tabs/store'
 import { makeRouter } from '../router'
 import { connect } from './client'
@@ -52,9 +52,10 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
       return null
     }),
   )
-  const position =
-    home !== undefined && home.current.kind !== 'local' ? checkedPosition(listed?.position, home.current.home.homeId) : listed?.cursor
-  const feed = follow(client, cache, position)
+  // Where each of the home's logs stood as the projects were read: on another computer's home, checked as its own.
+  const positions =
+    home !== undefined && home.current.kind !== 'local' ? checkedPositions(listed?.positions, home.current.home.homeId) : listed?.positions
+  const feed = follow(client, cache, positions)
   // On another computer's home, a new project's folders are the home's own.
   const services: Services = { client, host: client.connection === undefined ? host : foldersOnHome(host, client), cache, feed }
   const router = makeRouter({ client, cache })

@@ -1128,7 +1128,7 @@ const callsOnDemand = (given: Partial<Client>): Client => {
  */
 export const fakeClient = (overrides: Partial<Client> = {}) => {
   const listeners = new Set<(event: WatchEvent) => void>()
-  const watching: Array<number | import('@althar/contracts').FeedPosition | undefined> = []
+  const watching: Array<import('@althar/contracts').FeedPositions | undefined> = []
   const starts = new Set<() => void>()
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
@@ -1412,8 +1412,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     keepRunnable: vi.fn(async () => ({ id: 'rnbl_kept' })),
     getRepositoryScripts: vi.fn(async () => scripts),
     getRunnableRefs: vi.fn(async () => []),
-    watch: (listener, since, onWatching) => {
-      watching.push(since)
+    watch: (listener, from, onWatching) => {
+      watching.push(from)
       listeners.add(listener)
       // A watch is listening from the moment it starts, as the runtime's stream does once it is open.
       if (onWatching !== undefined) {
@@ -1581,6 +1581,9 @@ export const changed = (
 ): WatchEvent => ({
   _tag: 'Changed',
   cursor: 20,
+  log: projectId ?? `home_${'1'.repeat(32)}`,
+  sequence: 20,
+  checkpoint: '2'.repeat(32),
   aggregateType,
   aggregateId,
   projectId,
@@ -1648,7 +1651,7 @@ export const onLinuxHome = (name = 'studio') => {
       hostDeviceId: identity.deviceId,
       apiVersion: 1,
       appVersion: 'test',
-      position: { homeId: home.homeId, cursor: 0, checkpoint: null },
+      positions: [{ homeId: home.homeId, log: home.homeId, sequence: 0, checkpoint: null }],
       calls: SOCKET_CALLS,
     },
   }
@@ -1667,7 +1670,7 @@ export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CA
     hostDeviceId: `dev_${'3'.repeat(32)}`,
     apiVersion: 1,
     appVersion: 'fixture',
-    position: { homeId, cursor: 0, checkpoint: null },
+    positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
     ...(calls === null ? {} : { calls }),
     ...(has === undefined ? {} : { has }),
   }

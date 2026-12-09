@@ -155,12 +155,12 @@ export function FinderView({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const unlisten = feed.listen((event) => {
-      if (
-        event._tag !== 'Changed' ||
-        timer !== undefined ||
-        !['project', 'task', 'thread_item', 'user_input', 'project_note', 'external_link', 'run', 'card'].includes(event.aggregateType)
-      )
-        return
+      // What it finds by, or a log read again, which may have moved any of it.
+      const moves =
+        event._tag === 'SnapshotRequired' ||
+        (event._tag === 'Changed' &&
+          ['project', 'task', 'thread_item', 'user_input', 'project_note', 'external_link', 'run', 'card'].includes(event.aggregateType))
+      if (timer !== undefined || !moves) return
       timer = setTimeout(() => {
         timer = undefined
         void cache.invalidateQueries({ queryKey: catalogKey }, { cancelRefetch: false })

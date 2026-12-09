@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {
+  API_VERSION,
   apiLayer,
   Api,
   type ApiHandlers,
@@ -28,10 +29,13 @@ const identity: ClientIdentity = {
 const info: ConnectionInfo = {
   identity,
   hostDeviceId: identity.deviceId,
-  apiVersion: 1,
+  apiVersion: API_VERSION,
   appVersion: 'fixture',
-  position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+  positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
 }
+/** Another home's place in its own log. */
+const elsewhere = `home_${'4'.repeat(32)}`
+const otherPlace = { homeId: elsewhere, log: elsewhere, sequence: 0, checkpoint: null }
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -72,7 +76,7 @@ it('checks remote identity before exposing the client and refuses person-only me
       detail: 'Answer',
     })
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
-    expect(() => client.watch(() => {}, 12)).toThrow()
+    expect(() => client.watch(() => {}, [otherPlace])).toThrow('another home')
   } finally {
     await client.close()
   }
@@ -83,8 +87,8 @@ it('fails closed for a changed home, actor, device, authority, API or checked po
     { ...info, identity: { ...identity, actorId: `act_${'4'.repeat(32)}` } },
     { ...info, identity: { ...identity, deviceId: `dev_${'4'.repeat(32)}` } },
     { ...info, identity: { ...identity, role: 'window' as const } },
-    { ...info, apiVersion: 2 },
-    { ...info, position: { ...info.position, homeId: `home_${'4'.repeat(32)}` } },
+    { ...info, apiVersion: API_VERSION + 1 },
+    { ...info, positions: [...info.positions, otherPlace] },
   ]) {
     const at = await server(reply)
     await expect(connect(at.port, identity)).rejects.toBeDefined()
@@ -143,14 +147,14 @@ it('refuses for good, in the home’s words, what only the person’s own client
 
 it('says which to update where its home speaks another major version', async () => {
   for (const [apiVersion, words] of [
-    [2, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
-    [0, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+    [API_VERSION + 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+    [API_VERSION - 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
   ] as const) {
     const at = await server({ ...info, apiVersion })
     await expect(connect(at.port, identity)).rejects.toMatchObject({
       reason: 'ApiVersionMismatch',
       message: words,
-      clientVersion: 1,
+      clientVersion: API_VERSION,
       runtimeVersion: apiVersion,
     })
   }
@@ -177,7 +181,7 @@ it('forwards permission confirmation only through the desktop bridge when it is 
 it('loads the home while its checked change feed remains open', async () => {
   const at = await server(info)
   const client = await connect(at.port, identity)
-  const stop = client.watch(() => {}, info.position)
+  const stop = client.watch(() => {}, info.positions)
   try {
     await waitFor(
       async () => at.called.mock.calls,
