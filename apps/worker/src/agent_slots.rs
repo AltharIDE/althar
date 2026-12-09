@@ -20,7 +20,7 @@ use tokio::{
     net::TcpListener,
     sync::{Notify, oneshot, watch},
     task::JoinHandle,
-    time::{Instant, timeout},
+    time::timeout,
 };
 use tonic::transport::Channel;
 
@@ -34,11 +34,6 @@ use crate::{
     home_addresses::HomeAddresses,
     wire::AgentRunStart,
 };
-
-/// How long a run is kept going, its folder with it, after its home's last stream for it ended: a week, for a home that
-/// restarts, a laptop that sleeps the weekend, a connection that's down. Then it stops, and its folder waits for its
-/// home to reconcile it, as any run's does.
-pub(crate) const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// A run kept going with no stream: its unit, and what it holds until its home takes it up.
 pub(crate) struct Detached {
@@ -86,24 +81,18 @@ pub(crate) struct Reclaimed {
     pub(crate) listener: Option<TcpListener>,
 }
 
-/// Holds a kept run, its commands, helpers and terminals going on as they were, until it is taken back, it ends, or it has
-/// been kept long enough. They stop with it.
+/// Holds a kept run, its commands, helpers and terminals going on as they were, until it is taken back or it ends. It is
+/// the worker's: however long its home is away, nothing here ends it. Its home stops it, or reconciles it once back.
 async fn keep(
     mut unit: AgentUnit,
     managed: ManagedCommands,
     mut take: oneshot::Receiver<()>,
-    until: Instant,
 ) -> Option<(AgentUnit, ManagedCommands)> {
     let mut buffer = [0; CHUNK_BYTES];
     loop {
         tokio::select! {
             biased;
             _ = &mut take => return Some((unit, managed)),
-            _ = tokio::time::sleep_until(until) => {
-                eprintln!("Run {} was kept for its home long enough: it stops.", unit.name);
-                stop_group(&unit.name, &unit.group).await;
-                return None;
-            }
             // What it prints meanwhile has no one to go to. Its end, it was gone.
             read = unit.output.read(&mut buffer) => if !matches!(read, Ok(count) if count > 0) {
                 stop_group(&unit.name, &unit.group).await;
@@ -176,6 +165,8 @@ pub struct AgentSlots {
     detached: RefCell<BTreeMap<String, Detached>>,
     /// The runs a stream serves now: none is taken up, reconciled or stopped from another.
     serving: RefCell<BTreeSet<String>>,
+    /// A stream let go of a run it served: kept, or ended.
+    let_go: Notify,
     /// Counts the runs kept, for a stream that waits to tell its hello no longer names them all.
     kept_count: Cell<u64>,
     kept_more: Notify,
@@ -190,6 +181,7 @@ pub(crate) struct Serving<'a> {
 impl Drop for Serving<'_> {
     fn drop(&mut self) {
         self.slots.serving.borrow_mut().remove(&self.run_id);
+        self.slots.let_go.notify_waiters();
     }
 }
 
@@ -316,7 +308,7 @@ impl AgentSlots {
         listener: Option<TcpListener>,
     ) {
         let (take, taken) = oneshot::channel();
-        let keeper = tokio::spawn(keep(unit, managed, taken, Instant::now() + KEPT_FOR));
+        let keeper = tokio::spawn(keep(unit, managed, taken));
         eprintln!(
             "Keeping run {} going for its home to take up again.",
             run.run_id
@@ -389,6 +381,28 @@ impl AgentSlots {
     /// A kept run, for the stream its home takes it up on.
     pub(crate) fn take(&self, run_id: &str) -> Option<Detached> {
         self.detached.borrow_mut().remove(run_id)
+    }
+
+    /// A kept run, for the stream its home takes up or reconciles it on, once a stream that still serves it lets go of it:
+    /// its home can hear that stream end before this worker does, and ask for the run on another at once. None where it
+    /// isn't kept then; an error where a stream still holds it after `LET_GO_WITHIN`.
+    pub(crate) async fn take_when_let_go(&self, run_id: &str) -> Result<Option<Detached>, Failure> {
+        timeout(LET_GO_WITHIN, async {
+            loop {
+                let notified = self.let_go.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if let Some(kept) = self.take(run_id) {
+                    return Some(kept);
+                }
+                if !self.serving.borrow().contains(run_id) {
+                    return None;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .map_err(|_| "Another stream serves this run".into())
     }
 }
 
@@ -499,6 +513,29 @@ mod tests {
         );
         slots.connection(false, dial).await?;
         assert_eq!(dials.get(), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_run_another_stream_serves_is_asked_for_once_that_stream_lets_go_of_it()
+    -> Result<(), Failure> {
+        let slots = AgentSlots::default();
+        let run = "war_00000000000000000000000000000001";
+        // Kept nowhere and served nowhere: none, at once, for the journal to say how it ended.
+        assert!(slots.take_when_let_go(run).await?.is_none());
+        // Its home heard a stream that serves it end before the worker did: asked for it, this waits for that stream.
+        let serving = slots.serve(run).ok_or("not served")?;
+        let asked = slots.take_when_let_go(run);
+        tokio::pin!(asked);
+        assert!(
+            asked
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(serving);
+        assert!(asked.await?.is_none());
+        assert!(slots.serve(run).is_some());
         Ok(())
     }
 

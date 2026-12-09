@@ -57,12 +57,13 @@ use crate::{
     update, valid_id,
     wire::{
         AgentHelperResume, AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes,
-        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles,
-        AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability,
-        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
-        AgentWorkerReadiness, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
-        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
-        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
+        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
+        AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult,
+        AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
+        AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
+        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
+        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
+        agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -1005,6 +1006,23 @@ async fn serve_agent(
         Serving::Resumed(wanted) => managed.resume(slot.outgoing.clone(), wanted),
         Serving::Started => Vec::new(),
     };
+    // Those it took up, as many as a frame holds each, and the rest of what it says beside the last.
+    let (last, before) = helpers
+        .chunks(RESUMED_PAGE)
+        .collect::<Vec<_>>()
+        .split_last()
+        .map_or((Vec::new(), Vec::new()), |(last, before)| {
+            (last.to_vec(), before.to_vec())
+        });
+    for page in before {
+        slot.say(WorkerMessage::Resumed(AgentRunReady {
+            run_id: run.run_id.clone(),
+            helpers: page.to_vec(),
+            more_helpers: true,
+            ..AgentRunReady::default()
+        }))
+        .await?;
+    }
     let ready = AgentRunReady {
         run_id: run.run_id.clone(),
         workspace_path: workspace_path.into(),
@@ -1012,7 +1030,8 @@ async fn serve_agent(
         setup,
         skills_path: skills_path.into(),
         mcp_commands: config.mcp_for(&run.project_id),
-        helpers: helpers.clone(),
+        helpers: last,
+        more_helpers: false,
     };
     slot.say(match serving {
         Serving::Started => WorkerMessage::Ready(ready),
@@ -1122,6 +1141,7 @@ async fn serve_agent(
                 Some(HomeMessage::HelperSkillsChunk(frame)) => managed.receive_upload(frame, true).await?,
                 Some(HomeMessage::HelperCheckoutChunk(frame)) => managed.receive_upload(frame, false).await?,
                 Some(HomeMessage::ManagedStop(request)) => managed.stop(request).await?,
+                Some(HomeMessage::ManagedEnded(request)) => managed.ended(&request)?,
                 Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone(), slot.previews.clone()),
                 _ => return Err(invalid("The home sent an invalid agent run message").into()),
             },
@@ -1554,26 +1574,12 @@ async fn watch_slot(
             }
             HomeMessage::Resume(resume) => {
                 slot.take(slots, took);
-                if !valid_id(&resume.run_id, "war_")
-                    || resume.helpers.len() > 64
-                    || resume
-                        .helpers
-                        .iter()
-                        .any(|helper| !valid_id(&helper.command_id, "proc_"))
-                {
-                    return Err(invalid("The home sent an invalid run to take up").into());
-                }
-                let (outcome, exit_code) = resume_run(
-                    &mut slot,
-                    config,
-                    journal,
-                    slots,
-                    &resume.run_id,
-                    resume.helpers,
-                )
-                .await?;
+                let run_id = resume.run_id.clone();
+                let helpers = resume_pages(&mut slot, resume).await?;
+                let (outcome, exit_code) =
+                    resume_run(&mut slot, config, journal, slots, &run_id, helpers).await?;
                 AgentRunExit {
-                    run_id: resume.run_id,
+                    run_id,
                     outcome: outcome.into(),
                     exit_code,
                     worker_busy: false,
@@ -1585,11 +1591,13 @@ async fn watch_slot(
                 if !valid_id(&run.workspace_id, "ws_") {
                     return Err(invalid("The home sent an invalid workspace to reconcile").into());
                 }
-                if slots.serve(&run.run_id).is_none() {
+                // Once a stream that still serves it lets go of it, as its home heard that stream end first.
+                let kept = slots.take_when_let_go(&run.run_id).await?;
+                let Some(_serving) = slots.serve(&run.run_id) else {
                     return Err(invalid("Another stream serves the run to reconcile").into());
-                }
+                };
                 // A run kept going here that its home doesn't take up: it stops.
-                if let Some(kept) = slots.take(&run.run_id) {
+                if let Some(kept) = kept {
                     let (unit, _) = kept.reclaim().await;
                     if let Some(unit) = unit {
                         stop_group(&unit.name, &unit.group).await;
@@ -1978,6 +1986,41 @@ async fn serve_run(
     result
 }
 
+/// The most helpers a frame of a resume names, either way: its home's ask, and the worker's answer, which says the rest
+/// of the run beside them in its last.
+const RESUME_PAGE: usize = 64;
+const RESUMED_PAGE: usize = 32;
+
+/// The helpers its home takes up with a run, from the resume and those after it of the same run, as many as one frame
+/// holds each, until one says no more follow.
+async fn resume_pages(
+    slot: &mut Slot,
+    mut page: AgentRunResume,
+) -> Result<Vec<AgentHelperResume>, Failure> {
+    let run_id = page.run_id.clone();
+    let mut helpers = Vec::new();
+    loop {
+        if page.run_id != run_id
+            || !valid_id(&page.run_id, "war_")
+            || page.helpers.len() > RESUME_PAGE
+            || page
+                .helpers
+                .iter()
+                .any(|helper| !valid_id(&helper.command_id, "proc_"))
+        {
+            return Err(invalid("The home sent an invalid run to take up").into());
+        }
+        helpers.append(&mut page.helpers);
+        if !page.more {
+            return Ok(helpers);
+        }
+        page = match slot.message().await? {
+            HomeMessage::Resume(next) => next,
+            _ => return Err(invalid("The home sent an invalid run to take up").into()),
+        };
+    }
+}
+
 /// Takes up on this stream a run kept going since its home's last stream for it ended. One that ended meanwhile, or that
 /// isn't kept here, says how it ended, as a reconciliation does.
 async fn resume_run(
@@ -1988,10 +2031,10 @@ async fn resume_run(
     run_id: &str,
     helpers: Vec<AgentHelperResume>,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
-    let Some(kept) = slots.take(run_id) else {
-        if slots.serve(run_id).is_none() {
+    let Some(kept) = slots.take_when_let_go(run_id).await? else {
+        let Some(_serving) = slots.serve(run_id) else {
             return Err(invalid("Another stream serves this run").into());
-        }
+        };
         let stopped = stopped_by_journal(journal, run_id).await?;
         return Ok((
             if stopped {

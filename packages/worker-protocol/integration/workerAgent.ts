@@ -289,6 +289,7 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await pending
@@ -345,6 +346,7 @@ void test('stops a run no lead holds any more, and frees the slot once the worke
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await pending
@@ -385,6 +387,7 @@ void test('confirms agent stop while provider output is backpressured', { timeou
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await opening
@@ -419,6 +422,7 @@ void test('receives only verified files for the exact active checkout', { timeou
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await pending
@@ -480,6 +484,7 @@ void test(
         skillsPath: '',
         mcpCommands: [],
         helpers: [],
+        moreHelpers: false,
       },
     })
     const agent = await pending
@@ -539,6 +544,7 @@ void test(
         skillsPath: '',
         mcpCommands: [],
         helpers: [],
+        moreHelpers: false,
       },
     })
     const agent = await pending
@@ -623,6 +629,7 @@ void test('verifies the staged-file digest independently of the working checkout
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await opening
@@ -687,6 +694,7 @@ void test(
         skillsPath: '',
         mcpCommands: [],
         helpers: [],
+        moreHelpers: false,
       },
     })
     const agent = await opening
@@ -823,6 +831,7 @@ void test('rejects worker command registrations inside a task checkout', { timeo
         },
       ],
       helpers: [],
+      moreHelpers: false,
     },
   })
   await rejected
@@ -847,6 +856,7 @@ void test('binds the selected helper skills to its own process and streams their
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await pending
@@ -903,6 +913,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await opening
@@ -1049,6 +1060,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await pending
@@ -1104,6 +1116,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   const agent = await pending
@@ -1739,6 +1752,54 @@ void test(
   },
 )
 
+/**
+ * A relay between a worker and its home, as a network between them: it can be cut (`drop`), or go silent (`stall`),
+ * carrying nothing and closing nothing.
+ */
+const relayTo = async (t: { after: (done: () => void) => void }, homePort: number) => {
+  const sockets = new Set<Socket>()
+  const pairs = new Set<readonly [Socket, Socket]>()
+  const relay = createTcpServer((inbound) => {
+    const outbound = connectTcp(homePort, '127.0.0.1')
+    const pair = [inbound, outbound] as const
+    sockets.add(inbound)
+    sockets.add(outbound)
+    pairs.add(pair)
+    inbound.pipe(outbound)
+    outbound.pipe(inbound)
+    const close = () => {
+      inbound.destroy()
+      outbound.destroy()
+      sockets.delete(inbound)
+      sockets.delete(outbound)
+      pairs.delete(pair)
+    }
+    for (const socket of [inbound, outbound]) {
+      socket.on('error', close)
+      socket.on('close', close)
+    }
+  })
+  relay.listen(0, '127.0.0.1')
+  await once(relay, 'listening')
+  const drop = () => {
+    for (const socket of sockets) socket.destroy()
+  }
+  const stall = () => {
+    for (const [inbound, outbound] of pairs) {
+      inbound.unpipe(outbound)
+      outbound.unpipe(inbound)
+      inbound.pause()
+      outbound.pause()
+    }
+    pairs.clear()
+  }
+  t.after(() => {
+    drop()
+    relay.close()
+  })
+  return { port: (relay.address() as AddressInfo).port, drop, stall }
+}
+
 void test(
   'the native worker keeps a lead, a command and a terminal going through a dropped connection, and the home takes them up again where they were',
   { timeout: 70_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
@@ -1769,55 +1830,14 @@ void test(
         yield bundle
       },
     }
-    // The worker reaches its home through a relay that can be cut, as a network that drops, or go silent, as one that
-    // stops carrying anything with no word.
-    const sockets = new Set<Socket>()
-    const pairs = new Set<readonly [Socket, Socket]>()
-    const relay = createTcpServer((inbound) => {
-      const outbound = connectTcp(home.port, '127.0.0.1')
-      const pair = [inbound, outbound] as const
-      sockets.add(inbound)
-      sockets.add(outbound)
-      pairs.add(pair)
-      inbound.pipe(outbound)
-      outbound.pipe(inbound)
-      const close = () => {
-        inbound.destroy()
-        outbound.destroy()
-        sockets.delete(inbound)
-        sockets.delete(outbound)
-        pairs.delete(pair)
-      }
-      for (const socket of [inbound, outbound]) {
-        socket.on('error', close)
-        socket.on('close', close)
-      }
-    })
-    relay.listen(0, '127.0.0.1')
-    await once(relay, 'listening')
-    const drop = () => {
-      for (const socket of sockets) socket.destroy()
-    }
-    const stall = () => {
-      for (const [inbound, outbound] of pairs) {
-        inbound.unpipe(outbound)
-        outbound.unpipe(inbound)
-        inbound.pause()
-        outbound.pause()
-      }
-      pairs.clear()
-    }
-    t.after(() => {
-      drop()
-      relay.close()
-    })
+    const { port: relayPort, drop, stall } = await relayTo(t, home.port)
     // Its agents echo what they're told: the lead's conversation, as plain lines.
     const config = join(root, 'agent-config')
     writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
     const child = spawn(
       native,
       [
-        'https://localhost:' + (relay.address() as AddressInfo).port,
+        'https://localhost:' + relayPort,
         homeId,
         workerId,
         path('home-ca.pem'),
@@ -1929,9 +1949,19 @@ void test(
     // The connection goes silent, nothing carried and nothing closed. The worker's heartbeat goes unanswered, and in
     // fifteen seconds it gives the connection up and connects again, before HTTP/2's own keepalive would have noticed;
     // the home takes the folder up again on the new connection, each in it where it was.
+    // A build ends meanwhile: what it said last, and how it ended, go into the silent connection and never reach the
+    // home. The worker keeps both until its home says it has them, and says them again on its next connection.
+    let built = ''
+    const build = await folder.startCommand({
+      id: 'proc_' + '9'.repeat(32),
+      directory: '',
+      command: 'while [ ! -e go ]; do sleep 0.05; done; echo built; exit 7',
+      output: (bytes) => void (built += Buffer.from(bytes).toString()),
+    })
     const stalled = Date.now()
     const countedStalled = counted.length
     stall()
+    writeFileSync(join(folder.workspacePath, 'go'), '')
     await lead.write!(Buffer.from('said while silent\n'))
     await until(() => heard.endsWith('said while silent\n'), 'The lead lost what it was told while the connection was silent', 30_000)
     const tookUp = Date.now() - stalled
@@ -1949,6 +1979,8 @@ void test(
     )
     await terminal.write(Buffer.from('echo after-$((6*7))\n'))
     await until(() => shown.includes('after-42'), `The terminal stopped answering: ${JSON.stringify(shown.slice(-200))}`)
+    const result = await build.exit
+    deepEqual([result.outcome, result.exitCode, built], [AgentRunOutcome.EXITED, 7, 'built\n'])
     equal(ended || counterEnded || terminalEnded, false)
     ok(folder.ownsRun())
 
@@ -1962,9 +1994,125 @@ void test(
   },
 )
 
+/** A checkout of a project with one commit, as the home sends a task's folder: its worker snapshot's bundle. */
+const snapshotCheckout = (root: string) => {
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) =>
+    execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+      .toString()
+      .trim()
+  git('init', '--quiet', '-b', 'main')
+  writeFileSync(join(repo, 'README.md'), 'Home source\n')
+  git('add', 'README.md')
+  git('commit', '--quiet', '-m', 'Base')
+  const head = git('rev-parse', 'HEAD')
+  git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', head, '-m', 'Snapshot'))
+  const archive = join(root, 'checkout.bundle')
+  git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+  const bundle = readFileSync(archive)
+  return {
+    size: bundle.length,
+    head,
+    sha256: createHash('sha256').update(bundle).digest(),
+    contents: async function* () {
+      yield bundle
+    },
+  }
+}
+
+void test(
+  'the native worker takes up a folder with more commands than a frame names, each where it was',
+  { timeout: 90_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t)
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const checkout = snapshotCheckout(root)
+    const { port, drop } = await relayTo(t, home.port)
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    const until = async (done: () => boolean, why: string, ms = 8000) => {
+      for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) {
+        if (child.exitCode !== null) throw new Error(stderr)
+        if (done()) return
+      }
+      throw new Error(`${why}\n${stderr}`)
+    }
+    await until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never connected')
+    const folder = await pool.start(workerId, folderOnly, { checkout })
+    folder.output.resume()
+    // Seventy commands in the folder, more than a frame of the home's names, each saying its name once it is told to.
+    const ids = Array.from({ length: 70 }, (_, at) => 'proc_' + (at + 1).toString(16).padStart(32, '0'))
+    const said = new Map<string, string>()
+    // Started one after another, as a home ends a stream that leaves more than a few dozen of its frames unread.
+    const commands = []
+    for (const id of ids)
+      commands.push(
+        await folder
+          .startCommand({
+            id,
+            directory: '',
+            command: `while [ ! -e go ]; do sleep 0.2; done; echo ${id}; sleep 600`,
+            output: (bytes) => void said.set(id, (said.get(id) ?? '') + Buffer.from(bytes).toString()),
+          })
+          .catch((error: unknown) => {
+            throw new Error(`${String(error)}\n${stderr}`)
+          }),
+      )
+    let ended = 0
+    for (const command of commands)
+      void command.exit.then(
+        () => void ended++,
+        () => void ended++,
+      )
+    // The connection drops; the worker connects again, and the home takes the folder up with all seventy, in frames.
+    drop()
+    await until(() => folder.away?.() === true, 'The home never saw the connection drop')
+    await until(() => folder.away?.() === false, 'The home never took the folder up again', 30_000)
+    writeFileSync(join(folder.workspacePath, 'go'), '')
+    await until(() => ids.every((id) => said.get(id) === `${id}\n`), `Not every command spoke: ${said.size} did`, 20_000)
+    equal(ended, 0)
+    equal((await folder.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
+
 const readyFrame = (runId: string, workspacePath = '/private/worker/workspace', toolsPort = 0): AgentWorkerFrame['payload'] => ({
   case: 'ready',
-  value: { $typeName: 'althar.worker.v1.AgentRunReady', runId, workspacePath, toolsPort, skillsPath: '', mcpCommands: [], helpers: [] },
+  value: {
+    $typeName: 'althar.worker.v1.AgentRunReady',
+    runId,
+    workspacePath,
+    toolsPort,
+    skillsPath: '',
+    mcpCommands: [],
+    helpers: [],
+    moreHelpers: false,
+  },
 })
 const newer = { sideBySide: true, manyCommands: true, terminals: true, folderFiles: true, folderRuns: true }
 
@@ -2155,6 +2303,7 @@ void test(
         skillsPath: '',
         mcpCommands: [],
         helpers: [],
+        moreHelpers: false,
       },
     })
     await delay(50)
@@ -2224,6 +2373,7 @@ void test('a kept run waits, neither taken up nor stopped, until the home has wh
       skillsPath: '',
       mcpCommands: [],
       helpers: [],
+      moreHelpers: false,
     },
   })
   await delay(50)

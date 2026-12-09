@@ -192,9 +192,11 @@ describe('a task’s folder on a worker of version 2', () => {
     shell.hold(true)
     expect(last(next, 'terminalFlow').value.paused).toBe(true)
 
-    // Each ends as the worker says, on the stream that has it now.
+    // Each ends as the worker says, on the stream that has it now; the home says it has the end, which the worker keeps
+    // until then.
     send(next, { case: 'managedExit', value: { managed: { runId, commandId: command }, outcome: AgentRunOutcome.EXITED, exitCode: 0 } })
     await expect(server.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.EXITED, exitCode: 0 })
+    expect(last(next, 'managedEnded').value).toMatchObject({ runId, commandId: command })
     const closing = shell.stop()
     expect(last(next, 'managedStop').value.commandId).toBe(terminal)
     // Stopping, and then stopped, it is sized no more.
@@ -203,7 +205,7 @@ describe('a task’s folder on a worker of version 2', () => {
     send(next, { case: 'managedExit', value: { managed: { runId, commandId: terminal }, outcome: AgentRunOutcome.STOPPED } })
     await closing
     shell.resize(90, 20)
-    expect(frames(next)).toHaveLength(sized)
+    expect(kinds(next).slice(sized)).toEqual(['managedEnded'])
   })
 
   it('ends as its worker says on the connection that took it up, what the home was given of it ending with it', async () => {
@@ -239,22 +241,124 @@ describe('a task’s folder on a worker of version 2', () => {
     await expect(server.preview!(3000)).rejects.toThrow('The command has stopped.')
   })
 
-  it('waits for a later hello to name it while the worker says it keeps more than its hello names', async () => {
-    const { pool, folder, runId, run, lost } = await openFolder()
+  it('is asked for on the worker’s next stream though its hello, said as the folder’s stream let go, didn’t name it', async () => {
+    const { pool, folder, runId, run, waiting, lost } = await openFolder()
+    // The home hears the folder's stream end before the worker's next hello, which the worker said just before it kept the
+    // folder: it names nothing kept. The home asks for the folder all the same, rather than reconcile it, and the worker,
+    // which keeps it, takes it up; nothing of it is said lost.
     run.emit('close')
     const next = stream(pool, {
-      connectionId: otherConnection,
       moreDetached: true,
       readiness: { sandboxStarts: true, agents: [{ providerId: 'claude-code', starts: true }] },
     })
-    expect(kinds(next)).not.toContain('resume')
-    expect(kinds(next)).not.toContain('reconcile')
-    expect(folder.away?.()).toBe(true)
-    expect(pool.list(projectId)[0]).toMatchObject({ readiness: { sandbox: { starts: true } } })
-    // The next stream on the connection names it: taken up there, never said lost.
-    const named = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
-    expect([next, named].flatMap((call) => frames(call).filter((frame) => frame.case === 'resume'))).toMatchObject([{ value: { runId } }])
+    const asked = [waiting, next].filter((call) => kinds(call).includes('resume'))
+    expect(asked).toHaveLength(1)
+    expect([waiting, next].flatMap((call) => kinds(call))).not.toContain('reconcile')
+    send(asked[0]!, { case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace' } })
+    expect(folder.away?.()).toBe(false)
+    expect(folder.ownsRun()).toBe(true)
     expect(lost).toEqual([])
+    expect(pool.list(projectId)[0]).toMatchObject({ readiness: { sandbox: { starts: true } } })
+  })
+
+  it('ends once its worker says it no longer has it, never because a hello left it out', async () => {
+    const { pool, folder, runId, run, lost } = await openFolder()
+    run.emit('close')
+    const next = stream(pool, { connectionId: otherConnection })
+    expect(last(next, 'resume').value.runId).toBe(runId)
+    expect([folder.away?.(), lost]).toEqual([true, []])
+    // Asked for it, the worker says how it ended, as after it restarted: that is the folder's end.
+    send(next, { case: 'exit', value: { runId, outcome: AgentRunOutcome.STOPPED } })
+    await expect(folder.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.STOPPED })
+  })
+
+  it('takes up more commands than a frame names, a frame of them at a time either way', async () => {
+    const { pool, folder, runId, run } = await openFolder()
+    const ids = Array.from({ length: 70 }, (_, at) => `proc_${(at + 1).toString(16).padStart(32, '0')}`)
+    const said = new Map<string, string>()
+    const servers = await Promise.all(
+      ids.map(async (id) => {
+        const starting = folder.startCommand({
+          id,
+          directory: '',
+          command: 'bun run dev',
+          output: (bytes) => void said.set(id, (said.get(id) ?? '') + Buffer.from(bytes).toString()),
+        })
+        await settle()
+        send(run, { case: 'managedReady', value: { runId, commandId: id } })
+        return starting
+      }),
+    )
+    run.emit('close')
+    const next = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
+    const asked = frames(next).flatMap((frame) => (frame.case === 'resume' ? [frame.value] : []))
+    expect(asked.map(({ helpers, more }) => [helpers.length, more])).toEqual([
+      [64, true],
+      [6, false],
+    ])
+    expect(asked.flatMap(({ helpers }) => helpers.map(({ commandId }) => commandId))).toEqual(ids)
+    // The worker's answer comes the same way, the rest of what it says with the last.
+    const tookUp = ids.map((commandId) => ({ commandId, inputReceived: 0n }))
+    send(next, { case: 'resumed', value: { runId, helpers: tookUp.slice(0, 32), moreHelpers: true } })
+    send(next, { case: 'resumed', value: { runId, helpers: tookUp.slice(32, 64), moreHelpers: true } })
+    expect(folder.away?.()).toBe(true)
+    send(next, { case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace', helpers: tookUp.slice(64) } })
+    expect(folder.away?.()).toBe(false)
+    // Every one goes on: the first and the last say more, and none ended.
+    send(next, { case: 'managedOutput', value: { managed: { runId, commandId: ids[0]! }, data: Buffer.from('first') } })
+    send(next, { case: 'managedOutput', value: { managed: { runId, commandId: ids[69]! }, data: Buffer.from('last') } })
+    expect([said.get(ids[0]!), said.get(ids[69]!)]).toEqual(['first', 'last'])
+    let ended = 0
+    for (const server of servers) void server.exit.finally(() => void ended++)
+    await settle()
+    expect(ended).toBe(0)
+  })
+
+  it('says back each of many commands’ ends in turn, so that ending at once they don’t crowd its stream', async () => {
+    const { folder, runId, run } = await openFolder()
+    const ids = Array.from({ length: 40 }, (_, at) => `proc_${(at + 1).toString(16).padStart(32, '0')}`)
+    await Promise.all(
+      ids.map(async (id) => {
+        const starting = folder.startCommand({ id, directory: '', command: 'bun run dev', output: () => undefined })
+        await settle()
+        send(run, { case: 'managedReady', value: { runId, commandId: id } })
+        return starting
+      }),
+    )
+    // The worker reads what the home writes only as fast as it does: each frame waits until it has.
+    const unread: Array<() => void> = []
+    run.write = (bytes: Buffer, done?: (error?: Error | null) => void) => {
+      run.written.push(bytes)
+      run.writableLength++
+      unread.push(() => {
+        run.writableLength--
+        done?.()
+      })
+      return true
+    }
+    const acknowledged = () => frames(run).flatMap((frame) => (frame.case === 'managedEnded' ? [frame.value.commandId] : []))
+    for (const commandId of ids)
+      send(run, { case: 'managedExit', value: { managed: { runId, commandId }, outcome: AgentRunOutcome.STOPPED } })
+    await settle()
+    expect(acknowledged()).toEqual(ids.slice(0, 1))
+    while (unread.length > 0) {
+      unread.shift()!()
+      await settle()
+    }
+    expect(acknowledged()).toEqual(ids)
+    expect(ended(run)).toEqual([])
+  })
+
+  it('refuses an answer that takes up more of them than it was asked for', async () => {
+    const { pool, folder, runId, run } = await openFolder()
+    const starting = folder.startCommand({ id: command, directory: '', command: 'bun run dev', output: () => undefined })
+    send(run, { case: 'managedReady', value: { runId, commandId: command } })
+    await starting
+    run.emit('close')
+    const next = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
+    const twice = { commandId: command, inputReceived: 0n }
+    send(next, { case: 'resumed', value: { runId, helpers: [twice, twice], moreHelpers: true } })
+    expect(ended(next)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker took up helpers it wasn’t asked to.' }])
   })
 
   it('loses a command the worker came back without, saying so', async () => {

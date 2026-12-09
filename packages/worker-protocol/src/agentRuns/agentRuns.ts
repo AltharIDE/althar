@@ -23,6 +23,7 @@ import {
   AgentWorkerUpdateOutcome,
   AgentWorkerUpdateSchema,
   WorkerControlService,
+  type AgentHelperResumed,
   type AgentHomeFrame,
   type AgentRunExit,
   type AgentRunReady,
@@ -146,6 +147,8 @@ export const WORKER_UPDATE_LOST = 'It began updating and hasn’t come back sinc
 const MAX_CAPABILITIES = 32
 const MAX_BUFFERED_BYTES = 64 * 1024
 const START_TIMEOUT_MS = 30_000
+/** The most helpers a frame of a resume names, as one frame holds them (`MAX_HELLO_BYTES`); the rest follow in more. */
+const RESUME_PAGE = 64
 /** How long a start waits for a worker that runs tasks side by side to open its next waiting stream. */
 const NEXT_STREAM_MS = 10_000
 const STOP_TIMEOUT_MS = 6_000
@@ -575,6 +578,8 @@ interface Run {
   readonly refPuts: boolean
   /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
   readonly resumed: boolean
+  /** The helpers a worker of version 2 said it took up so far, a frame at a time, before the last of its answer. */
+  tookUp?: Array<AgentHelperResumed>
   /** A task's folder its worker keeps through a dropped connection, helpers and all, as the home holds it across streams. */
   readonly kept?: KeptRun
   /** What its send carried into the worker's copy of the project's history, once it is ready there. */
@@ -770,11 +775,16 @@ export const makeAgentWorkerPool = (
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
       if (waiting === undefined) return
+      // From version 2 a worker's runs are its own, and its hello names those it kept as it said it: one its stream let go
+      // of just after isn't named, and may be kept all the same. Each is asked for as one named is, and the worker says
+      // whether it has it, taking it up or saying how it ended (apps/worker's resume_run); only an older worker's hello is
+      // the last word on what it kept.
+      const asked = keptThere.has(owed.runId) || waiting.version >= 2
       // One the home kept through its last stream ending, its helpers with it: taken up again as it was, where the worker
       // still keeps it; lost where it came back without it.
       const held = keptRuns.get(owed.runId)
       if (held !== undefined && held.workerId === workerId && held.process === undefined) {
-        if (keptThere.has(owed.runId)) {
+        if (asked) {
           waiting.reattach(held)
           theirs.add(owed.runId)
           continue
@@ -786,7 +796,8 @@ export const makeAgentWorkerPool = (
         theirs.add(owed.runId)
         continue
       }
-      if (keptThere.has(owed.runId)) {
+      // With nothing here to take it up, one not named is reconciled.
+      if (keptThere.has(owed.runId) || (asked && kept !== undefined)) {
         if (kept === undefined) continue
         const wanted = kept.wants(workerId, owed)
         if (wanted === 'wait') continue
@@ -1423,7 +1434,14 @@ export const makeAgentWorkerPool = (
       const helpers = [...keptRun.helpers.values()]
         .filter((helper) => !helper.settled())
         .map((helper) => create(AgentHelperResumeSchema, { commandId: helper.id, outputReceived: BigInt(helper.received()) }))
-      sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId, helpers }) })
+      // As many as a frame holds each, the last saying no more follow: a worker of version 2 runs as many as it has room for.
+      for (let at = 0; at === 0 || at < helpers.length; at += RESUME_PAGE) {
+        const more = at + RESUME_PAGE < helpers.length
+        sendControl({
+          case: 'resume',
+          value: create(AgentRunResumeSchema, { runId: assignment.runId, helpers: helpers.slice(at, at + RESUME_PAGE), more }),
+        })
+      }
     }
     /** What a run ready on this stream does, as a start or a take-up gives it. */
     const processOf = (current: Run, ready: AgentRunReady): WorkerAgentProcess => {
@@ -1871,9 +1889,21 @@ export const makeAgentWorkerPool = (
           return
         }
         if (payload.case === 'ready' || payload.case === 'resumed') {
-          if (current.phase === 'stopping' && validPath(payload.value.workspacePath)) return
           if ((payload.case === 'resumed') !== current.resumed)
             return fail(status.INVALID_ARGUMENT, 'The worker said it resumed a run it wasn’t asked to take up.')
+          // From a worker of version 2, the helpers it took up a frame at a time, the last with the rest of what it says.
+          if (payload.value.moreHelpers) {
+            const tookUp = (current.tookUp ??= [])
+            if (
+              payload.case !== 'resumed' ||
+              current.kept === undefined ||
+              tookUp.length + payload.value.helpers.length > current.kept.helpers.size
+            )
+              return fail(status.INVALID_ARGUMENT, 'The worker took up helpers it wasn’t asked to.')
+            if (current.phase === 'starting') tookUp.push(...payload.value.helpers)
+            return
+          }
+          if (current.phase === 'stopping' && validPath(payload.value.workspacePath)) return
           const hasPort = payload.value.toolsPort > 0 && payload.value.toolsPort <= 65_535
           const { setup, skillsPath, workspacePath, mcpCommands } = payload.value
           const names = new Set(mcpCommands.map(({ name }) => name))
@@ -1899,7 +1929,8 @@ export const makeAgentWorkerPool = (
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent readiness.')
           const keptRun = current.kept
-          const named = payload.value.helpers
+          const named = [...(current.tookUp ?? []), ...payload.value.helpers]
+          delete current.tookUp
           if (
             named.length > 0 &&
             (keptRun === undefined ||
@@ -2027,8 +2058,14 @@ export const makeAgentWorkerPool = (
         // A folder kept through its stream ending, the home's process of it given: an end its worker can't confirm is
         // that stream lost, not the run's end. A worker of version 1 says one where its lease ran out while the home slept, and
         // keeps the run going all the same: it is held here as for any stream lost, for the worker's next stream to name
-        // kept, or come back without.
-        if (exit.outcome === AgentRunOutcome.UNCONFIRMED && current.kept?.given !== undefined && current.phase !== 'stopping') {
+        // kept, or come back without. One of version 2 never ends a run for its stream: what it says is the run's end, as
+        // when it is asked for one it no longer has.
+        if (
+          speaks < 2 &&
+          exit.outcome === AgentRunOutcome.UNCONFIRMED &&
+          current.kept?.given !== undefined &&
+          current.phase !== 'stopping'
+        ) {
           lost()
           call.end()
           return

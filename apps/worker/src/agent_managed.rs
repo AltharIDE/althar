@@ -587,6 +587,20 @@ impl ManagedCommands {
         Ok(())
     }
 
+    /// Its home has a command's end: what it kept of it goes.
+    pub(crate) fn ended(&self, request: &AgentManagedRef) -> io::Result<()> {
+        if request.run_id != self.run_id || !valid_id(&request.command_id, "proc_") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid managed command end",
+            ));
+        }
+        if let Some(command) = self.active.get(&request.command_id) {
+            command.link.heard_end();
+        }
+        Ok(())
+    }
+
     pub(crate) async fn stop(&mut self, request: AgentManagedRef) -> io::Result<()> {
         if request.run_id != self.run_id || !valid_id(&request.command_id, "proc_") {
             return Err(io::Error::new(
@@ -893,11 +907,13 @@ impl Command {
         }
     }
 
-    /// A command that ended: the rest of what it said, then how it ended, to its home, once it has it on a stream. One
-    /// stopped while no stream has it is no one's to hear of.
+    /// A command that ended: the rest of what it said, then how it ended, to its home, once it has it on a stream; and
+    /// both kept until its home says it has them (`managed_ended`), said again on the stream that takes the run up where
+    /// this one drops first. One its home takes the run up without, having its end, or stopped while no stream has it, is
+    /// no one's to hear of.
     async fn finish(
         &self,
-        stopped: watch::Receiver<bool>,
+        mut stopped: watch::Receiver<bool>,
         outcome: AgentRunOutcome,
         exit_code: Option<u32>,
     ) {
@@ -932,16 +948,23 @@ impl Command {
                         )
                         .await
                     };
-                    tokio::select! {
-                        told = told => if told.is_ok() { return },
+                    let told = tokio::select! {
+                        told = told => told.is_ok(),
                         changed = to.changed() => if changed.is_err() { return } else { continue },
+                    };
+                    if told {
+                        tokio::select! {
+                            () = link.end_heard() => return,
+                            changed = to.changed() => if changed.is_err() { return } else { continue },
+                        }
                     }
                 }
                 None if *stopped.borrow() => return,
                 None => {}
             }
-            if to.changed().await.is_err() {
-                return;
+            tokio::select! {
+                changed = to.changed() => if changed.is_err() { return },
+                changed = stopped.changed() => if changed.is_err() { return },
             }
         }
     }
