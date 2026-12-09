@@ -17,7 +17,7 @@ import {
   type PortLike,
   serverProtocol,
 } from '@althar/contracts'
-import { Database } from '@althar/persistence-sqlite'
+import { ChangeCause, Database } from '@althar/persistence-sqlite'
 import { Context, Effect, Layer, type Schema, Semaphore } from 'effect'
 import { RpcServer, type RpcMiddleware } from 'effect/rpc'
 
@@ -265,7 +265,9 @@ export const connection = (
               const { commandId } = payload as { readonly commandId: string }
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
               const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
-              const handle = Effect.andThen(identities.check(identity), lane).pipe(
+              // What it changes names who sent it and the command (0122): a client holding the press lets it go on that.
+              const caused = Effect.provideService(lane, ChangeCause, { actorId: identity.actorId, commandId })
+              const handle = Effect.andThen(identities.check(identity), caused).pipe(
                 Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
               )
               return yield* commands.execute({ identity, commandId, method: rpc._tag, payload, result, handle })
