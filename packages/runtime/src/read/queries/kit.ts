@@ -202,10 +202,11 @@ export const queriesKit = Effect.gen(function* () {
   const movedAt = new Map<string, { readonly cursor: number; readonly projectId: string }>()
   const projectMovedAt = new Map<string, number>()
   /**
-   * The last command that moved each task, or a project's own calls, by the task's or the project's id, with who sent it
-   * (0122): what the watcher's `card` names as its cause, so a client holding the press lets go on the card it moved.
+   * The commands that moved each task, or a project's own calls, by the task's or the project's id, in the order they
+   * did, with who sent each (0122): what the watcher's `card` names as its cause, so a client holding the press lets go
+   * on the card it moved. Each is kept until a round of the watcher that read the feed past it has said its card.
    */
-  const causedBy = new Map<string, { readonly cursor: number; readonly actorId: string; readonly commandId: string }>()
+  const causedBy = new Map<string, Array<{ readonly cursor: number; readonly actorId: string; readonly commandId: string }>>()
   /** How far the feed is read for what it moved (`readUpTo`), and its latest change of no project. */
   const feed = { readTo: 0, anyMovedAt: 0 }
   const reading = yield* Semaphore.make(1)
@@ -235,8 +236,12 @@ export const queriesKit = Effect.gen(function* () {
                   moved.set(row.taskId, row.cursor)
                 } else projectMovedAt.set(row.projectId, row.cursor)
                 const of = row.taskId ?? row.projectId
-                if (of !== null && row.actorId !== null && row.commandId !== null)
-                  causedBy.set(of, { cursor: row.cursor, actorId: row.actorId, commandId: row.commandId })
+                if (of !== null && row.actorId !== null && row.commandId !== null) {
+                  const caused = causedBy.get(of)
+                  const cause = { cursor: row.cursor, actorId: row.actorId, commandId: row.commandId }
+                  if (caused === undefined) causedBy.set(of, [cause])
+                  else caused.push(cause)
+                }
               }
               // A task's card says how the tasks it waits for stand, and which wait for it (workspace/tasks/waits.ts): as one moves, so do
               // the cards of those it is linked with, kept or not.

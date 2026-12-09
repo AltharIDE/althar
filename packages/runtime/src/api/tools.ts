@@ -33,16 +33,20 @@ export const toolsHandlers = ({ api, skillAct, settingLogged }: ApiKit) =>
         api(agentTools(projectId)).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(RuntimeConfig, config)),
       SetToolRoles: ({ commandId, kind, name, roles, projectId, repository }) =>
         api(
-          settingLogged('agentTools')(
-            kind === 'server'
-              ? setToolRoles(kind, name, roles, projectId, repository ?? null)
-              : // A skill added from GitHub is on while any role gets it, which turns it on or off in the store, as a switch there did.
+          kind === 'server'
+            ? settingLogged('agentTools')(setToolRoles(kind, name, roles, projectId, repository ?? null))
+            : // A skill added from GitHub is on while any role gets it, which turns it on or off in the store, as a switch there
+              // did: its files are written as it is, so it is said after.
+              settingLogged(
+                'agentTools',
+                'after',
+              )(
                 Effect.gen(function* () {
                   const turned = yield* setSkillRoles(config.skills, name, roles, projectId, repository ?? null)
                   if (turned !== undefined)
                     yield* skillAct(commandId, turned.id, turned.active ? 'turned_on' : 'turned_off', { treeHash: turned.treeHash })
                 }),
-          ),
+              ),
         ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetToolInProject: ({ kind, name, projectId, on }) =>
         api(settingLogged('agentTools')(setToolInProject(kind, name, projectId, on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),

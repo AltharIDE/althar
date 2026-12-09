@@ -274,14 +274,19 @@ export const apiKit = Effect.gen(function* () {
    * A setting of the person's written, then said on the feed, on the home's own log (docs/research/what-spans-projects.md,
    * "Written but logged nowhere"): every other window, a phone, and a client catching up from its places hears it, as the
    * window that made it reads it again. By what of the settings it is (`settings:coAuthor`, as the settings read names
-   * them), and as the command that made it, which the API names (0122). Said once the write is done, outside a
-   * transaction of its own, as some start work in the background as they write that mustn't run inside one; nothing counts
-   * their revisions, so each is the first.
+   * them), and as the command that made it, which the API names (0122). Written and said in one transaction, so it never
+   * lands unsaid nor is said unwritten; one that starts work as it writes (a loop woken, a sweep forked, files written),
+   * which mustn't run inside a transaction, is said once it is done (`after`). Nothing counts their revisions: each is the
+   * first.
    */
   const settingLogged =
-    (what: string) =>
-    <A, E, R>(write: Effect.Effect<A, E, R>) =>
-      Effect.tap(write, () => ledger.notify({ aggregateType: 'setting', aggregateId: `settings:${what}`, aggregateRevision: 1 }))
+    (what: string, when: 'together' | 'after' = 'together') =>
+    <A, E, R>(write: Effect.Effect<A, E, R>) => {
+      const logged = Effect.tap(write, () =>
+        ledger.notify({ aggregateType: 'setting', aggregateId: `settings:${what}`, aggregateRevision: 1 }),
+      )
+      return when === 'after' ? logged : sql.withTransaction(logged)
+    }
   /** The issue a task comes from, read before the task is made, so its key can go in the task's branch. */
   const issueFor = (projectId: string, issue: string | undefined) =>
     issue === undefined ? Effect.succeed(undefined) : issues.read(issue, projectId)

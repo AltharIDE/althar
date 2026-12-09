@@ -68,6 +68,16 @@ describe('touches', () => {
     assert.isTrue(touchesAny(change('setting', { projectId: null, aggregateId: 'acp-catalog:dev_1' }), 'agents'))
   })
 
+  it('moves the tools each lead is given as who is given a server or skill changes, or a skill does, and no other setting', () => {
+    assert.isTrue(touchesAny(change('setting', { projectId: null, aggregateId: 'settings:agentTools' }), 'agentTools'))
+    assert.isTrue(touchesAny(change('skill', { projectId: null }), 'agentTools'))
+    assert.isFalse(touchesAny(change('setting', { projectId: null, aggregateId: 'settings:coAuthor' }), 'agentTools'))
+  })
+
+  it('moves the projects as listed, its rules and its threads as a project’s rules change', () => {
+    assert.deepStrictEqual(kinds(touches(change('policy'))), ['projects', 'rules', 'threads'])
+  })
+
   it('moves the pickers, the presets and the devices with what was written and logged nowhere before', () => {
     assert.deepStrictEqual(kinds(touches(change('model_preference', { projectId: null }))), ['models'])
     assert.deepStrictEqual(kinds(touches(change('preset'))), ['presets'])

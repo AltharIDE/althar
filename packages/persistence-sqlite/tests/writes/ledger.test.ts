@@ -90,6 +90,21 @@ describe('Ledger', () => {
     }).pipe(Effect.provide(Env)),
   )
 
+  it.effect('writes a change with its cause or not at all, so a watch never reads it without who made it', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const { projectId } = yield* seed
+      // A cause the table refuses: the change it came with goes with it.
+      const refused = yield* Effect.exit(
+        ledger
+          .notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
+          .pipe(Effect.provideService(ChangeCause, { actorId: 'act_not_one', commandId: `cmd_${'1'.repeat(32)}` })),
+      )
+      assert.isTrue(Exit.isFailure(refused))
+      assert.deepStrictEqual(yield* ledger.changesSince(0, 10), [])
+    }).pipe(Effect.provide(Env)),
+  )
+
   it.effect('makes each change’s checkpoint as it writes the change, leaving the trigger nothing to do', () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger

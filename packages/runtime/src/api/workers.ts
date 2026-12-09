@@ -24,7 +24,7 @@ const refused = (why: 'not_removed' | 'not_updated' | 'not_added' | 'not_changed
  * The workers a home enrolled: adding, removing, their projects, and those of a project.
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
-export const workersHandlers = ({ identity, api }: ApiKit) =>
+export const workersHandlers = ({ identity, api, settingLogged }: ApiKit) =>
   Effect.gen(function* () {
     const launches = yield* Launches
     const workerSnapshots = yield* WorkerSnapshots
@@ -69,7 +69,8 @@ export const workersHandlers = ({ identity, api }: ApiKit) =>
         Effect.gen(function* () {
           if (config.workers?.enrolled?.()?.some((one) => one.workerId === workerId) !== true)
             return yield* codedError({ _tag: 'NotFound', what: 'worker' })
-          yield* api(busy.setWorker(workerId, count))
+          // As the home's own (SetAgentsAtOnce): it wakes what waits for a place as it writes, so it is said after.
+          yield* api(settingLogged('workerAgentsAtOnce', 'after')(busy.setWorker(workerId, count)))
         }),
       SetWorkerProjects: ({ workerId, projectIds }) =>
         Effect.gen(function* () {

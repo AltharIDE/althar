@@ -8,8 +8,12 @@ import { KnownArray, KnownOrNull, OpenLiterals } from '../versions/open'
  * that moved it to a watch that asked for its kind. The home makes each once, on its readers, however many watch, and a
  * watch that asked for none gets none and reads again as before. A change can move more than one: a task's moves its
  * card and its project's counts, a message's input its items. Each goes with the last change of a batch that moved
- * it, made at or after it (`at`): several changes to one object in a batch go as its newest, once. A client keeps the
- * newer of two by `at`.
+ * it, as its newest, once: several changes to one object in a batch don't send it twice.
+ *
+ * Each says where the home's one order stood as it was made (`at`): it shows every change up to there, and may show
+ * some after. Of an object and a read of the same thing, a client keeps whichever is newer by `at`, a read being as new
+ * as the cursor it was made at, and of two objects the one with the higher `at`. A card can come with a change whose
+ * cursor is past its `at`: the home works a card out from the changes before it, then says it moved.
  */
 
 /** The kinds of object a home makes: a task's card, a thread's item, a project as listed. A newer home may make more. */
@@ -38,7 +42,7 @@ export const CardObject = Schema.Struct({
   /** The task's id; for a project's own calls, the project's. */
   id: Schema.String,
   projectId: Schema.String,
-  /** Where the home's one order stood as it was made, at least: of two, a client keeps the one made later. */
+  /** Where the home's one order stood as it was made: of it and a read, or of two, a client keeps the newer by it. */
   at: Cursor,
   /** The task as its board shows it; null for a project's own calls. */
   task: Schema.NullOr(BoardTask),

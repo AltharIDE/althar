@@ -40,6 +40,7 @@ export const automationsHandlers = ({ actorId, api, cursorNow, settingLogged }: 
       DeleteAutomation: ({ automationId }) => api(automations.remove(automationId, actorId)),
       UndoAutomationChange: ({ itemId }) => api(automations.undo(itemId, actorId)),
       SetAutomationPostsReviews: ({ automationId, on }) => api(automations.setPostsReviews(automationId, on, actorId)),
-      SetAutomationsPaused: ({ paused }) => api(settingLogged('automationsPaused')(automations.setAllPaused(paused))),
+      // It wakes the automations' loop as it writes: said after.
+      SetAutomationsPaused: ({ paused }) => api(settingLogged('automationsPaused', 'after')(automations.setAllPaused(paused))),
     } satisfies Partial<ApiHandlers>
   })

@@ -149,6 +149,8 @@ export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow,
         api(
           Effect.gen(function* () {
             const grown = Queue.take(yield* ledger.listen)
+            // While it watches, what it asks for is kept as it is made.
+            if (wanted !== undefined) yield* queries.askingObjects(wanted)
             const { start, sent, said } = yield* begin
             const read = Stream.paginate(start, (cursor) =>
               api(

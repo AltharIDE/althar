@@ -151,6 +151,9 @@ export const builtInPresets = Effect.gen(function* () {
   })
 })
 
+/** A preset's write and what it says on the feed, in one transaction: none lands unsaid, nor is said unwritten. */
+const written = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(effect))
+
 /**
  * A preset kept, changed or removed: said on the log of the project it is kept to, else on the home's own (docs/research/
  * what-spans-projects.md), so every client lists what the person has. Nothing counts them: each is the first.
@@ -194,7 +197,7 @@ export const tunePreset = (id: string, tuning: PresetTuning) =>
       ON CONFLICT (preset_id) DO UPDATE SET parts = excluded.parts, updated_at = excluded.updated_at`
     yield* presetChanged(preset.id, null)
     return tunedOf(preset, kept)
-  })
+  }).pipe(written)
 
 /** Takes a built-in preset back to its default, the person's tuning gone. */
 export const resetPreset = (id: string) =>
@@ -205,7 +208,7 @@ export const resetPreset = (id: string) =>
     yield* sql`DELETE FROM preset_tunings WHERE preset_id = ${preset.id}`
     yield* presetChanged(preset.id, null)
     return preset
-  })
+  }).pipe(written)
 
 /**
  * The presets the person has in a project: the built-in ones, then their own, those kept to the project included. With no
@@ -266,7 +269,7 @@ export const editPreset = (input: {
     // Kept to a project or taken from one, the log it leaves hears it too.
     yield* presetChanged(input.id, projectId)
     if (row.projectId !== projectId) yield* presetChanged(input.id, row.projectId)
-  })
+  }).pipe(written)
 
 /**
  * The parts of a plan, as a preset holds them. Its ending goes in only where the person chose it (`endChosen`); a plan that
@@ -397,7 +400,7 @@ export const savePreset = (input: {
     // Kept from a task, its card, which may have offered it, says so.
     if (input.fromTaskId !== null) yield* touchCard(input.fromTaskId)
     return { name }
-  })
+  }).pipe(written)
 
 /** A task's parts, as Save as preset takes them: its plan's, where it sits, and the first lines of its brief. */
 export const partsOfTask = (taskId: string) =>
@@ -428,7 +431,7 @@ export const removePreset = (id: string) =>
     if (from !== undefined) yield* presetChanged(id, from.projectId)
     // Kept from a task's offer, its card offers it again.
     if (from?.fromTaskId != null) yield* touchCard(from.fromTaskId)
-  })
+  }).pipe(written)
 
 /** How many plans of the person's own, among their last few, must be alike before a preset is offered for them. */
 export const OFFER_AFTER = 3

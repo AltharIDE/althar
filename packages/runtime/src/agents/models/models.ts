@@ -690,13 +690,21 @@ export class Models extends Context.Service<
         })
 
       /**
-       * The person's preferences of an agent's models changed: said on the home's own log, by the agent, so every picker
-       * on every client offers what they do now (docs/research/what-spans-projects.md). Nothing counts them: each is the first.
+       * The person's preferences of an agent's models written, and said on the home's own log in the same transaction, by
+       * the agent, so every picker on every client offers what they do now (docs/research/what-spans-projects.md), and
+       * none lands unsaid. Nothing counts them: each is the first.
        */
-      const preferred = (agentId: string) =>
+      const preferring = <E>(agentId: string, write: Effect.Effect<void, E, SqlClient.SqlClient>) =>
         Effect.gen(function* () {
-          // What it says is the runtime's own, never a client's: one it can't decode is a fault.
-          yield* Effect.orDie((yield* Ledger).notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 }))
+          const sql = yield* SqlClient.SqlClient
+          const ledger = yield* Ledger
+          yield* sql.withTransaction(
+            Effect.andThen(
+              write,
+              // What it says is the runtime's own, never a client's: one it can't decode is a fault.
+              Effect.orDie(ledger.notify({ aggregateType: 'model_preference', aggregateId: agentId, aggregateRevision: 1 })),
+            ),
+          )
         })
       return Models.of({
         catalog: Effect.provide(
@@ -706,21 +714,22 @@ export class Models extends Context.Service<
         setDefaultEffort: (input) =>
           Effect.gen(function* () {
             const entry = yield* agents.get(input.agentId)
-            if (input.effort === null) yield* clearDefaultEffort(entry.definition.id, input.model)
-            else yield* setDefaultEffort(entry.definition.id, input.model, input.effort)
-            yield* preferred(entry.definition.id)
+            yield* preferring(
+              entry.definition.id,
+              input.effort === null
+                ? clearDefaultEffort(entry.definition.id, input.model)
+                : setDefaultEffort(entry.definition.id, input.model, input.effort),
+            )
           }).pipe(Effect.provide(context)),
         setModelBlocked: (input) =>
           Effect.gen(function* () {
             const entry = yield* agents.get(input.agentId)
-            yield* setModelBlocked(entry.definition.id, input.model, input.blocked)
-            yield* preferred(entry.definition.id)
+            yield* preferring(entry.definition.id, setModelBlocked(entry.definition.id, input.model, input.blocked))
           }).pipe(Effect.provide(context)),
         setAgentOff: (input) =>
           Effect.gen(function* () {
             const entry = yield* agents.get(input.agentId)
-            yield* setAgentOff(entry.definition.id, input.off)
-            yield* preferred(entry.definition.id)
+            yield* preferring(entry.definition.id, setAgentOff(entry.definition.id, input.off))
           }).pipe(Effect.provide(context)),
         forget: (agentId) => signIns.forget(agentId).pipe(Effect.andThen(Effect.sync(() => forgetAsked(agentId)))),
         refresh: (agentId) =>

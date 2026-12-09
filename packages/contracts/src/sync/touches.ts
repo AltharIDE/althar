@@ -50,6 +50,8 @@ export type Place =
   | { readonly place: 'artifacts'; readonly projectId: string }
   /** The skills each lead is given. */
   | { readonly place: 'skills' }
+  /** The tools each lead is given: its MCP servers and skills, by role and in each project. */
+  | { readonly place: 'agentTools' }
   /** The settings, as their screens show them. */
   | { readonly place: 'settings' }
   /** Who changed which setting last (ADR-097). */
@@ -71,8 +73,8 @@ export type Place =
 const BOARD = new Set(['card', 'project'])
 /** What moves Home: what moves a board, and a permission its rules answered. */
 const HOME = new Set([...BOARD, 'decision'])
-/** What moves the projects as listed: a name, their tasks and runs, who works, what waits on the person. */
-const PROJECTS = new Set(['project', 'card', 'task', 'run', 'provider_session', 'attention_request'])
+/** What moves the projects as listed: a name, their rules, their tasks and runs, who works, what waits on the person. */
+const PROJECTS = new Set(['project', 'policy', 'card', 'task', 'run', 'provider_session', 'attention_request'])
 /** What moves a project's repositories as listed: the project, and its tasks, which count the ones they change. */
 const REPOSITORIES = new Set(['project', 'task'])
 /** What moves the connections: a connection, and a project, by whose repositories they say where its code is. */
@@ -91,6 +93,8 @@ export const touches = (change: Touching): ReadonlyArray<Place> => {
   if (HOME.has(kind)) of({ place: 'home' })
   if (CONNECTIONS.has(kind)) of({ place: 'connections' })
   if (kind === 'skill') of({ place: 'skills' })
+  // A skill installed or removed is listed among the tools, and who is given a server or a skill is a setting of its own.
+  if (kind === 'skill' || (kind === 'setting' && id === 'settings:agentTools')) of({ place: 'agentTools' })
   if (kind === 'connection') {
     // Where every project's code goes, and its tracker, and every coordinator's head, which says what is connected.
     of({ place: 'repositories', projectId: null })

@@ -178,7 +178,9 @@ export class Ledger extends Context.Service<
 
       const notify = Effect.fn('Ledger.notify')(function* (input: ChangeInput) {
         const change = yield* Schema.decodeUnknownEffect(ChangeInput)(input)
-        const cursor = yield* feed(change, yield* now)
+        // The change, what it is of and its cause land together, a savepoint in a caller's transaction: a watch never
+        // reads the change without who caused it.
+        const cursor = yield* sql.withTransaction(feed(change, yield* now))
         yield* signal
         return cursor
       })

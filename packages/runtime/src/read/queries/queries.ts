@@ -24,7 +24,7 @@ import type {
   ThreadItem,
   ThreadSnapshot,
 } from '@althar/contracts'
-import { Context, Effect, Layer } from 'effect'
+import { Context, Effect, Layer, type Scope } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import type { CodeRoots } from '../../workspace/worktrees/code'
@@ -157,6 +157,10 @@ export class Queries extends Context.Service<
      * many watch: by the cursor of the change each goes with, the last of the batch that moved it.
      */
     objectsFor(changes: ReadonlyArray<ThreadChange>, wanted: ObjectsWanted): Effect.Effect<ReadonlyMap<number, ReadonlyArray<FeedObject>>>
+    /** While the scope is open, a watch asks for these kinds of object: what no watch asks for is neither kept nor made. */
+    askingObjects(wanted: ObjectsWanted): Effect.Effect<void, never, Scope.Scope>
+    /** When the clock alone moves a task's card next, as its card was last worked out: null where nothing it read turns on time. */
+    turnsAt(taskId: string): Effect.Effect<number | null>
     /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
     readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
     /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
@@ -186,6 +190,8 @@ export class Queries extends Context.Service<
         ...boardReads(kit, cards),
         ...home,
         objectsFor: objects.objectsFor,
+        askingObjects: objects.asking,
+        turnsAt: (taskId) => Effect.sync(() => cards.turnsAt(taskId)),
         ...linkReads(kit),
         ...feedReads(kit),
         ...(yield* workerReads(kit)),

@@ -107,7 +107,8 @@ export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiK
       SetReviewSeal: ({ on }) => api(settingLogged('reviewSeal')(setReviewSeal(on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetReviewSealStyle: ({ style }) =>
         api(settingLogged('reviewSeal')(setReviewSealStyle(style))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetAgentsAtOnce: ({ count }) => api(settingLogged('agentsAtOnce')(busy.set(count))),
+      // It wakes what waits for a place as it writes: said after.
+      SetAgentsAtOnce: ({ count }) => api(settingLogged('agentsAtOnce', 'after')(busy.set(count))),
       SetPlansAndReviews: ({ commandId: _commandId, ...change }) =>
         api(settingLogged('plansAndReviews')(setPlansAndReviews(change))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetNewProjectDefaults: ({ commandId: _commandId, ...change }) =>

@@ -109,13 +109,14 @@ export const watchCards = (
           )
       })
     /**
-     * A card said changed, named as caused by the last command that moved it since the card was last said, where one did
-     * (0122): the person's press, which their client lets go of on it. Else Althar's own, as the watcher's work is.
+     * A card said changed, named as caused by the last command that moved it in this round's part of the feed, after the
+     * last round's and up to where this one read it to, where one did (0122): the person's press, which their client lets
+     * go of on it. One past there, read meanwhile by a window's read ahead of the watcher, may not be in the card this
+     * round read, so it is the next round's to name. Else Althar's own, as the watcher's work is.
      */
-    const causing = <A, E, R>(of: string, after: number, effect: Effect.Effect<A, E, R>) => {
-      const cause = causedBy.get(of)
-      if (cause !== undefined) causedBy.delete(of)
-      return cause === undefined || cause.cursor <= after
+    const causing = <A, E, R>(of: string, after: number, to: number, effect: Effect.Effect<A, E, R>) => {
+      const cause = causedBy.get(of)?.findLast((one) => one.cursor > after && one.cursor <= to)
+      return cause === undefined
         ? effect
         : Effect.provideService(effect, ChangeCause, { actorId: cause.actorId, commandId: cause.commandId })
     }
@@ -168,6 +169,7 @@ export const watchCards = (
                   return yield* causing(
                     taskId,
                     after,
+                    to,
                     ledger.notify({
                       projectId: owner as never,
                       aggregateType: 'card',
@@ -177,19 +179,21 @@ export const watchCards = (
                   )
                 }),
               )
-              // As the feed sends it, at the change that says so, once committed: worked out once for every watch (objects.ts).
+              // As the feed sends it with the change that says so, once committed, worked out once for every watch (objects.ts):
+              // read after where this round read the feed to, which is all it says it shows, though the change is later.
               objects.keep(
                 shown === 'gone'
-                  ? { kind: 'gone', of: 'card', id: taskId, at: said }
+                  ? { kind: 'gone', of: 'card', id: taskId, at: to }
                   : cardObject({
                       id: taskId,
                       projectId: shown.projectId,
-                      at: said,
+                      at: to,
                       task: shown.read,
                       calls: shown.calls,
                       turnsAt: turnsAt(taskId),
                       deviceId: instance.deviceId,
                     }),
+                said,
               )
               if (shown === 'gone') shownCards.delete(taskId)
               else shownCards.set(taskId, { whole: shown.whole, card: shown.card })
@@ -215,6 +219,7 @@ export const watchCards = (
               const said = yield* causing(
                 projectId,
                 after,
+                to,
                 ledger.notify({
                   projectId: projectId as never,
                   aggregateType: 'card',
@@ -226,19 +231,24 @@ export const watchCards = (
                 cardObject({
                   id: projectId,
                   projectId,
-                  at: said,
+                  at: to,
                   task: undefined,
                   calls: own,
                   turnsAt: null,
                   deviceId: instance.deviceId,
                   own: true,
                 }),
+                said,
               )
             }),
           { concurrency: AT_ONCE, discard: true },
         )
-        // What caused a card that came out the same moved nothing a client holds.
-        for (const [of, cause] of causedBy) if (cause.cursor <= to) causedBy.delete(of)
+        // What caused a card that came out the same moved nothing a client holds; what came after is the next round's.
+        for (const [of, caused] of causedBy) {
+          const later = caused.filter((one) => one.cursor > to)
+          if (later.length === 0) causedBy.delete(of)
+          else causedBy.set(of, later)
+        }
         return to
       })
     const ledger = yield* Ledger

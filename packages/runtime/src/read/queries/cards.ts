@@ -55,13 +55,20 @@ export const cardReads = (kit: QueriesKit) => {
       ),
     )
 
+  /**
+   * A task's card worked out as its board shows it, for a read: one that came out other than the watcher last said, moved
+   * by what no change says (git, its agents, the time), is no longer what the watcher said, so it says it again.
+   */
+  const cardSeen = (row: BoardRow) =>
+    Effect.tap(cardOnBoard(row), (shown) =>
+      Effect.sync(() => {
+        const watched = shownCards.get(row.id)
+        if (watched !== undefined && watched.card !== shown.json) shownCards.delete(row.id)
+      }),
+    )
+
   /** A task as the board shows it: its card, and, ready, what it changed and what of it merges here. None where it has no card. */
-  const onBoard = (row: BoardRow) =>
-    Effect.map(cardOnBoard(row), (shown) => {
-      const watched = shownCards.get(row.id)
-      if (watched !== undefined && watched.card !== shown.json) shownCards.delete(row.id)
-      return shown.read
-    })
+  const onBoard = (row: BoardRow) => Effect.map(cardSeen(row), (shown) => shown.read)
 
   const cardOnBoard = (row: BoardRow) =>
     Effect.gen(function* () {
@@ -403,6 +410,7 @@ export const cardReads = (kit: QueriesKit) => {
     keptCard,
     cardOf,
     cardOnBoard,
+    cardSeen,
     onBoard,
     getProjected,
     homeTasks,

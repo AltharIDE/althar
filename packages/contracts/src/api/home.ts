@@ -248,9 +248,10 @@ export const WatchEvent = Schema.Union([
     renamedByAgent: Schema.optional(Schema.Boolean),
     /**
      * To a watch that asked for objects (`objects`): what the change moved of the kinds it asked for, as the home made
-     * them, at or after it (sync, Phase 1). Each goes once a batch, with the last of its changes that moved it, so one
-     * that moved again later in the batch comes with the later change. Absent where it moved none the watch asked for: a
-     * client reads again what it touched, as before.
+     * them (sync, Phase 1), each saying where the home's order stood as it was made (`at`), which for a card can be
+     * before this change (sync/objects.ts). Each goes once a batch, with the last of its changes that moved it, so one
+     * that moved again later in the batch comes with the later change. Absent where it moved none the watch asked for,
+     * or where the home can't tell cheaply what it moved: a client reads again what it touched, as before.
      */
     objects: Schema.optional(FeedObjects),
     /**

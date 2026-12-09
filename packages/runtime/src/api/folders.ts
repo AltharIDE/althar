@@ -21,7 +21,8 @@ export const foldersHandlers = ({ actorId, api, settingLogged }: ApiKit) =>
         : storageSizes({ profile: config.storage.profile, logs: config.storage.logs, worktrees: config.worktreeRoot })
     const sizesChanged = Effect.sync(() => sizes?.forget('worktrees'))
     return {
-      SetFolderWait: ({ wait }) => api(settingLogged('folderWait')(cleanup.setWait(wait))),
+      // It sweeps at once, in the background, as it writes: said after.
+      SetFolderWait: ({ wait }) => api(settingLogged('folderWait', 'after')(cleanup.setWait(wait))),
       GetTaskFolders: () => api(cleanup.list),
       GetStorageSize: ({ place, refresh }) =>
         api(

@@ -12,10 +12,11 @@ import {
   type ProjectSummary,
   touchesAny,
 } from '@althar/contracts'
-import { Cause, Deferred, Effect, Exit, Option } from 'effect'
+import { Cause, Deferred, Effect, Exit, Option, type Scope, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { NotFound } from '../../kit/errors/errors'
+import { contentOf } from '../../store/threads/itemContent'
 import type { ThreadChange } from './feed'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
@@ -26,22 +27,29 @@ import type { Queries } from './queries'
  * Objects on the feed (docs/plans/sync.md, Phase 1): what a change moved of what screens are made of, made once on the
  * store's readers and kept, however many watch, and sent with the change to each watch that asked for its kind. A
  * task's card as the watcher works it out (cardWatcher.ts), a thread's item as a window reads it one by one
- * (`shown`), a project as the projects list it. Each is kept with where the feed stood as it was made (`at`), read
- * before its rows, so it says at least everything up to there: a change at or before that is sent the one kept, and
- * one after it makes it again. The watcher hands over each card it says changed, as it says so, so a card is worked
- * out once for the board's cached reads and every watch.
+ * (`shown`), a project as the projects list it.
  *
- * Kept in memory, the newest `KEPT_OBJECTS` used, not in a table: an object is what reads give out now, and one not
- * kept is made again from the record as a read would make it, as after Althar starts. A table would write each on the
- * writer, as the watcher writes the board's cards, for every watch's sake: what the thread that answers the person
- * pays for is the reads it saves.
+ * Each says where the feed stood as it was made (`at`), read before its rows: it shows every change up to there, and
+ * may show some after. Of an object and a read of the same thing a client holds, it keeps whichever is newer by `at`,
+ * a read being as new as the feed was when it was made. A card the watcher worked out is the one exception to how an
+ * object is found again: it is read at where its round read the feed to, and said by a change after that, so it is
+ * handed over for that change (`keep`), and sent with it though its `at` is lower. Any other change after an object's
+ * `at` makes it again.
+ *
+ * Kept in memory, the newest used within `KEPT_BYTES` of their encoding, not in a table: an object is what reads give
+ * out now, and one not kept is made again from the record as a read would make it, as after Althar starts. A table
+ * would write each on the writer, as the watcher writes the board's cards, for every watch's sake: what the thread that
+ * answers the person pays for is the reads it saves. Nothing of a kind no watch asks for is kept.
  */
 
-/** How many objects are kept made: more than every screen of every client holds. */
-const KEPT_OBJECTS = 20_000
+/** About how much of their encoding the objects kept take: more than every screen of a few clients holds. */
+const KEPT_BYTES = 32 * 1024 * 1024
 
-/** How many objects a batch of changes makes at once: each may read a card's worktrees. */
+/** How many objects the home makes at once, for every watch together: each may read a card's worktrees. */
 const MADE_AT_ONCE = 8
+
+/** How many changes' items, found through the records they show, are kept, by change: a few batches' worth. */
+const FOUND_KEPT = 4_096
 
 /**
  * The number each kind is worked out by, as `ConnectionInfo` says it: raised where the home changes what an object of it
@@ -56,14 +64,39 @@ interface Moved {
   readonly threadId?: string
 }
 
+/** An object kept: about how long its encoding is, and the change it was handed over for, where it was. */
+interface Kept {
+  readonly object: FeedObject
+  readonly size: number
+  readonly for?: number
+}
+
+/**
+ * The items a change moved, found through what they show, in whichever thread they are; or `unknown`, where it moves
+ * items that can't be found cheaply (a session's model, which every item of its turns shows), and the change goes
+ * without objects, so the client reads again what it touched.
+ */
+type Found = ReadonlyArray<Row> | 'unknown'
+
+/** An item, by id, and the thread it is in. */
+type Row = { readonly id: string; readonly threadId: string }
+
 const keyOf = (kind: string, id: string) => `${kind}:${id}`
 const kindOf = (object: FeedObject) => (object.kind === 'gone' ? object.of : object.kind)
+/** The latest change a kept object holds for: where it was made, or the change it was handed over for. */
+const holdsFor = (kept: Kept) => Math.max(kept.object.at, kept.for ?? 0)
+
+/** What a change moves of items in the thread it is in, found by its own record. */
+const IN_THREAD = new Set(['thread_item', 'user_input', 'turn_delivery', 'provider_session'])
+/** What moves items that stand for its record wherever they are: a card in the coordinator's thread, a call, a draft. */
+const BY_RECORD = new Set(['card', 'decision', 'attention_request', 'issue_draft', 'review_draft'])
 
 /**
  * A task's card as an object: its board's card and the calls it waits on, where it shows, when the clock alone moves it
  * next, and, apart, what is so only on this computer (who works Local here). Another task it names as it waits for a
- * place or a checkout is named by id alone, as the card of a project a client may not see would otherwise say its title.
- * Gone where the task has no card and waits on no call; a project's own calls (`own`) are its card whatever they are.
+ * place or a checkout is named by id alone, as the card of a project a client may not see would otherwise say what it
+ * is; the client fills it in from that task's own card. Gone where the task has no card and waits on no call; a
+ * project's own calls (`own`) are its card whatever they are.
  */
 export const cardObject = (input: {
   readonly id: string
@@ -90,7 +123,14 @@ export const cardObject = (input: {
           queued:
             task.queued === null || task.queued.holders === undefined
               ? task.queued
-              : { ...task.queued, holders: task.queued.holders.map((holder) => ({ ...holder, title: '' })) },
+              : {
+                  ...task.queued,
+                  holders: task.queued.holders.map((holder) =>
+                    holder.taskId === input.id
+                      ? holder
+                      : { taskId: holder.taskId, title: '', threadId: null, kept: holder.kept, running: [] },
+                  ),
+                },
           ...(task.waitsForCheckout?.why === 'taken'
             ? { waitsForCheckout: { ...task.waitsForCheckout, by: { taskId: task.waitsForCheckout.by.taskId, title: '' } } }
             : {}),
@@ -127,30 +167,65 @@ export const projectObject = (
     : { kind: 'project', id, at, project: listed.project, settledTotal: listed.settledTotal }
 
 /**
- * The objects the feed sends, kept as made: `keep`, for what the watcher worked out as it said so, and `objectsFor`, the
- * objects a batch of a watch's changes moved, each made once whoever asks.
+ * The objects the feed sends, kept as made: `keep`, for the cards the watcher worked out as it said so, `asking`, which
+ * says while a watch asks for which kinds, and `objectsFor`, the objects a batch of a watch's changes moved, each made
+ * once whoever asks.
  */
 export const objectReads = (
   { run, onReaders, cursor, instance }: QueriesKit,
-  { cardOnBoard, turnsAt }: Cards,
+  { cardSeen, turnsAt }: Cards,
   reads: Pick<Queries['Service'], 'shown' | 'projectListed'>,
 ) => {
-  const made = new Map<string, FeedObject>()
+  const made = new Map<string, Kept>()
+  let bytes = 0
+  /** How many watches ask for each kind now: what none asks for isn't kept. */
+  const asked: Record<ObjectKind, number> = { card: 0, item: 0, project: 0 }
   /** The objects being made now, by key: one asked for meanwhile waits for it rather than making it again. */
   const making = new Map<string, Deferred.Deferred<FeedObject | undefined>>()
+  /** What the home makes at once, for every watch. */
+  const makingNow = Semaphore.makeUnsafe(MADE_AT_ONCE)
+  /** The items each change moved through the records they show, by its cursor: found once for every watch. */
+  const found = new Map<number, Deferred.Deferred<Found>>()
 
-  /** Keeps an object, where it is newer than the one kept: the newest used are kept, the one used longest ago let go. */
-  const keep = (object: FeedObject) => {
-    const key = keyOf(kindOf(object), object.id)
+  const forget = (key: string) => {
     const kept = made.get(key)
-    if (kept !== undefined && kept.at > object.at) return kept
+    if (kept === undefined) return
     made.delete(key)
-    made.set(key, object)
-    if (made.size > KEPT_OBJECTS) {
-      const oldest = made.keys().next().value
-      if (oldest !== undefined) made.delete(oldest)
+    bytes -= kept.size
+  }
+
+  /**
+   * Keeps an object where it holds for a later change than the one kept, as the newest used: those used longest ago go
+   * once the kept take more than `KEPT_BYTES`. One handed over for a change (`forChange`) holds for that change.
+   */
+  const keep = (object: FeedObject, forChange?: number): FeedObject => {
+    const kind = kindOf(object)
+    const key = keyOf(kind, object.id)
+    const kept = made.get(key)
+    const next: Kept = { object, size: JSON.stringify(object).length, ...(forChange === undefined ? {} : { for: forChange }) }
+    if (kept !== undefined && holdsFor(kept) > holdsFor(next)) return kept.object
+    forget(key)
+    if (!(kind in asked) || asked[kind as ObjectKind] === 0) return object
+    made.set(key, next)
+    bytes += next.size
+    for (const [oldest] of made) {
+      if (bytes <= KEPT_BYTES) break
+      forget(oldest)
     }
     return object
+  }
+
+  /** While the scope is open, a watch asks for these kinds; once none does, what was kept of one goes. */
+  const asking = (wanted: ObjectsWanted): Effect.Effect<void, never, Scope.Scope> => {
+    const kinds = OBJECT_KINDS.filter((kind) => wanted.kinds.includes(kind))
+    return Effect.acquireRelease(
+      Effect.sync(() => kinds.forEach((kind) => (asked[kind] += 1))),
+      () =>
+        Effect.sync(() => {
+          for (const kind of kinds) asked[kind] -= 1
+          for (const [key, kept] of made) if (asked[kindOf(kept.object) as ObjectKind] === 0) forget(key)
+        }),
+    ).pipe(Effect.asVoid)
   }
 
   /** A task's card, or a project's own calls, made as the watcher works it out: where the feed stood first, then its rows. */
@@ -166,7 +241,8 @@ export const objectReads = (
         const calls = (yield* callsIn(id)).filter((one) => one.call.taskId === null).map((one) => one.call)
         return cardObject({ id, projectId: id, at, task: undefined, calls, turnsAt: null, deviceId: instance.deviceId, own: true })
       }
-      const shown = yield* cardOnBoard(row)
+      // As a board reads it: one that came out other than the watcher last said, moved by what no change says, is said again.
+      const shown = yield* cardSeen(row)
       const calls = (yield* callsIn(row.projectId)).filter((one) => one.call.taskId === id).map((one) => one.call)
       return cardObject({
         id,
@@ -200,14 +276,19 @@ export const objectReads = (
     })
 
   /**
-   * An object as made at `at` or after: the one kept, else made once, whoever asks meanwhile. Undefined where it couldn't
-   * be made: the change it goes with is sent without objects, and the client reads again what it touched.
+   * An object that holds for the change at `at`: the one kept, else made once, whoever asks meanwhile. Undefined where it
+   * couldn't be made: the change it goes with is sent without objects, and the client reads again what it touched.
    */
   const objectAt = (moved: Moved, at: number): Effect.Effect<FeedObject | undefined> =>
     Effect.gen(function* () {
       const key = keyOf(moved.kind, moved.id)
       const kept = made.get(key)
-      if (kept !== undefined && kept.at >= at) return keep(kept)
+      if (kept !== undefined && holdsFor(kept) >= at) {
+        // The newest used is the last let go.
+        made.delete(key)
+        made.set(key, kept)
+        return kept.object
+      }
       const under = making.get(key)
       if (under !== undefined) {
         const found = yield* Deferred.await(under)
@@ -221,67 +302,180 @@ export const objectReads = (
           : moved.kind === 'item'
             ? makeItem(moved.threadId ?? '', moved.id)
             : makeProject(moved.id)
-      const object = yield* run(onReaders(make)).pipe(
-        Effect.map((one): FeedObject => keep(one)),
-        Effect.catchCause((cause) =>
-          Effect.as(
-            Effect.logWarning('Could not make an object for the feed: its change goes without one', cause).pipe(
-              Effect.annotateLogs({ kind: moved.kind, id: moved.id }),
+      return yield* makingNow
+        .withPermits(1)(run(onReaders(make)))
+        .pipe(
+          Effect.map((one): FeedObject => keep(one)),
+          Effect.catchCause((cause) =>
+            Effect.as(
+              Effect.logWarning('Could not make an object for the feed: its change goes without one', cause).pipe(
+                Effect.annotateLogs({ kind: moved.kind, id: moved.id }),
+              ),
+              undefined,
             ),
-            undefined,
           ),
-        ),
-        Effect.onExit((exit) =>
-          Effect.andThen(
-            Effect.sync(() => {
-              if (making.get(key) === done) making.delete(key)
-            }),
-            Deferred.done(done, Exit.isSuccess(exit) ? exit : Exit.succeed(undefined)),
+          Effect.onExit((exit) =>
+            Effect.andThen(
+              Effect.sync(() => {
+                if (making.get(key) === done) making.delete(key)
+              }),
+              Deferred.done(done, Exit.isSuccess(exit) ? exit : Exit.succeed(undefined)),
+            ),
           ),
-        ),
-      )
-      return object
+        )
+    })
+
+  /** The items a change moved through the records they show, found for it alone (`foundFor` finds a batch's at once). */
+  const lookUp = (change: ThreadChange, itemsOf: ReadonlyMap<string, Found>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { aggregateType: type, aggregateId: id, threadId } = change
+      switch (type) {
+        case 'thread_item':
+          return itemsOf.get(id) ?? [{ id, threadId: threadId ?? '' }]
+        // A session's model is what each item of its turns names, where the turn kept none, and its state says whether a
+        // message waiting in its thread is read: more than is found cheaply.
+        case 'provider_session':
+          return 'unknown'
+        // A message delivered changes its input, not its item, and so does the turn that took it: what shows it moves.
+        case 'user_input':
+          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE thread_id = ${threadId} AND user_input_id = ${id}`
+        case 'turn_delivery':
+          return yield* sql<Row>`
+            SELECT i.id, i.thread_id FROM turn_delivery_inputs di JOIN thread_items i ON i.user_input_id = di.user_input_id
+            WHERE di.delivery_id = ${id} AND i.thread_id = ${threadId}`
+        // A task's card in a coordinator's thread is its card.
+        case 'card':
+          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = 'task'`
+        case 'attention_request':
+          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = 'question'`
+        case 'issue_draft':
+        case 'review_draft':
+          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = ${type}`
+        // A call answered: the tool call whose permission it decides, or the question it answers.
+        case 'decision':
+          return yield* sql<Row>`
+            SELECT i.id, i.thread_id FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id
+              JOIN thread_items i ON i.provider_session_id = r.provider_session_id AND i.tool_call_id = r.tool_call_id
+              WHERE d.id = ${id} AND i.kind = 'tool_call'
+            UNION SELECT i.id, i.thread_id FROM decisions d JOIN thread_items i ON i.subject_id = d.attention_request_id
+              WHERE d.id = ${id} AND i.kind = 'question'`
+        default:
+          return []
+      }
     })
 
   /**
-   * The items a message's input moved, as it was delivered, withdrawn or held (`user_input`), or as the turn that took it
-   * moved (`turn_delivery`), which says whether it is claimed: those that show it, in its thread.
+   * The items each of a batch's changes moved through the records they show, by cursor, found once for every watch: of
+   * a change in a thread a watch follows, by its own record, and of one that moves an item wherever it is (a card, a
+   * call answered, a draft), by the record it stands for. An item changed moves itself, and as a question, the tool
+   * call it asks for, which it stands in place of; a notice that a thread's start failed moves whether each message
+   * waiting there is read, which isn't found cheaply.
    */
-  const itemsOfInput = (threadId: string, change: ThreadChange) =>
-    run(
-      onReaders(
-        Effect.flatMap(SqlClient.SqlClient, (sql) =>
-          change.aggregateType === 'user_input'
-            ? sql<{ id: string }>`SELECT id FROM thread_items WHERE thread_id = ${threadId} AND user_input_id = ${change.aggregateId}`
-            : sql<{ id: string }>`
-                SELECT i.id FROM turn_delivery_inputs di JOIN thread_items i ON i.user_input_id = di.user_input_id
-                WHERE di.delivery_id = ${change.aggregateId} AND i.thread_id = ${threadId}`,
-        ),
-      ),
-    ).pipe(Effect.orElseSucceed(() => []))
-
-  /** What a change moved of what `wanted` asks: its card, its project as listed, an item of a thread followed. */
-  const movedBy = (change: ThreadChange, kinds: ReadonlySet<string>, threads: ReadonlySet<string>) =>
+  const foundFor = (changes: ReadonlyArray<ThreadChange>, threads: ReadonlySet<string>) =>
     Effect.gen(function* () {
-      const moved: Array<Moved> = []
-      if (kinds.has('card') && change.aggregateType === 'card') moved.push({ kind: 'card', id: change.aggregateId })
-      if (kinds.has('project') && change.projectId !== null && touchesAny(change, 'projects'))
-        moved.push({ kind: 'project', id: change.projectId })
-      if (kinds.has('item') && change.threadId !== null && threads.has(change.threadId)) {
-        const threadId = change.threadId
-        if (change.aggregateType === 'thread_item') moved.push({ kind: 'item', id: change.aggregateId, threadId })
-        // A message delivered changes its input, not its item, and so does the turn that took it: what shows it moves with them.
-        if (change.aggregateType === 'user_input' || change.aggregateType === 'turn_delivery')
-          for (const item of yield* itemsOfInput(threadId, change)) moved.push({ kind: 'item', id: item.id, threadId })
+      const each = new Map<number, Found>()
+      const mine: Array<{ readonly change: ThreadChange; readonly done: Deferred.Deferred<Found> }> = []
+      for (const change of changes) {
+        const wanted = BY_RECORD.has(change.aggregateType)
+          ? threads.size > 0
+          : IN_THREAD.has(change.aggregateType) && change.threadId !== null && threads.has(change.threadId)
+        if (!wanted) continue
+        const under = found.get(change.cursor)
+        if (under !== undefined) {
+          each.set(change.cursor, yield* Deferred.await(under))
+          continue
+        }
+        const done = Deferred.makeUnsafe<Found>()
+        found.set(change.cursor, done)
+        mine.push({ change, done })
       }
-      return moved
+      for (const [oldest] of found) {
+        if (found.size <= FOUND_KEPT) break
+        found.delete(oldest)
+      }
+      if (mine.length === 0) return each
+      const looked = yield* run(
+        onReaders(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            // The batch's items changed, read once: a question's tool call, and a notice that a start failed.
+            const ids = mine.flatMap(({ change }) => (change.aggregateType === 'thread_item' ? [change.aggregateId] : []))
+            const itemsOf = new Map<string, Found>()
+            if (ids.length > 0) {
+              const rows = yield* sql<{
+                id: string
+                threadId: string
+                kind: 'question' | 'notice'
+                providerSessionId: string | null
+                content: string
+              }>`
+                SELECT id, thread_id, kind, provider_session_id, content FROM thread_items
+                WHERE id IN ${sql.in(ids)} AND kind IN ('question', 'notice')`
+              for (const row of rows) {
+                if (row.kind === 'notice') {
+                  const notice = contentOf('notice', row.content)
+                  if (notice?.startFailed !== undefined || notice?.waitsForWorker !== undefined) itemsOf.set(row.id, 'unknown')
+                  continue
+                }
+                // Its tool call shows whether it asks, by the call's own columns.
+                const toolCallId = contentOf('question', row.content)?.toolCallId
+                const [call] =
+                  toolCallId === undefined || row.providerSessionId === null
+                    ? []
+                    : yield* sql<Row>`
+                        SELECT id, thread_id FROM thread_items
+                        WHERE provider_session_id = ${row.providerSessionId} AND tool_call_id = ${toolCallId}`
+                itemsOf.set(row.id, [{ id: row.id, threadId: row.threadId }, ...(call === undefined ? [] : [call])])
+              }
+            }
+            return yield* Effect.forEach(mine, ({ change }) => lookUp(change, itemsOf))
+          }),
+        ),
+      ).pipe(
+        Effect.orElseSucceed(() => mine.map((): Found => 'unknown')),
+        // Interrupted, what waits on it is let go as not found, and the next to ask finds it again.
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit)
+            ? Effect.void
+            : Effect.forEach(
+                mine,
+                ({ change, done }) =>
+                  Effect.andThen(
+                    Effect.sync(() => found.delete(change.cursor)),
+                    Deferred.succeed(done, 'unknown'),
+                  ),
+                { discard: true },
+              ),
+        ),
+      )
+      for (const [index, { change, done }] of mine.entries()) {
+        const one = looked[index] ?? 'unknown'
+        each.set(change.cursor, one)
+        yield* Deferred.succeed(done, one)
+      }
+      return each
     })
+
+  /** What a change moved of what a watch asks: its card, its project as listed, items of a thread followed; or `unknown`. */
+  const movedBy = (change: ThreadChange, kinds: ReadonlySet<string>, threads: ReadonlySet<string>, items: ReadonlyMap<number, Found>) => {
+    const moved: Array<Moved> = []
+    if (kinds.has('card') && change.aggregateType === 'card') moved.push({ kind: 'card', id: change.aggregateId })
+    if (kinds.has('project') && change.projectId !== null && touchesAny(change, 'projects'))
+      moved.push({ kind: 'project', id: change.projectId })
+    if (kinds.has('item')) {
+      const its = items.get(change.cursor)
+      if (its === 'unknown') return 'unknown'
+      for (const item of its ?? []) if (threads.has(item.threadId)) moved.push({ kind: 'item', id: item.id, threadId: item.threadId })
+    }
+    return moved
+  }
 
   /**
    * The objects a watch's batch of changes moved, of what it asked for, by the cursor of the change each goes with: the
    * last of the batch that moved it, so several changes to one go as its newest, once. A change that moved some, all of
    * them sent with later changes, is given none (`[]`): the client has them coming. One whose objects couldn't all be
-   * made is left out, and goes without, so the client reads again what it touched.
+   * made, or that moved items not found cheaply, is left out, and goes without, so the client reads again what it touched.
    */
   const objectsFor = (changes: ReadonlyArray<ThreadChange>, wanted: ObjectsWanted) =>
     Effect.gen(function* () {
@@ -289,9 +483,15 @@ export const objectReads = (
       const threads = new Set(wanted.threads ?? [])
       const sent = new Map<number, Array<FeedObject>>()
       if (kinds.size === 0) return sent
+      const items = kinds.has('item') && threads.size > 0 ? yield* foundFor(changes, threads) : new Map<number, Found>()
+      const unmade = new Set<number>()
       const movedAt = new Map<string, { readonly moved: Moved; readonly cursor: number }>()
       for (const change of changes) {
-        const moved = yield* movedBy(change, kinds, threads)
+        const moved = movedBy(change, kinds, threads, items)
+        if (moved === 'unknown') {
+          unmade.add(change.cursor)
+          continue
+        }
         if (moved.length > 0) sent.set(change.cursor, [])
         for (const one of moved) {
           const key = keyOf(one.kind, one.id)
@@ -299,7 +499,6 @@ export const objectReads = (
           movedAt.set(key, { moved: one, cursor: change.cursor })
         }
       }
-      const unmade = new Set<number>()
       yield* Effect.forEach(
         movedAt.values(),
         ({ moved, cursor: at }) =>
@@ -316,8 +515,9 @@ export const objectReads = (
     })
 
   return {
-    /** Keeps a card the watcher worked out, at the cursor of the change that said so. */
-    keep: (object: FeedObject) => void keep(object),
+    /** Keeps a card the watcher worked out, read at its `at`, for the change that said so, while a watch asks for cards. */
+    keep: (object: FeedObject, forChange: number) => void keep(object, forChange),
+    asking,
     objectsFor,
   }
 }
