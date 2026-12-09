@@ -2,7 +2,21 @@ import { status } from '@grpc/grpc-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunOutcome } from '../../src/index.ts'
-import { connect, current, ended, frames, home, last, projectId, send, workerId, workspaceId, type Call, type Hello } from './worker.ts'
+import {
+  connect,
+  current,
+  ended,
+  frames,
+  home,
+  kinds,
+  last,
+  projectId,
+  send,
+  workerId,
+  workspaceId,
+  type Call,
+  type Hello,
+} from './worker.ts'
 
 /*
  * A worker of version 2 and its home: its streams share one connection, which one heartbeat keeps, on the stream that
@@ -183,8 +197,64 @@ describe('a task’s folder on a worker of version 2', () => {
     await expect(server.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.EXITED, exitCode: 0 })
     const closing = shell.stop()
     expect(last(next, 'managedStop').value.commandId).toBe(terminal)
+    // Stopping, and then stopped, it is sized no more.
+    const sized = frames(next).length
+    shell.resize(100, 30)
     send(next, { case: 'managedExit', value: { managed: { runId, commandId: terminal }, outcome: AgentRunOutcome.STOPPED } })
     await closing
+    shell.resize(90, 20)
+    expect(frames(next)).toHaveLength(sized)
+  })
+
+  it('ends as its worker says on the connection that took it up, what the home was given of it ending with it', async () => {
+    const { pool, folder, runId, run } = await openFolder()
+    run.emit('close')
+    const next = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
+    send(next, { case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace' } })
+    send(next, { case: 'exit', value: { runId, outcome: AgentRunOutcome.EXITED, exitCode: 0 } })
+    await expect(folder.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.EXITED, exitCode: 0 })
+    expect(folder.output.writableEnded).toBe(true)
+    expect(folder.ownsRun()).toBe(false)
+  })
+
+  it('opens a kept command’s preview only on a port there is, and says once it has stopped', async () => {
+    const { folder, runId, run } = await openFolder()
+    const starting = folder.startCommand({ id: command, directory: '', command: 'bun run dev', output: () => undefined })
+    send(run, { case: 'managedReady', value: { runId, commandId: command } })
+    const server = await starting
+    for (const port of [0, 65_536, 1.5]) await expect(server.preview!(port)).rejects.toThrow('Choose a valid worker preview port.')
+    // A port there is: the home asks the worker for it, until it is closed.
+    const closing = new AbortController()
+    const opening = server.preview!(3000, closing.signal)
+    await settle()
+    expect(last(run, 'previewOpen').value).toMatchObject({ managed: { commandId: command }, port: 3000 })
+    closing.abort()
+    await expect(opening).rejects.toThrow('The worker preview was closed.')
+    // Asked to stop twice, it is stopped once; then it has no preview to give.
+    const stopping = server.stop()
+    void server.stop().catch(() => undefined)
+    expect(frames(run).filter((frame) => frame.case === 'managedStop')).toHaveLength(1)
+    send(run, { case: 'managedExit', value: { managed: { runId, commandId: command }, outcome: AgentRunOutcome.STOPPED } })
+    await stopping
+    await expect(server.preview!(3000)).rejects.toThrow('The command has stopped.')
+  })
+
+  it('waits for a later hello to name it while the worker says it keeps more than its hello names', async () => {
+    const { pool, folder, runId, run, lost } = await openFolder()
+    run.emit('close')
+    const next = stream(pool, {
+      connectionId: otherConnection,
+      moreDetached: true,
+      readiness: { sandboxStarts: true, agents: [{ providerId: 'claude-code', starts: true }] },
+    })
+    expect(kinds(next)).not.toContain('resume')
+    expect(kinds(next)).not.toContain('reconcile')
+    expect(folder.away?.()).toBe(true)
+    expect(pool.list(projectId)[0]).toMatchObject({ readiness: { sandbox: { starts: true } } })
+    // The next stream on the connection names it: taken up there, never said lost.
+    const named = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
+    expect([next, named].flatMap((call) => frames(call).filter((frame) => frame.case === 'resume'))).toMatchObject([{ value: { runId } }])
+    expect(lost).toEqual([])
   })
 
   it('loses a command the worker came back without, saying so', async () => {
