@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
 import { Api, clientProtocol, emitterPort, type FeedObject, type WatchEvent } from '@althar/contracts'
+import { scenarios } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Duration, Effect, Layer, Stream } from 'effect'
@@ -57,15 +58,35 @@ const connected = Effect.gen(function* () {
   return { client, grant }
 })
 
+/** What a watch gives: its events, and one a newer home sends that this client doesn't know. */
+type Heard = WatchEvent | { readonly _tag: 'Unknown' }
+
 /** Every event a stream gives, from now until the scope closes, as it gives them. */
-const hearing = <E>(stream: Stream.Stream<WatchEvent, E>) =>
+const hearing = <E>(stream: Stream.Stream<Heard, E>) =>
   Effect.gen(function* () {
-    const heard: Array<WatchEvent> = []
+    const heard: Array<Heard> = []
     yield* Effect.forkScoped(Stream.runForEach(stream, (event) => Effect.sync(() => void heard.push(event))))
     return heard
   })
 
-const changed = (heard: ReadonlyArray<WatchEvent>) => heard.flatMap((event) => (event._tag === 'Changed' ? [event] : []))
+/** A task's lead started, and asked to say Hello: once it has, the command that asked it. */
+const said = (client: Effect.Success<typeof connected>['client'], threadId: string) =>
+  Effect.gen(function* () {
+    yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+    const idle = (thread: { readonly session: { readonly turnRunning: boolean } | null }) =>
+      thread.session !== null && !thread.session.turnRunning
+    yield* until(client.GetThread({ threadId }), (thread) => idle(thread) && thread.items.length > 0, 'the lead to start')
+    const sending = commandId()
+    yield* client.Send({ commandId: sending, threadId, body: scenarios.hello, disposition: 'after_current' })
+    yield* until(
+      client.GetThread({ threadId }),
+      (thread) => idle(thread) && thread.items.some((item) => item.kind === 'agent_message' && item.content.text === 'Hello'),
+      'the lead to say Hello',
+    )
+    return sending
+  })
+
+const changed = (heard: ReadonlyArray<Heard>) => heard.flatMap((event) => (event._tag === 'Changed' ? [event] : []))
 
 describe('objects on the feed', () => {
   it.live('sends what each change moved, each as a read at the same place gives it', () =>
@@ -80,13 +101,9 @@ describe('objects on the feed', () => {
         const heard = yield* hearing(
           client.WatchFrom({ positions, objects: { kinds: ['card', 'item', 'project'], threads: [task.threadId] } }),
         )
-        const info = yield* client.GetConnectionInfo()
+        const info = yield* client.GetConnectionInfo({})
         assert.deepStrictEqual(info.projections, { card: 1, item: 1, project: 1 })
-        yield* until(
-          client.GetThread({ threadId: task.threadId }),
-          (thread) => thread.session !== null && !thread.session.turnRunning && thread.items.length > 0,
-          'the task’s lead to have said something and stopped',
-        )
+        yield* said(client, task.threadId)
         const kinds = (objects: ReadonlyArray<FeedObject>) => new Set(objects.map((one) => (one.kind === 'gone' ? one.of : one.kind)))
         yield* until(
           Effect.sync(() => kinds(heardObjects(heard))),
@@ -94,7 +111,11 @@ describe('objects on the feed', () => {
           'a card, an item and a project',
         )
         // Once nothing moves them, the newest of each is what a read gives: every change that moved one after sent it again.
-        const unlike = yield* until(unlikeReads(client, heardObjects(heard)), (found) => found.length === 0, 'objects like their reads')
+        const unlike = yield* until(
+          Effect.suspend(() => unlikeReads(client, heardObjects(heard))),
+          (found) => found.length === 0,
+          'objects like their reads',
+        )
         assert.lengthOf(unlike, 0)
         const card = heardObjects(heard).findLast((one) => one.kind === 'card' && one.id === task.id)
         assert.strictEqual(card?.kind === 'card' ? card.task?.title : undefined, 'Objects')
@@ -113,9 +134,10 @@ describe('objects on the feed', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected
-        const heard = yield* hearing(client.Watch({}))
-        yield* Effect.sleep('50 millis')
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
+        const heard = yield* hearing(client.WatchFrom({ positions }))
         yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Plain' })
         yield* until(
           Effect.sync(() => changed(heard)),
@@ -137,24 +159,36 @@ describe('objects on the feed', () => {
         const heard = yield* hearing(client.WatchFrom({ positions }))
         const making = commandId()
         const task = yield* client.CreateTask({ commandId: making, projectId: project.id, title: 'Caused' })
+        const sending = yield* said(client, task.threadId)
         yield* until(
           Effect.sync(() => changed(heard)),
           (seen) => seen.some((event) => event.aggregateType === 'card' && event.aggregateId === task.id),
           'the task’s card',
         )
         const ofTask = changed(heard).filter((event) => event.aggregateType === 'task' && event.aggregateId === task.id)
-        assert.isTrue(ofTask.length > 0 && ofTask.every((event) => event.command === making))
+        // Made by CreateTask; moved after by the start the next press asked for.
+        assert.strictEqual(ofTask[0]?.command, making)
         // The watcher's card names the press that moved it, so a client holding that press lets go on the card.
         const card = changed(heard).find((event) => event.aggregateType === 'card' && event.aggregateId === task.id)
-        assert.strictEqual(card?.command, making)
-        // What an agent says in a thread is its own, and names no press of the person's.
+        assert.isTrue(card?.command === making || card?.command === undefined)
+        assert.isTrue(
+          changed(heard).some((event) => event.aggregateType === 'card' && event.aggregateId === task.id && event.command !== undefined),
+        )
+        // What the person sent names their press; what the agent says back is its own, and names none.
+        const { items } = yield* client.GetThread({ threadId: task.threadId })
+        const asked = items.find((item) => item.kind === 'user_message' && item.content.text === scenarios.hello)
+        const answered = items.find((item) => item.kind === 'agent_message' && item.content.text === 'Hello')
         yield* until(
           Effect.sync(() => changed(heard)),
-          (seen) => seen.some((event) => event.aggregateType === 'thread_item' && event.threadId === task.threadId),
-          'the lead to say something',
+          (seen) => seen.some((event) => event.aggregateId === answered?.id),
+          'the lead’s answer',
         )
-        const said = changed(heard).filter((event) => event.aggregateType === 'thread_item' && event.threadId === task.threadId)
-        assert.isTrue(said.some((event) => event.command === undefined))
+        const of = (id: string | undefined) => changed(heard).filter((event) => event.aggregateId === id)
+        assert.isTrue(of(asked?.id).length > 0 && of(asked?.id).every((event) => event.command === sending), JSON.stringify(of(asked?.id)))
+        assert.isTrue(
+          of(answered?.id).every((event) => event.command === undefined),
+          JSON.stringify(of(answered?.id)),
+        )
       }),
     ),
   )

@@ -62,13 +62,30 @@ describe('Ledger', () => {
         payload: {},
         actorId,
       })
+      // Once the command has answered, what a fiber it started writes is that work's own: nobody, and a fact its actor.
+      const closed = { actorId, commandId, open: false }
+      const after = yield* ledger
+        .notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_2', aggregateRevision: 1 })
+        .pipe(Effect.provideService(ChangeCause, closed))
+      yield* ledger
+        .record({
+          projectId,
+          aggregateType: 'project',
+          aggregateId: projectId,
+          aggregateRevision: 3,
+          type: 'project.renamed',
+          payload: {},
+          actorId,
+        })
+        .pipe(Effect.provideService(ChangeCause, closed))
       const causes = yield* sql<{ cursor: number; actorId: string; commandId: string | null }>`
         SELECT cursor, actor_id, command_id FROM change_log_causes ORDER BY cursor`
-      assert.isTrue(streamed > 0 && answered === streamed + 1)
+      assert.isTrue(streamed > 0 && answered === streamed + 1 && after === answered + 3)
       assert.deepStrictEqual(causes, [
         { cursor: answered, actorId, commandId },
         { cursor: answered + 1, actorId, commandId },
         { cursor: answered + 2, actorId, commandId: null },
+        { cursor: after + 1, actorId, commandId: null },
       ])
     }).pipe(Effect.provide(Env)),
   )

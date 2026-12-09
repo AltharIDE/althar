@@ -52,11 +52,18 @@ export type Change = typeof Change.Type
  * What a change being made now is caused by: the actor making it, and the command it answers, where one is. Set where a
  * command is answered (the runtime's API, around each command's handler); a change made under it names both, beside it
  * (0122). A fact's own actor and command come first; a change made with none set, Althar's own work, names nobody.
+ * What a fiber the command started writes once it has answered (an agent's turn it sent, say) is that work's own, not
+ * the command's: its handler closes it (`open`) as it answers.
  */
 export interface ChangeCause {
   readonly actorId: string
   readonly commandId?: string | undefined
+  /** Whether the command is still being answered; absent, it is. */
+  open?: boolean
 }
+
+/** The cause a change made now names, where it names one: none once the command it was set for has answered. */
+const causeNow = (cause: ChangeCause | null) => (cause === null || cause.open === false ? null : cause)
 export const ChangeCause = Context.Reference<ChangeCause | null>('@althar/persistence-sqlite/ChangeCause', {
   defaultValue: () => null,
 })
@@ -136,7 +143,7 @@ export class Ledger extends Context.Service<
           const cursor = added?.cursor ?? null
           yield* sql.unsafe(keepWhatChangesAreOf('c.cursor = ?'), [cursor])
           // Who made it and why, where anyone did: Althar's own work, as an agent's message streams, writes nothing more.
-          const cause = by ?? (yield* ChangeCause)
+          const cause = by ?? causeNow(yield* ChangeCause)
           if (cause !== null)
             yield* sql`INSERT INTO change_log_causes (cursor, actor_id, command_id) VALUES (${cursor}, ${cause.actorId}, ${cause.commandId ?? null})`
           return cursor ?? 0
@@ -162,7 +169,7 @@ export class Ledger extends Context.Service<
           })}
           RETURNING sequence`
         // A fact names who made it; its command, or the one being answered where the same actor answers it.
-        const answering = yield* ChangeCause
+        const answering = causeNow(yield* ChangeCause)
         const commandId = event.commandId ?? (answering?.actorId === event.actorId ? answering.commandId : undefined)
         yield* feed(event, occurredAt, { actorId: event.actorId, commandId })
         yield* signal

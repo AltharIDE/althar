@@ -1,6 +1,6 @@
 import type { Api, FeedObject, WatchEvent } from '@althar/contracts'
 import { Effect } from 'effect'
-import type { RpcClient } from 'effect/rpc'
+import type { RpcClient, RpcClientError } from 'effect/rpc'
 
 import { cardObject, projectObject } from '../../src/read/queries/objects'
 
@@ -11,10 +11,10 @@ import { cardObject, projectObject } from '../../src/read/queries/objects'
  * moves them, as every change that moved one after sent it again.
  */
 
-type Client = RpcClient.FromGroup<typeof Api>
+type Client = RpcClient.FromGroup<typeof Api, RpcClientError.RpcClientError>
 
 /** The objects a watch's changes carried, in the order they came. */
-export const heardObjects = (heard: ReadonlyArray<WatchEvent>): ReadonlyArray<FeedObject> =>
+export const heardObjects = (heard: ReadonlyArray<WatchEvent | { readonly _tag: 'Unknown' }>): ReadonlyArray<FeedObject> =>
   heard.flatMap((event) => (event._tag === 'Changed' && event.objects !== undefined ? event.objects : []))
 
 /** The newest of each object, by kind and id, as a client keeps them: of two, the one made later. */

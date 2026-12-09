@@ -243,13 +243,19 @@ export const objectReads = (
       return object
     })
 
-  /** The items a message's input moved: those that show it, as queued or delivered, in its thread. */
-  const itemsOfInput = (threadId: string, inputId: string) =>
+  /**
+   * The items a message's input moved, as it was delivered, withdrawn or held (`user_input`), or as the turn that took it
+   * moved (`turn_delivery`), which says whether it is claimed: those that show it, in its thread.
+   */
+  const itemsOfInput = (threadId: string, change: ThreadChange) =>
     run(
       onReaders(
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ id: string }>`SELECT id FROM thread_items WHERE thread_id = ${threadId} AND user_input_id = ${inputId}`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          change.aggregateType === 'user_input'
+            ? sql<{ id: string }>`SELECT id FROM thread_items WHERE thread_id = ${threadId} AND user_input_id = ${change.aggregateId}`
+            : sql<{ id: string }>`
+                SELECT i.id FROM turn_delivery_inputs di JOIN thread_items i ON i.user_input_id = di.user_input_id
+                WHERE di.delivery_id = ${change.aggregateId} AND i.thread_id = ${threadId}`,
         ),
       ),
     ).pipe(Effect.orElseSucceed(() => []))
@@ -264,9 +270,9 @@ export const objectReads = (
       if (kinds.has('item') && change.threadId !== null && threads.has(change.threadId)) {
         const threadId = change.threadId
         if (change.aggregateType === 'thread_item') moved.push({ kind: 'item', id: change.aggregateId, threadId })
-        // A message delivered changes its input, not its item: what shows it moves with it.
-        if (change.aggregateType === 'user_input')
-          for (const item of yield* itemsOfInput(threadId, change.aggregateId)) moved.push({ kind: 'item', id: item.id, threadId })
+        // A message delivered changes its input, not its item, and so does the turn that took it: what shows it moves with them.
+        if (change.aggregateType === 'user_input' || change.aggregateType === 'turn_delivery')
+          for (const item of yield* itemsOfInput(threadId, change)) moved.push({ kind: 'item', id: item.id, threadId })
       }
       return moved
     })

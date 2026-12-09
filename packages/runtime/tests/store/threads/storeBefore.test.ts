@@ -30,6 +30,9 @@ import { repository, runtime, tick } from '../../support/support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'DROP TABLE change_log_causes',
+  "DELETE FROM vocab_aggregate_type WHERE word IN ('model_preference', 'preset', 'client_device')",
+  'DELETE FROM schema_migrations WHERE migration_id = 122',
   'DROP TRIGGER change_log_place',
   'DROP TABLE change_log_places',
   'DELETE FROM schema_migrations WHERE migration_id = 121',

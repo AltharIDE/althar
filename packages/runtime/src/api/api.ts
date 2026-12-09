@@ -266,7 +266,15 @@ export const connection = (
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
               const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
               // What it changes names who sent it and the command (0122): a client holding the press lets it go on that.
-              const caused = Effect.provideService(lane, ChangeCause, { actorId: identity.actorId, commandId })
+              // Closed as it answers: what a fiber it started writes later (an agent's turn it sent) is that work's own.
+              const cause: ChangeCause = { actorId: identity.actorId, commandId, open: true }
+              const caused = Effect.provideService(lane, ChangeCause, cause).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    cause.open = false
+                  }),
+                ),
+              )
               const handle = Effect.andThen(identities.check(identity), caused).pipe(
                 Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
               )
