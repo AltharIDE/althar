@@ -5,7 +5,7 @@ import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { TASK_OF, THREAD_OF, taskOfChange, threadOfChange } from '../../src/writes/changeOf'
-import { Ledger } from '../../src/writes/ledger'
+import { ChangeCause, Ledger } from '../../src/writes/ledger'
 import { seed, seedRun } from '../fixtures'
 import { InMemory, WebCrypto } from '../support'
 
@@ -25,6 +25,35 @@ describe('Ledger', () => {
       )
       const [events] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM record_events`
       assert.strictEqual(events?.count, 0)
+    }).pipe(Effect.provide(Env)),
+  )
+
+  it.effect('keeps who made each change and the command that caused it beside it, and nothing for Althar’s own', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const sql = yield* SqlClient.SqlClient
+      const { actorId, projectId } = yield* seed
+      const commandId = `cmd_${'1'.repeat(32)}`
+      // Althar's own work, as an agent's message streams: nobody, and no row.
+      const streamed = yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
+      // A change made while a command is answered names it, and who sent it.
+      const answered = yield* ledger
+        .notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 2 })
+        .pipe(Effect.provideService(ChangeCause, { actorId, commandId }))
+      // A fact names its own actor and command; one with none takes the command answered, by the same actor.
+      yield* ledger
+        .record({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: 1, type: 'project.renamed', payload: {}, actorId })
+        .pipe(Effect.provideService(ChangeCause, { actorId, commandId }))
+      // And a fact with no command, out of any, its actor alone.
+      yield* ledger.record({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: 2, type: 'project.renamed', payload: {}, actorId })
+      const causes = yield* sql<{ cursor: number; actorId: string; commandId: string | null }>`
+        SELECT cursor, actor_id, command_id FROM change_log_causes ORDER BY cursor`
+      assert.isTrue(streamed > 0 && answered === streamed + 1)
+      assert.deepStrictEqual(causes, [
+        { cursor: answered, actorId, commandId },
+        { cursor: answered + 1, actorId, commandId },
+        { cursor: answered + 2, actorId, commandId: null },
+      ])
     }).pipe(Effect.provide(Env)),
   )
 

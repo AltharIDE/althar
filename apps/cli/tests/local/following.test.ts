@@ -30,6 +30,8 @@ const place = (sequence: number, log = HOME): FeedPosition => ({
 })
 /** The home's places, as a read says them. */
 const positions = (...logs: ReadonlyArray<FeedPosition>): FeedPositions => ({ homeId: HOME, logs })
+/** Places never read afresh: the home refuses none of the watches. */
+const unread = Effect.die('read afresh')
 /** The change at a place in a log, of a thread. */
 const changed = (sequence: number, threadId: string | null = 't', log = HOME) =>
   ({
@@ -376,7 +378,7 @@ describe('following the thread', () => {
           return runs[since.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, positions(place(3)), 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(3)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.millis(1),
             most: Duration.millis(2),
             steady: Duration.seconds(30),
@@ -426,7 +428,7 @@ describe('following the thread', () => {
           return runs[watched.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, positions(place(3), place(2, PROJECT)), 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(3), place(2, PROJECT)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.millis(1),
             most: Duration.millis(2),
             steady: Duration.seconds(30),
@@ -448,6 +450,56 @@ describe('following the thread', () => {
     ),
   )
 
+  it.live('reads where each log stands afresh where the home refuses the whole watch, and the thread again, then watches from there', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const watched: Array<FeedPositions> = []
+        const steps: Array<Step> = []
+        let read = 0
+        // The store was replaced under it: the home refuses its places, then those read afresh once, then takes them.
+        const refused = new ApiError({ reason: 'SnapshotRequired', message: 'restored' })
+        const runs: ReadonlyArray<Stream.Stream<HeardEvent, ApiError>> = [
+          Stream.fail(refused),
+          Stream.fail(refused),
+          Stream.concat(Stream.make(changed(3)), Stream.never),
+        ]
+        const watch = (from: FeedPositions) => {
+          watched.push(from)
+          return runs[watched.length - 1] ?? Stream.never
+        }
+        const afresh = Effect.sync(() => {
+          read += 1
+          return positions(place(read), place(read, PROJECT))
+        })
+        yield* Effect.forkScoped(
+          watching(watch, positions(place(30), place(20, PROJECT)), afresh, 't', (step) => steps.push(step), messageOf, {
+            first: Duration.millis(1),
+            most: Duration.millis(2),
+            steady: Duration.seconds(30),
+          }),
+        )
+        yield* until(
+          Effect.sync(() => steps.length),
+          (count) => count === 5,
+          'the watch to come back',
+        )
+        // At once from what was read afresh; after the pause from what was read again, the places refused never again.
+        assert.deepStrictEqual(watched, [
+          positions(place(30), place(20, PROJECT)),
+          positions(place(1), place(1, PROJECT)),
+          positions(place(2), place(2, PROJECT)),
+        ])
+        assert.deepStrictEqual(steps, [
+          { _tag: 'Changed' },
+          { _tag: 'Changed' },
+          { _tag: 'Said', text: '! The watch of the thread stopped (SnapshotRequired: restored); watching it again.' },
+          { _tag: 'Said', text: '● Watching the thread again.' },
+          { _tag: 'Changed' },
+        ])
+      }),
+    ),
+  )
+
   it.effect('waits twice as long each time the watch breaks again, up to its most', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -458,7 +510,7 @@ describe('following the thread', () => {
           return Stream.fail(gone)
         }
         yield* Effect.forkScoped(
-          watching(watch, positions(place(0)), 't', () => undefined, messageOf, {
+          watching(watch, positions(place(0)), unread, 't', () => undefined, messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -490,7 +542,7 @@ describe('following the thread', () => {
           return Stream.concat(Stream.make(drafting), Stream.fail(gone))
         }
         yield* Effect.forkScoped(
-          watching(watch, positions(place(0)), 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(0)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -518,7 +570,7 @@ describe('following the thread', () => {
           return watched === 1 ? Stream.fail(gone) : Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, positions(place(0)), 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(0)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),

@@ -3,6 +3,7 @@ import {
   type FeedPositions,
   type HeardEvent,
   isKnownEvent,
+  refusedAs,
   type ThreadSnapshot,
   type WatchEvent,
 } from '@althar/contracts'
@@ -173,11 +174,14 @@ export const REWATCH = { first: Duration.seconds(1), most: Duration.seconds(30),
  * that breaks, or ends, is watched again from the last change it heard in each log, so nothing in between is missed,
  * after a pause that doubles while it keeps breaking. It is back once it hears a change, or stays up a while: a watch
  * replays what is being drafted as it starts, which says nothing of whether the changes come. The person is told once
- * that it broke, and once it is back.
+ * that it broke, and once it is back. A watch the home refuses whole, none of its places the home's now (its store
+ * replaced, or another home there), is watched again from where each log stands as `afresh` reads it, and the thread read
+ * again: at once the first time, and after the pause where the home refuses those too.
  */
 export const watching = (
   watch: (from: FeedPositions) => Stream.Stream<HeardEvent, unknown>,
   from: FeedPositions,
+  afresh: Effect.Effect<FeedPositions, unknown>,
   threadId: string,
   tell: (step: Step) => void,
   failed: (cause: Cause.Cause<unknown>) => string,
@@ -186,11 +190,15 @@ export const watching = (
   Effect.gen(function* () {
     // Each log's place, the home's own among them.
     const places = new Map<string, FeedPosition>(from.logs.map((place) => [place.log, place]))
+    let homeId = from.homeId
     let pause = pauses.first
     let broken = false
+    // Whether the places were read afresh since the watch was last back.
+    let refreshed = false
     /** The watch is back: the next break waits the least again, and the person hears it, if they heard it broke. */
     const back = () => {
       pause = pauses.first
+      refreshed = false
       if (!broken) return
       broken = false
       tell({ _tag: 'Said', text: '● Watching the thread again.' })
@@ -198,7 +206,7 @@ export const watching = (
     for (;;) {
       const steady = yield* Effect.forkChild(Effect.delay(Effect.sync(back), pauses.steady))
       const exit = yield* Effect.exit(
-        watch({ homeId: from.homeId, logs: [...places.values()] }).pipe(
+        watch({ homeId, logs: [...places.values()] }).pipe(
           Stream.filter(isKnownEvent),
           Stream.runForEach((event) =>
             Effect.sync(() => {
@@ -222,6 +230,19 @@ export const watching = (
         ),
       )
       yield* Fiber.interrupt(steady)
+      if (Exit.isFailure(exit) && refusedAs(Cause.squash(exit.cause), 'SnapshotRequired')) {
+        const read = yield* Effect.exit(afresh)
+        if (Exit.isSuccess(read)) {
+          homeId = read.value.homeId
+          places.clear()
+          for (const place of read.value.logs) places.set(place.log, place)
+          tell({ _tag: 'Changed' })
+          if (!refreshed) {
+            refreshed = true
+            continue
+          }
+        }
+      }
       if (!broken) {
         broken = true
         const why = Exit.isFailure(exit) ? failed(exit.cause) : 'it ended'

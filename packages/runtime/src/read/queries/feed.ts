@@ -111,7 +111,10 @@ export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
       const places = yield* sql<LogPlace>`
         SELECT l.log, coalesce(p.sequence, 0) AS sequence, c.checkpoint
         FROM (SELECT '' AS log UNION ALL SELECT id FROM projects WHERE archived_at IS NULL
-          OR (SELECT q.cursor FROM change_log_places q WHERE q.log = projects.id ORDER BY q.sequence DESC LIMIT 1) > ${at}) l
+          -- Archived after the cursor: the project itself changed since, and an archived project's last change of its own
+          -- is its archive. A card or a fact on its log since doesn't count, so one archived long before isn't listed.
+          OR EXISTS (SELECT 1 FROM change_log q WHERE q.project_id = projects.id AND q.cursor > ${at}
+            AND q.aggregate_type = 'project' AND q.aggregate_id = projects.id)) l
         LEFT JOIN change_log_places p ON p.log = l.log AND p.sequence = (
           SELECT q.sequence FROM change_log_places q WHERE q.log = l.log AND q.cursor <= ${at} ORDER BY q.sequence DESC LIMIT 1)
         LEFT JOIN change_log c ON c.cursor = p.cursor`

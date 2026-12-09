@@ -798,6 +798,25 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
+  it.live('lists no project archived before a read, though its log changes after it', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const queries = yield* Queries
+      const a = yield* project('Alpha')
+      yield* changeOf(a, 'x_1')
+      yield* sql`UPDATE projects SET archived_at = '2026-12-09T02:00:00.000Z' WHERE id = ${a}`
+      yield* changeOf(a, a, 'project')
+      const read = yield* queries.cursor
+      // Its log goes on after the read, a card or a fact of it, though the project itself is long gone.
+      yield* changeOf(a, 'x_2')
+      const { places } = yield* queries.positionsAt(read)
+      assert.deepStrictEqual(
+        places.map((place) => place.log),
+        [''],
+      )
+    }).pipe(Effect.scoped, Effect.provide(environment)),
+  )
+
   it.live('numbers each log without gaps as many write at once, what is of no project on the home’s log', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
