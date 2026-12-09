@@ -1,0 +1,181 @@
+import type { ProjectWorker, RepositoryAccess } from '@althar/contracts'
+import { validRemoteUrl } from '@althar/worker-protocol/agent-runs'
+import { Clock, Context, Effect, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { Connections } from '../../connections/connections'
+import { Background } from '../../kit/background/background'
+import { namedRemotes } from '../../kit/git/git'
+import { RuntimeConfig } from '../../store/instance/config'
+import { Instance } from '../../store/instance/instance'
+import type { WorkerExecutionPlatform, WorkerFetchSource } from '../../store/plans/workerExecution'
+
+/*
+ * A worker gets a task's code from its code host, as T3 Code and Orca make a remote task's worktree (ADR-103, 9 Dec): it
+ * fetches the project's repository there with its own sign-in, and the home sends only what the host hasn't. Here is
+ * where from, by the home's worktree of it: its code host as the home's connection names it (HTTPS, which
+ * `gh auth setup-git` signs git in for), or the remote's own address where no connection knows it. And the worker's check
+ * of each of a project's repositories, whether it can fetch it there, kept a while and asked again behind the lists that
+ * show it (Settings › Computers, Runs on): never on their way.
+ */
+
+/** How long a check that found a worker can fetch a repository stands before a list asks again, behind it. */
+export const ACCESS_STANDS = 10 * 60_000
+/** How long one that found it can't stands: soon again, as the person signs it in there. */
+export const REFUSAL_STANDS = 30_000
+
+/** The remote a repository's work is fetched from here: `origin`, else its only one; none where it has several and no `origin`. */
+const remoteNamed = (remotes: ReadonlyArray<{ readonly name: string; readonly url: string }>) => {
+  const names = [...new Set(remotes.map((remote) => remote.name))]
+  const name = names.includes('origin') ? 'origin' : names.length === 1 ? names[0] : undefined
+  return remotes.find((remote) => remote.name === name)
+}
+
+/**
+ * Where a worker fetches a worktree's repository from: its code host's address, as the home's connection to it names it,
+ * with the host's name and the commands that sign a computer's git in to it; or, where no connection knows it, the
+ * remote's own address as it is written, where a worker may fetch from it. None where it has no such remote.
+ */
+export const fetchSourceOf = (worktree: string): Effect.Effect<WorkerFetchSource | null, never, Connections> =>
+  Effect.gen(function* () {
+    const remote = remoteNamed(yield* namedRemotes(worktree).pipe(Effect.orElseSucceed(() => [])))
+    if (remote === undefined) return null
+    const connections = yield* Connections
+    const found = yield* connections.hostOf([remote.url]).pipe(Effect.orElseSucceed(() => null))
+    if (found !== null) {
+      const target = yield* Effect.flatMap(found.host.repository(found.path), (repository) => found.host.pushTarget(repository)).pipe(
+        Effect.orElseSucceed(() => null),
+      )
+      const url = target?.url
+      if (url !== undefined && validRemoteUrl(url)) {
+        const { gitSignIn } = found.host.hosting
+        return {
+          url,
+          remote: remote.name,
+          repository: found.path.join('/'),
+          host: found.host.hosting.service,
+          ...(gitSignIn === null ? {} : { signIn: gitSignIn }),
+        }
+      }
+    }
+    return validRemoteUrl(remote.url) ? { url: remote.url, remote: remote.name, repository: remote.url } : null
+  })
+
+/** Each repository's folder of a project on this device, as its tasks' worktrees are made from. */
+const projectRepositories = (projectId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const instance = yield* Instance
+    const found = yield* sql<{ path: string }>`
+      SELECT l.path FROM repository_bindings b
+      JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
+      WHERE b.project_id = ${projectId} AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid`
+    return found.map((one) => one.path)
+  })
+
+/** What a worker's check of a project's repositories found, as `RepositoryAccess` says it. */
+export const accessOf = (
+  projectId: string,
+  source: Omit<WorkerFetchSource, 'url' | 'remote'>,
+  found: { readonly fetches: boolean; readonly problem?: string },
+): RepositoryAccess => ({
+  projectId,
+  repository: source.repository,
+  ...(source.host === undefined ? {} : { host: source.host }),
+  fetches: found.fetches,
+  ...(found.fetches || found.problem === undefined ? {} : { problem: found.problem }),
+  ...(found.fetches || source.signIn === undefined ? {} : { signIn: [...source.signIn] }),
+})
+
+/**
+ * A worker's check of each repository of a project, asked of the worker itself: whether it can fetch it from its code
+ * host with its own sign-in. None for a repository with no remote a worker fetches from, or one it couldn't be asked
+ * about (not connected, or a release that takes its code from its home).
+ */
+export const checkAccess = (platform: WorkerExecutionPlatform, workerId: string, projectId: string) =>
+  Effect.gen(function* () {
+    const check = platform.checkRepository
+    if (check === undefined) return []
+    const sources = yield* Effect.forEach(yield* projectRepositories(projectId), fetchSourceOf, { concurrency: 4 })
+    const checked = yield* Effect.forEach(
+      sources.filter((source) => source !== null),
+      (source) =>
+        check(workerId, source.url).pipe(
+          Effect.map((found) => [accessOf(projectId, source, found)]),
+          Effect.orElseSucceed((): ReadonlyArray<RepositoryAccess> => []),
+        ),
+      { concurrency: 4 },
+    )
+    return checked.flat()
+  })
+
+/**
+ * Keeps each worker's check of each project, as lists of workers show it: as last found, at once, and none the first
+ * time. Where none was found yet, or what was is old (`ACCESS_STANDS`, or `REFUSAL_STANDS` where it found one it can't
+ * fetch), one check starts behind the list (`behind`), one at a time for a worker's project however many lists ask
+ * meanwhile, and a later list has what it found. A list never waits on a worker or a code host.
+ */
+export const keptAccess = <R>(
+  check: (workerId: string, projectId: string) => Effect.Effect<ReadonlyArray<RepositoryAccess>, never, R>,
+  behind: (scan: Effect.Effect<void, never, R>) => Effect.Effect<unknown>,
+) => {
+  const kept = new Map<string, { readonly at: number; readonly access: ReadonlyArray<RepositoryAccess> }>()
+  const checking = new Set<string>()
+  return (workerId: string, projectId: string): Effect.Effect<ReadonlyArray<RepositoryAccess> | undefined> =>
+    Effect.gen(function* () {
+      const key = `${workerId}\u0000${projectId}`
+      const was = kept.get(key)
+      const stands = was?.access.every((one) => one.fetches) === false ? REFUSAL_STANDS : ACCESS_STANDS
+      if ((was === undefined || (yield* Clock.currentTimeMillis) - was.at >= stands) && !checking.has(key)) {
+        checking.add(key)
+        const scan = Effect.gen(function* () {
+          const access = yield* check(workerId, projectId)
+          kept.set(key, { at: yield* Clock.currentTimeMillis, access })
+        }).pipe(Effect.ensuring(Effect.sync(() => checking.delete(key))))
+        yield* behind(scan).pipe(Effect.onError(() => Effect.sync(() => checking.delete(key))))
+      }
+      return was?.access
+    })
+}
+
+/** Each connected worker of a project with what its check found of the project's repositories, where it found any. */
+export const withAccess = (
+  workers: ReadonlyArray<ProjectWorker>,
+  accessOf: (workerId: string) => ReadonlyArray<RepositoryAccess> | undefined,
+): ReadonlyArray<ProjectWorker> =>
+  workers.map((worker) => {
+    const access = accessOf(worker.workerId)
+    return access === undefined || access.length === 0 ? worker : { ...worker, access }
+  })
+
+/**
+ * Where workers fetch tasks' repositories from, and what each worker's check of each project found: the worker platform is
+ * given the first as the runtime starts (`fetchesFrom`), and lists of workers read the second (`accessOf`), each check
+ * asked again behind them where it is old.
+ */
+export class WorkerFetches extends Context.Service<
+  WorkerFetches,
+  { readonly accessOf: (workerId: string, projectId: string) => Effect.Effect<ReadonlyArray<RepositoryAccess> | undefined> }
+>()('@althar/runtime/WorkerFetches') {
+  static readonly layer = Layer.effect(
+    WorkerFetches,
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope
+      const platform = (yield* RuntimeConfig).workers
+      const background = yield* Background
+      const context = yield* Effect.context<Connections | SqlClient.SqlClient | Instance>()
+      platform?.fetchesFrom?.((worktree) => Effect.runPromise(fetchSourceOf(worktree).pipe(Effect.provideContext(context))))
+      const accessOf = keptAccess(
+        (workerId, projectId) =>
+          platform === undefined
+            ? Effect.succeed([])
+            : checkAccess(platform, workerId, projectId).pipe(
+                Effect.provideContext(context),
+                Effect.orElseSucceed(() => []),
+              ),
+        (scan) => background.fork('WorkerFetches.check', scan, scope),
+      )
+      return { accessOf }
+    }),
+  )
+}

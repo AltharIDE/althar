@@ -6,9 +6,11 @@ import { dirname, isAbsolute, join, posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { acceptWorkerPatch, prepareWorkerRefs, prepareWorkerWorkspace, type WorkerGitState, type WorkerSendLimits } from './workerWorkspace'
+import { cantFetchWords } from '../../store/plans/workerExecution'
 import type {
   AssignedRepository,
   WorkerAdmin,
+  WorkerFetchSource,
   WorkerExecution,
   WorkerExecutionPlatform,
   WorkerAway,
@@ -750,10 +752,10 @@ export const workerExecution = (
           const entries = yield* Effect.forEach(
             repositories ?? [{ workspaceId, directory: '', worktree }],
             (entry) =>
-              // What the home has staged goes too, for a worker that stages it there again.
-              prepareWorkerWorkspace(entry.worktree, limits, folder).pipe(
+              // What the home has staged goes too, for a worker that stages it there again; of what its code host has, nothing.
+              fetchingLimits(workerId, entry.worktree, limits).pipe(
+                Effect.flatMap((fetching) => prepareWorkerWorkspace(entry.worktree, fetching, folder).pipe(Effect.mapError(saidPlainly))),
                 Effect.map((checkout) => ({ ...entry, checkout })),
-                Effect.mapError(saidPlainly),
               ),
             { concurrency: 2 },
           )
@@ -1115,8 +1117,9 @@ export const workerExecution = (
             const checkout =
               input.copy === undefined
                 ? undefined
-                : yield* prepareWorkerWorkspace(input.copy, hold.limits).pipe(
-                    Effect.mapError((error) => failed(unavailable(saidPlainly(error)))),
+                : yield* fetchingLimits(hold.workerId, input.copy, hold.limits).pipe(
+                    Effect.flatMap((fetching) => prepareWorkerWorkspace(input.copy!, fetching).pipe(Effect.mapError(saidPlainly))),
+                    Effect.mapError((error) => failed(unavailable(error))),
                   )
             const child = yield* Effect.tryPromise({
               try: () =>
@@ -1323,8 +1326,29 @@ export const workerExecution = (
   const limitsOf = (workerId: string, projectId: string): WorkerSendLimits => {
     const history = active()?.history(workerId, projectId)
     if (history === undefined) return { maxBytes: MAX_WORKER_BUNDLE_BYTES }
-    return { maxBytes: history.maxBytes, keeps: history.keeps, known: history.commits }
+    return { maxBytes: history.maxBytes, keeps: history.keeps, known: history.commits, ...(history.fetches ? { fetches: true } : {}) }
   }
+  /** Where a worker fetches a task's repository from, as the runtime finds it (`fetchesFrom`): none until it says. */
+  let findSource: ((worktree: string) => Promise<WorkerFetchSource | null>) | undefined
+  /**
+   * A send's limits for a repository a worker fetches from its code host itself (a worker of version 2): where from, once
+   * its check there says it can, and else a refusal saying how to sign it in. As they were where it takes all from the home.
+   */
+  const fetchingLimits = (workerId: string, worktree: string, limits: WorkerSendLimits) =>
+    Effect.gen(function* () {
+      const find = findSource
+      if (limits.fetches !== true || find === undefined) return limits
+      const source = yield* Effect.promise(() => find(worktree).catch(() => null))
+      if (source === null) return limits
+      const pool = active()
+      // Its check, as the task starts there: one that doesn't answer in time lets the fetch itself say why.
+      const access =
+        pool === undefined
+          ? undefined
+          : yield* Effect.tryPromise(() => pool.checkRepository(workerId, source.url)).pipe(Effect.orElseSucceed(() => undefined))
+      if (access?.fetches === false) return yield* Effect.fail(new Error(cantFetchWords(nameOf(workerId, true), source, access.problem)))
+      return { ...limits, remote: { url: source.url, name: source.remote } }
+    })
   /** The workspaces each worker is being readied for, by worker: an older release is held to that one task meanwhile. */
   const preparing = new Map<string, Set<string>>()
   /** The workspaces held on each worker for a start that hasn't opened there yet (`reserve`): each used once, by its open. */
@@ -1670,6 +1694,18 @@ export const workerExecution = (
           }),
         )
         return { process, path: posix.join(hold.agent.workspacePath, directory) }
+      }),
+    fetchesFrom: (find) => {
+      findSource = find
+    },
+    checkRepository: (workerId, url) =>
+      Effect.tryPromise({
+        try: async () => {
+          const pool = active()
+          if (pool === undefined) throw new Error('The home’s worker listener is unavailable.')
+          return await pool.checkRepository(workerId, url)
+        },
+        catch: (error) => unavailable(error),
       }),
     homeTools: (port) => {
       homeToolPort = port

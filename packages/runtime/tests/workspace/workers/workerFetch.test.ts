@@ -1,0 +1,120 @@
+import { execFileSync } from 'node:child_process'
+
+import { makeFakeService } from '@althar/connectors/testing'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { cantFetchWords } from '../../../src/store/plans/workerExecution'
+import { accessOf, ACCESS_STANDS, fetchSourceOf, keptAccess, REFUSAL_STANDS } from '../../../src/workspace/workers/workerFetch'
+import { connect, runtimeWith } from '../../support/changesSupport'
+import { repository } from '../../support/support'
+
+/*
+ * Where a worker fetches a task's repository from, and its check of a project's repositories: the code host's address as
+ * the home's connection names it, the host's name and its commands that sign a computer's git in, or the remote's own
+ * address where no connection knows it; and each check kept, as lists show it, asked again behind them where it is old.
+ */
+
+const remoteIn = (url: string) => {
+  const path = repository()
+  execFileSync('git', ['remote', 'add', 'origin', url], { cwd: path })
+  return path
+}
+
+describe('where a worker fetches a repository from', () => {
+  it.live('is its code host’s address as the connection names it, with the host and how to sign a computer in to it', () => {
+    const github = makeFakeService({ pushUrl: (path) => `https://git.meridian.dev/${path.join('/')}.git` })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', 'https://git.meridian.dev/')
+      // An SSH remote here: the worker fetches over HTTPS, which `gh auth setup-git` signs it in for.
+      const source = yield* fetchSourceOf(remoteIn('git@git.meridian.dev:meridian/api.git'))
+      assert.deepStrictEqual(source, {
+        url: 'https://git.meridian.dev/meridian/api.git',
+        remote: 'origin',
+        repository: 'meridian/api',
+        host: 'GitHub',
+        signIn: ['gh auth login', 'gh auth setup-git'],
+      })
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('is the remote’s own address where no connection knows it, and none where it has no remote a worker fetches from', () =>
+    Effect.gen(function* () {
+      const url = 'https://git.example.com/team/app.git'
+      assert.deepStrictEqual(yield* fetchSourceOf(remoteIn(url)), { url, remote: 'origin', repository: url })
+      assert.isNull(yield* fetchSourceOf(repository()))
+      assert.isNull(yield* fetchSourceOf(remoteIn('/a/folder/here')))
+    }).pipe(Effect.provide(runtimeWith({}))),
+  )
+})
+
+describe('a worker that can’t fetch', () => {
+  it('says so with git’s words and the commands that sign it in, in order', () => {
+    const github = { repository: 'meridian/api', host: 'GitHub', signIn: ['gh auth login', 'gh auth setup-git'] }
+    assert.strictEqual(
+      cantFetchWords('hermes-box', github, 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled.\n'),
+      'hermes-box can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+    )
+    assert.strictEqual(
+      cantFetchWords('hermes-box', { repository: 'https://git.example.com/a.git' }, ''),
+      'hermes-box can’t fetch https://git.example.com/a.git. Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+    )
+  })
+
+  it('is said in its check as the project’s, with how to sign it in; one that can, without', () => {
+    const source = { repository: 'meridian/api', host: 'GitHub', signIn: ['gh auth login', 'gh auth setup-git'] }
+    assert.deepStrictEqual(accessOf('proj_1', source, { fetches: false, problem: 'Repository not found.' }), {
+      projectId: 'proj_1',
+      repository: 'meridian/api',
+      host: 'GitHub',
+      fetches: false,
+      problem: 'Repository not found.',
+      signIn: ['gh auth login', 'gh auth setup-git'],
+    })
+    assert.deepStrictEqual(accessOf('proj_1', source, { fetches: true }), {
+      projectId: 'proj_1',
+      repository: 'meridian/api',
+      host: 'GitHub',
+      fetches: true,
+    })
+  })
+})
+
+describe('a worker’s check of a project, as lists show it', () => {
+  it.effect('is none the first time, checked behind the list, then kept: a refusal for a little while, a fetch for longer', () =>
+    Effect.gen(function* () {
+      let checks = 0
+      let fetches = false
+      const refused = { projectId: 'p', repository: 'r', fetches: false }
+      const kept = keptAccess(
+        () =>
+          Effect.sync(() => {
+            checks += 1
+            return [fetches ? { ...refused, fetches: true } : refused]
+          }),
+        (scan) => scan,
+      )
+      assert.isUndefined(yield* kept('w', 'p'))
+      assert.strictEqual(checks, 1)
+      assert.deepStrictEqual(yield* kept('w', 'p'), [refused])
+      assert.strictEqual(checks, 1)
+      // The person signs it in there: asked again soon after a refusal.
+      fetches = true
+      yield* TestClock.adjust(REFUSAL_STANDS)
+      assert.deepStrictEqual(yield* kept('w', 'p'), [refused])
+      assert.strictEqual(checks, 2)
+      assert.deepStrictEqual(yield* kept('w', 'p'), [{ ...refused, fetches: true }])
+      // One that fetches stands longer.
+      yield* TestClock.adjust(REFUSAL_STANDS)
+      yield* kept('w', 'p')
+      assert.strictEqual(checks, 2)
+      yield* TestClock.adjust(ACCESS_STANDS)
+      yield* kept('w', 'p')
+      assert.strictEqual(checks, 3)
+      // Each worker's project apart.
+      assert.isUndefined(yield* kept('other', 'p'))
+    }),
+  )
+})

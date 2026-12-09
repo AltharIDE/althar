@@ -15971,6 +15971,12 @@
     "HomeWorker": {
       "additionalProperties": true,
       "properties": {
+        "access": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAccess"
+          },
+          "type": "array"
+        },
         "anyProject": {
           "type": "boolean"
         },
@@ -20653,6 +20659,12 @@
     "ProjectWorker": {
       "additionalProperties": true,
       "properties": {
+        "access": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAccess"
+          },
+          "type": "array"
+        },
         "busy": {
           "type": "boolean"
         },
@@ -21321,6 +21333,34 @@
     "RelayWorkerName": {
       "maxLength": 253,
       "type": "string"
+    },
+    "RepositoryAccess": {
+      "additionalProperties": true,
+      "properties": {
+        "fetches": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "signIn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["projectId", "repository", "fetches"],
+      "type": "object"
     },
     "RepositoryConventions": {
       "additionalProperties": true,

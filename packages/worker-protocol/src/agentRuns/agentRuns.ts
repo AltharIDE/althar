@@ -497,7 +497,7 @@ export interface WorkerHistory {
    * It fetches a repository from its code host itself, with its own sign-in (version 2): a send to it names where
    * (`WorkerCheckout.remote`) and carries only what the host hasn't.
    */
-  readonly fetches: boolean
+  readonly fetches?: boolean
 }
 
 /** Whether a worker can fetch a repository from its code host, as its check found: where not, git's own words. */
@@ -2332,7 +2332,7 @@ export const makeAgentWorkerPool = (
         keeps: slot.history.keeps,
         commits: [...new Set([...said, ...sent])],
         maxBytes: sendLimitOf(slot.history.keeps),
-        fetches: slot.version >= 2,
+        ...(slot.version >= 2 ? { fetches: true } : {}),
       }
     },
     /**

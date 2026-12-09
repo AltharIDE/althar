@@ -132,6 +132,31 @@ export interface WorkerHeld {
   readonly commands: number
 }
 
+/**
+ * Where a worker fetches a repository from: its code host's address (HTTPS, as the home's connection to it names it, which
+ * `gh auth setup-git` signs git in for; or the remote's own, where no connection knows it), the remote here whose branches
+ * say what the host has, the repository as the host names it, the host as a person calls it, and the commands that sign a
+ * computer's git in to it, in order, where it has them.
+ */
+export interface WorkerFetchSource {
+  readonly url: string
+  readonly remote: string
+  readonly repository: string
+  readonly host?: string
+  readonly signIn?: ReadonlyArray<string>
+}
+
+/** Why a worker can't start a task it can't fetch: what git said there, and how to sign it in. */
+export const cantFetchWords = (worker: string, source: Omit<WorkerFetchSource, 'url' | 'remote'>, problem: string): string => {
+  const where = source.host === undefined ? source.repository : `${source.repository} from ${source.host}`
+  const said = problem.trim().replace(/[.\s]*$/u, '')
+  const fix =
+    source.signIn === undefined || source.signIn.length === 0
+      ? `Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.`
+      : `Sign its git in there: run ${source.signIn.join(', then ')}.`
+  return `${worker} can’t fetch ${where}${said === '' ? '.' : `: ${said}.`} ${fix}`
+}
+
 export interface AssignedRepository {
   readonly workspaceId: string
   readonly worktree: string
@@ -271,6 +296,19 @@ export interface WorkerExecutionPlatform {
   readonly kept?: AgentKeptRuns
   /** The home's own tools' port, which a task's folder taken up again after a restart reaches its tools by. */
   readonly homeTools?: (port: number) => void
+  /**
+   * Where a worker fetches a task's repository from, by the home's worktree of it: given once by the runtime, which knows
+   * the code hosts the home is connected to. Without it, or where it finds none, the worker takes all of it from the home.
+   */
+  readonly fetchesFrom?: (find: (worktree: string) => Promise<WorkerFetchSource | null>) => void
+  /**
+   * Whether a connected worker can fetch a repository from its code host with its own sign-in, as it finds now: its check
+   * of a project. Fails with words where it can't be asked (not connected, or a release that takes its code from its home).
+   */
+  readonly checkRepository?: (
+    workerId: string,
+    url: string,
+  ) => Effect.Effect<{ readonly fetches: boolean; readonly problem?: string }, string>
   /**
    * What holds the task folder a worker has open for this home now, where it has one: none where nothing of a task holds
    * it there, when the home's copy is all of its work (`behind` says where its last changes didn't come home).

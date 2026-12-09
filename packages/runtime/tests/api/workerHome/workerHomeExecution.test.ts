@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
-import type { AgentWorkerPool, WorkerAgentProcess } from '@althar/worker-protocol/agent-runs'
+import type { AgentWorkerPool, WorkerAgentProcess, WorkerCheckout } from '@althar/worker-protocol/agent-runs'
 import { assert, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber } from 'effect'
 
@@ -65,6 +65,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         connected: () => [],
         openTools: () => undefined,
         history: () => undefined,
+        checkRepository: () => Promise.reject(new Error('Not asked here.')),
         remove: () => false,
         update: () => false,
         cancelUpdate: () => false,
@@ -356,6 +357,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
       connected: () => [],
       openTools: () => undefined,
       history: () => undefined,
+      checkRepository: () => Promise.reject(new Error('Not asked here.')),
       remove: () => false,
       update: () => false,
       cancelUpdate: () => false,
@@ -467,6 +469,79 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     launchError = new Error('The enrolled worker is busy on another home')
     assert.strictEqual((yield* Effect.scoped(Effect.flip(service.open(input)))).reason, launchError.message)
   }),
+)
+
+it.live(
+  'has a worker that fetches from the code host fetch a task’s code there, and refuses it, saying how to sign it in, where it can’t',
+  () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const host = temporary()
+      execFileSync('git', ['clone', '--quiet', '--bare', worktree, host])
+      execFileSync('git', ['remote', 'add', 'origin', `file://${host}`], { cwd: worktree })
+      execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: worktree })
+      const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree }).toString().trim()
+      const input = request(worktree)
+      let access: { fetches: true } | { fetches: false; problem: string } = {
+        fetches: false,
+        problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+      }
+      const checked: string[] = []
+      const started: Array<WorkerCheckout | undefined> = []
+      const pool: AgentWorkerPool = {
+        connect: () => assert.fail('No transport fixture needed'),
+        connectPreview: () => assert.fail('No transport fixture needed'),
+        wantAgents: () => {},
+        relayNames: () => {},
+        homeAddresses: () => {},
+        keepRuns: () => undefined,
+        connected: () => [],
+        openTools: () => undefined,
+        history: () => ({ keeps: true, commits: [], maxBytes: 64 * 1024 * 1024, fetches: true }),
+        checkRepository: async (_, url) => {
+          checked.push(url)
+          return access
+        },
+        remove: () => false,
+        update: () => false,
+        cancelUpdate: () => false,
+        updateOf: () => undefined,
+        refusedFor: () => undefined,
+        retryUpdate: () => undefined,
+        stopRun: () => true,
+        list: () => [
+          { workerId: input.workerId, busy: false, capabilities: [{ projectId: input.projectId, providerId: input.providerId }] },
+        ],
+        start: async (_, __, options) => {
+          started.push(options?.checkout)
+          throw new Error('Asked no further here.')
+        },
+      }
+      const service = workerExecution(() => pool)
+      service.fetchesFrom?.(async (path) =>
+        path === worktree
+          ? {
+              url: `file://${host}`,
+              remote: 'origin',
+              repository: 'meridian/api',
+              host: 'GitHub',
+              signIn: ['gh auth login', 'gh auth setup-git'],
+            }
+          : null,
+      )
+      const refused = yield* Effect.scoped(Effect.flip(service.open(input)))
+      assert.strictEqual(
+        refused.reason,
+        'The worker can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+      )
+      // Refused before anything was sent.
+      assert.deepStrictEqual(started, [])
+      access = { fetches: true }
+      assert.strictEqual((yield* Effect.scoped(Effect.flip(service.open(input)))).reason, 'Asked no further here.')
+      assert.deepStrictEqual(checked, [`file://${host}`, `file://${host}`])
+      // The host has all of it: nothing sent, only where to fetch it and what it is.
+      assert.deepInclude(started[0], { head, size: 0, remote: { url: `file://${host}`, have: [head] } })
+    }),
 )
 
 it.live('refuses a worker start when its network listener is unavailable', () =>

@@ -178,6 +178,7 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   connected: () => [],
   openTools: () => undefined,
   history: () => history,
+  checkRepository: () => Promise.reject(new Error('Not asked here.')),
   remove: () => false,
   update: () => false,
   cancelUpdate: () => false,
