@@ -94,6 +94,8 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     updateOf: () => undefined,
     refusedFor: () => undefined,
     retryUpdate: () => undefined,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
     stopRun: () => false,
     keepRuns: () => undefined,
     list: () => [
@@ -631,6 +633,8 @@ const askable = (worker: ReturnType<typeof fakeWorker>) => {
     },
     updateOf: () => (state === undefined ? undefined : { state: state === 'asked' ? 'waiting' : 'started' }),
     retryUpdate: tell,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
     start: async (id, placement, start) => {
       const agent = await worker.pool.start(id, placement, start)
       return {

@@ -16115,6 +16115,9 @@
         "ssh": {
           "type": "string"
         },
+        "takesNamedRelease": {
+          "type": "boolean"
+        },
         "task": {
           "anyOf": [
             {
@@ -16190,6 +16193,9 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "release": {
+          "type": "string"
         },
         "workers": {
           "items": {
@@ -42026,6 +42032,9 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "anyway": {
+            "type": "boolean"
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },

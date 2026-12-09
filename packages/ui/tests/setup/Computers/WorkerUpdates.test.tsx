@@ -72,7 +72,7 @@ describe('the fleet’s update, said', () => {
     // One that can't be asked updates on its own, and says how to run it now by hand.
     expect(fleetUpdate([hermes({ state: 'byItself', to: '0.3.0' })])).toMatchObject({
       state: 'byItself',
-      line: 'It updates on its own within the hour, between its tasks.',
+      line: 'It can’t be asked to update. Run its update on it yourself.',
       ids: [],
       byHand: true,
     })
@@ -98,7 +98,7 @@ describe('the fleet’s update, said', () => {
       state: 'offer',
       one: null,
       title: '2 workers can update to 0.3.0',
-      line: 'Each restarts once, between its tasks: the one at work once it’s done. 1 more updates on its own within the hour.',
+      line: 'Each restarts once, between its tasks: the one at work once it’s done. 1 more can’t be asked to update.',
       press: 'Update all',
       ids: ['a', 'b'],
     })
@@ -148,7 +148,7 @@ describe('the fleet’s update, said', () => {
     const done = hermes({ state: 'done', version: '0.3.0' })
 
     expect(fleetUpdate([hermes(offer, refresh), automatic, another])).toMatchObject({
-      line: 'It’s at work on Repair token refresh. It updates once that’s done, before its next task. 2 more update on their own within the hour.',
+      line: 'It’s at work on Repair token refresh. It updates once that’s done, before its next task. 2 more can’t be asked to update.',
       press: 'Update',
       ids: ['wrk_hermes'],
     })
@@ -221,6 +221,35 @@ describe('the strip', () => {
     // Said, not pressed, where the window can't ask.
     rerender(<WorkerUpdateStrip fleet={fleetUpdate([hermes({ state: 'offer', to: '0.3.0' })])!} />)
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
+  })
+
+  it('updates a worker waiting for its tasks anyway, saying it stops what runs there; none for one waiting to connect', async () => {
+    const onAnyway = vi.fn()
+    const { rerender } = render(
+      <WorkerUpdateStrip
+        fleet={fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0' }, refresh)])!}
+        onCancel={() => undefined}
+        onAnyway={onAnyway}
+      />,
+    )
+    const anyway = screen.getByRole('button', { name: 'Update anyway' })
+    expect(anyway.getAttribute('title')).toBe('Stops the work running there now.')
+    await userEvent.click(anyway)
+    expect(onAnyway).toHaveBeenCalledWith(['wrk_hermes'])
+    // Several at work, and one away: anyway updates those at work alone.
+    expect(
+      fleetUpdate([
+        hermes({ state: 'afterTask', to: '0.3.0' }, refresh),
+        { ...hermes({ state: 'whenOnline', to: '0.3.0' }), id: 'wrk_away', name: 'away-box' },
+      ]),
+    ).toMatchObject({ state: 'waiting', anyway: ['wrk_hermes'] })
+    rerender(<WorkerUpdateStrip fleet={fleetUpdate([hermes({ state: 'whenOnline', to: '0.3.0' })])!} onAnyway={onAnyway} />)
+    expect(screen.queryByRole('button', { name: 'Update anyway' })).toBeNull()
+    // One whose updater waits for its runs whatever it's told: no Update anyway, alone or beside one it moves.
+    const waits = { ...hermes({ state: 'afterTask', to: '0.3.0', anyway: false }, refresh), id: 'wrk_older', name: 'older-box' }
+    rerender(<WorkerUpdateStrip fleet={fleetUpdate([waits])!} onCancel={() => undefined} onAnyway={onAnyway} />)
+    expect(screen.queryByRole('button', { name: 'Update anyway' })).toBeNull()
+    expect(fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0' }, refresh), waits])).toMatchObject({ anyway: ['wrk_hermes'] })
   })
 })
 

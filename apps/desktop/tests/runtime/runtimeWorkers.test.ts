@@ -23,6 +23,7 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
   connectionId: '',
   fetchesFromCodeHost: false,
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
