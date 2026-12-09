@@ -189,8 +189,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     /**
      * The tasks the person asked to look at for a conflict again (Look again, Resolve now), until that look has ended: what
-     * kept Althar from looking, or from asking the lead, is past for now, and their cards don't say it again until the look
-     * finds it still is.
+     * kept Althar from looking, from asking the lead, or the lead from resolving it, is past for now, and their cards don't
+     * say it again until the look finds it still is.
      */
     const looking = new Map<string, number>()
 
@@ -380,11 +380,13 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     /**
      * Where a task's latest round stands, for its card (`Changes.conflictStanding`). While a look the person asked for is
-     * under way, what kept the last one from looking or asking isn't said: it shows as pressed until that look says.
+     * under way, what kept the last one from looking, asking or resolving isn't said: it shows as pressed until that look says.
      */
     const standingOfRound = (taskId: string): Effect.Effect<ConflictStanding | null, unknown, Store> =>
       Effect.map(roundStanding(taskId), (standing) =>
-        looking.has(taskId) && (standing?.state === 'unchecked' || standing?.state === 'unsent') ? null : standing,
+        looking.has(taskId) && (standing?.state === 'unchecked' || standing?.state === 'unsent' || standing?.state === 'handed_back')
+          ? null
+          : standing,
       )
 
     const roundStanding = (taskId: string): Effect.Effect<ConflictStanding | null, unknown, Store> =>
