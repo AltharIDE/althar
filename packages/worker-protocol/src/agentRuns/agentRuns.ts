@@ -22,6 +22,7 @@ import {
   AgentWorkerRemovedSchema,
   AgentWorkerUpdateOutcome,
   AgentWorkerUpdateSchema,
+  AgentRepositoryCheckSchema,
   WorkerControlService,
   type AgentHelperResumed,
   type AgentHomeFrame,
@@ -42,6 +43,7 @@ import {
   sourceOf,
   transferMsOf,
   validCheckout,
+  validRemoteUrl,
   type WorkerCheckout,
 } from './agentCheckout.ts'
 import { makeWorkerFiles, type WorkerFile, type WorkerListedFile, type WorkerRef, type WorkerRefsBundle } from './agentFiles.ts'
@@ -164,7 +166,15 @@ const OLDER_WORKER_PATCH_BYTES = 16 * 1024 * 1024
 const OLDER_WORKER_COMMIT_BYTES = 64 * 1024 * 1024
 const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
-export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
+export {
+  MAX_WORKER_BUNDLE_BYTES,
+  MAX_WORKER_HISTORY_BYTES,
+  sendLimitOf,
+  sendSizeWords,
+  validRemoteUrl,
+  type WorkerCheckout,
+  type WorkerRemote,
+} from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
 /** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
 const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -483,7 +493,20 @@ export interface WorkerHistory {
   readonly keeps: boolean
   readonly commits: ReadonlyArray<string>
   readonly maxBytes: number
+  /**
+   * It fetches a repository from its code host itself, with its own sign-in (version 2): a send to it names where
+   * (`WorkerCheckout.remote`) and carries only what the host hasn't.
+   */
+  readonly fetches: boolean
 }
+
+/** Whether a worker can fetch a repository from its code host, as its check found: where not, git's own words. */
+export type RepositoryAccess = { readonly fetches: true } | { readonly fetches: false; readonly problem: string }
+
+/** How long a worker's check of a repository may take: git's own wait for a host that doesn't answer is longer. */
+export const REPOSITORY_CHECK_MS = 45_000
+/** The most a worker's words for a repository it can't fetch may be. */
+const MAX_CHECK_PROBLEM = 512
 
 interface Slot {
   readonly workerId: string
@@ -524,6 +547,8 @@ interface Slot {
    * ends and the run stays outstanding, for the worker to reconcile when it reconnects. False where it holds none now.
    */
   readonly stopRun: () => boolean
+  /** Asks its worker whether it can fetch a repository from its code host (version 2): it answers on this stream. */
+  readonly checkRepository: (url: string) => Promise<RepositoryAccess>
 }
 
 /** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
@@ -949,6 +974,8 @@ export const makeAgentWorkerPool = (
     let resuming: AgentRunAssignment | undefined
     // Asked to update on this stream, and not yet said how it went: no run starts on its worker meanwhile.
     let updatingHere = false
+    /** Its worker's checks of repositories asked on this stream, by id, until it answers. */
+    const checks = new Map<string, Deferred<RepositoryAccess>>()
     let sideBySide = false
     let closed = false
     let sequence = 0
@@ -993,6 +1020,8 @@ export const makeAgentWorkerPool = (
         else call.write(frame.bytes, frame.done)
       }
       clearTimeout(unheard)
+      for (const check of checks.values()) check.reject(new Error('The worker’s connection ended before its check answered.'))
+      checks.clear()
       if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
       if (slot !== undefined && slots.get(slot.workerId)?.has(slot) === true) {
@@ -1733,6 +1762,25 @@ export const makeAgentWorkerPool = (
               sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema) })
               return true
             },
+            checkRepository: (url) => {
+              if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
+              if (speaks < 2) return Promise.reject(new Error('Update this worker: it fetches from code hosts from its next release.'))
+              if (!validRemoteUrl(url)) return Promise.reject(new Error('That isn’t an address a worker fetches from.'))
+              const checkId = `wrc_${randomUUID().replaceAll('-', '')}`
+              const answer = deferred<RepositoryAccess>()
+              const timer = setTimeout(() => {
+                checks.delete(checkId)
+                answer.reject(new Error('The worker didn’t say whether it can fetch the repository in time.'))
+              }, REPOSITORY_CHECK_MS)
+              timer.unref()
+              void answer.promise.then(
+                () => clearTimeout(timer),
+                () => clearTimeout(timer),
+              )
+              checks.set(checkId, answer)
+              sendControl({ case: 'repositoryCheck', value: create(AgentRepositoryCheckSchema, { checkId, url }) })
+              return answer.promise
+            },
           }
           const streams = slots.get(workerId) ?? new Set<Slot>()
           streams.add(slot)
@@ -1772,6 +1820,16 @@ export const makeAgentWorkerPool = (
             else if (!hello.updatesOnRequest) setUpdate(workerId, { state: 'failed', message: WORKER_UPDATE_UNSUPPORTED })
             else if (recovering === undefined && resuming === undefined) slot.update()
           }
+          return
+        }
+        if (payload.case === 'repositoryChecked') {
+          // Only as an answer to a check asked on this stream, which may run beside a run.
+          const { checkId, fetches, problem } = payload.value
+          const asked = checks.get(checkId)
+          if (asked === undefined) return fail(status.FAILED_PRECONDITION, 'The worker answered a repository check that wasn’t asked.')
+          checks.delete(checkId)
+          const said = problem.trim().slice(0, MAX_CHECK_PROBLEM)
+          asked.resolve(fetches ? { fetches: true } : { fetches: false, problem: said === '' ? 'Git didn’t say why.' : said })
           return
         }
         if (payload.case === 'updateState') {
@@ -2274,12 +2332,24 @@ export const makeAgentWorkerPool = (
         keeps: slot.history.keeps,
         commits: [...new Set([...said, ...sent])],
         maxBytes: sendLimitOf(slot.history.keeps),
+        fetches: slot.version >= 2,
       }
     },
     /**
      * Stops the run a connected worker of an older release holds that the home has no use for any more (`Slot.stopRun`).
      * One that runs tasks side by side holds nothing a start waits for.
      */
+    /**
+     * Whether a connected worker can fetch a repository from its code host with its own sign-in, as it finds now: asked on
+     * its stream that waits for work, or any other of it. Rejected where it isn't connected, is of version 1, or doesn't
+     * answer in time.
+     */
+    checkRepository: (workerId: string, url: string): Promise<RepositoryAccess> => {
+      const streams = streamsOf(workerId)
+      const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
+      if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))
+      return slot.checkRepository(url)
+    },
     stopRun: (workerId: string): boolean => {
       const worker = workerOf(workerId)
       if (worker === undefined || worker.sideBySide) return false
@@ -2375,6 +2445,9 @@ export const makeAgentWorkerPool = (
       const offered = capabilitiesFor(known, placement.projectId, placement.providerId)
       const limit = sendLimitOf(known.history.keeps)
       if (checkout !== undefined && !validCheckout(checkout, limit)) throw new Error('The worker needs a valid, bounded Git bundle.')
+      // Only a worker of version 2 fetches from the code host itself: an older one takes the whole send.
+      if (known.version < 2 && [checkout, ...(repositories ?? []).map((one) => one.checkout)].some((one) => one?.remote !== undefined))
+        throw new Error('Update this worker: it fetches a task’s code from its code host from its next release.')
       if (repositories !== undefined) {
         const together = repositories.reduce((sum, one) => sum + one.checkout.size, 0)
         // Each fits, but not all at once: an older worker takes a set only up to its own limit.

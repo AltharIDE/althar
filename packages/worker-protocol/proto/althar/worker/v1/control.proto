@@ -46,6 +46,8 @@ message AgentWorkerFrame {
     AgentFileListing file_listing = 20;
     // Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
     AgentRefsResult refs_result = 21;
+    // Its answer to a repository_check, on the same stream.
+    AgentRepositoryChecked repository_checked = 22;
   }
 }
 
@@ -103,6 +105,9 @@ message AgentHomeFrame {
     // before it. The worker keeps both until then, to say again on the stream that takes the run up where this one drops
     // first.
     AgentManagedRef managed_ended = 30;
+    // Asks a worker of version 2 whether it can fetch a repository from its code host (repository_checked): its check of
+    // a project. Sent on the stream that waits for work.
+    AgentRepositoryCheck repository_check = 31;
   }
 }
 
@@ -347,6 +352,11 @@ message AgentRepositorySetup {
 
 // A single Git bundle with one scoped snapshot ref, staged before launch. To a
 // worker that keeps history, its prerequisites are commits it said it holds.
+// With a remote (version 2), the worker fetches the repository from its code
+// host first, with its own sign-in, and the bundle carries only what the host
+// hasn't: the task's commits not pushed yet and its files not committed. Where
+// the host has all of it, `size` is 0, no bundle follows, and the checkout is
+// `head` as fetched.
 message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
@@ -354,6 +364,32 @@ message AgentWorkspaceSource {
   // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
   // is made that, so what was staged stays staged. Empty where the home sends none.
   string index = 4;
+  AgentRepositoryRemote remote = 5;
+}
+
+// Where a worker fetches a repository from: its code host's address, as the
+// home's connection to it says it (HTTPS, never a credential in it), and the
+// commits of it the home's send builds on, each one the host has. The worker
+// fetches its branches as `origin`'s, and any of `have` they don't bring by
+// itself.
+message AgentRepositoryRemote {
+  string url = 1;
+  repeated string have = 2;
+}
+
+// Whether the worker can fetch a repository from its code host with its own
+// sign-in, without writing anything: its project check. Sent on the stream
+// that waits for work, only to a worker of version 2.
+message AgentRepositoryCheck {
+  string check_id = 1;
+  string url = 2;
+}
+
+message AgentRepositoryChecked {
+  string check_id = 1;
+  bool fetches = 2;
+  // Where it can't: git's own words, at most 512 characters.
+  string problem = 3;
 }
 
 message AgentRunAccepted {

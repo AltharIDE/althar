@@ -34,8 +34,36 @@ export interface WorkerCheckout {
   readonly basis?: string
   /** The commit, in the bundle, whose tree is what the home has staged: staged on the worker too. */
   readonly staged?: string
+  /**
+   * Where the worker fetches the repository from first, with its own sign-in (a worker of version 2), and the commits of
+   * it the bundle builds on, each one the host has. With it, a send of nothing (`size` 0) is the checkout at `head`.
+   */
+  readonly remote?: WorkerRemote
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }
+
+/** A repository's code host, as a worker fetches it: its HTTPS address, and what of it a send builds on. */
+export interface WorkerRemote {
+  readonly url: string
+  readonly have: ReadonlyArray<string>
+}
+
+/** The most commits a send names as what it builds on. */
+export const MAX_REMOTE_HAVE = 64
+
+/** An address a worker may fetch from: HTTPS or SSH (or a folder of its own, `file://`, as tests use), never a credential in it, a line break or an option. */
+export const validRemoteUrl = (url: string): boolean =>
+  url.length > 0 &&
+  url.length <= 2048 &&
+  !/[\s\0]/u.test(url) &&
+  !url.startsWith('-') &&
+  (/^https:\/\/[^/@]+\//u.test(url) ||
+    url.startsWith('file:///') ||
+    /^ssh:\/\/[^/]+\//u.test(url) ||
+    /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^/]/u.test(url))
+
+const validRemote = (remote: WorkerRemote): boolean =>
+  validRemoteUrl(remote.url) && remote.have.length <= MAX_REMOTE_HAVE && remote.have.every((commit) => gitObjectId.test(commit))
 
 /** What one send to a worker may be: whole and small for one that doesn't keep history, up to 4 GiB for one that does. */
 export const sendLimitOf = (keepsHistory: boolean): number => (keepsHistory ? MAX_WORKER_HISTORY_BYTES : MAX_WORKER_BUNDLE_BYTES)
@@ -45,7 +73,9 @@ export const transferMsOf = (bytes: number): number => Math.ceil(bytes / (256 * 
 
 export const validCheckout = (checkout: WorkerCheckout, maxBytes = MAX_WORKER_BUNDLE_BYTES): boolean =>
   Number.isSafeInteger(checkout.size) &&
-  checkout.size > 0 &&
+  // Nothing to send only where the worker fetches it all from the host.
+  (checkout.size > 0 || checkout.remote !== undefined) &&
+  (checkout.remote === undefined || validRemote(checkout.remote)) &&
   checkout.size <= maxBytes &&
   checkout.sha256.byteLength === 32 &&
   gitObjectId.test(checkout.head)
@@ -55,4 +85,5 @@ export const sourceOf = (checkout: WorkerCheckout) => ({
   sha256: checkout.sha256,
   head: checkout.head,
   ...(checkout.staged === undefined ? {} : { index: checkout.staged }),
+  ...(checkout.remote === undefined ? {} : { remote: { url: checkout.remote.url, have: [...checkout.remote.have] } }),
 })

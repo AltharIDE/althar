@@ -39,15 +39,17 @@ pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
 
 impl WorkspaceTransfer {
     /// A send for `destination`, staged beside it and made into a checkout from the copy of the history kept in
-    /// `project`. A send may be as large as its 32-bit size says: after the first, it carries only what's new.
+    /// `project`. A send may be as large as its 32-bit size says: after the first, it carries only what's new. With a
+    /// remote, the copy fetches the project from its code host first, and the send carries only what the host hasn't:
+    /// nothing at all (`size` 0) where it has the task's commit and the task changed no file since.
     pub(crate) fn create(
         destination: PathBuf,
         run_id: &str,
         source: &AgentWorkspaceSource,
         project: &Path,
     ) -> io::Result<Self> {
-        if source.size == 0
-            || source.sha256.len() != 32
+        if (source.size == 0 && (source.remote.is_none() || !source.index.is_empty()))
+            || (source.size > 0 && source.sha256.len() != 32)
             || !matches!(source.head.len(), 40 | 64)
             || !source
                 .head
@@ -121,7 +123,10 @@ impl WorkspaceTransfer {
     }
 
     pub(crate) async fn install(mut self, source: &AgentWorkspaceSource) -> io::Result<PathBuf> {
-        if !self.complete() || self.digest.clone().finish().as_ref() != source.sha256.as_slice() {
+        if !self.complete()
+            || (source.size > 0
+                && self.digest.clone().finish().as_ref() != source.sha256.as_slice())
+        {
             return Err(invalid(
                 "The worker received an incomplete or incorrect Git bundle",
             ));
@@ -148,9 +153,17 @@ impl WorkspaceTransfer {
         if staged && !crate::agent_history::object_id(&source.index) {
             return Err(invalid("The home sent an invalid staged commit"));
         }
-        let taken = history
-            .take_with(&self.staging.join("source.bundle"), staged)
-            .await?;
+        // From its code host first, with this worker's own sign-in: what a send builds on, and all else the host has.
+        if let Some(remote) = &source.remote {
+            history.fetch_remote(&remote.url, &remote.have).await?;
+        }
+        let taken = if source.size == 0 {
+            history.take_head(&source.head).await?
+        } else {
+            history
+                .take_with(&self.staging.join("source.bundle"), staged)
+                .await?
+        };
         let installed = self.check_out(&checkout, &history, &taken, source).await;
         history
             .settle(taken, installed.is_ok().then_some(source.head.as_str()))
@@ -172,7 +185,13 @@ impl WorkspaceTransfer {
             .saturating_add(KEPT_FREE);
         room_for(&self.project, needed, "this task’s checkout needs")?;
         history.fetch_into(checkout, taken).await?;
-        let parent = run_git(checkout, &["rev-parse", "--verify", "FETCH_HEAD^"]).await?;
+        // A send's snapshot is a commit on the task's own; with nothing sent, the checkout is that commit itself.
+        let started = if source.size == 0 {
+            "FETCH_HEAD"
+        } else {
+            "FETCH_HEAD^"
+        };
+        let parent = run_git(checkout, &["rev-parse", "--verify", started]).await?;
         if parent.trim() != source.head {
             return Err(invalid(
                 "The Git snapshot does not match the expected starting commit",
@@ -182,6 +201,11 @@ impl WorkspaceTransfer {
         run_git(checkout, &["reset", "--quiet", "--mixed", &source.head]).await?;
         // What the home had staged is staged here too.
         history.stage_into(checkout, taken, &source.index).await?;
+        // Its code host as `origin`, its branches as the copy last fetched them: the lead fetches again itself.
+        if let Some(remote) = &source.remote {
+            run_git(checkout, &["remote", "add", "origin", &remote.url]).await?;
+            history.branches_into(checkout).await?;
+        }
         install_git_guard(checkout).await?;
         renameat_with(
             CWD,
@@ -201,7 +225,8 @@ impl WorkspaceTransfer {
     }
 }
 
-/// Published changes flow through the home, which holds the project's Git credentials and approvals.
+/// Published changes flow through the home, which holds the person's approvals: nothing goes to the code host from here.
+/// Fetching does, with this worker's own sign-in, as the project's repository came from there.
 async fn install_git_guard(checkout: &Path) -> io::Result<()> {
     let hooks = checkout.join(".git/althar-hooks");
     private_directory(&hooks)?;
@@ -219,7 +244,6 @@ async fn install_git_guard(checkout: &Path) -> io::Result<()> {
         &["config", "--local", "core.hooksPath", ".git/althar-hooks"],
     )
     .await?;
-    run_git(checkout, &["config", "--local", "credential.helper", ""]).await?;
     Ok(())
 }
 
@@ -593,6 +617,176 @@ mod tests {
         );
     }
 
+    /// Git as a test runs it, signed as no one in particular.
+    async fn commit_in(directory: &Path, message: &str) -> io::Result<String> {
+        run_git(
+            directory,
+            &[
+                "-c",
+                "user.name=Home",
+                "-c",
+                "user.email=home@althar.test",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                message,
+            ],
+        )
+        .await?;
+        Ok(run_git(directory, &["rev-parse", "HEAD"])
+            .await?
+            .trim()
+            .to_owned())
+    }
+
+    #[tokio::test]
+    async fn makes_the_checkout_from_its_code_host_with_only_what_the_host_lacks_sent()
+    -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        // The code host: a repository with main at a commit.
+        let host = fixture.path().join("host");
+        private_directory(&host)?;
+        run_git(&host, &["init", "--quiet", "--template=", "-b", "main"]).await?;
+        fs::write(host.join("README.md"), "Published\n")?;
+        run_git(&host, &["add", "README.md"]).await?;
+        let published = commit_in(&host, "Published").await?;
+        let url = format!("file://{}", host.canonicalize()?.display());
+        let project = fixture.path().join("project");
+        private_directory(&project)?;
+        let remote = crate::wire::AgentRepositoryRemote {
+            url: url.clone(),
+            have: vec![published.clone()],
+        };
+
+        // Nothing the host lacks: nothing sent, and the checkout is the published commit, origin and all.
+        let nothing = AgentWorkspaceSource {
+            size: 0,
+            sha256: Vec::new(),
+            head: published.clone(),
+            index: String::new(),
+            remote: Some(remote.clone()),
+        };
+        let first = WorkspaceTransfer::create(project.join("first"), "first", &nothing, &project)?;
+        assert!(first.complete());
+        let checkout = first.install(&nothing).await?;
+        assert_eq!(
+            fs::read_to_string(checkout.join("README.md"))?,
+            "Published\n"
+        );
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "HEAD"]).await?.trim(),
+            published
+        );
+        assert_eq!(
+            run_git(&checkout, &["remote", "get-url", "origin"])
+                .await?
+                .trim(),
+            url
+        );
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "refs/remotes/origin/main"])
+                .await?
+                .trim(),
+            published
+        );
+        // Nothing sent and no remote, or staged files with nothing sent: refused.
+        let mut alone = nothing.clone();
+        alone.remote = None;
+        assert!(
+            WorkspaceTransfer::create(project.join("alone"), "alone", &alone, &project).is_err()
+        );
+        let mut staged = nothing.clone();
+        staged.index = published.clone();
+        assert!(
+            WorkspaceTransfer::create(project.join("staged"), "staged", &staged, &project).is_err()
+        );
+
+        // A commit of the task's own the host hasn't, and a file not committed: the send carries only those, built on
+        // the published commit, which the worker fetched from its host.
+        let home = fixture.path().join("home");
+        run_git(fixture.path(), &["clone", "--quiet", &url, "home"]).await?;
+        fs::write(home.join("task.txt"), "Not pushed\n")?;
+        run_git(&home, &["add", "task.txt"]).await?;
+        let own = commit_in(&home, "The task's own").await?;
+        fs::write(home.join("draft.txt"), "Not committed\n")?;
+        run_git(&home, &["add", "draft.txt"]).await?;
+        let tree = run_git(&home, &["write-tree"]).await?;
+        let snapshot = run_git(
+            &home,
+            &[
+                "-c",
+                "user.name=Althar",
+                "-c",
+                "user.email=althar@localhost",
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                &own,
+                "-m",
+                "Snapshot",
+            ],
+        )
+        .await?;
+        run_git(&home, &["update-ref", SNAPSHOT_REF, snapshot.trim()]).await?;
+        let archive = fixture.path().join("thin.bundle");
+        run_git(
+            &home,
+            &[
+                "bundle",
+                "create",
+                archive.to_str().unwrap(),
+                SNAPSHOT_REF,
+                &format!("^{published}"),
+            ],
+        )
+        .await?;
+        let bytes = fs::read(&archive)?;
+        let thin = AgentWorkspaceSource {
+            size: bytes.len() as u32,
+            sha256: ring::digest::digest(&SHA256, &bytes).as_ref().to_vec(),
+            head: own.clone(),
+            index: String::new(),
+            remote: Some(remote),
+        };
+        // A fresh project's copy has none of the history: the fetch brings what the bundle builds on.
+        let other = fixture.path().join("other");
+        private_directory(&other)?;
+        let mut second = WorkspaceTransfer::create(other.join("second"), "second", &thin, &other)?;
+        second.put(&bytes)?;
+        let checkout = second.install(&thin).await?;
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "HEAD"]).await?.trim(),
+            own
+        );
+        assert_eq!(
+            fs::read_to_string(checkout.join("task.txt"))?,
+            "Not pushed\n"
+        );
+        assert_eq!(
+            fs::read_to_string(checkout.join("draft.txt"))?,
+            "Not committed\n"
+        );
+
+        // A host it can't read: git's words, and nothing made.
+        let mut unreadable = thin.clone();
+        unreadable.remote = Some(crate::wire::AgentRepositoryRemote {
+            url: format!("{url}-gone"),
+            have: vec![published],
+        });
+        let third = fixture.path().join("third");
+        private_directory(&third)?;
+        let mut refused = WorkspaceTransfer::create(third.join("t"), "third", &unreadable, &third)?;
+        refused.put(&bytes)?;
+        let error = refused.install(&unreadable).await.unwrap_err();
+        assert!(
+            error.to_string().starts_with("This worker couldn't fetch"),
+            "{error}"
+        );
+        assert!(!third.join("t").exists());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn stages_an_authenticated_bundle_and_exports_worker_commits_and_dirty_files()
     -> io::Result<()> {
@@ -638,6 +832,7 @@ mod tests {
             head: head.clone(),
             sha256: ring::digest::digest(&SHA256, &bytes).as_ref().to_vec(),
             index: String::new(),
+            remote: None,
         };
         let primary = format!("ws_{}", "1".repeat(32));
         let second = format!("ws_{}", "2".repeat(32));

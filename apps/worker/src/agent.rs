@@ -56,8 +56,9 @@ use crate::{
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHelperResume, AgentHelperResumed, AgentHomeFrame, AgentRefsResult, AgentRunAccepted,
-        AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
+        AgentHelperResume, AgentHelperResumed, AgentHomeFrame, AgentRefsResult,
+        AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted, AgentRunBytes,
+        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
         AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult,
         AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
         AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
@@ -770,11 +771,35 @@ impl Slot {
                 _ = self.send_heartbeat.tick(), if self.beating => self.heartbeat().await?,
                 incoming = self.incoming.message() => match incoming?.and_then(|message| message.payload) {
                     Some(HomeMessage::Heartbeat(heartbeat)) => self.acknowledge(heartbeat)?,
+                    // Answered beside whatever the stream is at: a check reads the code host and writes nothing here.
+                    Some(HomeMessage::RepositoryCheck(check)) => self.check_repository(check)?,
                     Some(other) => return Ok(other),
                     None => return Err(invalid("The home closed the agent worker stream").into()),
                 }
             }
         }
+    }
+}
+
+impl Slot {
+    /// Whether this worker can fetch a repository from its code host with its own sign-in (agent_remote.rs), answered on
+    /// this stream once git says.
+    fn check_repository(&self, check: AgentRepositoryCheck) -> Result<(), Failure> {
+        if !valid_id(&check.check_id, "wrc_") || !crate::agent_remote::valid_url(&check.url) {
+            return Err(invalid("The home sent an invalid repository check").into());
+        }
+        let outgoing = self.outgoing.clone();
+        tokio::spawn(async move {
+            let found = crate::agent_remote::check(&check.url).await;
+            let answer = WorkerMessage::RepositoryChecked(AgentRepositoryChecked {
+                check_id: check.check_id,
+                fetches: found.is_ok(),
+                problem: found.err().unwrap_or_default(),
+            });
+            // Gone meanwhile, the stream takes no answer: the home asks again.
+            let _ = send(&outgoing, answer).await;
+        });
+        Ok(())
     }
 }
 
