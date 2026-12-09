@@ -495,12 +495,20 @@ service on its plan.
 
 ## Where it stands
 
-Decided on 8 December 2026. The sync plan's Phase 0 can start now; it needs
-none of this.
+Decided on 8 December 2026.
 
-1.1 is built: a log per project and the home's own, a change on one
-(migration 0121), and `WatchFrom` from a place in each, as the reads a client
-watches from say them, a log read again on its own (API version 2).
+- **Phase 0 is measured**
+  ([the numbers](../research/shape-phase-0.md), and
+  [what spans projects](../research/what-spans-projects.md) for 0.4). On 4
+  cores, the runtime misses its budgets at 8 agents. The cost is its own
+  work on each change, on its one thread, above all working cards out
+  again. The windows, the agents, the writer and the language aren't the
+  limit, so 1.2 comes before any Rust writer, and 0.7 is measured again
+  after it.
+- **1.1 is built.** Each change goes on one log: its project's, or the
+  home's own for a change with no project (migration 0121). `WatchFrom`
+  resumes from a place in each, as the reads a client watches from give
+  them, and one log is read again on its own (API version 2).
 
 ## Sources
 

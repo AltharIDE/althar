@@ -1016,7 +1016,10 @@ Left open:
 
 ## Where it stands
 
-Proposed on 7 December 2026. Nothing is built.
+Proposed on 7 December 2026. The shape plan's 1.1 is built, a log per
+project, which this plan's Phase 1 sends its objects on
+([shape](shape.md#where-it-stands)). The desktop's part of 0.1 is measured
+there too ([the numbers](../research/shape-phase-0.md)).
 
 ## Sources
 
