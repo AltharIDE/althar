@@ -83,9 +83,9 @@ export const sendLimitOf = (keepsHistory: boolean): number => (keepsHistory ? MA
 export const transferMsOf = (bytes: number): number => Math.ceil(bytes / (256 * 1024)) * 1_000
 
 /**
- * How long a worker may take to fetch a repository from its code host before it takes its send in: as long as it gives a
- * fetch itself (apps/worker's agent_remote.rs, 30 minutes, once more after a failure), so a large project's first fetch,
- * still under way, never times its start out.
+ * How long a worker may take to fetch a repository from its code host before it takes its send in: a minute more than it
+ * gives a repository's whole fetch (apps/worker's agent_remote.rs, an hour for its branches, a second try and the commits
+ * it fetches by their ids together), so a large project's first fetch, still under way, never times its start out.
  */
 export const REMOTE_FETCH_MS = 61 * 60_000
 

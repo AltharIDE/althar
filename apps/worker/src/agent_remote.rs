@@ -14,12 +14,17 @@ use std::{
     time::Duration,
 };
 
-use tokio::{process::Command, time::timeout};
+use tokio::{
+    process::Command,
+    time::{Instant, timeout_at},
+};
 
 /// How long a check of a repository may take: the home waits a little longer for its answer.
 const CHECK_TIME: Duration = Duration::from_secs(30);
-/// How long a fetch of a project's branches may take: a large project's first, into an empty copy, takes a while.
-const FETCH_TIME: Duration = Duration::from_secs(30 * 60);
+/// How long a repository's whole fetch may take, its branches, a second try and the commits no branch brings by their
+/// ids together: a large project's first, into an empty copy, takes a while. The home waits a minute more for a start
+/// (`REMOTE_FETCH_MS` in the worker protocol), so it never gives up on one still within this.
+const FETCH_TIME: Duration = Duration::from_secs(60 * 60);
 /// The most of git's words a refusal carries.
 const MOST_SAID: usize = 400;
 
@@ -174,16 +179,29 @@ fn said(stderr: &[u8]) -> String {
 }
 
 /// Runs `git` within `limit`: what it printed, or its own words for why it failed.
-async fn run(mut git: Command, limit: Duration) -> Result<String, String> {
-    let output = match timeout(limit, git.output()).await {
+async fn run(git: Command, limit: Duration) -> Result<String, String> {
+    run_until(git, Instant::now() + limit, limit).await
+}
+
+/// Runs `git` until `deadline`, the end of `budget`: what it printed, or its own words for why it failed.
+async fn run_until(
+    mut git: Command,
+    deadline: Instant,
+    budget: Duration,
+) -> Result<String, String> {
+    let late = || {
+        format!(
+            "The code host didn't answer within {} seconds.",
+            budget.as_secs()
+        )
+    };
+    if Instant::now() >= deadline {
+        return Err(late());
+    }
+    let output = match timeout_at(deadline, git.output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => return Err(format!("Git couldn't start: {error}")),
-        Err(_) => {
-            return Err(format!(
-                "The code host didn't answer within {} seconds.",
-                limit.as_secs()
-            ));
-        }
+        Err(_) => return Err(late()),
     };
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -238,11 +256,18 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str)
             "The home named a repository the worker can't fetch from",
         ));
     }
-    fetch_at(copy, url, have, header).await
+    fetch_at(copy, url, have, header, FETCH_TIME).await
 }
 
-/// `fetch`, from an address taken as it is.
-async fn fetch_at(copy: &Path, url: &str, have: &[String], header: &str) -> io::Result<()> {
+/// `fetch`, from an address taken as it is, all of it within `budget`.
+async fn fetch_at(
+    copy: &Path,
+    url: &str,
+    have: &[String],
+    header: &str,
+    budget: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + budget;
     let refuse = |words: String| io::Error::new(io::ErrorKind::PermissionDenied, words);
     let branches = || {
         let mut git = signed_in_git(copy, url, header);
@@ -260,29 +285,36 @@ async fn fetch_at(copy: &Path, url: &str, have: &[String], header: &str) -> io::
         git
     };
     // Another start of the same project may be fetching into the copy at the same moment, and hold a ref's lock: once more.
-    if let Err(first) = run(branches(), FETCH_TIME).await {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        run(branches(), FETCH_TIME)
+    if let Err(first) = run_until(branches(), deadline, budget).await {
+        tokio::time::sleep_until(deadline.min(Instant::now() + Duration::from_secs(2))).await;
+        run_until(branches(), deadline, budget)
             .await
             .map_err(|_| refuse(format!("This worker couldn't fetch {url}: {first}")))?;
     }
+    let mut missing = Vec::new();
     for commit in have {
-        if has(copy, commit).await {
-            continue;
+        if !has(copy, commit).await {
+            missing.push(commit.as_str());
         }
-        // On no branch now (pushed over since the home fetched, say): the host may still have it by its id.
-        let mut git = signed_in_git(copy, url, header);
-        git.args([
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-            "--",
-            url,
-            commit,
-        ]);
-        let fetched = run(git, FETCH_TIME).await;
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // On no branch now (pushed over since the home fetched, say): the host may still have them by their ids, all
+    // fetched at once in what is left of the repository's time.
+    let mut git = signed_in_git(copy, url, header);
+    git.args([
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--",
+        url,
+    ])
+    .args(&missing);
+    let fetched = run_until(git, deadline, budget).await;
+    for commit in missing {
         if !has(copy, commit).await {
             let why = fetched
                 .err()
@@ -482,15 +514,27 @@ mod tests {
     /// A code host that serves a bare repository over plain HTTP, git's "dumb" protocol, only to a request carrying
     /// `Authorization: Basic eDp5`, and counts the requests that came without it.
     async fn host_needing_sign_in(repository: PathBuf) -> (String, Arc<AtomicUsize>) {
+        slow_host(repository, Duration::ZERO, usize::MAX).await
+    }
+
+    /// `host_needing_sign_in`, taking `delay` over each answer, and answering only the first `fetches` fetches: each
+    /// later one's first request (its list of refs) never gets an answer.
+    async fn slow_host(
+        repository: PathBuf,
+        delay: Duration,
+        fetches: usize,
+    ) -> (String, Arc<AtomicUsize>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let refused = Arc::new(AtomicUsize::new(0));
         let counted = refused.clone();
+        let listed = Arc::new(AtomicUsize::new(0));
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let repository = repository.clone();
                 let counted = counted.clone();
+                let listed = listed.clone();
                 tokio::spawn(async move {
                     let mut asked = Vec::new();
                     let mut buffer = [0u8; 4096];
@@ -513,6 +557,13 @@ mod tests {
                         .lines()
                         .any(|line| line.eq_ignore_ascii_case("authorization: basic eDp5"));
                     let file = repository.join(path.trim_start_matches("/repo.git/"));
+                    if signed
+                        && path.ends_with("/info/refs")
+                        && listed.fetch_add(1, Ordering::SeqCst) >= fetches
+                    {
+                        std::future::pending::<()>().await;
+                    }
+                    tokio::time::sleep(delay).await;
                     let answer = if !signed {
                         counted.fetch_add(1, Ordering::SeqCst);
                         b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"host\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
@@ -568,7 +619,7 @@ mod tests {
         assert_eq!(check_at(&url, lent).await, Ok(()));
         let copy = fixture.path().join("copy.git");
         git(fixture.path(), &["init", "--quiet", "--bare", "copy.git"]).await;
-        fetch_at(&copy, &url, std::slice::from_ref(&head), lent)
+        fetch_at(&copy, &url, std::slice::from_ref(&head), lent, FETCH_TIME)
             .await
             .unwrap();
         assert_eq!(
@@ -579,5 +630,60 @@ mod tests {
         // Nothing of it written down in the copy.
         let config = std::fs::read_to_string(copy.join("config")).unwrap();
         assert!(!config.contains("eDp5"), "{config}");
+    }
+
+    #[tokio::test]
+    async fn gives_a_repository_s_whole_fetch_one_deadline_commits_fetched_by_id_included() {
+        let fixture = tempfile::tempdir().unwrap();
+        let work = fixture.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        git(&work, &["init", "--quiet", "-b", "main"]).await;
+        for message in ["One", "Two", "Three"] {
+            git(
+                &work,
+                &["commit", "--quiet", "--allow-empty", "-m", message],
+            )
+            .await;
+        }
+        let bare = fixture.path().join("repo.git");
+        git(
+            fixture.path(),
+            &["clone", "--quiet", "--bare", "work", "repo.git"],
+        )
+        .await;
+        git(&bare, &["update-server-info"]).await;
+        // Slow over the branches, then never answering the fetch of a commit no branch brings (the home's base, from a
+        // branch pushed over since it fetched).
+        let (url, _) = slow_host(bare, Duration::from_millis(150), 1).await;
+        let copy = fixture.path().join("copy.git");
+        git(fixture.path(), &["init", "--quiet", "--bare", "copy.git"]).await;
+        let gone = "1".repeat(40);
+        let budget = Duration::from_secs(4);
+        let started = Instant::now();
+        let fetched = fetch_at(
+            &copy,
+            &url,
+            &[gone.clone(), "2".repeat(40)],
+            "Authorization: Basic eDp5",
+            budget,
+        )
+        .await;
+        let took = started.elapsed();
+        // The branches came, slowly...
+        assert!(
+            !git(&copy, &["for-each-ref", &host_refs(&url)])
+                .await
+                .is_empty(),
+            "no branches fetched"
+        );
+        // ...and the commit by its id gets only what was left of the time, never a whole budget of its own.
+        let refused = fetched.unwrap_err().to_string();
+        assert!(refused.contains(&gone), "{refused}");
+        assert!(
+            refused.contains("didn't answer within 4 seconds"),
+            "{refused}"
+        );
+        assert!(took >= budget, "{took:?}");
+        assert!(took < budget + Duration::from_secs(1), "{took:?}");
     }
 }
