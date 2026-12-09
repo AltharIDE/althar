@@ -58,9 +58,9 @@ impl AgentWorkspace {
         self.checkout(workspace)
     }
 
-    /// What `run_id` set aside in each of its repositories as it opened the task's folder kept here (`set_aside_in`),
-    /// as its ready says it: by repository, none for a folder of one.
-    pub(crate) async fn set_aside(&self, run_id: &str) -> Vec<AgentSetAside> {
+    /// What the task's folder kept here has set aside in each of its repositories that its home hasn't taken yet
+    /// (`set_aside_in`), this run's and any earlier one's, as its ready says it: by repository, none for a folder of one.
+    pub(crate) async fn set_aside(&self) -> Vec<AgentSetAside> {
         let mut found = Vec::new();
         let each: Vec<(&str, &Path)> = if self.repositories.is_empty() {
             vec![("", self.root.as_path())]
@@ -71,10 +71,11 @@ impl AgentWorkspace {
                 .collect()
         };
         for (workspace_id, path) in each {
-            if let Some(commit) = set_aside_in(path, run_id).await {
+            for (run_id, commit) in set_aside_in(path).await {
                 found.push(AgentSetAside {
                     workspace_id: workspace_id.to_owned(),
                     commit,
+                    run_id,
                 });
             }
         }

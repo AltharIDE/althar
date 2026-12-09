@@ -1430,41 +1430,80 @@ export const workerExecution = (
       }),
     )
   /**
-   * What a task's folder on its worker had that the home never did, which the worker set aside there as the folder opened
-   * again (as after a crash, or a stop before its work came home): sent here under the same ref (`setAsideRef`), into the
-   * repository's worktree, and said in the task's thread (`setAsideOn`), with where it is kept there where it can't come.
+   * What a task's folder on its worker has set aside that the home hasn't taken yet (`setAside`): what it had that the
+   * home never did as a run opened it (after a crash, or a stop before its work came home), this run's and any earlier
+   * one's that never came. Each is sent here under the same ref (`setAsideRef`), into the repository's worktree, written
+   * to disk, and only then deleted there (`dropThere`), so one a stop or a failure kept from coming is said again as the
+   * folder next opens. The task's thread says where each is (`setAsideOn`), or why it stays there; one here already, as
+   * where the worker stopped before it was deleted there, is only deleted there.
    */
   const takeAside = (hold: Hold, setAside: NonNullable<WorkerAgentProcess['setAside']>) =>
     Effect.forEach(
       setAside,
-      ({ workspaceId, commit }) =>
+      ({ workspaceId, runId, commit }) =>
         Effect.gen(function* () {
           const entry = hold.entries.find((one) => one.workspaceId === workspaceId)
           if (entry === undefined) return
-          const ref = setAsideRef(hold.agent.runId)
-          const came = yield* Effect.gen(function* () {
-            const sent = yield* pushIn({ hold, directory: entry.directory }, [entry.base.head], ref)
-            if (sent.commit !== commit) return { why: 'What it sent wasn’t what it set aside.' }
-            if (sent.bundle === null) yield* git(entry.worktree, 'update-ref', ref, commit)
-            else
-              yield* git(entry.worktree, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', sent.bundle, `+${ref}:${ref}`).pipe(
-                Effect.ensuring(cleanUp(dirname(sent.bundle), 'the bundle a worker sent')),
+          const ref = setAsideRef(runId)
+          const found = { hold, directory: entry.directory }
+          const here = yield* gitOutcome(entry.worktree, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`)
+          const had = here.code === 0 && here.stdout === commit
+          const came = had
+            ? (true as const)
+            : yield* Effect.gen(function* () {
+                const sent = yield* pushIn(found, [entry.base.head], ref)
+                if (sent.commit !== commit) return { why: 'What it sent wasn’t what it set aside.' }
+                // On disk before it goes there: deleted there, this is the only copy.
+                if (sent.bundle === null) yield* git(entry.worktree, '-c', 'core.fsync=all', 'update-ref', ref, commit)
+                else
+                  yield* git(
+                    entry.worktree,
+                    '-c',
+                    'core.fsync=all',
+                    'fetch',
+                    '--quiet',
+                    '--no-tags',
+                    '--no-write-fetch-head',
+                    sent.bundle,
+                    `+${ref}:${ref}`,
+                  ).pipe(Effect.ensuring(cleanUp(dirname(sent.bundle), 'the bundle a worker sent')))
+                return true as const
+              }).pipe(
+                Effect.catch((failed) =>
+                  Effect.succeed({ why: 'said' in failed ? failed.said : (failed.reason ?? (failed.stderr.trim() || 'git failed')) }),
+                ),
               )
-            return true as const
-          }).pipe(
-            Effect.catch((failed) =>
-              Effect.succeed({ why: 'said' in failed ? failed.said : (failed.reason ?? (failed.stderr.trim() || 'git failed')) }),
-            ),
-          )
-          if (came !== true) yield* Effect.logWarning('What a task’s folder set aside on its worker stays there', came.why)
+          if (came === true) yield* dropThere(found, ref, commit)
+          else yield* Effect.logWarning('What a task’s folder set aside on its worker stays there', came.why)
           const tell = setAsideBy
-          if (tell !== undefined)
+          if (!had && tell !== undefined)
             yield* Effect.promise(() =>
               tell({ workerId: hold.workerId, worktree: entry.worktree, directory: entry.directory, ref, came }).catch(() => undefined),
             )
         }),
       { discard: true },
     )
+  /**
+   * Deletes a ref a task's folder on its worker set aside, once the home has what it names: only where it still names that
+   * commit. Where it can't, the folder says it again as it next opens, and the home, which has it, deletes it then.
+   */
+  const dropThere = (found: { readonly hold: Hold; readonly directory: string }, ref: string, commit: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const process = yield* startIn(
+          found,
+          {
+            id: `proc_${randomUUID().replaceAll('-', '')}`,
+            directory: '',
+            command: `git update-ref -d '${ref.replaceAll("'", '')}' ${COMMIT.test(commit) ? commit : ''}`,
+            output: () => undefined,
+          },
+          (reason) => new AgentStartFailed({ command: 'git update-ref', reason }),
+          true,
+        )
+        yield* Effect.promise(() => process.exit.catch(() => undefined))
+      }),
+    ).pipe(Effect.ignore)
   /** What a send to a worker for a project may leave out and how large it may be, as the worker said it on its stream. */
   const limitsOf = (workerId: string, projectId: string): WorkerSendLimits => {
     const history = active()?.history(workerId, projectId)

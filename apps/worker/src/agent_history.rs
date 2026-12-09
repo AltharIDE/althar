@@ -249,6 +249,21 @@ impl History {
         Ok(Taken { reference, index })
     }
 
+    /// What a send the copy took brings a checkout to, as trees: its files, and what it stages (its commit's, `head`,
+    /// where it carries nothing staged).
+    pub(crate) async fn trees_of(&self, taken: &Taken, head: &str) -> io::Result<(String, String)> {
+        let tree = |commit: &str| {
+            let commit = format!("{commit}^{{tree}}");
+            async move {
+                let tree = run_git(&self.path, &["rev-parse", "--verify", &commit]).await?;
+                Ok::<_, io::Error>(tree.trim().to_owned())
+            }
+        };
+        let files = tree(&taken.reference).await?;
+        let staged = tree(taken.index.as_deref().unwrap_or(head)).await?;
+        Ok((files, staged))
+    }
+
     /// Fetches a send the copy took into a new, empty checkout, as `FETCH_HEAD`.
     pub(crate) async fn fetch_into(&self, checkout: &Path, taken: &Taken) -> io::Result<()> {
         run_git(

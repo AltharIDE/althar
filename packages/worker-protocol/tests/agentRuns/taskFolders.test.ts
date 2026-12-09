@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { status } from '@grpc/grpc-js'
 import { describe, expect, it } from 'vitest'
 
-import { validBranchName, type WorkerCheckout } from '../../src/agentRuns/agentCheckout.ts'
+import { SET_ASIDE_MOST, validBranchName, type WorkerCheckout } from '../../src/agentRuns/agentCheckout.ts'
 import { connect, current, ended, home, kinds, last, projectId, send, workerId, workspaceId } from './worker.ts'
 
 /*
@@ -34,7 +34,7 @@ const settle = async () => {
 /** Opens a task's folder on the worker, as the home does, and says it ready as the worker would. */
 const opened = async (
   hello: typeof keeping | typeof fetching,
-  ready: { readonly kept?: boolean; readonly setAside?: Array<{ workspaceId: string; commit: string }> } = {},
+  ready: { readonly kept?: boolean; readonly setAside?: Array<{ workspaceId: string; commit: string; runId: string }> } = {},
   checkout: WorkerCheckout = nothing,
 ) => {
   const { pool } = home()
@@ -66,29 +66,52 @@ describe('a task’s folder on a worker that keeps them', () => {
     expect(process.pushBranch).toBeUndefined()
   })
 
-  it('names the commits the home has of the folder’s work, and hears what the worker set aside of what it hadn’t', async () => {
+  it('names the commits the home has of the folder’s work, and hears what the worker set aside, this run’s and earlier ones’', async () => {
     const known = ['b'.repeat(40), 'c'.repeat(40)]
-    const aside = 'd'.repeat(40)
-    const { start, opening } = await opened(keeping, { kept: true, setAside: [{ workspaceId: '', commit: aside }] }, { ...nothing, known })
+    const [now, before] = ['war_' + 'a'.repeat(32), 'war_' + 'b'.repeat(32)]
+    const { start, opening } = await opened(
+      keeping,
+      {
+        kept: true,
+        setAside: [
+          { workspaceId: '', commit: 'd'.repeat(40), runId: now },
+          // An earlier run's, which never came home: said again until the home has it.
+          { workspaceId: '', commit: 'e'.repeat(40), runId: before },
+        ],
+      },
+      { ...nothing, known },
+    )
     expect(start.source?.known).toEqual(known)
-    expect((await opening).setAside).toEqual([{ commit: aside }])
+    expect((await opening).setAside).toEqual([
+      { runId: now, commit: 'd'.repeat(40) },
+      { runId: before, commit: 'e'.repeat(40) },
+    ])
   })
 
   it('ends the stream of a worker that says it set aside what it couldn’t have', async () => {
+    const runId = 'war_' + 'a'.repeat(32)
     for (const setAside of [
-      [{ workspaceId: '', commit: 'not a commit' }],
-      [{ workspaceId: 'ws_' + '9'.repeat(32), commit: 'd'.repeat(40) }],
+      [{ workspaceId: '', commit: 'not a commit', runId }],
+      [{ workspaceId: '', commit: 'd'.repeat(40), runId: 'not a run' }],
+      [{ workspaceId: 'ws_' + '9'.repeat(32), commit: 'd'.repeat(40), runId }],
+      // The same run's twice.
       [
-        { workspaceId: '', commit: 'd'.repeat(40) },
-        { workspaceId: '', commit: 'e'.repeat(40) },
+        { workspaceId: '', commit: 'd'.repeat(40), runId },
+        { workspaceId: '', commit: 'e'.repeat(40), runId },
       ],
+      // More than a folder says.
+      Array.from({ length: SET_ASIDE_MOST + 1 }, (_, at) => ({
+        workspaceId: '',
+        commit: 'd'.repeat(40),
+        runId: 'war_' + at.toString(16).padStart(32, '0'),
+      })),
     ]) {
       const { call, opening } = await opened(keeping, { kept: true, setAside })
       await expect(opening).rejects.toThrow()
       expect(ended(call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid agent readiness.' }])
     }
     // Nor anything at all from a folder that is a run's own.
-    const { call, opening } = await opened(fetching, { setAside: [{ workspaceId: '', commit: 'd'.repeat(40) }] })
+    const { call, opening } = await opened(fetching, { setAside: [{ workspaceId: '', commit: 'd'.repeat(40), runId }] })
     await expect(opening).rejects.toThrow()
     expect(ended(call)).toHaveLength(1)
   })

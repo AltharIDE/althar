@@ -501,9 +501,11 @@ message AgentRunReady {
   // Its task's folder was kept here already (AgentRunStart.task_folder), set up by this same setup, brought to the source
   // in place, and no setup run.
   bool kept = 9;
-  // What a kept folder had that its home didn't, as it opened: kept in it before it was brought to the source, as a commit
-  // the shape of git's stash (its tree all the folder had, untracked files included; its parents the commit it was at and
-  // what was staged) under refs/althar/set-aside/<run_id>, for the home to take home. One for each repository that had any.
+  // What a kept folder has set aside that its home hasn't taken yet: what it had that its home didn't as this run opened
+  // it, and what an earlier run set aside that never came home (the worker stopped before that run was ready, or the home
+  // couldn't take it). Each is a commit the shape of git's stash (its tree all the folder had, untracked files included;
+  // its parents the commit it was at and what was staged) under refs/althar/set-aside/<run_id>. It stays there until the
+  // home has it and deletes that ref in the folder; at most 16 for each repository, the latest first.
   repeated AgentSetAside set_aside = 10;
 }
 
@@ -511,6 +513,8 @@ message AgentSetAside {
   // The repository of a set it was in; empty for a folder of one.
   string workspace_id = 1;
   string commit = 2;
+  // The run that set it aside, whose name its ref has.
+  string run_id = 3;
 }
 
 // A tool registered by name on the execution worker for this project.

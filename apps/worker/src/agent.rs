@@ -2033,7 +2033,7 @@ async fn execute(
     }
     // What a kept folder had that its home didn't, set aside in it as it was brought to the send: its ready says it.
     let set_aside = if kept {
-        workspace.set_aside(&run.run_id).await
+        workspace.set_aside().await
     } else {
         Vec::new()
     };

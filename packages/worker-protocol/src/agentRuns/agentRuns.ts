@@ -42,6 +42,7 @@ import {
   gitObjectId as objectId,
   sendLimitOf,
   sendSizeWords,
+  SET_ASIDE_MOST,
   fetchMsOf,
   sourceOf,
   transferMsOf,
@@ -50,6 +51,7 @@ import {
   validRemoteHeader,
   validRemoteUrl,
   type WorkerCheckout,
+  type WorkerSetAside,
 } from './agentCheckout.ts'
 import { makeWorkerFiles, type WorkerFile, type WorkerListedFile, type WorkerRef, type WorkerRefsBundle } from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
@@ -177,12 +179,14 @@ export {
   KNOWN_MOST,
   REMOTE_FETCH_MS,
   sendLimitOf,
+  SET_ASIDE_MOST,
   setAsideRef,
   sendSizeWords,
   validRemoteHeader,
   validRemoteUrl,
   type WorkerCheckout,
   type WorkerRemote,
+  type WorkerSetAside,
 } from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
 /** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
@@ -449,11 +453,10 @@ export interface WorkerAgentProcess {
   /** Opened as its task's folder kept there from an earlier run (`AgentRunOptions.taskFolder`): its setup wasn't run again. */
   readonly kept?: boolean
   /**
-   * What its task's folder kept there had that the home didn't as it opened, by repository (none for a folder of one): kept
-   * in it before it was brought to the send, as a commit the shape of git's stash under `setAsideRef(runId)`, for the home
-   * to take home (`WorkerCheckout.known`).
+   * What its task's folder kept there has set aside that the home hasn't taken yet (`WorkerCheckout.known`): this run's,
+   * and any earlier run's that never came home. The home takes each home, then deletes its ref there.
    */
-  readonly setAside?: ReadonlyArray<{ readonly workspaceId?: string; readonly commit: string }>
+  readonly setAside?: ReadonlyArray<WorkerSetAside>
   /**
    * Pushes a commit of its task's folder to the code host as the task's branch, where it is the task's own folder on a
    * worker that keeps them: settles once the host has it, or fails with git's words, to show.
@@ -1632,7 +1635,11 @@ export const makeAgentWorkerPool = (
         ...(ready.setAside.length === 0
           ? {}
           : {
-              setAside: ready.setAside.map(({ workspaceId, commit }) => ({ ...(workspaceId === '' ? {} : { workspaceId }), commit })),
+              setAside: ready.setAside.map(({ workspaceId, commit, runId }) => ({
+                ...(workspaceId === '' ? {} : { workspaceId }),
+                runId,
+                commit,
+              })),
             }),
         ...(skillsPath === '' ? {} : { skillsPath }),
         ...(mcpCommands.length === 0 ? {} : { localMcp: mcpCommands.map(({ name, executable }) => ({ name, executable })) }),
@@ -2257,14 +2264,17 @@ export const makeAgentWorkerPool = (
               : kept
                 ? !current.taskFolder || setup !== undefined
                 : !validSetupResult(current, setup)) ||
-            // Only a task's own folder, opened as it starts, sets anything aside, once in each of its repositories.
+            // Only a task's own folder, opened as it starts, says what it set aside: by the run that did, each once, at
+            // most as many for each of its repositories as the worker says.
             (setAside.length > 0 &&
               (current.resumed ||
                 !current.taskFolder ||
-                new Set(setAside.map(({ workspaceId }) => workspaceId)).size !== setAside.length ||
+                setAside.length > SET_ASIDE_MOST * Math.max(1, current.repositories.size) ||
+                new Set(setAside.map(({ workspaceId, runId }) => `${workspaceId} ${runId}`)).size !== setAside.length ||
                 setAside.some(
-                  ({ workspaceId, commit }) =>
+                  ({ workspaceId, commit, runId }) =>
                     !objectId.test(commit) ||
+                    !validWorkerProtocolId(runId, 'war_') ||
                     (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId)),
                 ))) ||
             invalidMcp ||

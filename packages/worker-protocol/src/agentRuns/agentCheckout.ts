@@ -40,9 +40,10 @@ export interface WorkerCheckout {
    */
   readonly remote?: WorkerRemote
   /**
-   * For a task's folder its worker keeps: the commits the home has of what it may be at there, the last it took from it.
-   * A kept folder at none of them nor at a commit the send builds on, or with anything changed in it, has what it holds
-   * set aside before it is brought to the send (`WorkerAgentProcess.setAside`), never overwritten.
+   * For a task's folder its worker keeps: the commits the home has of what it may be at there, its own head and the last
+   * it took from it. A kept folder at none of them nor at a commit the send builds on, or with its files or what it staged
+   * neither what the home last brought it to nor what the send brings it to, has what it holds set aside before it is
+   * brought to the send (`WorkerAgentProcess.setAside`), never overwritten.
    */
   readonly known?: ReadonlyArray<string>
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
@@ -53,6 +54,21 @@ export const KNOWN_MOST = 16
 
 /** Where a task's folder kept on its worker keeps what it had that its home didn't, as the run `runId` opened it. */
 export const setAsideRef = (runId: string) => `refs/althar/set-aside/${runId}`
+
+/** The most a task's folder says it has set aside, for each of its repositories (apps/worker's `SET_ASIDE_MOST`). */
+export const SET_ASIDE_MOST = 16
+
+/**
+ * What a task's folder kept on its worker has set aside that its home hasn't taken yet, as a run opens it: in which
+ * repository (none for a folder of one), by the run that set it aside, under `setAsideRef(runId)`, at its commit. It
+ * stays there until its home has it and deletes that ref in the folder, so one a worker's stop or the home's failure
+ * kept from coming home is said again as the folder next opens.
+ */
+export interface WorkerSetAside {
+  readonly workspaceId?: string
+  readonly runId: string
+  readonly commit: string
+}
 
 /** A repository's code host, as a worker fetches it: its HTTPS address, and what of it a send builds on. */
 export interface WorkerRemote {
