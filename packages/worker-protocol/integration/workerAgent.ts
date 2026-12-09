@@ -1718,10 +1718,15 @@ void test(
       command: 'while :; do echo tick >> ticks.log; sleep 0.1; done',
       output: () => undefined,
     })
-    const ticks = async () =>
-      Buffer.from((await run.readFile!('ticks.log')).bytes)
-        .toString()
-        .split('\n').length
+    // None until the command first ticks: the worker has no ticks.log to send before then.
+    const ticks = () =>
+      run.readFile!('ticks.log').then(
+        (file) => Buffer.from(file.bytes).toString().split('\n').length,
+        (error: unknown) => {
+          if (error instanceof Error && error.message === 'The file is unavailable in this worker checkout.') return 0
+          throw error
+        },
+      )
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(5000) })) if ((await ticks()) > 2) break
     // The lead stops: the folder stays, and the command goes on in it.
     await first.stop()
