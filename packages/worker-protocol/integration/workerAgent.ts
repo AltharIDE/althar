@@ -218,7 +218,10 @@ const hello = (
     keepsHistory: false,
     histories: [],
     workerId: id,
+    // A worker of version 1, whose each stream is a connection of its own, its run's lease renewed with each heartbeat:
+    // the native tests below are of version 2.
     version: 1,
+    connectionId: '',
     journalId: journal,
     capabilities: [
       {

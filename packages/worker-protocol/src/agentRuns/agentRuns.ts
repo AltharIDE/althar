@@ -83,7 +83,19 @@ export {
 export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } from './agentSkillFiles.ts'
 
 export const MAX_AGENT_CHUNK = 2_048
-export const AGENT_WORKER_LEASE_MS = 8_000
+/**
+ * How long a worker's connection may go without a heartbeat before its home ends every stream on it. Its runs go on
+ * there, and are taken up again as it connects again: the worker sends one each second, and gives the connection up
+ * after as long without an answer (apps/worker's CONNECTION_QUIET).
+ */
+export const CONNECTION_QUIET_MS = 15_000
+/**
+ * What the home tells a worker of version 1, whose each stream is a connection of its own, its run's lease renewed with
+ * each heartbeat answered: how long that stream lasts without one, here as there.
+ */
+const OLDER_WORKER_LEASE_MS = 8_000
+/** How long what a worker said of its capacity holds: its heartbeats say it again every four seconds. */
+const CAPACITY_FRESH_MS = 10_000
 /**
  * How a worker's update is timed on its home: how long one told to update has to come back on its new release before it
  * counts as failed; how long one that ended stays said (done or nothing newer for a short while, failed longer); and how
@@ -103,8 +115,8 @@ export const withWorkerUpdateTiming = (given: Partial<typeof workerUpdateTiming>
   return () => void Object.assign(workerUpdateTiming, was)
 }
 const MAX_UPDATE_MESSAGE = 512
-/** How long a worker whose last stream ended has to come back before it is said gone: a lease's time. */
-export const workerLeaving = { graceMs: AGENT_WORKER_LEASE_MS }
+/** How long a worker whose last stream ended has to come back before it is said gone: time for it to connect again. */
+export const workerLeaving = { graceMs: 10_000 }
 /** For tests: how long a worker has to come back, for the rest of the test; puts it back when called. */
 export const withWorkerLeavingGrace = (graceMs: number) => {
   const was = workerLeaving.graceMs
@@ -198,7 +210,8 @@ interface AgentRunOptions {
   readonly skills?: ReadonlyArray<WorkerSkillFile>
   /**
    * Kept going on the worker, with its folder, through its home's stream ending (a restart, a connection that drops), for
-   * the home to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own.
+   * the home to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own. A worker of version 2
+   * keeps every run so, its commands and terminals with it, and runs no other.
    */
   readonly keep?: boolean
 }
@@ -466,12 +479,14 @@ export interface WorkerHistory {
 
 interface Slot {
   readonly workerId: string
+  /** The protocol version it speaks with its home: from 2, its runs are all its worker's, kept through any stream ending. */
+  readonly version: number
   /** Its worker runs tasks side by side, a stream each. */
   readonly sideBySide: boolean
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
   readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
-  /** What it said of itself; who is signed in, again with its heartbeats. */
-  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
+  /** What its connection said of its worker; who is signed in, again with its heartbeats. */
+  readonly said: Said
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
@@ -501,6 +516,29 @@ interface Slot {
    * ends and the run stays outstanding, for the worker to reconcile when it reconnects. False where it holds none now.
    */
   readonly stopRun: () => boolean
+}
+
+/** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
+type Said = Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
+
+/**
+ * A worker's connection to its home, as its streams name it: one heartbeat, on whichever of them waits for work, keeps
+ * all of them, and once it goes quiet they all end. Its runs don't: they are its worker's, taken up again as it connects
+ * again. A worker of version 1 has one a stream.
+ */
+interface Connection {
+  readonly workerId: string
+  readonly id: string
+  /** How long it goes without a heartbeat before its streams end. */
+  readonly quietMs: number
+  /** How each of its streams ends. */
+  readonly streams: Set<(error: Error) => void>
+  quiet?: NodeJS.Timeout
+  said: Said
+  capacity: WorkerCapacity | undefined
+  /** An older worker's account is held by a run of its own. */
+  accountReserved: boolean
+  sampledAt: number
 }
 
 interface PendingSnapshot {
@@ -814,9 +852,9 @@ export const makeAgentWorkerPool = (
     }
   }
   /**
-   * Workers whose last stream ended, each until it is said gone: one whose next stream says hello within a lease's time
-   * never was, as when one run's stream ended (a refusal, a timeout) and the worker opened another at once. Only a worker
-   * with no stream for longer than its lease left.
+   * Workers whose last stream ended, each until it is said gone: one whose next stream says hello within the grace
+   * (`workerLeaving`) never was, as when its connection dropped and it connected again at once. Only a worker with no
+   * stream for longer than that left.
    */
   const leaving = new Map<string, NodeJS.Timeout>()
   const lastStreamEnded = (workerId: string): void => {
@@ -835,12 +873,59 @@ export const makeAgentWorkerPool = (
     clearTimeout(pending)
     leaving.delete(workerId)
   }
+  /** Each worker's latest connection of version 2, by worker: one older than it is over. */
+  const connections = new Map<string, Connection>()
+  /** A heartbeat on one of its streams, or a hello: the connection is there, for as long again. */
+  const heard = (connection: Connection): void => {
+    clearTimeout(connection.quiet)
+    if (connection.streams.size === 0) return
+    connection.quiet = setTimeout(() => {
+      for (const end of connection.streams) end(new Error('The worker’s connection went quiet.'))
+    }, connection.quietMs)
+    connection.quiet.unref()
+  }
+  /**
+   * The connection a stream that said hello is on, its end among its streams': the worker's latest, where the hello names
+   * it; a new one, which ends the streams of any older, where it doesn't. A worker of version 1 has one a stream.
+   */
+  const joinConnection = (workerId: string, id: string, end: (error: Error) => void, said: Said): Connection => {
+    const latestOne = id === '' ? undefined : connections.get(workerId)
+    const connection: Connection =
+      latestOne?.id === id
+        ? latestOne
+        : {
+            workerId,
+            id,
+            quietMs: id === '' ? OLDER_WORKER_LEASE_MS : CONNECTION_QUIET_MS,
+            streams: new Set(),
+            said,
+            capacity: undefined,
+            accountReserved: false,
+            sampledAt: 0,
+          }
+    if (id !== '' && latestOne !== connection) {
+      connections.set(workerId, connection)
+      // Its worker gave the older up, and its runs there are kept, for this one's hello to name.
+      for (const older of latestOne?.streams ?? []) older(new Error('The worker connected again.'))
+    }
+    connection.said = said
+    connection.streams.add(end)
+    heard(connection)
+    return connection
+  }
+  const leaveConnection = (connection: Connection, end: (error: Error) => void): void => {
+    connection.streams.delete(end)
+    if (connection.streams.size > 0) return
+    clearTimeout(connection.quiet)
+    if (connections.get(connection.workerId) === connection) connections.delete(connection.workerId)
+  }
 
   const connect = (call: ServerDuplexStream<Buffer, Buffer>, homeId: string, enrolledWorker: () => string | undefined): void => {
     let slot: Slot | undefined
-    let capacity: WorkerCapacity | undefined
-    let sampledAt = 0
-    let accountReserved = false
+    /** The connection it is on, once it said hello. */
+    let connection: Connection | undefined
+    /** The protocol version it speaks, once it said hello: from 2, its runs are its worker's, and outlast it. */
+    let speaks = 0
     let reserveBeforeTransfer = false
     let run: Run | undefined
     let recovering: AgentRunAssignment | undefined
@@ -851,7 +936,6 @@ export const makeAgentWorkerPool = (
     let sideBySide = false
     let closed = false
     let sequence = 0
-    let timer: NodeJS.Timeout
 
     const ownsRun = (current: Run): boolean =>
       !closed &&
@@ -881,7 +965,8 @@ export const makeAgentWorkerPool = (
     const release = (error: Error): void => {
       if (closed) return
       closed = true
-      clearTimeout(timer)
+      clearTimeout(unheard)
+      if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
       if (slot !== undefined && slots.get(slot.workerId)?.has(slot) === true) {
         const streams = slots.get(slot.workerId)
@@ -932,12 +1017,11 @@ export const makeAgentWorkerPool = (
       call.emit('error', Object.assign(new Error(message), { code }))
     }
     const lost = (): void => release(new Error('The worker connection closed before it confirmed the agent had stopped.'))
-    const expired = (): void => fail(status.DEADLINE_EXCEEDED, 'The agent worker lease expired.')
-    const renew = (milliseconds: number): void => {
-      clearTimeout(timer)
-      timer = setTimeout(expired, milliseconds)
-      timer.unref()
-    }
+    /** Ends this stream as its connection does: gone quiet, or given up for a newer one. */
+    const end = (error: Error): void => fail(status.UNAVAILABLE, error.message)
+    /** Its hello, which comes first, in time. */
+    const unheard = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not say hello in time.'), 5_000)
+    unheard.unref()
     const send = (payload: AgentHomeFrame['payload']): Promise<void> =>
       new Promise((resolve, reject) => {
         if (closed) return reject(new Error('The worker connection is closed.'))
@@ -1091,9 +1175,10 @@ export const makeAgentWorkerPool = (
         accept?.resolve(false)
       }
       const capability = capabilitiesFor(slot, placement.projectId, placement.providerId)[0]
-      // A folder kept through a dropped connection, helpers and all, where its worker keeps them.
+      // A folder kept through a dropped connection, helpers and all, where its worker keeps them: every run of a worker of
+      // version 2, its commands and terminals too.
       const keptRun =
-        keep === true && capability?.keptHelpers === true
+        speaks >= 2 || (keep === true && capability?.keptHelpers === true)
           ? makeKeptRun(
               slot.workerId,
               { ...placement, runId: id },
@@ -1220,9 +1305,13 @@ export const makeAgentWorkerPool = (
             }
           : undefined,
         sendLimitOf(slot.history.keeps),
-        capability?.manyCommands === true
-          ? { terminals: capability.terminals }
-          : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS },
+        {
+          ...(capability?.manyCommands === true
+            ? { terminals: capability.terminals }
+            : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS }),
+          // From version 2 its commands and terminals are kept through a dropped connection too, as its helpers are.
+          ...(speaks >= 2 ? { keepsAll: true } : {}),
+        },
         busy,
         given.kept?.helpers,
       )
@@ -1266,7 +1355,9 @@ export const makeAgentWorkerPool = (
       const capability = capabilitiesFor(slot, assignment.projectId, assignment.providerId)[0]
       // Held from here on through a dropped connection, helpers and all, where its worker keeps them.
       const keptRun =
-        capability?.keptHelpers === true ? makeKeptRun(slot.workerId, assignment, wanted.toolPort, wanted.repositories ?? []) : undefined
+        speaks >= 2 || capability?.keptHelpers === true
+          ? makeKeptRun(slot.workerId, assignment, wanted.toolPort, wanted.repositories ?? [])
+          : undefined
       const current = newRun(assignment.runId, capability, {
         starting,
         output,
@@ -1444,7 +1535,6 @@ export const makeAgentWorkerPool = (
       return current.exit.promise
     }
 
-    renew(5_000)
     call.once('cancelled', lost)
     call.once('close', lost)
     call.once('error', lost)
@@ -1459,13 +1549,14 @@ export const makeAgentWorkerPool = (
           if (payload.case !== 'hello' || payload.value.workerId !== workerId)
             return fail(status.PERMISSION_DENIED, 'The worker identity did not match.')
           // Its own version, or one behind, which it serves all the same; further apart, refused, saying which to update.
-          const speaks = workerVersionOf(payload.value.version, payload.value.version, protocol)
-          if (speaks === undefined) {
+          const version = workerVersionOf(payload.value.version, payload.value.version, protocol)
+          if (version === undefined) {
             const older = olderOf(payload.value.version, protocol)
             refused.set(workerId, older)
             return fail(status.PERMISSION_DENIED, WORKER_VERSION_REFUSED[older])
           }
           refused.delete(workerId)
+          speaks = version
           const { capabilities } = payload.value
           const distinct = new Set(capabilities.map(({ projectId, providerId }) => `${projectId}/${providerId}`))
           if (
@@ -1490,7 +1581,9 @@ export const makeAgentWorkerPool = (
                 commits.some((commit) => !objectId.test(commit)),
             ) ||
             payload.value.detachedRuns.length > MAX_KEPT_NAMED ||
-            payload.value.detachedRuns.some((runId) => !validWorkerProtocolId(runId, 'war_'))
+            payload.value.detachedRuns.some((runId) => !validWorkerProtocolId(runId, 'war_')) ||
+            // From version 2, the connection it is on, which all its streams there name; none before.
+            (speaks >= 2 ? !validWorkerProtocolId(payload.value.connectionId, 'wcn_') : payload.value.connectionId !== '')
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent capabilities.')
           sideBySide = payload.value.sideBySide
@@ -1501,24 +1594,31 @@ export const makeAgentWorkerPool = (
           const { journalId } = payload.value
           if (!validWorkerProtocolId(journalId, 'wjn_') || !frames.before(() => ledger.bind(workerId, journalId)))
             return fail(status.PERMISSION_DENIED, 'The worker does not have its enrolled execution journal.')
-          keptBy.set(workerId, new Set(payload.value.detachedRuns))
-          if (payload.value.moreDetached) keepsMore.add(workerId)
-          else keepsMore.delete(workerId)
-          capacity = capacityOf(payload.value.capacity)
-          accountReserved = payload.value.capacity?.accountReserved ?? false
-          reserveBeforeTransfer = payload.value.reserveBeforeTransfer
-          sampledAt = performance.now()
           const hello = payload.value
+          // Its connection's streams end where it is a newer one: their runs are kept there, for this hello to name.
+          const on = joinConnection(workerId, hello.connectionId, end, {
+            ...(hello.reportsSignIn ? { signedIn: [...new Set(hello.signedIn)] } : {}),
+            ...(hello.release === '' ? {} : { release: hello.release }),
+            ...(hello.anyProject ? { anyProject: true } : {}),
+            ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
+            ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+            ...(speaks < protocol ? { behind: true } : {}),
+          })
+          connection = on
+          clearTimeout(unheard)
+          keptBy.set(workerId, new Set(hello.detachedRuns))
+          if (hello.moreDetached) keepsMore.add(workerId)
+          else keepsMore.delete(workerId)
+          on.capacity = capacityOf(hello.capacity)
+          on.accountReserved = hello.capacity?.accountReserved ?? false
+          on.sampledAt = performance.now()
+          reserveBeforeTransfer = hello.reserveBeforeTransfer
           slot = {
             workerId,
+            version: speaks,
             sideBySide,
-            said: {
-              ...(hello.reportsSignIn ? { signedIn: [...new Set(hello.signedIn)] } : {}),
-              ...(hello.release === '' ? {} : { release: hello.release }),
-              ...(hello.anyProject ? { anyProject: true } : {}),
-              ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
-              ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
-              ...(speaks < protocol ? { behind: true } : {}),
+            get said() {
+              return on.said
             },
             capabilities,
             history: {
@@ -1532,10 +1632,10 @@ export const makeAgentWorkerPool = (
               recovering !== undefined ||
               resuming !== undefined ||
               updating.has(workerId) ||
-              (!sideBySide && accountReserved && performance.now() - sampledAt <= AGENT_WORKER_LEASE_MS),
+              (!sideBySide && on.accountReserved && performance.now() - on.sampledAt <= CAPACITY_FRESH_MS),
             idle: () => !closed && run === undefined && recovering === undefined && resuming === undefined && !updating.has(workerId),
             holding: () => run?.id ?? recovering?.runId ?? resuming?.runId,
-            capacity: () => (performance.now() - sampledAt > AGENT_WORKER_LEASE_MS ? undefined : capacity),
+            capacity: () => (performance.now() - on.sampledAt > CAPACITY_FRESH_MS ? undefined : on.capacity),
             stopRun: () => {
               if (closed || run === undefined) return false
               void stop(run).catch(() => undefined)
@@ -1591,7 +1691,6 @@ export const makeAgentWorkerPool = (
           const streams = slots.get(workerId) ?? new Set<Slot>()
           streams.add(slot)
           slots.set(workerId, streams)
-          renew(AGENT_WORKER_LEASE_MS)
           if (streams.size === 1) firstStreamSaidHello(workerId)
           sendControl({
             case: 'hello',
@@ -1600,7 +1699,9 @@ export const makeAgentWorkerPool = (
               workerId,
               // The version they speak: a worker a version behind hears its own, and talks on.
               version: speaks,
-              leaseMs: AGENT_WORKER_LEASE_MS,
+              // A worker of version 1 renews its run's lease with each heartbeat answered on its stream; one of version 2
+              // has none, and its runs outlast their streams.
+              ...(speaks < 2 ? { leaseMs: OLDER_WORKER_LEASE_MS } : {}),
               reserveBeforeTransfer,
               // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
               takesLargeCheckpoints: true,
@@ -1671,15 +1772,18 @@ export const makeAgentWorkerPool = (
         if (payload.case === 'heartbeat') {
           if (payload.value.sequence !== sequence + 1) return fail(status.INVALID_ARGUMENT, 'The worker heartbeat was out of order.')
           sequence = payload.value.sequence
+          // Said once for its connection, every stream of it at work or not.
+          const on = connection
+          if (on === undefined) return fail(status.FAILED_PRECONDITION, 'The worker stream has no hello yet.')
           if (payload.value.reportsSignIn && payload.value.signedIn.every((providerId) => PROVIDER_ID.test(providerId)))
-            slot.said = { ...slot.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
-          if (payload.value.readiness !== undefined) slot.said = { ...slot.said, readiness: readinessOf(payload.value.readiness) }
+            on.said = { ...on.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
+          if (payload.value.readiness !== undefined) on.said = { ...on.said, readiness: readinessOf(payload.value.readiness) }
           if (payload.value.capacity !== undefined) {
-            capacity = capacityOf(payload.value.capacity)
-            accountReserved = payload.value.capacity.accountReserved
-            sampledAt = performance.now()
+            on.capacity = capacityOf(payload.value.capacity)
+            on.accountReserved = payload.value.capacity.accountReserved
+            on.sampledAt = performance.now()
           }
-          renew(AGENT_WORKER_LEASE_MS)
+          heard(on)
           sendControl({
             case: 'heartbeat',
             value: create(AgentWorkerHeartbeatSchema, {
@@ -1921,7 +2025,7 @@ export const makeAgentWorkerPool = (
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
         const exit = payload.value
         // A folder kept through its stream ending, the home's process of it given: an end its worker can't confirm is
-        // that stream lost, not the run's end. An older worker says one where its lease ran out while the home slept, and
+        // that stream lost, not the run's end. A worker of version 1 says one where its lease ran out while the home slept, and
         // keeps the run going all the same: it is held here as for any stream lost, for the worker's next stream to name
         // kept, or come back without.
         if (exit.outcome === AgentRunOutcome.UNCONFIRMED && current.kept?.given !== undefined && current.phase !== 'stopping') {
@@ -2196,6 +2300,9 @@ export const makeAgentWorkerPool = (
         )
       if (!validWorkerProtocolId(placement.workspaceId, 'ws_')) return Promise.reject(new Error('The worker needs a valid workspace ID.'))
       if (options.keep === true && placement.providerId !== '') throw new Error('Only a task’s folder is kept through the home’s absence.')
+      // From version 2 a run is a task's folder, and its agents run beside it, as helpers.
+      if (known.version >= 2 && placement.providerId !== '')
+        throw new Error('This worker runs a task’s agents only as helpers in its folder.')
       if (options.requireReady === true && placement.providerId !== '') {
         const unready = unreadyOf(known.said.readiness, placement.providerId)
         if (unready !== undefined) return Promise.reject(new Error(unready))
