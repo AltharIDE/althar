@@ -408,5 +408,11 @@ export const AggregateType = Schema.Literals([
   'canvas',
   /** A task's card, as its board shows it, came out different as a change of the task was recorded (Queries' `cards`). */
   'card',
+  /** The person's preferences of agents and models: one turned off, a model's default effort (0122). */
+  'model_preference',
+  /** A preset: a built-in one tuned or reset, or one of the person's own saved, edited or removed (0122). */
+  'preset',
+  /** A device paired with the home, or revoked (0122). */
+  'client_device',
 ])
 export type AggregateType = typeof AggregateType.Type

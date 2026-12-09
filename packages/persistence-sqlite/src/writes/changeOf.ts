@@ -55,7 +55,8 @@ export const TASK_OF: Readonly<Record<AggregateType, string | null>> = {
   errand: OF_THREAD('(SELECT thread_id FROM errands WHERE id = c.aggregate_id)'),
   automation_occurrence: '(SELECT task_id FROM automation_occurrences WHERE id = c.aggregate_id)',
   // What isn't any one task's: a project, its notes, rules, automations and canvases, this device's agents, accounts,
-  // connections, skills and settings, a pull request followed for the coordinator, a command's receipt. The card a
+  // connections, skills, settings, model preferences, presets and paired devices, a pull request followed for the
+  // coordinator, a command's receipt. The card a
   // change came out as is the news itself, never a change to work it out again from.
   project: null,
   project_note: null,
@@ -70,6 +71,9 @@ export const TASK_OF: Readonly<Record<AggregateType, string | null>> = {
   connection: null,
   skill: null,
   setting: null,
+  model_preference: null,
+  preset: null,
+  client_device: null,
   card: null,
 }
 
@@ -127,6 +131,9 @@ export const THREAD_OF: Readonly<Record<AggregateType, string | null>> = {
   connection: null,
   skill: null,
   setting: null,
+  model_preference: null,
+  preset: null,
+  client_device: null,
 }
 
 /** SQL for one of the two, by the kind of the change `c`, or NULL. */

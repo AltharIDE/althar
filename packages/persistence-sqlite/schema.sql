@@ -4,7 +4,7 @@
 -- account_state: ok, warning, limited
 -- account_status_source: error, side_channel
 -- actor_kind: person, agent, system
--- aggregate_type: project, task, task_plan, run, run_attempt, workspace, workflow_execution, node, node_attempt, thread, user_input, turn_delivery, provider_session, permission_request, attention_request, decision, finding, change_set, mutation_receipt, agent_installation, account_status, thread_item, connection, external_link, policy, agent_account, issue_draft, conflict_resolution, project_note, review_draft, issue_change, automation, automation_occurrence, errand, followed_pull, skill, setting, canvas, card
+-- aggregate_type: project, task, task_plan, run, run_attempt, workspace, workflow_execution, node, node_attempt, thread, user_input, turn_delivery, provider_session, permission_request, attention_request, decision, finding, change_set, mutation_receipt, agent_installation, account_status, thread_item, connection, external_link, policy, agent_account, issue_draft, conflict_resolution, project_note, review_draft, issue_change, automation, automation_occurrence, errand, followed_pull, skill, setting, canvas, card, model_preference, preset, client_device
 -- artifact_kind: brief, message, transcript, patch, log, report, findings, summary, other, image, canvas
 -- attention_kind: permission, question, stuck, plan, graph_patch, usage_limit, review_disagreement, checkout
 -- attention_state: open, answered, expired, withdrawn
@@ -420,6 +420,15 @@ CREATE TRIGGER change_log_place AFTER INSERT ON change_log BEGIN
     INSERT INTO change_log_places (cursor, log, sequence)
       SELECT NEW.cursor, coalesce(NEW.project_id, ''), coalesce(max(sequence), 0) + 1 FROM change_log_places WHERE log = coalesce(NEW.project_id, '');
   END;
+
+CREATE TABLE change_log_causes (
+  -- The change, by its cursor in change_log.
+  cursor INTEGER PRIMARY KEY,
+  -- Who made it: the person, an agent by its actor, or Althar.
+  actor_id TEXT NOT NULL CHECK (substr(actor_id, 1, 4) = 'act_' AND length(actor_id) = 36 AND substr(actor_id, 5) NOT GLOB '*[^0-9a-f]*'),
+  -- The command that caused it, where one did.
+  command_id TEXT CHECK (substr(command_id, 1, 4) = 'cmd_' AND length(command_id) = 36 AND substr(command_id, 5) NOT GLOB '*[^0-9a-f]*')
+) STRICT;
 
 CREATE TABLE change_log_history (
   -- Changes before this one have no row of what they are of yet.
