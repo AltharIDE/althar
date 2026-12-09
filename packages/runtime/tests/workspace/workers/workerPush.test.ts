@@ -7,6 +7,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Changes } from '../../../src/workflow/changes/changes'
 import { Queries } from '../../../src/read/queries/queries'
 import { Sessions } from '../../../src/sessions/sessions'
 import { type WorkerAway, type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
@@ -194,9 +195,12 @@ describe('a task’s work pushed from its worker', () => {
       assert.include((yield* card).notHome, '[rejected]')
       // Nothing of the home's copy moved behind it.
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), pushed)
-      // The lead takes what was pushed meanwhile into its work there: it goes, and the card says nothing more of it.
+      // Try again, as the card's press asks it: refused with why while the host still refuses.
+      const changes = yield* Changes
+      assert.deepStrictEqual(said(yield* Effect.flip(changes.pushFromWorker(taskId))).slice(0, 3), ['NotHome', 'push', 'hermes-box'])
+      // The lead takes what was pushed meanwhile into its work there: tried again, it goes, and the card says nothing more of it.
       git(there, 'pull', '-q', '--no-rebase', '--no-edit', bare, branch)
-      assert.isNull(yield* fromWorker(taskId))
+      yield* changes.pushFromWorker(taskId)
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), git(there, 'rev-parse', 'HEAD'))
       assert.strictEqual(git(bare, 'rev-parse', `refs/heads/${branch}`), git(there, 'rev-parse', 'HEAD'))
       assert.isUndefined((yield* card).notHome)

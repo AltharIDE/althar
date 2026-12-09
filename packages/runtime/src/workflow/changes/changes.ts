@@ -321,6 +321,8 @@ export class Changes extends Context.Service<
       taskId: string,
       stands?: Effect.Effect<unknown, unknown>,
     ): Effect.Effect<ReadonlyArray<{ readonly branch: string; readonly remote: string }>, unknown>
+    /** Has a task's worker push its branch, and takes it into the home's copy (workerPush.ts): refused with why where it can't. */
+    pushFromWorker(taskId: string): Effect.Effect<void, unknown>
     /**
      * Asks the remote of each of a task's branches with no pull request
      * where that branch is, as the person looks at it, in the background:
@@ -1885,6 +1887,7 @@ export class Changes extends Context.Service<
         openingNext: (taskId) => Effect.sync(() => nextOpening.has(taskId)),
         opensNext: (taskId, opening) => Effect.sync(() => void (opening ? nextOpening.add(taskId) : nextOpening.delete(taskId))),
         pushBranch: (taskId, heads) => provide(locked(taskId)(Effect.andThen(homeFirst(taskId), pushBranch(taskId, heads)))),
+        pushFromWorker: (taskId) => provide(locked(taskId)(homeFirst(taskId))),
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),
