@@ -264,7 +264,7 @@ describe('the client', () => {
       },
       // Each watch hears the home's log's next change, and ends.
       WatchFrom: ({ positions }) => {
-        const at = positions.find((place) => place.log === home)?.sequence
+        const at = positions.logs.find((place) => place.log === home)?.sequence
         watches.push(at)
         return Stream.make({
           _tag: 'Changed' as const,
@@ -292,7 +292,7 @@ describe('the client', () => {
     let listening = 0
     const unwatch = client.watch(
       (event) => heard.push(event),
-      [{ homeId: home, log: home, sequence: 10, checkpoint: '1'.repeat(32) }],
+      { homeId: home, logs: [{ log: home, sequence: 10, checkpoint: '1'.repeat(32) }] },
       () => {
         listening += 1
       },
@@ -304,6 +304,49 @@ describe('the client', () => {
     unwatch()
     expect(watches.slice(0, 2)).toEqual([10, 11])
     expect(heard[0]?._tag === 'Changed' && heard[0].sequence).toBe(11)
+    await client.close()
+  })
+
+  it('reads where each log stands afresh when the runtime refuses the watch whole, reads everything again, and goes on from there', async () => {
+    const home = `home_${'1'.repeat(32)}`
+    const fresh = { homeId: home, logs: [{ log: home, sequence: 20, checkpoint: '2'.repeat(32) }] }
+    const watches: Array<number | undefined> = []
+    const said: Array<string> = []
+    const client = await standIn({
+      GetConnectionInfo: () =>
+        Effect.sync(() => {
+          said.push('read')
+          return {
+            identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' as const },
+            hostDeviceId: `dev_${'3'.repeat(32)}`,
+            apiVersion: API_VERSION,
+            appVersion: 'fixture',
+            positions: fresh,
+          }
+        }),
+      // Places of a store replaced under the window are refused whole; the home's own go on.
+      WatchFrom: ({ positions }) => {
+        const at = positions.logs.find((place) => place.log === home)?.sequence
+        watches.push(at)
+        return at === 20 ? Stream.never : Stream.fail(new ApiError({ reason: 'SnapshotRequired', message: 'Read again.' }))
+      },
+    })
+    const unwatch = client.watch(
+      () => {},
+      { homeId: home, logs: [{ log: home, sequence: 10, checkpoint: '1'.repeat(32) }] },
+      undefined,
+      () => said.push('reset'),
+    )
+    await waitFor(
+      async () => watches.length,
+      (seen) => seen >= 2,
+    )
+    unwatch()
+    // Where each log stands is read before everything is, so a change between is heard.
+    expect([watches.slice(0, 2), said]).toEqual([
+      [10, 20],
+      ['read', 'reset'],
+    ])
     await client.close()
   })
 
@@ -360,7 +403,7 @@ describe('the client', () => {
       hostDeviceId: identity.deviceId,
       apiVersion: API_VERSION,
       appVersion: 'fixture',
-      positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
+      positions: { homeId: identity.homeId, logs: [{ log: identity.homeId, sequence: 0, checkpoint: null }] },
     }
     const machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
     const heard: Array<string> = []
@@ -620,7 +663,7 @@ describe('the client’s calls', () => {
       offset,
     })
     const home = `home_${'1'.repeat(32)}`
-    const at = { homeId: home, log: home, sequence: 0, checkpoint: null }
+    const at = { homeId: home, logs: [{ log: home, sequence: 0, checkpoint: null }] }
     const changed = {
       _tag: 'Changed' as const,
       cursor: 9,
@@ -639,7 +682,7 @@ describe('the client’s calls', () => {
         hostDeviceId: `dev_${'3'.repeat(32)}`,
         apiVersion: API_VERSION,
         appVersion: 'fixture',
-        positions: [at],
+        positions: at,
       },
       WatchFrom: () =>
         Stream.make(
@@ -662,7 +705,7 @@ describe('the client’s calls', () => {
     unwatch()
     expect(sent.slice(0, 2)).toEqual([
       ['GetConnectionInfo', {}],
-      ['WatchFrom', { positions: [at], deltas: true }],
+      ['WatchFrom', { positions: at, deltas: true }],
     ])
     expect(heard.slice(0, 5)).toEqual(
       [

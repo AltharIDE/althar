@@ -5,10 +5,15 @@ that are numbers: 0.1, 0.2, 0.3, 0.5 and 0.7. Also the desktop's part of
 [the sync plan's 0.1](../plans/sync.md#phase-0-measure-one-rule-the-phone-resumes).
 0.4 is a census, in [What spans projects](what-spans-projects.md).
 
-Everything ran on 8 and 9 December 2026, on althar at `f9f55da9` with this note's
-harness on top. The machine was a Linux container with 4 cores, 15 GB of
-memory, Node 22.23.5 and git 2.43.0. Measurements ran one at a time, with
-nothing else at work.
+Everything ran on 8 and 9 December 2026, on a Linux container with 4
+cores, 15 GB of memory, Node 22.23.5 and git 2.43.0, one measurement at a
+time. The first pass ran on althar at `f9f55da9` with this note's harness
+on top, with nothing else at work. The second, after its review, reran
+0.1, 0.3's count, 0.7 and sync 0.1 at `a63625e0`, while another helper
+built step 1.1 in the same tree and ran its tests: its runs waited for
+the machine to be quiet and took a part again where something else ran
+during it, as each section says, and its runtime had 1.1's work in
+progress.
 
 ## In short
 
@@ -33,14 +38,15 @@ nothing else at work.
   the runtime runs about 0.34 a tool call of each of a look's commands.
 - **0.5 A project in memory.** 7,920 to 8,984 objects: 2.7 to 3.3 MB of
   JSON, 4.6 to 5.5 MB of heap, with 11 or 163 tasks open. Items are 84 to
-  87% of it; tasks and cards are 0.3 to 0.5 MB. Objects load in 22 to 27
-  ms; today's queries take 5 to 27 s for the same.
-- **0.7 A team's size.** On 4 cores, with the scripted agents on the
-  runtime's own thread, today's runtime breaks the budgets at 8 agents,
-  and past 80 it makes no more progress, at about 200 commits a second,
-  on one project or ten. The writer isn't the limit. How much of the
-  rest is the windows' reads and cards worked out again, and how much
-  the agents' own work on the same thread, is for the rerun to price.
+  87% of it; tasks and cards are 0.3 to 0.5 MB. Objects load in 22 to 26
+  ms; today's queries take 5 to 24 s for the same.
+- **0.7 A team's size.** On 4 cores, today's runtime misses the budgets
+  at 8 agents, and past 80 it makes no more progress, at 140 to 210
+  commits a second, on one project or ten. With the windows still, the
+  loop and the calls are the same, and the scripted agents' own loop
+  takes about 5% of a core: the cost is the runtime's own work on each
+  change, cards worked out again above all. The writer isn't the limit,
+  and nothing measured says the language is.
 - **Sync 0.1.** A change reaches a window in about 25 ms. A screen shows
   it 0.1 to 6 s later, as it reads the screen again. Each window is sent
   about 2.3 MB a minute of the feed, and each window up to 4 adds 3.4 s
@@ -515,15 +521,15 @@ task.
 
 | Load | Time |
 |---|---:|
-| Through today's queries | 27.0 s |
-| of it, the cards | 6.5 s |
-| of it, every thread's items | 20.5 s, the coordinator's 7.4 s of it |
-| From the table of objects, decoded | 27 ms (24 to 36) |
-| The table on disk | 5.4 MB |
+| Through today's queries | 23.7 s |
+| of it, the cards | 4.5 s |
+| of it, every thread's items | 19.2 s, the coordinator's 6.2 s of it |
+| From the table of objects, decoded | 26 ms (25 to 28) |
+| The table on disk | 5.3 MB |
 
-Another helper's test run was on the machine for about the last ten
-seconds before this was weighed, so the read through today's queries may
-be a little long.
+These are from the second of two runs, which nothing else on the machine
+overlapped; the first, which another helper's tests did, took 27.0 s and
+27 ms, with the same objects.
 
 **Before the recount,** each coordinator `task` item held its whole card.
 The figures were then 7,944 objects and 3.03 MB of JSON for the run's
@@ -544,7 +550,7 @@ table of objects.
   with 163 open, against 527 B with 11: an open card carries its change,
   its checks and its places.
 - **Loading objects is two to three orders of magnitude faster than
-  reading through today's queries:** 22 ms to 5.1 s, and 27 ms to 27 s
+  reading through today's queries:** 22 ms to 5.1 s, and 26 ms to 24 s
   for the larger project. The queries work every card out again, with
   its git look, and read every thread page by page.
 
@@ -575,39 +581,53 @@ about 8 minutes. The places were lifted to 170 (`ALTHAR_PLACES`).
 The budgets (`tests/real/budgets.ts`): a call's p95 within 100 ms, the
 event loop's p99 within 50 ms and its longest within 100 ms.
 
+Each step was held twice: with the windows following the feed and
+reading their screens again, and then, as `ramp-<n>-still`, with the
+windows still: they heard the feed but read nothing again for it. Each
+step waited until nothing else was at work on the machine, and was taken
+again, up to three times, where something was (`ALTHAR_RAMP_QUIET`);
+every step below ran alone. The runtime was the tree as it then stood,
+with step 1.1's log places in progress.
+
 The scripted agents use the in-process transport (`InProcess`): their
-timers, their streamed chunks and the writes they cause run on the
-runtime's own event loop, the one measured. Real agents run in processes
-of their own, and only their writes would land there. So the loop's and
-the calls' figures below are of the runtime and its agents together.
+timers and the chunks they stream run on the runtime's own event loop,
+the one measured. What they cost by themselves was measured apart, with
+the storm's loop alone (`storm.ts`'s turn, writing to a stream that is
+read and dropped, in a process of its own): 62 agents streaming 4,100 chunks a second took 4.8% of a core,
+about 12 µs a chunk, and 8 agents 3%. What the runtime does with what
+they stream is the rest, and real agents would ask it of the runtime as
+well, through a process's pipe rather than in memory, but more slowly
+than these.
 
-"A change heard" and "Projects shown" are the first window's; the
-second's were within about 10% at the median. "Coordinator shown" and
-"Projects shown" include changes carried from the step before (see
-[Sync 0.1](#sync-01-the-desktops-part)), which is why they pass a step's
-30 seconds.
+"A change heard" is the first window's; the second's was within about
+10% at the median. A screen's "shown" counts only changes heard in its
+step.
 
-**One project, 163 open tasks:**
+**One project, 163 open tasks** (windows following; still, below each):
 
 | Agents given work | In a turn | Loop: median / p99 / longest | Rename: median / p95 | Commits a second | Change rows a second | A change heard: median / p95 |
 |---:|---:|---|---|---:|---:|---|
-| 8 | 6.9 | 20 / 109 / 223 ms | 22 / 180 ms | 70 | 64 | 38 / 154 ms |
-| 40 | 29 | 31 / 231 / 592 ms | 87 / 618 ms | 147 | 146 | 128 / 538 ms |
-| 80 | 58 | 45 / 394 / 935 ms | 331 / 909 ms | 182 | 176 | 193 / 996 ms |
-| 160 | 70 | 63 / 391 / 596 ms | 457 / 1,464 ms | 202 | 235 | 424 / 1,204 ms |
+| 8 | 7.0 | 20 / 91 / 242 ms | 29 / 139 ms | 70 | 64 | 39 / 141 ms |
+| 8, still | 7.2 | 23 / 105 / 231 ms | 33 / 280 ms | 63 | 58 | 50 / 173 ms |
+| 40 | 33 | 34 / 244 / 466 ms | 73 / 443 ms | 146 | 141 | 120 / 508 ms |
+| 40, still | 29 | 35 / 292 / 446 ms | 151 / 561 ms | 126 | 125 | 117 / 593 ms |
+| 80 | 53 | 46 / 396 / 624 ms | 339 / 829 ms | 174 | 173 | 194 / 940 ms |
+| 80, still | 55 | 57 / 306 / 472 ms | 270 / 1,035 ms | 159 | 166 | 263 / 662 ms |
+| 160 | 80 | 84 / 476 / 613 ms | 468 / 1,169 ms | 182 | 204 | 458 / 1,158 ms |
+| 160, still | 66 | 92 / 670 / 919 ms | 645 / 1,264 ms | 163 | 190 | 555 / 1,154 ms |
 
-| Agents given work | Commits per agent in a turn, a minute | Rows per agent, a minute | Cards worked out a second | Coordinator shown, median | Projects shown, median |
-|---:|---:|---:|---:|---:|---:|
-| 8 | 613 | 561 | 28 | 2.7 s | 0.24 s |
-| 40 | 304 | 302 | 17 | 14.5 s | 2.2 s |
-| 80 | 190 | 183 | 7 | 42 s | 9.2 s |
-| 160 | 173 | 202 | 11 | 83 s | 20 s |
+| Agents given work | Commits per agent in a turn, a minute | Cards worked out a second | Coordinator shown, median |
+|---:|---:|---:|---:|
+| 8 | 603 | 29 | 3.1 s |
+| 40 | 263 | 14 | 4.6 s |
+| 80 | 197 | 9 | 21 s, of 2 |
+| 160 | 136 | 4.5 | none in the step |
 
-The board and the home never answered a window within a 30-second step,
-at any step. An earlier run timed the board from the test as well, with
-steps of 8, 20, 40, 80 and 160. Each board read held its step until it
-answered, so the steps ran 74, 191 and 509 seconds, and the container
-restarted during the fourth. It found:
+The board, the home and the projects never answered a window within a
+step on this project. An earlier run timed the board from the test as
+well, with steps of 8, 20, 40, 80 and 160. Each board read held its step
+until it answered, so the steps ran 74, 191 and 509 seconds, and the
+container restarted during the fourth. It found:
 
 | Agents at work | A board read | A task opened again |
 |---:|---:|---:|
@@ -624,50 +644,66 @@ project 19 open):
 
 | Agents given work | In a turn | Loop: median / p99 / longest | Rename: median / p95 | Commits a second | Change rows a second | A change heard: median / p95 |
 |---:|---:|---|---|---:|---:|---|
-| 8 | 6.9 | 21 / 114 / 210 ms | 34 / 312 ms | 65 | 58 | 41 / 199 ms |
-| 40 | 31 | 36 / 237 / 329 ms | 98 / 738 ms | 135 | 129 | 108 / 547 ms |
-| 80 | 54 | 54 / 358 / 821 ms | 235 / 539 ms | 171 | 174 | 244 / 724 ms |
-| 160 | 62 | 79 / 491 / 734 ms | 473 / 1,337 ms | 161 | 189 | 423 / 1,185 ms |
+| 8 | 6.9 | 21 / 96 / 148 ms | 34 / 153 ms | 68 | 62 | 41 / 155 ms |
+| 8, still | 7.0 | 19 / 95 / 138 ms | 39 / 164 ms | 64 | 53 | 39 / 162 ms |
+| 40 | 30 | 30 / 312 / 613 ms | 111 / 669 ms | 132 | 124 | 103 / 655 ms |
+| 40, still | 28 | 43 / 316 / 551 ms | 127 / 548 ms | 117 | 113 | 163 / 572 ms |
+| 80 | 54 | 67 / 340 / 363 ms | 313 / 1,092 ms | 142 | 146 | 224 / 834 ms |
+| 80, still | 52 | 60 / 335 / 403 ms | 294 / 842 ms | 149 | 158 | 320 / 775 ms |
+| 160 | 64 | 96 / 354 / 446 ms | 354 / 636 ms | 165 | 187 | 498 / 933 ms |
+| 160, still | 93 | 86 / 380 / 472 ms | 511 / 815 ms | 211 | 224 | 418 / 786 ms |
 
-The first project's board answered its window in 22 s at 8 agents and 37
-s at 40, then not within a step. The home, which holds every project's
-open cards, took 2.8 s with nothing at work, and never answered under
-load.
+Its first project's coordinator was shown in 3.7, 5.0 and 25 s at 8, 40
+and 80 agents, the projects in 0.47, 0.72, 3.3 and 14 s, and its board in
+21 s at 8 and 19 s at 40, then not within a step. The home, which holds
+every project's open cards, took 2.8 s with nothing at work, and never
+answered under load.
+
+The first pass, before the windows could be still and the steps wait for
+quiet, found the same within the runs' spread: a loop p99 of 109 to 491
+ms, and about 200 commits a second at 160.
 
 **What it says:**
 
-- **As measured, 160 agents on 4 cores miss every budget, on one project
-  or across ten,** and so do 8: the loop's p99 is 109 to 114 ms and a
-  rename's p95 180 to 312 ms at 8. With the project of 15 open tasks it
-  was 70 ms and 109 ms (sync 0.1). The agents' own work is on the measured
-  loop, so this is an upper bound on what the runtime alone would show.
-- **It slows rather than fails.** Past about 80 agents it makes no more
-  progress: about 200 commits and 235 change rows a second in all. Of 160
-  agents given work, 62 to 70 are in a turn at once; each makes about a
-  quarter of what it made at 8.
-- **The store isn't the limit.** 200 commits a second is a twentieth of
-  what one writer commits through the store (0.1). The time goes to the
-  runtime's one thread: working cards out again, with their git looks,
-  the windows' reads, which wait for a store reader, and the scripted
-  agents' own timers and chunks, which share it. This run can't say how
-  it divides among them (the runtime
-  logged "A read waited for room on a store reader" 48 times on one
-  project and 47 across ten).
+- **The windows' reads aren't what breaks the budgets.** With the windows
+  still, each step's loop and rename are the same as with them following,
+  within the spread between runs: at 8 agents a loop p99 of 95 to 105 ms
+  still against 91 to 96 following, at 160 380 to 670 against 354 to 476.
+  Two windows and the edge reading their screens again add little to what
+  the runtime does by itself.
+- **Nor are the scripted agents.** Their own loop takes about 5% of a
+  core at 62 agents in a turn. The rest is the runtime's own work on what
+  they stream: each chunk recorded and committed, its change noted and
+  sent on the feed, and every change that touches a card working it out
+  again (`cardWatcher.ts`), with its store reads waiting for a reader (the
+  runtime logged "A read waited for room on a store reader" 132 times on
+  one project and 123 across ten). At 160 agents across ten projects,
+  cards being worked out again held 75 to 95 seconds a second of the
+  runtime's time, summed with their waits.
+- **So today's runtime misses the budgets at 8 agents, by itself:** the
+  loop's p99 is 91 to 105 ms against 50, and a rename's p95 139 to 280 ms
+  against 100. Past about 80 agents it makes no more progress: 140 to 210
+  commits and about 200 change rows a second in all, with 64 to 93 of 160
+  agents in a turn, each making about a quarter of what it made at 8.
+- **The store isn't the limit.** 200 commits a second is about a thirtieth
+  of what one writer commits through the store, idle (0.1), and a ninth
+  with the disk and the cores busy.
 - **Open cards are what costs most.** A board of 163 open cards takes
   3.8 s with nothing at work and over a minute with 8 agents; one of 15
   takes 0.37 s. Spreading the agents across ten projects didn't help: the
   home holds every project's cards, and the runtime's thread is shared.
-- **Hence, for the plan:** the measures point at the reads, not at the
-  writer. Objects kept on the log (1.2), which a window reads rather than
-  working cards out again, remove the largest cost. Moving git off the
-  runtime's thread and streams to the live lane come next: `thread_item`
-  rows are 58 to 78% of the change log at every step. A Rust writer would
-  speed what isn't the bottleneck. Whether a runtime then holds 160 is for
-  0.7 to measure again after 1.2.
-- **The agents' share is to be priced.** A rerun is to hold each step a
-  second time with the windows still (`ALTHAR_RAMP_STILL`), with the
-  agents and the feed alone on the loop; what the windows add is the
-  difference.
+- **What it says of a runtime in TypeScript holding a team:** the cost
+  measured is work per change, done on the one thread, much of it again
+  for each change: cards worked out again and their reads. What a change
+  must cost, a commit through the store, is about 100 µs: at 200 changes
+  a second, 2% of the thread. Objects kept on the log (1.2), each worked
+  out once as its change is made and read rather than worked out again,
+  remove the largest part; git off the runtime's thread and streams on
+  the live lane come next, as `thread_item` rows are 59 to 79% of the
+  change log at every step. Nothing here says the language is the limit,
+  nor that a Rust writer would help: it would speed what isn't the
+  bottleneck. Whether a runtime then holds 160 is for 0.7 to measure
+  again after 1.2.
 
 **Commands:**
 
@@ -682,9 +718,11 @@ cd packages/runtime && ALTHAR_AGENTS=160 ALTHAR_PLACES=170 ALTHAR_PROJECTS=1 \
 And the same with `ALTHAR_PROJECTS=10`. Each took about 13 minutes, 8 of
 them seeding. Each step's figures are also written to the log as it ends.
 `ALTHAR_RAMP_STILL=1` holds each step again with the windows still, as
-`ramp-<n>-still`: they hear the feed but read no screen again, so the step
-costs what the agents and the feed cost. `ALTHAR_OBJECTS=1` weighs the
-project as well.
+`ramp-<n>-still`: they hear the feed but read no screen again.
+`ALTHAR_RAMP_QUIET` names a command run with `wait` before each step and
+`since <ms>` after it, which fails where something else was at work, and
+the step is taken again. `ALTHAR_OBJECTS=1` weighs the project as well.
+The pass-2 runs gave all three, and took 20 to 22 minutes each.
 
 **Not measured, or lowered:** a million changes (100,000 here); a phase
 with the presses and the machine busy as well (left out, as every read
@@ -786,11 +824,12 @@ window, whose renderer also has to draw; windows on other machines.
 
 ## What is left
 
-- **Reruns that time things**, on a quiet machine: 0.1's SQLite alone
-  without the exclusive lock, beside a reader; 0.3's count of the time,
-  by the reading fiber's span; and 0.7, both ways, with each step held
-  again with the windows still, and the larger project weighed again as
-  0.5 now holds it.
+- **0.7 after 1.2,** with cards kept as objects on the log, to see
+  whether a runtime then holds 160 agents; and with the agents in
+  processes of their own, and models' pace rather than the storm's.
+- **A machine of its own.** This container is shared, and its figures
+  move by a quarter between runs a few minutes apart; the commits bench
+  in particular is worth running on a Mac, with `fullfsync`.
 - **Nothing countable over the tree came out of Phase 0,** so
   `.github/measures.json` gains no count from it. The feed's hand-kept
   sets of what each screen follows (`feed.ts`) become one in the sync

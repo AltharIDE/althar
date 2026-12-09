@@ -322,10 +322,17 @@ projects as listed, plan usage and this device. Once there are many people,
 the person's own things on it (preferences, devices, agents' accounts) move
 to the person, as Phase 3.1 decides.
 
-**`project` goes on both.** Its changes go on the project's own log, as now.
-But a client learns that a project exists, was renamed or was removed before
-it subscribes to it. So a project's creation, name, ink, archiving and
-removal go on the workspace's log as well.
+**`project` goes on its own log alone.** Its changes go on the project's own
+log, as now, and on no other: a change is on one log. A client still learns
+that a project exists, was renamed or was archived without a second copy. A
+project made while it watches comes from its log's start, and one made before,
+which it holds no place in, it is told to read (`SnapshotRequired`, `unheld`).
+A rename or an archive comes on the project's log, which a client that lists
+the project holds a place in: a read says the places of the projects archived
+after it too, so the client hears the archive. (The first build of 1.1 put a
+project's own changes on the workspace's log as well; the review of it took
+that out, as the copy cost a second place for every project's change and the
+clients had to pass it over.)
 
 **The migration.** The rows of `change_log` and `record_events` with a null
 `project_id` (the kinds above, and `agent_installation` from before) go on

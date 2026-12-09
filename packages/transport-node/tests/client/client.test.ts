@@ -24,7 +24,7 @@ const info: ConnectionInfo = {
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'test',
-  positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
+  positions: { homeId, logs: [{ log: homeId, sequence: 0, checkpoint: null }] },
 }
 const Mini = RpcGroup.make(Rpc.make('GetConnectionInfo', { payload: {}, success: ConnectionInfo, error: ApiError }))
 const mini = (port: Parameters<typeof serverProtocol>[0], value = info) =>
@@ -166,7 +166,7 @@ describe('client connection boundaries', () => {
           [{ identity: { ...identity, deviceId: `dev_${'5'.repeat(32)}` } }, 'AuthenticationFailed'],
           [{ identity: { ...identity, role: 'paired_device' as const } }, 'AuthenticationFailed'],
           [{ apiVersion: API_VERSION + 1 }, 'ApiVersionMismatch'],
-          [{ positions: [{ homeId: `home_${'5'.repeat(32)}`, log: homeId, sequence: 0, checkpoint: null }] }, 'HomeMismatch'],
+          [{ positions: { homeId: `home_${'5'.repeat(32)}`, logs: [{ log: homeId, sequence: 0, checkpoint: null }] } }, 'HomeMismatch'],
         ] as const) {
           const at = yield* pair()
           yield* Effect.forkScoped(mini(emitterPort(at.channel.port1), { ...info, ...change }))

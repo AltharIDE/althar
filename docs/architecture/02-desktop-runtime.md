@@ -484,18 +484,20 @@ old writers and invalidate outstanding client command retries before serving
 the restored home. Feed checkpoints detect projection divergence; they do not
 make an external push or deployment transactional with SQLite.
 
-The change log is read in logs: the home's own, for what is of no project,
-and each project's, a project's own change on both. Snapshots carry
-`positions`, a place in each log the client may see: home, log, how many of
-its changes came by then, and a random persistent checkpoint for the last of
-them. Clients save the places and use `WatchFrom`, advancing each with the
-`Changed` events of its log; a project made since the client's place in the
-home's log comes from its start. A log that can't be resumed (a place ahead of
-it or of no log here, a checkpoint mismatch, missing retained history, a log
-that moved under the watch, or one the client held no place in) comes as a
-`SnapshotRequired` event for that log alone, with where the watch goes on:
-discard what was read of it and read it again, while the other logs stream on.
-Places of another home refuse the watch whole. Place zero has a null
+The change log is read in logs: each project's, which holds every change of
+the project, its own too, and the home's own, for what is of no project; a
+change is on one. The snapshots a client watches from (the projects, the home,
+a thread from its latest, the connection's info) carry `positions`: the home,
+and a place in each log the client may see, the log, how many of its changes
+came by then, and a random persistent checkpoint for the last of them. Clients
+save the places and use `WatchFrom`, advancing each with the `Changed` events
+of its log; a log that begins while they watch, a project made meanwhile,
+comes from its start. A log that can't be resumed (a place ahead of it or of
+no log here, missing retained history, a checkpoint mismatch, a log that moved
+under the watch, or one with changes the client held no place in, whenever it
+began) comes as a `SnapshotRequired` event for that log alone, with where the
+watch goes on: discard what was read of it and read it again, while the other
+logs stream on. Places of another home refuse the watch whole. Place zero has a null
 checkpoint. The checkpoint detects divergent regrowth after restoring a backup
 even if numbers are reused. Transient token and attention events are not
 replayed; asks remain in snapshots and threads. `Watch` starts from now; the

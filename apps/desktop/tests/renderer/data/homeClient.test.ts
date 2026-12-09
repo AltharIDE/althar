@@ -31,11 +31,11 @@ const info: ConnectionInfo = {
   hostDeviceId: identity.deviceId,
   apiVersion: API_VERSION,
   appVersion: 'fixture',
-  positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
+  positions: { homeId: identity.homeId, logs: [{ log: identity.homeId, sequence: 0, checkpoint: null }] },
 }
-/** Another home's place in its own log. */
+/** Another home's places, in its own log. */
 const elsewhere = `home_${'4'.repeat(32)}`
-const otherPlace = { homeId: elsewhere, log: elsewhere, sequence: 0, checkpoint: null }
+const otherPlaces = { homeId: elsewhere, logs: [{ log: elsewhere, sequence: 0, checkpoint: null }] }
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -76,7 +76,7 @@ it('checks remote identity before exposing the client and refuses person-only me
       detail: 'Answer',
     })
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
-    expect(() => client.watch(() => {}, [otherPlace])).toThrow('another home')
+    expect(() => client.watch(() => {}, otherPlaces)).toThrow('another home')
   } finally {
     await client.close()
   }
@@ -88,7 +88,9 @@ it('fails closed for a changed home, actor, device, authority, API or checked po
     { ...info, identity: { ...identity, deviceId: `dev_${'4'.repeat(32)}` } },
     { ...info, identity: { ...identity, role: 'window' as const } },
     { ...info, apiVersion: API_VERSION + 1 },
-    { ...info, positions: [...info.positions, otherPlace] },
+    { ...info, positions: otherPlaces },
+    // A place no log can have: a change's, with no checkpoint.
+    { ...info, positions: { ...info.positions, logs: [{ log: identity.homeId, sequence: 1, checkpoint: null }] } },
   ]) {
     const at = await server(reply)
     await expect(connect(at.port, identity)).rejects.toBeDefined()

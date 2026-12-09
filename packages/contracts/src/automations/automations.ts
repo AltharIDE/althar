@@ -1,5 +1,4 @@
 import { Schema } from 'effect'
-import { FeedPositions } from '../homes/identities'
 
 import { HeardSchedule, Schedule } from './schedules'
 
@@ -136,7 +135,6 @@ export type HeardAutomationSummary = typeof HeardAutomationSummary.Type
 /** A project's automations, for the Automations tab. */
 export const AutomationsSnapshot = Schema.Struct({
   cursor: Schema.Int,
-  positions: Schema.optional(FeedPositions),
   automations: Schema.Array(HeardAutomationSummary),
   /** The person paused every automation: none starts until they resume them. */
   allPaused: Schema.Boolean,
@@ -165,7 +163,6 @@ export type HeardAutomationView = typeof HeardAutomationView.Type
 
 export const AutomationSnapshot = Schema.Struct({
   cursor: Schema.Int,
-  positions: Schema.optional(FeedPositions),
   automation: HeardAutomationView,
 })
 export type AutomationSnapshot = typeof AutomationSnapshot.Type

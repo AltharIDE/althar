@@ -19,7 +19,7 @@ const info: ConnectionInfo = {
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'older',
-  positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
+  positions: { homeId, logs: [{ log: homeId, sequence: 0, checkpoint: null }] },
 }
 /** An older home, simulated by one that has only the call that says what it has. */
 const Older = RpcGroup.make(Rpc.make('GetConnectionInfo', { payload: {}, success: ConnectionInfo, error: ApiError }))

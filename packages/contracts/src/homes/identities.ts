@@ -55,10 +55,9 @@ export const ClientPage = Schema.Struct({ clients: Schema.Array(RegisteredClient
 export type ClientPage = typeof ClientPage.Type
 
 /**
- * One of a home's logs of changes, by whose it is: a project's, by the project's id, or the home's own, by the home's,
- * which holds what is of no project and each project's own changes too (made, renamed, inked, removed, brought back),
- * so a client learns of a project there. A newer home may keep logs of other kinds: a client keeps its place in one as
- * in any other.
+ * One of a home's logs of changes, by whose it is: a project's, by the project's id, which holds every change of the
+ * project, its own too (made, renamed, inked, archived, brought back); or the home's own, by the home's, which holds
+ * what is of no project. A newer home may keep logs of other kinds: a client keeps its place in one as in any other.
  */
 export const FeedLog = Schema.String.check(Schema.isPattern(/^[a-z]+_[0-9a-f]{32}$/))
 export type FeedLog = typeof FeedLog.Type
@@ -68,11 +67,9 @@ export const FeedCheckpoint = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32
 
 /**
  * A place in one of a home's logs, where a client watches it again from: it keeps one for each log it holds. It
- * belongs to one home, and to the log's history as the client saw it: a place from another database must never
- * silently skip changes.
+ * belongs to the log's history as the client saw it: a place from another database must never silently skip changes.
  */
 export const FeedPosition = Schema.Struct({
-  homeId: HomeId,
   log: FeedLog,
   /** How many of the log's changes are at or before it: 0 before its first. */
   sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
@@ -82,10 +79,11 @@ export const FeedPosition = Schema.Struct({
 export type FeedPosition = typeof FeedPosition.Type
 
 /**
- * Where each log a connection may see stands: the home's own and every project's not removed, one place each. A read
- * says them as it read, so a client that watches from them misses nothing after it.
+ * Where each log a connection may see stands, in one home: the home's own and every project's not archived, a place
+ * in each, and one archived since the read, so a client hears it go. A read a client watches from says them as it
+ * read (`GetConnectionInfo`, `ListProjects`, `GetHome`, `GetThread`), so the watch misses nothing after it.
  */
-export const FeedPositions = Schema.Array(FeedPosition)
+export const FeedPositions = Schema.Struct({ homeId: HomeId, logs: Schema.Array(FeedPosition) })
 export type FeedPositions = typeof FeedPositions.Type
 
 export const ClientChallenge = Schema.Struct({

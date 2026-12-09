@@ -1,6 +1,5 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPositions } from '../homes/identities'
 import { KnownArray } from '../versions/open'
 import { call, ClientAuthority, command } from './rpc'
 import { BoardCall, BoardTask, CheckoutAsk, Cursor, TaskSummary, WorksIn } from './shared'
@@ -16,7 +15,7 @@ export const MoveOutcome = Schema.Union([
 ])
 export type MoveOutcome = typeof MoveOutcome.Type
 
-export const TaskList = Schema.Struct({ cursor: Cursor, positions: Schema.optional(FeedPositions), tasks: Schema.Array(TaskSummary) })
+export const TaskList = Schema.Struct({ cursor: Cursor, tasks: Schema.Array(TaskSummary) })
 export type TaskList = typeof TaskList.Type
 
 /** What a press that settled a card in Needs you did (DEV-173). */
@@ -42,7 +41,6 @@ export type PlaceOutcome = typeof PlaceOutcome.Type
  */
 export const BoardSnapshot = Schema.Struct({
   cursor: Cursor,
-  positions: Schema.optional(FeedPositions),
   tasks: Schema.Array(BoardTask),
   calls: KnownArray('kind', [BoardCall]),
   /** How many tasks the project has settled (done or abandoned), in all: `tasks` holds only the most recent of them. */

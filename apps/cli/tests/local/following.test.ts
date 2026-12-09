@@ -24,11 +24,12 @@ const HOME = `home_${'1'.repeat(32)}`
 const PROJECT = `proj_${'2'.repeat(32)}`
 /** A place in a log: the home's own, unless another is named. */
 const place = (sequence: number, log = HOME): FeedPosition => ({
-  homeId: HOME,
   log,
   sequence,
   checkpoint: sequence === 0 ? null : String(sequence % 10).repeat(32),
 })
+/** The home's places, as a read says them. */
+const positions = (...logs: ReadonlyArray<FeedPosition>): FeedPositions => ({ homeId: HOME, logs })
 /** The change at a place in a log, of a thread. */
 const changed = (sequence: number, threadId: string | null = 't', log = HOME) =>
   ({
@@ -371,11 +372,11 @@ describe('following the thread', () => {
           Stream.concat(Stream.make(streaming('m', 'Hi'), changed(6)), Stream.never),
         ]
         const watch = (from: FeedPositions) => {
-          since.push(from.find((at) => at.log === HOME)?.sequence)
+          since.push(from.logs.find((at) => at.log === HOME)?.sequence)
           return runs[since.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, [place(3)], 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(3)), 't', (step) => steps.push(step), messageOf, {
             first: Duration.millis(1),
             most: Duration.millis(2),
             steady: Duration.seconds(30),
@@ -405,7 +406,9 @@ describe('following the thread', () => {
         const watched: Array<FeedPositions> = []
         const steps: Array<Step> = []
         const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
-        // The project's log is read again from its ninth change; then the home's goes on past its next, and the watch breaks.
+        // The project's log is read again from its ninth change; then the home's goes on past its next; an archived
+        // project's log, which it holds no place in, begins where it is heard; and the watch breaks.
+        const archived = `proj_${'3'.repeat(32)}`
         const runs: ReadonlyArray<Stream.Stream<HeardEvent, ApiError>> = [
           Stream.concat(
             Stream.make(
@@ -413,6 +416,7 @@ describe('following the thread', () => {
               changed(4, 'other'),
               changed(7, 'other'),
               changed(10, 'other', PROJECT),
+              changed(6, 'other', archived),
             ),
             Stream.fail(gone),
           ),
@@ -422,7 +426,7 @@ describe('following the thread', () => {
           return runs[watched.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, [place(3), place(2, PROJECT)], 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(3), place(2, PROJECT)), 't', (step) => steps.push(step), messageOf, {
             first: Duration.millis(1),
             most: Duration.millis(2),
             steady: Duration.seconds(30),
@@ -433,9 +437,13 @@ describe('following the thread', () => {
           (count) => count === 2,
           'the watch to start again',
         )
-        // Read again for each, not for another thread's change that follows its last.
-        assert.deepStrictEqual(steps.slice(0, 2), [{ _tag: 'Changed' }, { _tag: 'Changed' }])
-        assert.deepStrictEqual(watched[1], [place(7), place(10, PROJECT)])
+        // Read again for each, not for another thread's change that follows its last, nor for the archived project's.
+        assert.deepStrictEqual(steps.slice(0, 3), [
+          { _tag: 'Changed' },
+          { _tag: 'Changed' },
+          { _tag: 'Said', text: '! The watch of the thread stopped (ConnectionClosed: The home went.); watching it again.' },
+        ])
+        assert.deepStrictEqual(watched[1], positions(place(7), place(10, PROJECT), place(6, archived)))
       }),
     ),
   )
@@ -450,7 +458,7 @@ describe('following the thread', () => {
           return Stream.fail(gone)
         }
         yield* Effect.forkScoped(
-          watching(watch, [place(0)], 't', () => undefined, messageOf, {
+          watching(watch, positions(place(0)), 't', () => undefined, messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -482,7 +490,7 @@ describe('following the thread', () => {
           return Stream.concat(Stream.make(drafting), Stream.fail(gone))
         }
         yield* Effect.forkScoped(
-          watching(watch, [place(0)], 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(0)), 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -510,7 +518,7 @@ describe('following the thread', () => {
           return watched === 1 ? Stream.fail(gone) : Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, [place(0)], 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(0)), 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),

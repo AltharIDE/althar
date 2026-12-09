@@ -112,9 +112,9 @@ export const localSession = (
     // thread was read, so the printer misses nothing: each change since is heard, and a message that streams comes whole
     // the first time a watch hears it.
     const tell = yield* inOrder(out, api.GetThread({ threadId, limit: 100 }), write, messageOf)
-    yield* Effect.forkScoped(
-      watching((positions) => api.WatchFrom({ positions, deltas: true }), first.positions ?? [], threadId, tell, messageOf),
-    )
+    // A thread read from its latest says where each log stood; where one doesn't, from where each stands now.
+    const from = first.positions ?? (yield* api.GetConnectionInfo({})).positions
+    yield* Effect.forkScoped(watching((positions) => api.WatchFrom({ positions, deltas: true }), from, threadId, tell, messageOf))
     // As the session ends, however it ends, what was said before is written first, as lines piped in end with the last one's
     // answer, and a turn's end that waits is said as the thread tells it then.
     yield* Effect.addFinalizer(() =>

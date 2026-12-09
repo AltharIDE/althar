@@ -32,14 +32,14 @@ const settle = () => vi.advanceTimersByTimeAsync(GATHER + 10)
 
 /** The home's id, which names its own log; and where the window started in it. */
 const HOME = `home_${'1'.repeat(32)}`
-const FROM = [{ homeId: HOME, log: HOME, sequence: 7, checkpoint: '7'.repeat(32) }]
+const FROM = { homeId: HOME, logs: [{ log: HOME, sequence: 7, checkpoint: '7'.repeat(32) }] }
 
 /** A log the home can't go on with from where the window stood in it, to be read again from its ninth change. */
 const restart = (log: string): WatchEvent => ({
   _tag: 'SnapshotRequired',
   log,
   why: 'too_old',
-  position: { homeId: HOME, log, sequence: 9, checkpoint: '9'.repeat(32) },
+  position: { log, sequence: 9, checkpoint: '9'.repeat(32) },
 })
 
 const opened = () => {
@@ -243,6 +243,21 @@ describe('the window’s watch', () => {
     emit(changed('project', 'p1', null, 'p1'))
     await settle()
     expect(client.listConnections).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the projects and the home again as a project is archived, which comes on its own log alone', async () => {
+    const { client, cache, emit, read } = opened()
+    const showing = [new QueryObserver(cache, read.projects()), new QueryObserver(cache, read.home())].map((shown) =>
+      shown.subscribe(() => undefined),
+    )
+    await settle()
+    const calls = () => [vi.mocked(client.listProjects).mock.calls.length, vi.mocked(client.getHome).mock.calls.length]
+    const before = calls()
+    // The project's change, on the project's log: the home's holds none of a project's.
+    emit(changed('project', 'p1', null, 'p1'))
+    await settle()
+    expect(calls()).toEqual(before.map((count) => count + 1))
+    for (const stop of showing) stop()
   })
 
   it('reads the home again only while it shows, for a permission the rules answered too; off screen, on its next visit', async () => {

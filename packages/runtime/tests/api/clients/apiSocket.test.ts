@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
-import { API_VERSION, Api, clientProtocol, emitterPort, type FeedPosition, type HeardEvent } from '@althar/contracts'
+import { API_VERSION, Api, clientProtocol, emitterPort, type FeedPosition, type FeedPositions, type HeardEvent } from '@althar/contracts'
 import type { AggregateType, ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
 import { makeFakeService } from '@althar/connectors/testing'
@@ -22,6 +22,8 @@ import { ClientIdentities } from '../../../src/api/clients/identities'
 import { Connections } from '../../../src/connections/connections'
 import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { Queries } from '../../../src/read/queries/queries'
+import { wirePositions } from '../../../src/read/queries/feed'
 import * as Runtime from '../../../src/runtime'
 import { Secrets } from '../../../src/connections/secrets'
 import { callTool, fakeAgents, fakeConnectors, HOST, repository, ROOMY, until } from '../../support/support'
@@ -75,7 +77,7 @@ const changeOf = (projectId: string | undefined, aggregateId: string, aggregateT
   )
 
 /** Where `positions` stand in each log, by the log. */
-const placesOf = (positions: ReadonlyArray<FeedPosition>) => (log: string) => positions.find((place) => place.log === log)?.sequence ?? 0
+const placesOf = (positions: FeedPositions) => (log: string) => positions.logs.find((place) => place.log === log)?.sequence ?? 0
 
 /** An event heard, as a test says it: a change by its log, place and what changed; a log to read again by why, and where it goes on. */
 type Told = readonly ['changed', string, number, string] | readonly ['restart', string, string, number | null]
@@ -91,12 +93,7 @@ const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
     yield* Effect.forkScoped(
       Stream.runForEach(stream, (event) => {
         if (event._tag === 'Changed') {
-          kept.set(event.log, {
-            homeId: kept.get(event.log)?.homeId ?? homeId,
-            log: event.log,
-            sequence: event.sequence,
-            checkpoint: event.checkpoint,
-          })
+          kept.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
           return /^(x_|proj_)/.test(event.aggregateId)
             ? Queue.offer(heard, ['changed', event.log, event.sequence, event.aggregateId])
             : Effect.void
@@ -114,7 +111,7 @@ const hearing = <E>(stream: Stream.Stream<HeardEvent, E>, homeId = '') =>
           Effect.forEach(Array.from({ length: n }), () => Queue.take(heard)),
           '10 seconds',
         ),
-      positions: (): ReadonlyArray<FeedPosition> => [...kept.values()],
+      positions: (): FeedPositions => ({ homeId, logs: [...kept.values()] }),
     }
   })
 
@@ -576,7 +573,7 @@ describe('the authenticated private API', () => {
         const api = yield* overSocket
         const elsewhere = `home_${'0'.repeat(32)}`
         const other = yield* Effect.flip(
-          Stream.runHead(api.WatchFrom({ positions: [{ homeId: elsewhere, log: elsewhere, sequence: 0, checkpoint: null }] })),
+          Stream.runHead(api.WatchFrom({ positions: { homeId: elsewhere, logs: [{ log: elsewhere, sequence: 0, checkpoint: null }] } })),
         )
         assert.strictEqual(other.reason, 'SnapshotRequired')
         const a = yield* project('Alpha')
@@ -587,10 +584,13 @@ describe('the authenticated private API', () => {
         const gone = `proj_${'0'.repeat(32)}`
         const heard = yield* hearing(
           api.WatchFrom({
-            positions: [
-              ...positions.map((place) => (place.log === a ? { ...place, sequence: Number.MAX_SAFE_INTEGER } : place)),
-              { homeId: home, log: gone, sequence: 3, checkpoint: '1'.repeat(32) },
-            ],
+            positions: {
+              homeId: home,
+              logs: [
+                ...positions.logs.map((place) => (place.log === a ? { ...place, sequence: Number.MAX_SAFE_INTEGER } : place)),
+                { log: gone, sequence: 3, checkpoint: '1'.repeat(32) },
+              ],
+            },
           }),
         )
         assert.deepStrictEqual(yield* heard.next(2), [
@@ -613,30 +613,30 @@ describe('the authenticated private API', () => {
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
       // Where each log stood as the window read: the home's own and each project's.
       const { positions } = yield* api.ListProjects()
+      assert.isDefined(positions)
       const home = (yield* api.GetConnectionInfo({})).identity.homeId
-      const at = placesOf(positions ?? [])
+      const at = placesOf(positions)
       assert.sameMembers(
-        (positions ?? []).map((place) => place.log),
+        positions.logs.map((place) => place.log),
         [home, a, b],
       )
       yield* changeOf(a, 'x_1')
       yield* changeOf(b, 'x_2')
       yield* changeOf(undefined, 'x_3')
       yield* changeOf(a, 'x_4')
-      // A project's own change: on the home's log, which tells of it, then on its own.
+      // A project's own change: on its log alone, which every client that lists it holds.
       yield* changeOf(b, b, 'project')
-      const replayed = yield* hearing(api.WatchFrom({ positions: positions ?? [] }), home)
-      assert.deepStrictEqual(yield* replayed.next(6), [
+      const replayed = yield* hearing(api.WatchFrom({ positions }), home)
+      assert.deepStrictEqual(yield* replayed.next(5), [
         ['changed', a, at(a) + 1, 'x_1'],
         ['changed', b, at(b) + 1, 'x_2'],
         ['changed', home, at(home) + 1, 'x_3'],
         ['changed', a, at(a) + 2, 'x_4'],
-        ['changed', home, at(home) + 2, b],
         ['changed', b, at(b) + 2, b],
       ])
       // The client keeps each log's last place; then a's history is restored as another, at the same place.
       const saved = replayed.positions()
-      const last = saved.find((place) => place.log === a)
+      const last = saved.logs.find((place) => place.log === a)
       yield* sql`UPDATE change_log SET checkpoint = lower(hex(randomblob(16))) WHERE checkpoint = ${last?.checkpoint ?? ''}`
       const resumed = yield* hearing(api.WatchFrom({ positions: saved }))
       const [restart] = yield* resumed.next(1)
@@ -656,38 +656,50 @@ describe('the authenticated private API', () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const api = yield* overSocket
-      const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      const [a, b, c] = [yield* project('Alpha'), yield* project('Beta'), yield* project('Gamma')]
       for (const id of ['x_1', 'x_2', 'x_3']) yield* changeOf(a, id)
+      for (const id of ['x_c1', 'x_c2', 'x_c3']) yield* changeOf(c, id)
       const { positions, identity } = yield* api.GetConnectionInfo({})
       const home = identity.homeId
       const at = placesOf(positions)
-      // a's log keeps only its last change, as a history pruned would.
-      yield* sql`DELETE FROM change_log_places WHERE log = ${a} AND sequence < ${at(a)}`
+      // The place before c's last, as a client that heard it holds it: a change of c's, with its checkpoint.
+      const [before] = yield* sql<{ checkpoint: string }>`
+        SELECT c.checkpoint FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor WHERE p.log = ${c} AND p.sequence = ${at(c) - 1}`
+      // a's log and c's keep only their last change, as a history pruned would: c's place is older than it keeps, not another's.
+      yield* sql`DELETE FROM change_log_places WHERE (log = ${a} AND sequence < ${at(a)}) OR (log = ${c} AND sequence < ${at(c)})`
       const heard = yield* hearing(
         api.WatchFrom({
-          positions: positions.map((place) =>
-            place.log === a
-              ? { ...place, sequence: 0, checkpoint: null }
-              : place.log === home
-                ? { ...place, sequence: 0, checkpoint: '0'.repeat(32) }
-                : place,
-          ),
+          positions: {
+            homeId: home,
+            logs: positions.logs.map((place) =>
+              place.log === a
+                ? { ...place, sequence: 0, checkpoint: null }
+                : place.log === c
+                  ? { ...place, sequence: at(c) - 1, checkpoint: before?.checkpoint ?? null }
+                  : place.log === home
+                    ? { ...place, sequence: 0, checkpoint: '0'.repeat(32) }
+                    : place,
+            ),
+          },
         }),
       )
-      assert.deepStrictEqual(
-        (yield* heard.next(2)).map((event) => event.slice(0, 4)),
+      assert.sameDeepMembers(
+        (yield* heard.next(3)).map((event) => event.slice(0, 4)),
         [
           ['restart', home, 'mismatch', at(home)],
           ['restart', a, 'too_old', at(a)],
+          ['restart', c, 'too_old', at(c)],
         ],
       )
       yield* changeOf(b, 'x_4')
       yield* changeOf(a, 'x_5')
       yield* changeOf(undefined, 'x_6')
-      assert.deepStrictEqual(yield* heard.next(3), [
+      yield* changeOf(c, 'x_c4')
+      assert.deepStrictEqual(yield* heard.next(4), [
         ['changed', b, at(b) + 1, 'x_4'],
         ['changed', a, at(a) + 1, 'x_5'],
         ['changed', home, at(home) + 1, 'x_6'],
+        ['changed', c, at(c) + 1, 'x_c4'],
       ])
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
@@ -722,30 +734,60 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
-  it.live('tells a watching connection of a project made meanwhile on the home’s log first, and sends its log from its start', () =>
+  it.live('sends the log of a project made while a connection watches from its start, and has one that missed its changes read it', () =>
     Effect.gen(function* () {
       const api = yield* overSocket
       const { positions } = yield* api.ListProjects()
-      const home = (yield* api.GetConnectionInfo({})).identity.homeId
-      const at = placesOf(positions ?? [])
-      const watching = yield* hearing(api.WatchFrom({ positions: positions ?? [] }))
+      assert.isDefined(positions)
+      const watching = yield* hearing(api.WatchFrom({ positions }))
       const c = yield* project('Gamma')
       yield* changeOf(c, c, 'project')
       yield* changeOf(c, 'x_1')
-      const told: ReadonlyArray<Told> = [
-        ['changed', home, at(home) + 1, c],
+      // Its own log alone: the client learns of the project there.
+      assert.deepStrictEqual(yield* watching.next(2), [
         ['changed', c, 1, c],
         ['changed', c, 2, 'x_1'],
-      ]
-      assert.deepStrictEqual(yield* watching.next(3), told)
-      // A client that stood before it was made, coming back: the same, from the project's start.
-      assert.deepStrictEqual(yield* (yield* hearing(api.WatchFrom({ positions: positions ?? [] }))).next(3), told)
-      // One there before, which it holds no place in, it is told to read, and it goes on from now.
-      const now = (yield* api.GetConnectionInfo({})).positions
-      const unheld = yield* hearing(api.WatchFrom({ positions: now.filter((place) => place.log !== c) }))
-      assert.deepStrictEqual(yield* unheld.next(1), [['restart', c, 'unheld', 2]])
+      ])
+      // A client that stood before it was made, coming back, holds no place in it: it is told to read it, from where it
+      // stands, and it goes on from there; a project with no change yet comes from its start.
+      const d = yield* project('Delta')
+      const back = yield* hearing(api.WatchFrom({ positions }))
+      assert.deepStrictEqual(yield* back.next(1), [['restart', c, 'unheld', 2]])
       yield* changeOf(c, 'x_2')
-      assert.deepStrictEqual(yield* unheld.next(1), [['changed', c, 3, 'x_2']])
+      yield* changeOf(d, 'x_3')
+      assert.deepStrictEqual(yield* back.next(2), [
+        ['changed', c, 3, 'x_2'],
+        ['changed', d, 1, 'x_3'],
+      ])
+    }).pipe(Effect.scoped, Effect.provide(environment)),
+  )
+
+  it.live('says a project archived after a read in the places it read at, so a client that listed it hears it go', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const queries = yield* Queries
+      const api = yield* overSocket
+      const home = (yield* api.GetConnectionInfo({})).identity.homeId
+      const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      yield* changeOf(a, 'x_1')
+      yield* changeOf(b, 'x_2')
+      const archive = (id: string) =>
+        Effect.andThen(sql`UPDATE projects SET archived_at = '2026-12-09T02:00:00.000Z' WHERE id = ${id}`, changeOf(id, id, 'project'))
+      // b archived before a read, a between the read and where it says each log stood.
+      yield* archive(b)
+      const read = yield* queries.cursor
+      yield* archive(a)
+      const { places } = yield* queries.positionsAt(read)
+      assert.sameMembers(
+        places.map((place) => place.log),
+        ['', a],
+      )
+      assert.strictEqual(places.find((place) => place.log === a)?.sequence, 1)
+      // Watching from them, the client hears a go, on its log; b's, which it doesn't hold, is only followed.
+      const heard = yield* hearing(api.WatchFrom({ positions: wirePositions(home, places) }))
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', a, 2, a]])
+      yield* changeOf(b, 'x_3')
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', b, 3, 'x_3']])
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 

@@ -44,7 +44,7 @@ const info = {
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'test',
-  positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
+  positions: { homeId, logs: [{ log: homeId, sequence: 0, checkpoint: null }] },
 }
 
 const fixture = (handler: (request: IncomingMessage, response: ServerResponse) => void, tls = { cert: certificate, key }) =>

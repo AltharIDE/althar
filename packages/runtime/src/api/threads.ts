@@ -22,6 +22,7 @@ import type { ApiKit } from './kit'
 export const threadsHandlers = ({
   sender,
   api,
+  positioned,
   envelope,
   keptFor,
   imagesSaid,
@@ -77,14 +78,15 @@ export const threadsHandlers = ({
         return result.goal
       })
     return {
-      GetThread: ({ threadId, before, limit, fresh }) =>
-        api(
-          queries.thread(threadId, {
-            ...(before === undefined ? {} : { before }),
-            ...(limit === undefined ? {} : { limit }),
-            ...(fresh === true ? { fresh } : {}),
-          }),
-        ),
+      GetThread: ({ threadId, before, limit, fresh }) => {
+        const read = queries.thread(threadId, {
+          ...(before === undefined ? {} : { before }),
+          ...(limit === undefined ? {} : { limit }),
+          ...(fresh === true ? { fresh } : {}),
+        })
+        // Read from its latest, with where each log stood, as a client watches from it; a page of what came earlier, without.
+        return api(before === undefined ? positioned(read) : read)
+      },
       GetThreadItem: ({ threadId, itemId }) => api(queries.shown(threadId, itemId)),
       // What a burst of changes touched, in one call: each as GetThreadItem reads it, the ones the thread shows. One gone
       // since is left out on its own, as one it keeps for Althar is, rather than failing the rest.

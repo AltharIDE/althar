@@ -58,10 +58,10 @@ POSIX cleanup terminates its own process group; Windows uses the native process
 tree cleanup. Connect/auth/status deadlines and keepalives bound stalled
 connections. A disconnected command has an uncertain outcome: callers keep
 command IDs and never automatically replay commands. Feed recovery uses the
-checked `FeedPosition`s a snapshot says, one for each log it may see (the
-home's own and each project's), every one of the expected home, never a cursor
-or a place from a different home; `apiClient` refuses an endpoint whose
-connection info says a place of another.
+checked `FeedPositions` a snapshot says, a place for each log it may see (the
+home's own and each project's), of the expected home, never a cursor or places
+of a different home; `apiClient` refuses an endpoint whose connection info says
+places of another.
 
 SSH proves access as the remote OS account. That account already has access to
 the local private endpoint and its socket authority. This is a personal trusted

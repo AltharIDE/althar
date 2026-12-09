@@ -1651,7 +1651,7 @@ export const onLinuxHome = (name = 'studio') => {
       hostDeviceId: identity.deviceId,
       apiVersion: API_VERSION,
       appVersion: 'test',
-      positions: [{ homeId: home.homeId, log: home.homeId, sequence: 0, checkpoint: null }],
+      positions: { homeId: home.homeId, logs: [{ log: home.homeId, sequence: 0, checkpoint: null }] },
       calls: SOCKET_CALLS,
     },
   }
@@ -1670,7 +1670,7 @@ export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CA
     hostDeviceId: `dev_${'3'.repeat(32)}`,
     apiVersion: API_VERSION,
     appVersion: 'fixture',
-    positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
+    positions: { homeId, logs: [{ log: homeId, sequence: 0, checkpoint: null }] },
     ...(calls === null ? {} : { calls }),
     ...(has === undefined ? {} : { has }),
   }

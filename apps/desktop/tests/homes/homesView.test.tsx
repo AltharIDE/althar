@@ -1141,7 +1141,7 @@ it.each([remote, { current: { kind: 'https' as const, home: paired }, connection
         hostDeviceId: checked.hostDeviceId,
         apiVersion: API_VERSION,
         appVersion: 'test',
-        positions: [{ homeId: home.homeId, log: home.homeId, sequence: 0, checkpoint: null }],
+        positions: { homeId: home.homeId, logs: [{ log: home.homeId, sequence: 0, checkpoint: null }] },
         calls: SOCKET_CALLS,
       },
       listProjects: vi.fn(() => listed.promise),

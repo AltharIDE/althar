@@ -218,14 +218,14 @@ describe('Ledger', () => {
         },
         { concurrency: 'unbounded', discard: true },
       )
-      // A project's own change is on the home's log too.
+      // A project's own change is on its log alone: the home's is read by whoever sees the home, a project's by whoever sees it.
       yield* ledger.notify({ projectId: other, aggregateType: 'project', aggregateId: other, aggregateRevision: 2 })
-      const places = yield* sql<{ log: string; sequence: number; cursor: number; projectId: string | null; type: string }>`
-        SELECT p.log, p.sequence, p.cursor, c.project_id, c.aggregate_type AS type
-        FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor ORDER BY p.log, p.sequence`
+      const places = yield* sql<{ log: string; sequence: number; cursor: number; projectId: string | null }>`
+        SELECT p.log, p.sequence, p.cursor, c.project_id FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor ORDER BY p.log, p.sequence`
       const kept = yield* sql<{ cursor: number }>`SELECT cursor FROM change_log ORDER BY cursor`
-      // 48 kept: 16 of each, and the project's own change on two.
+      // 48 kept, 16 of each, and the project's own change: each in one place.
       assert.lengthOf(kept, 49)
+      assert.lengthOf(places, 49)
       for (const log of [projectId, other, '']) {
         const of = places.filter((place) => place.log === log)
         // Gapless from 1, in the order of the cursor.
@@ -237,14 +237,11 @@ describe('Ledger', () => {
           of.map((place) => place.cursor),
           of.map((place) => place.cursor).toSorted((a, b) => a - b),
         )
-        assert.isTrue(of.every((place) => (place.projectId ?? '') === log || (log === '' && place.type === 'project')))
+        assert.isTrue(of.every((place) => (place.projectId ?? '') === log))
       }
       assert.deepStrictEqual(
         places.filter((place) => place.cursor === kept.at(-1)?.cursor).map((place) => [place.log, place.sequence]),
-        [
-          ['', 17],
-          [other, 17],
-        ],
+        [[other, 17]],
       )
     }).pipe(Effect.provide(Env)),
   )

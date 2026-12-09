@@ -2863,16 +2863,6 @@
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
           "type": "integer"
-        },
-        "positions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedPositions"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": ["cursor", "automation"],
@@ -2981,16 +2971,6 @@
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
           "type": "integer"
-        },
-        "positions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedPositions"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": ["cursor", "automations", "allPaused"],
@@ -3371,16 +3351,6 @@
         },
         "cursor": {
           "$ref": "#/$defs/Cursor"
-        },
-        "positions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedPositions"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "settledTotal": {
           "anyOf": [
@@ -7246,16 +7216,6 @@
           },
           "type": "array"
         },
-        "positions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedPositions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "products": {
           "items": {
             "anyOf": [
@@ -7609,16 +7569,6 @@
             "$ref": "#/$defs/Launch"
           },
           "type": "array"
-        },
-        "positions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedPositions"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "project": {
           "additionalProperties": true,
@@ -12069,9 +12019,6 @@
             }
           ]
         },
-        "homeId": {
-          "$ref": "#/$defs/HomeId"
-        },
         "log": {
           "$ref": "#/$defs/FeedLog"
         },
@@ -12081,14 +12028,24 @@
           "type": "integer"
         }
       },
-      "required": ["homeId", "log", "sequence", "checkpoint"],
+      "required": ["log", "sequence", "checkpoint"],
       "type": "object"
     },
     "FeedPositions": {
-      "items": {
-        "$ref": "#/$defs/FeedPosition"
+      "additionalProperties": true,
+      "properties": {
+        "homeId": {
+          "$ref": "#/$defs/HomeId"
+        },
+        "logs": {
+          "items": {
+            "$ref": "#/$defs/FeedPosition"
+          },
+          "type": "array"
+        }
       },
-      "type": "array"
+      "required": ["homeId", "logs"],
+      "type": "object"
     },
     "FieldAnswer": {
       "additionalProperties": true,
@@ -26770,16 +26727,6 @@
       "properties": {
         "cursor": {
           "$ref": "#/$defs/Cursor"
-        },
-        "positions": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FeedPositions"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "tasks": {
           "items": {

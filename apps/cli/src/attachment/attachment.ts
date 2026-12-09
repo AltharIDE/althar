@@ -50,15 +50,11 @@ export const attachedSession = (
     }
     yield* io.write(`Thread: ${terminalText(threadId)}\n${ATTACH_USAGE}\n`)
     const out = attachmentPrinter()
-    /** Where the attachment stands in each of the home's logs: watched again from there, each its home's. */
+    /** Where the attachment stands in each of the home's logs: watched again from there. */
     const places = new Map<string, FeedPosition>()
-    const keep = (place: FeedPosition) =>
-      place.homeId === homeId
-        ? Effect.sync(() => void places.set(place.log, place))
-        : transportError('HomeMismatch', 'The home returned a position belonging to another home.')
     const refresh = Effect.gen(function* () {
       const snapshot = yield* api.GetThread({ threadId, limit: 100 })
-      if (snapshot.positions === undefined || snapshot.positions.some((place) => place.homeId !== homeId))
+      if (snapshot.positions === undefined || snapshot.positions.homeId !== homeId)
         return yield* transportError('HomeMismatch', 'The thread did not return positions belonging to this home.')
       yield* io.write(out.snapshot(snapshot))
       return snapshot.positions
@@ -66,14 +62,14 @@ export const attachedSession = (
     const from = (positions: FeedPositions) =>
       Effect.sync(() => {
         places.clear()
-        for (const place of positions) places.set(place.log, place)
+        for (const place of positions.logs) places.set(place.log, place)
       })
     yield* from(yield* refresh)
     if (start !== undefined) yield* api.StartSession({ threadId, ...start })
     const watch = Effect.gen(function* () {
       let refreshed = false
       for (;;) {
-        const failure = yield* api.WatchFrom({ positions: [...places.values()] }).pipe(
+        const failure = yield* api.WatchFrom({ positions: { homeId, logs: [...places.values()] } }).pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
               refreshed = false
@@ -81,15 +77,17 @@ export const attachedSession = (
               // A log the home can't go on with from where this stood: anything of the thread may have been missed there.
               if (event._tag === 'SnapshotRequired') {
                 if (event.position === null) places.delete(event.log)
-                else yield* keep(event.position)
+                else places.set(event.log, event.position)
                 yield* refresh
               }
               if (event._tag === 'Changed') {
-                const held = places.get(event.log)?.sequence ?? 0
-                if (event.sequence <= held) return
-                yield* keep({ homeId, log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
-                // One past the next went on without this watch, as a restart would say.
-                if (event.threadId === threadId || event.projectId !== null || event.sequence > held + 1) yield* refresh
+                const held = places.get(event.log)
+                if (held !== undefined && event.sequence <= held.sequence) return
+                places.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
+                // One past the next went on without this watch, as a restart would say. A log it held no place in begins
+                // here: a project made meanwhile, from its start, or an archived one's, which the home only follows.
+                const skipped = held !== undefined && event.sequence > held.sequence + 1
+                if (event.threadId === threadId || event.projectId !== null || skipped) yield* refresh
               }
             }),
           ),

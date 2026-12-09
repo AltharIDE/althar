@@ -49,7 +49,8 @@ import { workerReads } from './workers'
  * else here writes or starts anything.
  *
  * Each read says the change-feed cursor it read at, taken before the rows,
- * and the API says where each log stood then (`positionsAt`): a client that
+ * and a read a client watches from says where each log stood then
+ * (`positionsAt`, as api/kit.ts's `positioned` adds it): a client that
  * watches from there sees every change after, and at worst one it already
  * has.
  *
@@ -130,7 +131,7 @@ export class Queries extends Context.Service<
       projectId: string,
       page?: { readonly before?: number; readonly limit?: number },
     ): Effect.Effect<CoordinatorSnapshot, unknown>
-    /** The `limit` changes after `cursor`, oldest first, each once for each log it is on, with its place there and its thread. */
+    /** The `limit` changes after `cursor`, oldest first, each with its place in its log and its thread. */
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
     /** Every log of the home's, its own and each project's, as it stands now. */
     readonly logs: Effect.Effect<ReadonlyArray<LogHead>, SqlError.SqlError>

@@ -255,7 +255,8 @@ An **object** is what a screen is made of, of a kind the contract names:
   what an object would say raises that kind's projection number
   ([Versions](#versions)).
 
-On the wire, all of this is additive within API version 1:
+On the wire, all of this is additive within API version 2, which the
+shape's 1.1 began ([shape](shape.md)):
 
 - `WatchFrom` takes `objects`: the kinds it wants and the collections it
   follows (threads' items, to start with).

@@ -41,13 +41,13 @@ interface Heard {
 
 const home = `home_${'1'.repeat(32)}`
 /** Where the home's own log stands, as the stand-in says it. */
-const place = { homeId: home, log: home, sequence: 4, checkpoint: '4'.repeat(32) }
+const place = { log: home, sequence: 4, checkpoint: '4'.repeat(32) }
 const connection: ConnectionInfo = {
   identity: { homeId: home, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
   hostDeviceId: `dev_${'3'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'fixture',
-  positions: [place],
+  positions: { homeId: home, logs: [place] },
 }
 
 /**
@@ -324,7 +324,7 @@ describe('what the client sends', () => {
     const unwatch = client.watch((event) => events.push(event))
     await waitFor(() => events.length)
     unwatch()
-    expect(heard.find((one) => one.tag === 'WatchFrom')?.payload).toEqual({ positions: [place], deltas: true })
+    expect(heard.find((one) => one.tag === 'WatchFrom')?.payload).toEqual({ positions: { homeId: home, logs: [place] }, deltas: true })
     expect(events[0]).toMatchObject({ _tag: 'Changed', cursor: 7, sequence: 5 })
   })
 })

@@ -420,8 +420,11 @@ This is the phase that is expensive to reverse.
   written so another server of the protocol can run it too.
 
 **Migration:**
-- A client of an older version reads again once (`SnapshotRequired`).
-- A profile gains its sequences per project in one migration.
+- A client of an older version is refused, with words that say which to
+  update (`ApiVersionMismatch`): 1.1 is API version 2, as a watch from one
+  cursor can't go on in many logs.
+- The phone ships with the home, so the two move together.
+- A profile gains its places per log in one migration (0121).
 - Nothing else moves.
 
 ### Phase 2: the store on every client (M to L)
@@ -495,8 +498,9 @@ service on its plan.
 Decided on 8 December 2026. The sync plan's Phase 0 can start now; it needs
 none of this.
 
-1.1 is built: a log per project and the home's own (migration 0121), and
-`WatchFrom` from a place in each, a log read again on its own (API version 2).
+1.1 is built: a log per project and the home's own, a change on one
+(migration 0121), and `WatchFrom` from a place in each, as the reads a client
+watches from say them, a log read again on its own (API version 2).
 
 ## Sources
 

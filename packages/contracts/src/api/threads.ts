@@ -207,6 +207,7 @@ export const ThreadSnapshot = Schema.Struct({
   /** Delivered messages with a complete file checkpoint, eligible for Undo from here. */
   undoable: Schema.optional(Schema.Array(Schema.String)),
   cursor: Cursor,
+  /** Where each log stood as this was read from its latest, what a client watches from (`WatchFrom`); none on a page before. */
   positions: Schema.optional(FeedPositions),
   /** What the task used of each account its agents ran on, in every thread of it, its reviews' too (ADR-084). */
   usage: Schema.optional(Schema.Array(AccountUse)),

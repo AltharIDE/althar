@@ -6,8 +6,8 @@ import type { Queries } from './queries'
 import type { QueriesKit } from './kit'
 
 /**
- * A change from the store's feed in one of the logs it is on, with its place there and the thread it belongs to, when
- * it belongs to one. A project's own change is on two logs, its project's and the home's, and comes once for each.
+ * A change from the store's feed, with its place in the log it is on, its project's or the home's own, and the thread
+ * it belongs to, when it belongs to one.
  */
 export interface ThreadChange {
   readonly cursor: number
@@ -28,8 +28,8 @@ export interface ThreadChange {
 export interface LogHead {
   /** A project's id, or '' for the home's own. */
   readonly log: string
-  /** Its project was removed from Althar (1): no client is told to hold it. */
-  readonly removed: number
+  /** Its project is archived (1): no client is told to hold it. */
+  readonly archived: number
   /** Its last place, and that change's cursor and checkpoint: 0 and nulls where it has none yet. */
   readonly head: number
   readonly headCursor: number | null
@@ -45,18 +45,18 @@ export interface LogPlace {
   readonly checkpoint: string | null
 }
 
-/** Places in the home's logs as the wire says them: each log by whose it is, the home's own ('' in the store) by the home's id. */
-export const wirePositions = (homeId: string, places: ReadonlyArray<LogPlace>) =>
-  places.map((place) => ({
-    homeId,
+/** Places in the home's logs as the wire says them: the home's once, and each log by whose it is, its own ('' in the store) by the home's id. */
+export const wirePositions = (homeId: string, places: ReadonlyArray<LogPlace>) => ({
+  homeId,
+  logs: places.map((place) => ({
     log: place.log === '' ? homeId : place.log,
     sequence: place.sequence,
     checkpoint: place.sequence === 0 ? null : place.checkpoint,
-  }))
+  })),
+})
 
-/** The change feed as clients follow it: the changes after a cursor, each in its logs, and where the logs stand. */
+/** The change feed as clients follow it: the changes after a cursor, each in its log, and where the logs stand. */
 export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
-  // A page is whole changes, each with every place it has, so a change on two logs is never split between pages.
   const changesSince = (after: number, limit: number) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -72,18 +72,17 @@ export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
             AND e.type = 'task.renamed' LIMIT 1) AS renamed_by_agent
         FROM (SELECT * FROM change_log WHERE cursor > ${after} ORDER BY cursor LIMIT ${limit}) c
         JOIN change_log_places p ON p.cursor = c.cursor
-        -- The home's log first: it tells of a project before the project's own log starts.
-        ORDER BY c.cursor, p.log`
+        ORDER BY c.cursor`
     })
 
-  // Every log, the home's and each project's, removed or not, each found by its key: as many lookups as there are projects.
+  // Every log, the home's and each project's, archived or not, each found by its key: as many lookups as there are projects.
   const logs = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const heads = yield* sql<LogHead>`
-      SELECT l.log, l.removed, coalesce(h.sequence, 0) AS head, h.cursor AS head_cursor, c.checkpoint AS head_checkpoint,
+      SELECT l.log, l.archived, coalesce(h.sequence, 0) AS head, h.cursor AS head_cursor, c.checkpoint AS head_checkpoint,
         (SELECT f.cursor FROM change_log_places f WHERE f.log = l.log ORDER BY f.sequence LIMIT 1) AS first_cursor,
         (SELECT min(f.sequence) FROM change_log_places f WHERE f.log = l.log) AS oldest
-      FROM (SELECT '' AS log, 0 AS removed UNION ALL SELECT id, archived_at IS NOT NULL FROM projects) l
+      FROM (SELECT '' AS log, 0 AS archived UNION ALL SELECT id, archived_at IS NOT NULL FROM projects) l
       LEFT JOIN change_log_places h ON h.log = l.log AND h.sequence = (SELECT max(sequence) FROM change_log_places WHERE log = l.log)
       LEFT JOIN change_log c ON c.cursor = h.cursor`
     return heads
@@ -101,16 +100,18 @@ export const feedReads = ({ run, onReaders, instance, cursor }: QueriesKit) => {
     )
 
   /*
-   * Where each log a client may see stood at a cursor: the home's own and each project's not removed, the last place of
-   * each at or before it, walked back from the log's last; none where the log had none then. Whether the cursor's change
-   * is there, as a read's position is only as good as its change, which a history that moved since doesn't hold.
+   * Where each log a client may see stood at a cursor: the home's own and each project's not archived, and each archived
+   * by a change after the cursor, so a client that listed it hears it go; the last place of each at or before the
+   * cursor, walked back from the log's last; none where the log had none then. Whether the cursor's change is there, as
+   * a read's position is only as good as its change, which a history that moved since doesn't hold.
    */
   const positionsAt = (at: number) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const places = yield* sql<LogPlace>`
         SELECT l.log, coalesce(p.sequence, 0) AS sequence, c.checkpoint
-        FROM (SELECT '' AS log UNION ALL SELECT id FROM projects WHERE archived_at IS NULL) l
+        FROM (SELECT '' AS log UNION ALL SELECT id FROM projects WHERE archived_at IS NULL
+          OR (SELECT q.cursor FROM change_log_places q WHERE q.log = projects.id ORDER BY q.sequence DESC LIMIT 1) > ${at}) l
         LEFT JOIN change_log_places p ON p.log = l.log AND p.sequence = (
           SELECT q.sequence FROM change_log_places q WHERE q.log = l.log AND q.cursor <= ${at} ORDER BY q.sequence DESC LIMIT 1)
         LEFT JOIN change_log c ON c.cursor = p.cursor`

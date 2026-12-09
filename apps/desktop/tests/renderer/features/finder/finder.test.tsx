@@ -262,7 +262,7 @@ describe('Finder actions in a home window', () => {
           hostDeviceId: 'device_host',
           apiVersion: API_VERSION,
           appVersion: 'test',
-          positions: [{ homeId: identity.homeId, log: identity.homeId, sequence: 0, checkpoint: null }],
+          positions: { homeId: identity.homeId, logs: [{ log: identity.homeId, sequence: 0, checkpoint: null }] },
         },
       },
       '/threads/th1',

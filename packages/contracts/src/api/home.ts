@@ -165,6 +165,7 @@ export type HomeEvent = typeof HomeEvent.Type
  */
 export const HomeSnapshot = Schema.Struct({
   cursor: Cursor,
+  /** Where each log stood as this was read: what a client watches from (`WatchFrom`). */
   positions: Schema.optional(FeedPositions),
   /** When the person last left the home on this Mac; null before they ever did. */
   looked: Schema.NullOr(Schema.String),
@@ -230,8 +231,8 @@ export const WatchEvent = Schema.Union([
     /** Where the change is in the home's one order, to tell which of two came first. A client watches again from its positions, never from this. */
     cursor: Cursor,
     /**
-     * The log it is on, and its place there, one after the place before it: what a client keeps as the log's position.
-     * A project's own change is on two, its project's and the home's, and comes once for each.
+     * The log it is on, its project's or, where it is of none, the home's, and its place there, one after the place
+     * before it: what a client keeps as the log's position.
      */
     log: FeedLog,
     sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -266,9 +267,8 @@ export const WatchEvent = Schema.Union([
    * A log a watch can't go on with from where the client stood in it, while every other goes on: the client reads
    * again what the log shows (a project's screens; for the home's own, the projects, the home, connections and
    * settings) and keeps `position`, where the watch goes on in it. Its place there was another database's or ahead of
-   * the log (`elsewhere`), isn't the log's change there now (`mismatch`), or is older than the log keeps (`too_old`);
-   * the log moved under the watch (`moved`); or the client held no place in a log that was there before its place in
-   * the home's (`unheld`).
+   * the log (`elsewhere`), is older than the log keeps (`too_old`), or isn't the log's change there now (`mismatch`);
+   * the log moved under the watch (`moved`); or the client held no place in a log with changes in it (`unheld`).
    */
   Schema.Struct({
     _tag: Schema.Literal('SnapshotRequired'),
@@ -388,12 +388,12 @@ export type Load = typeof Load.Type
  */
 export const HomeApi = RpcGroup.make(
   /**
-   * Every log the connection may see, from where the client stands in each (`positions`, one a log, as a read or
-   * `GetConnectionInfo` says them): what it missed of each, in order, then what changes as it happens. A log it holds
-   * no place in that began after its place in the home's, a project made meanwhile, comes from its start, as does one
-   * made while it watches, which the home's log tells of first. A log its place can't go on from is said
-   * (`SnapshotRequired`) and goes on from now, the others as they were. Refused whole, as `SnapshotRequired`
-   * (`elsewhere`), for places of another home. With `deltas`, as `Watch`.
+   * Every log the connection may see, from where the client stands in each (`positions`, a place a log, as a read it
+   * watches from or `GetConnectionInfo` says them): what it missed of each, in order, then what changes as it happens.
+   * A log that begins while it watches, a project made meanwhile, comes from its start: the client learns of it there.
+   * One it holds no place in that has changes already is read again from where it stands (`SnapshotRequired`,
+   * `unheld`), whenever it began; so is a log its place can't go on from, and the others go on as they were. Refused
+   * whole, as `SnapshotRequired` (`elsewhere`), for places of another home. With `deltas`, as `Watch`.
    */
   stream('WatchFrom', { positions: FeedPositions, deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
   /** The runtime's version and the agents on this machine. Sign-in is checked at most once a minute, unless `recheck`. */

@@ -730,11 +730,13 @@ describe('the API', () => {
         )
 
         // Watching from where the list left each log: what changed since, each change with its thread when it has one.
+        const listedAt = listed.positions
+        assert.isDefined(listedAt)
         const changed = yield* Effect.forkChild(
           Stream.runCollect(
             Stream.take(
               Stream.filter(
-                client.WatchFrom({ positions: listed.positions ?? [] }),
+                client.WatchFrom({ positions: listedAt }),
                 (event) => event._tag === 'Changed' && event.threadId === task.threadId,
               ),
               1,
@@ -1069,10 +1071,11 @@ describe('the API', () => {
         const { client, grant } = yield* connected()
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
         const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
         // What the watch hears changed, as it hears it.
         const heard = yield* Queue.unbounded<string>()
         yield* Effect.forkChild(
-          Stream.runForEach(client.WatchFrom({ positions: positions ?? [] }), (event) =>
+          Stream.runForEach(client.WatchFrom({ positions }), (event) =>
             event._tag === 'Changed' ? Queue.offer(heard, event.aggregateId) : Effect.void,
           ),
         )
@@ -2342,26 +2345,20 @@ describe('a project’s menu, through the API', () => {
         // Its mark is drawn in the ink the person picks, which stays; the drawing, from its id, is the same.
         const other = named?.ink === 'rose' ? 'umber' : 'rose'
         const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
         yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: other })
         const inked = (yield* client.ListProjects()).projects.find((summary) => summary.id === project.id)
         assert.deepStrictEqual([inked?.ink, inked?.name], [other, 'Refunds v2'])
-        // Every window hears the project changed, and reads it again: on the home's log, which lists the projects, and on the project's own.
+        // Every window that lists the project hears it changed, on its own log, which the list holds a place in, and reads it again.
         const heard = yield* Stream.runCollect(
           Stream.take(
-            Stream.filter(
-              client.WatchFrom({ positions: positions ?? [] }),
-              (event) => event._tag === 'Changed' && event.aggregateType === 'project',
-            ),
-            2,
+            Stream.filter(client.WatchFrom({ positions }), (event) => event._tag === 'Changed' && event.aggregateType === 'project'),
+            1,
           ),
         )
-        const { homeId } = (yield* client.GetConnectionInfo({})).identity
         assert.deepStrictEqual(
           heard.map((event) => (event._tag === 'Changed' ? [event.log, event.aggregateId, event.projectId] : [])),
-          [
-            [homeId, project.id, project.id],
-            [project.id, project.id, project.id],
-          ],
+          [[project.id, project.id, project.id]],
         )
         assert.strictEqual(
           (yield* Effect.flip(client.SetProjectInk({ commandId: commandId(), projectId: 'project_gone', ink: 'teal' }))).message,
@@ -4411,6 +4408,41 @@ describe('the skills page', () => {
         assert.strictEqual(
           (yield* Effect.flip(client.FindSkills({ source: 'https://gitlab.com/o/r' }))).message,
           "https://gitlab.com/o/r isn't a GitHub repository; paste its address or owner/name.",
+        )
+      }),
+    ),
+  )
+
+  // What serves every project is on the home's log, which every client holds, and on no project's.
+  it.live('puts a connection, an agent’s account, a skill and a setting of no project on the home’s log alone', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant, store: record } = yield* connected({ skills: yield* Effect.promise(store) })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        yield* client.ConnectToken({ commandId: commandId(), product: 'github', webUrl: HOST, token: 'ghp_x' })
+        yield* client.AddAccount({ commandId: commandId(), agentId: 'codex', name: 'work' })
+        yield* client.SetToolRoles({ commandId: commandId(), kind: 'skill', name: 'alpha', roles: ['lead'], projectId: null })
+        yield* client.SetInstructions({ commandId: commandId(), body: 'Keep it short.' })
+        // A project's own setting, by contrast, is on its log.
+        yield* client.SetInstructions({ commandId: commandId(), projectId: project.id, body: 'Keep it shorter.' })
+        const changes = yield* record(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ type: string; projectId: string | null; places: number; log: string }>`
+              SELECT c.aggregate_type AS type, c.project_id, count(p.cursor) AS places, min(p.log) AS log
+              FROM change_log c JOIN change_log_places p ON p.cursor = c.cursor
+              WHERE c.aggregate_type IN ('connection', 'agent_account', 'skill', 'setting') GROUP BY c.cursor`,
+          ),
+        )
+        // Each in one log: its project's, or the home's where it has none.
+        for (const change of changes) assert.deepStrictEqual([change.places, change.log], [1, change.projectId ?? ''], change.type)
+        assert.includeMembers(
+          changes.filter((change) => change.log === '').map((change) => change.type),
+          ['connection', 'agent_account', 'skill', 'setting'],
+        )
+        assert.deepStrictEqual(
+          changes.filter((change) => change.log !== '').map((change) => [change.type, change.log]),
+          [['setting', project.id]],
         )
       }),
     ),

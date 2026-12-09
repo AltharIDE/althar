@@ -31,7 +31,6 @@ import { AdminListener, CurrentClient, isAdmin, senderOf } from '../store/instan
 import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
-import { wirePositions } from '../read/queries/feed'
 import { Foreground } from '../kit/machine/spawner'
 import * as Runtime from '../runtime'
 import { AnswersFrom, apiKit, ConnectionSender } from './kit'
@@ -185,13 +184,6 @@ export const connection = (
       const instance = yield* Instance
       const identities = yield* ClientIdentities
       const commands = yield* ApiCommands
-      /*
-       * Where an answer stands in each log is read on the store's readers (`positionsAt`), so a write under way never
-       * holds a read up after it is done: the cursor an answer gives is committed by then (read on a reader, or by a
-       * handler outside any transaction), and a reader sees everything committed before its statement, so it finds the
-       * cursor's row, and each log's last place at or before it, where the writer would, and not where it wouldn't either.
-       */
-      const queries = yield* Queries
       const behind = yield* Behind
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
@@ -262,29 +254,18 @@ export const connection = (
               // Refused as the call's own failure, so a command's receipt keeps it as before.
               const allowed = Context.get(rpc.annotations, AdminOnly) && !(listener && isAdmin(identity, instance)) ? notAdmin() : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
-              const positioned = Effect.flatMap(allowed, (value) => {
-                if (typeof value !== 'object' || value === null || !('cursor' in value) || typeof value.cursor !== 'number')
-                  return Effect.succeed(value)
-                const cursor = value.cursor
-                return Effect.gen(function* () {
-                  const { found, places } = yield* queries
-                    .positionsAt(cursor)
-                    .pipe(Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })))
-                  if (!found) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
-                  return { ...value, positions: wirePositions(instance.homeId, places) }
-                })
-              }).pipe(
+              const lane = allowed.pipe(
                 Effect.provideService(Foreground, !background),
                 Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
               )
               if (!Context.get(rpc.annotations, IsCommand))
                 // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
-                return yield* background ? behind.withPermits(1)(positioned) : positioned
+                return yield* background ? behind.withPermits(1)(lane) : lane
               // A command's payload has its id: the contract's `command` puts it there, and the payload is decoded by now.
               const { commandId } = payload as { readonly commandId: string }
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
               const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
-              const handle = Effect.andThen(identities.check(identity), positioned).pipe(
+              const handle = Effect.andThen(identities.check(identity), lane).pipe(
                 Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
               )
               return yield* commands.execute({ identity, commandId, method: rpc._tag, payload, result, handle })

@@ -25,7 +25,7 @@ import { FOUND_MOST } from '../../src/api/search'
 import { AgentsAtOnce, AtOnceCount } from '../../src/api/settings'
 import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../../src/api/shared'
 import { GraphRound } from '../../src/api/threads'
-import { FeedPosition } from '../../src/homes/identities'
+import { FeedPosition, FeedPositions } from '../../src/homes/identities'
 import { MESSAGE_FILES } from '../../src/messages/files'
 import { MESSAGE_IMAGES } from '../../src/pictures/pictures'
 import { clientProtocol, emitterPort, serverProtocol } from '../../src/protocol/transport'
@@ -357,7 +357,7 @@ describe('the API', () => {
       _tag: 'SnapshotRequired',
       log: home,
       why: 'mismatch',
-      position: { homeId: home, log: home, sequence: 3, checkpoint: 'a'.repeat(32) },
+      position: { log: home, sequence: 3, checkpoint: 'a'.repeat(32) },
     } as const
     assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)(restart), restart)
     assert.deepStrictEqual(Schema.decodeUnknownSync(WatchEvent)({ ...restart, position: null }), { ...restart, position: null })
@@ -657,7 +657,7 @@ describe('the API', () => {
               SetTaskIssuePart: () => Effect.void,
               WatchFrom: ({ positions }) =>
                 Stream.fromIterable(
-                  positions.map((position) => ({
+                  positions.logs.map((position) => ({
                     _tag: 'Changed' as const,
                     cursor: 42,
                     log: position.log,
@@ -707,16 +707,23 @@ describe('the API', () => {
         const project = `proj_${'1'.repeat(32)}`
         assert.deepStrictEqual(
           (yield* Stream.runCollect(
-            client.WatchFrom({ positions: [{ homeId: `home_${'2'.repeat(32)}`, log: project, sequence: 41, checkpoint: 'b'.repeat(32) }] }),
+            client.WatchFrom({
+              positions: { homeId: `home_${'2'.repeat(32)}`, logs: [{ log: project, sequence: 41, checkpoint: 'b'.repeat(32) }] },
+            }),
           )).map((event) => event._tag === 'Changed' && [event.log, event.sequence]),
           [[project, 42]],
         )
-        // A place is in one log, by whose it is, with the change at it; none before the log's first.
-        const position = { homeId: `home_${'2'.repeat(32)}`, log: project, sequence: 0, checkpoint: null }
+        // A place is in one log, by whose it is, with the change at it; none before the log's first. The places of a
+        // read are one home's, said once.
+        const position = { log: project, sequence: 0, checkpoint: null }
         assert.deepStrictEqual(Schema.decodeUnknownSync(FeedPosition)(position), position)
         assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ ...position, log: 'p1' }))
         assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ ...position, sequence: -1 }))
-        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ homeId: position.homeId, cursor: 3, checkpoint: null }))
+        assert.throws(() => Schema.decodeUnknownSync(FeedPosition)({ homeId: `home_${'2'.repeat(32)}`, cursor: 3, checkpoint: null }))
+        const positions = { homeId: `home_${'2'.repeat(32)}`, logs: [position] }
+        assert.deepStrictEqual(Schema.decodeUnknownSync(FeedPositions)(positions), positions)
+        assert.throws(() => Schema.decodeUnknownSync(FeedPositions)({ ...positions, homeId: 'home' }))
+        assert.throws(() => Schema.decodeUnknownSync(FeedPositions)([{ homeId: positions.homeId, ...position }]))
         // Images cross the port with what was said, bytes and digests alike.
         const echoed = yield* Effect.flip(
           client.Send({

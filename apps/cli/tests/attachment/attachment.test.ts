@@ -20,10 +20,13 @@ const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot =>
   ({
     threadId,
     cursor: 0,
-    positions: [
-      { homeId, log: homeId, sequence: 0, checkpoint: null },
-      { homeId, log: projectId, sequence: 2, checkpoint: '2'.repeat(32) },
-    ],
+    positions: {
+      homeId,
+      logs: [
+        { log: homeId, sequence: 0, checkpoint: null },
+        { log: projectId, sequence: 2, checkpoint: '2'.repeat(32) },
+      ],
+    },
     conversationVersion: 1,
     session: null,
     attention: [],
@@ -206,7 +209,9 @@ describe('attached CLI', () => {
         const wrong = fixture({
           GetThread: () =>
             Effect.succeed(
-              snapshot({ positions: [{ homeId: `home_${'9'.repeat(32)}`, log: `home_${'9'.repeat(32)}`, sequence: 0, checkpoint: null }] }),
+              snapshot({
+                positions: { homeId: `home_${'9'.repeat(32)}`, logs: [{ log: `home_${'9'.repeat(32)}`, sequence: 0, checkpoint: null }] },
+              }),
             ),
         })
         assert.strictEqual(
@@ -306,7 +311,7 @@ describe('attached CLI', () => {
                   _tag: 'SnapshotRequired' as const,
                   log: projectId,
                   why: 'too_old' as const,
-                  position: { homeId, log: projectId, sequence: 5, checkpoint: '5'.repeat(32) },
+                  position: { log: projectId, sequence: 5, checkpoint: '5'.repeat(32) },
                 },
                 { _tag: 'Changed' as const, cursor: 6, log: homeId, sequence: 1, checkpoint: '6'.repeat(32), ...other },
                 { _tag: 'Changed' as const, cursor: 8, log: homeId, sequence: 3, checkpoint: '8'.repeat(32), ...other },

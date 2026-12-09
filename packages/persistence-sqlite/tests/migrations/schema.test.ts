@@ -820,7 +820,7 @@ describe('schema', () => {
               cursor: number
             }>`SELECT log, sequence, cursor FROM change_log_places ORDER BY log, sequence`
           const migrated = yield* places()
-          // One more for each log, and the home's for a project's change: each the one after its log's last.
+          // One more for each log, a project's own change on its project's alone: each the one after its log's last.
           for (const [project, kind] of [
             ['b', 'project'],
             ['', 'connection'],
@@ -843,7 +843,7 @@ describe('schema', () => {
             ),
           )
           // Two changes can't take one place in the home's log, as SQLite's UNIQUE would let null keys.
-          const twice = yield* succeeds(sql`INSERT INTO change_log_places (log, sequence, cursor) VALUES ('', 1, 1)`)
+          const twice = yield* succeeds(sql`INSERT INTO change_log_places (log, sequence, cursor) VALUES ('', 1, 99)`)
           // A log's last place is found by its key, as each change takes the one after it.
           const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT max(sequence) FROM change_log_places WHERE log = ''`
           return { migrated, after: yield* places(), twice, plan: plan.map((step) => step.detail).join('\n') }
@@ -853,12 +853,9 @@ describe('schema', () => {
         assert.deepStrictEqual(
           migrated,
           [
-            { log: '', sequence: 1, cursor: 1 },
-            { log: '', sequence: 2, cursor: 3 },
-            { log: '', sequence: 3, cursor: 4 },
-            { log: '', sequence: 4, cursor: 7 },
-            { log: '', sequence: 5, cursor: 8 },
-            { log: '', sequence: 6, cursor: 10 },
+            { log: '', sequence: 1, cursor: 3 },
+            { log: '', sequence: 2, cursor: 7 },
+            { log: '', sequence: 3, cursor: 10 },
             { log: a, sequence: 1, cursor: 1 },
             { log: a, sequence: 2, cursor: 2 },
             { log: a, sequence: 3, cursor: 5 },
@@ -871,8 +868,7 @@ describe('schema', () => {
         assert.deepStrictEqual(
           after.filter((place) => !migrated.some((was) => was.log === place.log && was.sequence === place.sequence)),
           [
-            { log: '', sequence: 7, cursor: 11 },
-            { log: '', sequence: 8, cursor: 12 },
+            { log: '', sequence: 4, cursor: 12 },
             { log: a, sequence: 5, cursor: 13 },
             { log: b, sequence: 4, cursor: 11 },
           ].toSorted((x, y) => (x.log < y.log ? -1 : x.log > y.log ? 1 : x.sequence - y.sequence)),

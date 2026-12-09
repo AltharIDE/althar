@@ -24,6 +24,7 @@ export type NewProjectId = typeof NewProjectId.Type
 
 export const ProjectList = Schema.Struct({
   cursor: Cursor,
+  /** Where each log stood as this was read: what a client watches from (`WatchFrom`). */
   positions: Schema.optional(FeedPositions),
   projects: Schema.Array(ProjectSummary),
 })

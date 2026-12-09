@@ -72,7 +72,7 @@ const PARENT_RETRY = 5 * 60_000
  * Making, opening and removing a project, and what it is made of: folders, repositories, its mark and tracker.
  * Its rules, notes and vocabulary; what other tools left there; the code host's repositories and owners to clone or publish.
  */
-export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit) =>
+export const projectsHandlers = ({ actorId, api, positioned, envelope, personHome }: ApiKit) =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const sessions = yield* Sessions
@@ -312,7 +312,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
       }
     }
     return {
-      ListProjects: () => api(queries.projects),
+      ListProjects: () => api(positioned(queries.projects)),
       FindProjects: ({ named }) => api(queries.projectsNamed(named)),
       LookElsewhere: ({ projectId, grant }) =>
         api(

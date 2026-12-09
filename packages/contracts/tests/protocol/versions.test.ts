@@ -37,7 +37,7 @@ const info = {
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'test',
-  positions: [{ homeId, log: homeId, sequence: 0, checkpoint: null }],
+  positions: { homeId, logs: [{ log: homeId, sequence: 0, checkpoint: null }] },
 }
 
 /** Serves `group` over a port, and makes a client of this release's whole API on the other end. */

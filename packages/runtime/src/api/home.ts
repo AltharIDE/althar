@@ -35,7 +35,7 @@ const FEED_FALLBACK = '1 second'
  * The home as a whole: its status, the change feed (Watch, WatchFrom), the home screen, and this computer.
  * Machine, load, places and missed reports; leaving the home screen.
  */
-export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStatus }: ApiKit) =>
+export const homeHandlers = ({ identity, api, positioned, personHome, cursorNow, accountStatus }: ApiKit) =>
   Effect.gen(function* () {
     const machine = yield* MachineLoad
     const queries = yield* Queries
@@ -110,7 +110,6 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
     /** A log as the wire names it: a project's by its id, the home's own ('' in the store) by the home's. */
     const wireLog = (log: string) => (log === '' ? instance.homeId : log)
     const position = (log: string, sequence: number, checkpoint: string | null) => ({
-      homeId: instance.homeId,
       log: wireLog(log),
       sequence,
       checkpoint: sequence === 0 ? null : checkpoint,
@@ -127,8 +126,8 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
       position: at === null ? null : position(log, at.sequence, at.checkpoint),
     })
     /*
-     * Changes from the store's feed, from the cursor `start`, each once for each log it is on, in the order of the
-     * cursor: the window reads again what shows them. In each log, it goes on from the last place it sent (`sent`, by
+     * Changes from the store's feed, from the cursor `start`, each in the log it is on, in the order of the cursor: the
+     * window reads again what shows them. In each log, it goes on from the last place it sent (`sent`, by
      * log), and passes over one at or before it, which the client has, or reads again. A log met after a gap moved
      * under the watch, and is said to (`moved`), from where it is now. One not in `sent` is a project's made since the
      * watch began, from its start; a watch from now (`fromNow`) takes it from wherever it meets it. It reads when the
@@ -181,10 +180,10 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
     /*
      * Where a watch from a client's places starts in each log the home has. A place it holds goes on from there, if it is
      * one of the log's; else the log is read again from where it stands now: the place is ahead of it or of no log here
-     * (`elsewhere`), isn't the change it was (`mismatch`), or is older than the log keeps (`too_old`). A log it holds no
-     * place in that began after its place in the home's comes from its start, a project made meanwhile; one there before
-     * is read again (`unheld`), and a removed project's is only followed. The feed is read from the earliest change any
-     * of them goes on after, or from now.
+     * (`elsewhere`), older than the log keeps (`too_old`), or isn't the change it was (`mismatch`). A log it holds no
+     * place in is read again (`unheld`) where it has changes, whenever it began, as the client can't know what it holds;
+     * one with none yet, or none until after the watch began, a project made meanwhile, comes from its start; an archived
+     * project's is only followed. The feed is read from the earliest change any of them goes on after, or from now.
      */
     const from = (positions: ReadonlyArray<FeedPosition>) =>
       Effect.gen(function* () {
@@ -193,9 +192,8 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
         const logs = new Map((yield* queries.logs).map((log) => [log.log, log]))
         const sent = new Map<string, number>()
         const said: Array<WatchEvent> = []
-        // The cursor each log goes on after, and the home's, by which a log the client doesn't hold is new to it.
+        // The cursor each log the client holds goes on after.
         const after: Array<number> = []
-        let homeAt: number | undefined
         const held = new Set<string>()
         for (const place of positions) {
           const log = place.log === instance.homeId ? '' : place.log
@@ -207,14 +205,16 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
             continue
           }
           const head = { sequence: kept.head, checkpoint: kept.headCheckpoint }
-          const found = place.sequence === 0 ? undefined : yield* queries.place(log, place.sequence)
+          // Older than the log keeps before it is checked, as a place no longer kept has no change to match.
+          const pruned = kept.oldest !== null && (place.sequence === 0 ? kept.oldest > 1 : place.sequence < kept.oldest)
+          const found = place.sequence === 0 || pruned ? undefined : yield* queries.place(log, place.sequence)
           const why =
             place.sequence > kept.head
               ? 'elsewhere'
-              : (place.sequence === 0 ? place.checkpoint !== null : found?.checkpoint !== place.checkpoint)
-                ? 'mismatch'
-                : kept.oldest !== null && place.sequence < kept.oldest - 1
-                  ? 'too_old'
+              : pruned
+                ? 'too_old'
+                : (place.sequence === 0 ? place.checkpoint !== null : found?.checkpoint !== place.checkpoint)
+                  ? 'mismatch'
                   : undefined
           if (why !== undefined) {
             said.push(restart(log, why, head))
@@ -222,17 +222,14 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
             continue
           }
           sent.set(log, place.sequence)
-          const at = found?.cursor ?? (kept.firstCursor === null ? now : kept.firstCursor - 1)
-          after.push(at)
-          if (log === '') homeAt = at
+          after.push(found?.cursor ?? (kept.firstCursor === null ? now : kept.firstCursor - 1))
         }
         for (const kept of logs.values()) {
           if (held.has(kept.log)) continue
-          if (kept.removed === 1 || kept.head === 0) sent.set(kept.log, kept.head)
-          else if (homeAt !== undefined && kept.firstCursor !== null && kept.firstCursor > homeAt) {
-            sent.set(kept.log, 0)
-            after.push(kept.firstCursor - 1)
-          } else {
+          if (kept.archived === 1 || kept.head === 0) sent.set(kept.log, kept.head)
+          // Begun after where the feed stood, it is all in what the feed is read from.
+          else if (kept.firstCursor !== null && kept.firstCursor > now) sent.set(kept.log, 0)
+          else {
             said.push(restart(kept.log, 'unheld', { sequence: kept.head, checkpoint: kept.headCheckpoint }))
             sent.set(kept.log, kept.head)
           }
@@ -272,9 +269,8 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
         Stream.unwrap(
           Effect.gen(function* () {
             // Another home's places, or another database's of this home: none of its logs goes on from them here.
-            if (positions.some((place) => place.homeId !== instance.homeId))
-              return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
-            return Stream.merge(changes(api(from(positions))), streaming(deltas === true))
+            if (positions.homeId !== instance.homeId) return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
+            return Stream.merge(changes(api(from(positions.logs))), streaming(deltas === true))
           }),
         ),
       Status: ({ recheck }) =>
@@ -296,7 +292,7 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
           }),
         ),
       GetMachine: () => api(machineFacts(personHome)),
-      GetHome: ({ since, cached }) => api(queries.home(since, identity.deviceId, cached)),
+      GetHome: ({ since, cached }) => api(positioned(queries.home(since, identity.deviceId, cached))),
       LeftHome: () =>
         api(
           Effect.gen(function* () {

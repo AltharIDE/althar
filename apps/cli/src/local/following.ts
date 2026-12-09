@@ -184,9 +184,8 @@ export const watching = (
   pauses: { readonly first: Duration.Duration; readonly most: Duration.Duration; readonly steady: Duration.Duration } = REWATCH,
 ) =>
   Effect.gen(function* () {
-    // Each log's place, the home's own among them, so the places kept are of the home they were read from.
-    const places = new Map<string, FeedPosition>(from.map((place) => [place.log, place]))
-    let homeId = from[0]?.homeId
+    // Each log's place, the home's own among them.
+    const places = new Map<string, FeedPosition>(from.logs.map((place) => [place.log, place]))
     let pause = pauses.first
     let broken = false
     /** The watch is back: the next break waits the least again, and the person hears it, if they heard it broke. */
@@ -199,24 +198,24 @@ export const watching = (
     for (;;) {
       const steady = yield* Effect.forkChild(Effect.delay(Effect.sync(back), pauses.steady))
       const exit = yield* Effect.exit(
-        watch([...places.values()]).pipe(
+        watch({ homeId: from.homeId, logs: [...places.values()] }).pipe(
           Stream.filter(isKnownEvent),
           Stream.runForEach((event) =>
             Effect.sync(() => {
               if (event._tag === 'SnapshotRequired') {
-                homeId ??= event.position?.homeId
                 if (event.position === null) places.delete(event.log)
                 else places.set(event.log, event.position)
                 tell({ _tag: 'Changed' })
               } else if (event._tag !== 'Changed') tell({ _tag: 'Heard', event })
               else {
                 back()
-                const held = places.get(event.log)?.sequence ?? 0
-                if (event.sequence <= held) return
-                if (homeId !== undefined)
-                  places.set(event.log, { homeId, log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
-                // A log that went on without the watch may have said anything of the thread.
-                if (event.threadId === threadId || event.sequence > held + 1) tell({ _tag: 'Changed' })
+                const held = places.get(event.log)
+                if (held !== undefined && event.sequence <= held.sequence) return
+                places.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
+                // A log that went on without the watch may have said anything of the thread. One it held no place in
+                // begins here: a project made meanwhile, from its start, or an archived one's, which the home only follows.
+                const skipped = held !== undefined && event.sequence > held.sequence + 1
+                if (event.threadId === threadId || skipped) tell({ _tag: 'Changed' })
               }
             }),
           ),

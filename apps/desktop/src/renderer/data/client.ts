@@ -8,6 +8,7 @@ import {
   homeVersionRefusal,
   IsCommand,
   ownClientsOnly,
+  refusedAs,
   refusingCalls,
   socketCanCall,
   type ClientIdentity,
@@ -458,12 +459,9 @@ export const connect = async (
         return () => void Effect.runFork(Fiber.interrupt(fiber))
       }
       // Each log's place, from what was read or, from now, as the watch first begins.
-      let kept = from === undefined || from[0] === undefined ? undefined : keptPlaces(from[0].homeId, from)
-      const places = Effect.suspend(() =>
-        kept !== undefined
-          ? Effect.succeed(kept)
-          : Effect.map(api.GetConnectionInfo({}), (info) => (kept = keptPlaces(info.identity.homeId, info.positions))),
-      )
+      let kept = from === undefined ? undefined : keptPlaces(from)
+      const fresh = Effect.map(api.GetConnectionInfo({}), (info) => (kept = keptPlaces(info.positions)))
+      const places = Effect.suspend(() => (kept !== undefined ? Effect.succeed(kept) : fresh))
       // A stream that ends or breaks starts again from each log's last change heard, so nothing in between is missed.
       // Said once the watch's request has gone, a moment after it starts, so a read made then comes after it on the port.
       const started = Effect.sync(() => void setTimeout(() => onWatching?.(), 0))
@@ -474,14 +472,24 @@ export const connect = async (
           // An event of a type a newer home sends, and this window doesn't know, is passed over.
           Stream.onStart(Stream.filter(api.WatchFrom({ positions: at.positions(), deltas: true }), isKnownEvent), started),
           (event) =>
-            Effect.sync(() => {
-              const placed = at.heard(event)
+            Effect.map(at.heard(event), (placed) => {
               const shown = placed === undefined ? undefined : whole(placed)
               if (shown !== undefined) listener(shown)
             }),
         )
       })
-      const fiber = Effect.runFork(Effect.forever(Effect.andThen(Effect.ignore(heard), Effect.sleep(REWATCH_AFTER))))
+      // The whole watch refused, its places none of the home's now (its store replaced under it): where each log stands
+      // is read afresh, then everything read again after it, so nothing between is missed, and it goes on from there.
+      const recovered = Effect.catchIf(
+        heard,
+        (failure) => refusedAs(failure, 'SnapshotRequired'),
+        () =>
+          Effect.andThen(
+            fresh,
+            Effect.sync(() => onReset?.()),
+          ),
+      )
+      const fiber = Effect.runFork(Effect.forever(Effect.andThen(Effect.ignore(recovered), Effect.sleep(REWATCH_AFTER))))
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
