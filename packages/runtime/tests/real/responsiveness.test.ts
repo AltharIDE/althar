@@ -144,6 +144,12 @@ const RAMP_SECONDS = Number(setting('ALTHAR_RAMP_SECONDS', '30'))
  * one before, so where a board read takes minutes, leave it out and the step keeps its length; the windows read the board still.
  */
 const RAMP_PROBES = new Set(setting('ALTHAR_RAMP_PROBES', 'rename,board,task').split(','))
+/**
+ * Each step again with the windows still (`ALTHAR_RAMP_STILL=1`), as `ramp-<n>-still`: they hear the feed and the probes
+ * are made, but no window reads a screen again. The agents run on the runtime's thread (in process), so what the step
+ * costs without the windows' reads is what the agents and the feed cost; the difference is what the windows add.
+ */
+const RAMP_STILL = setting('ALTHAR_RAMP_STILL', '0') === '1'
 /** Count what Queries reads besides the store (cardReads.ts): a run that counts, not one that times. */
 const COUNT_READS = setting('ALTHAR_COUNT_READS', '0') === '1'
 /** The project as the objects a client would hold, read and weighed once the store is made (objects.ts). */
@@ -497,14 +503,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           rows.push(
             counted('objects', 'objects', 'objects', held.objects, 'n', `${held.threads} threads, ${held.pages} pages of them`),
             counted('objects', 'objects', 'JSON', held.jsonBytes / 1e6, 'MB'),
-            counted(
-              'objects',
-              'objects',
-              'held decoded',
-              held.heapBytes / 1e6,
-              'MB',
-              'the heap they take, read back from their store',
-            ),
+            counted('objects', 'objects', 'held decoded', held.heapBytes / 1e6, 'MB', 'the heap they take, read back from their store'),
             counted('objects', 'objects', 'their store', held.storeBytes / 1e6, 'MB'),
             counted('objects', 'objects', 'read through queries', held.throughQueriesMs, 'ms'),
             counted(
@@ -574,9 +573,12 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
         const read = (method: string, payload?: unknown, want = false) => windows.call(0, method, payload, want)
 
         // Agents at work in steps, idle, with only a rename, a board and a task opened again once a second besides.
-        for (const step of RAMP) {
-          const phase = `ramp-${step}`
+        for (const [step, still] of RAMP.flatMap((step) =>
+          RAMP_STILL ? [[step, false] as const, [step, true] as const] : [[step, false] as const],
+        )) {
+          const phase = still ? `ramp-${step}-still` : `ramp-${step}`
           const at = agents.slice(0, step)
+          yield* windows.still(still)
           yield* windows.stats(true)
           counting?.read(true)
           traced.clear()
@@ -643,6 +645,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           for (const one of at) yield* idle(one.threadId)
           yield* Effect.sleep(Duration.seconds(2))
         }
+        yield* windows.still(false)
 
         for (const [at, phase] of PHASES.entries()) {
           const load =
@@ -1044,6 +1047,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           ramp: RAMP,
           rampSeconds: RAMP_SECONDS,
           rampProbes: [...RAMP_PROBES],
+          rampStill: RAMP_STILL,
           countReads: COUNT_READS,
           storm: { calls: CALLS, chunks: CHUNKS, size: SIZE, every: EVERY },
           burst: BURST,

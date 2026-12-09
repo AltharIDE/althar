@@ -44,6 +44,8 @@ export type Asked =
   | { readonly op: 'call'; readonly id: number; readonly method: string; readonly payload?: unknown; readonly want?: boolean }
   | { readonly op: 'burst'; readonly id: number; readonly method: string; readonly payloads: ReadonlyArray<unknown> }
   | { readonly op: 'stats'; readonly id: number; readonly reset: boolean }
+  /** Hear the feed and count it, but read nothing again for it, as a window no one looks at; or read again. */
+  | { readonly op: 'still'; readonly id: number; readonly still: boolean }
   | { readonly op: 'stop'; readonly id: number }
 
 export interface Answer {
@@ -133,6 +135,7 @@ export const runWindow = (
   /** The newest change heard, and that as its stats were last reset: a read for a change before then is no sample of these. */
   let latest = -1
   let floor = -1
+  let still = false
   /** A read that showed the changes from `since` on, answered `at`. */
   const showed = (what: string, since: number | undefined, at = Date.now()) => {
     if (since === undefined || since <= floor) return
@@ -323,6 +326,7 @@ export const runWindow = (
     add(changed, type)
     if (heardAt.length < MOST) heardAt.push([change.cursor, Date.now()])
     latest = Math.max(latest, change.cursor)
+    if (still) return
     if (setup.kind === 'edge') {
       // The edge's own read of the home (useEdge.ts `followEdge`): a burst once, never a permission the rules answered;
       // hidden, only marked, where the app's edge reads only while it is seen.
@@ -411,6 +415,10 @@ export const runWindow = (
   return async (asked: Asked) => {
     if (asked.op === 'stats') return post({ id: asked.id, stats: stats(asked.reset) })
     if (asked.op === 'stop') return post({ id: asked.id, ok: true })
+    if (asked.op === 'still') {
+      still = asked.still
+      return post({ id: asked.id, ok: true })
+    }
     if (client[asked.method] === undefined) return post({ id: asked.id, missing: true, ok: false })
     if (asked.op === 'burst') {
       const start = performance.now()

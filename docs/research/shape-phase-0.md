@@ -226,7 +226,7 @@ How the rate holds with more agents is in [0.7](#07-a-runtime-at-a-teams-size).
 ```sh
 cd packages/runtime && ALTHAR_WINDOWS=1 ALTHAR_PHASES=idle ALTHAR_REPEATS=1 \
   ALTHAR_PRESSES=1 ALTHAR_SHIPS=1 ALTHAR_DONES=1 ALTHAR_RAMP=8 \
-  ALTHAR_RAMP_SECONDS=45 bun run test:responsiveness
+  ALTHAR_RAMP_SECONDS=45 ALTHAR_AGENTS=8 bun run test:responsiveness
 ```
 
 The "per agent" and "store" rows of the results,
@@ -415,7 +415,8 @@ load. Each repository had 1,000 files to a folder, 5 edited and 2 new.
 
 ```sh
 cd packages/runtime && ALTHAR_COUNT_READS=1 ALTHAR_RAMP=1,8 ALTHAR_RAMP_SECONDS=30 \
-  ALTHAR_REPEATS=2 ALTHAR_PRESSES=2 bun run test:responsiveness
+  ALTHAR_REPEATS=2 ALTHAR_PRESSES=2 ALTHAR_SHIPS=3 ALTHAR_DONES=2 \
+  ALTHAR_AGENTS=8 ALTHAR_WINDOWS=2 bun run test:responsiveness
 cd packages/runtime && ALTHAR_RUN=git bunx vp test run --config vite.real.config.ts tests/real/gitStatus.test.ts
 ```
 
@@ -607,19 +608,26 @@ load.
   speed what isn't the bottleneck. Whether a runtime then holds 160 is for
   0.7 to measure again after 1.2.
 - **The agents' share is to be priced.** A rerun is to hold each step a
-  second time with the windows closed, and with the agents' load alone
-  on the loop; what the windows add is the difference.
+  second time with the windows still (`ALTHAR_RAMP_STILL`), with the
+  agents and the feed alone on the loop; what the windows add is the
+  difference.
 
 **Commands:**
 
 ```sh
 cd packages/runtime && ALTHAR_AGENTS=160 ALTHAR_PLACES=170 ALTHAR_PROJECTS=1 \
   ALTHAR_RAMP=8,40,80,160 ALTHAR_RAMP_SECONDS=30 ALTHAR_RAMP_PROBES=rename \
-  ALTHAR_PHASES= ALTHAR_CHANGES=100000 ALTHAR_MINUTES=40 bun run test:responsiveness
+  ALTHAR_PHASES= ALTHAR_REPEATS=1 ALTHAR_PRESSES=1 ALTHAR_SHIPS=1 \
+  ALTHAR_DONES=1 ALTHAR_WINDOWS=2 ALTHAR_CHANGES=100000 ALTHAR_MINUTES=40 \
+  bun run test:responsiveness
 ```
 
 And the same with `ALTHAR_PROJECTS=10`. Each took about 13 minutes, 8 of
 them seeding. Each step's figures are also written to the log as it ends.
+`ALTHAR_RAMP_STILL=1` holds each step again with the windows still, as
+`ramp-<n>-still`: they hear the feed but read no screen again, so the step
+costs what the agents and the feed cost. `ALTHAR_OBJECTS=1` weighs the
+project as well.
 
 **Not measured, or lowered:** a million changes (100,000 here); a phase
 with the presses and the machine busy as well (left out, as every read
@@ -711,10 +719,22 @@ they pass a second a second.
 ```sh
 cd packages/runtime && ALTHAR_WINDOWS=4 ALTHAR_PHASES=idle ALTHAR_REPEATS=1 \
   ALTHAR_PRESSES=1 ALTHAR_SHIPS=1 ALTHAR_DONES=1 ALTHAR_RAMP=8 \
-  ALTHAR_RAMP_SECONDS=45 bun run test:responsiveness
+  ALTHAR_RAMP_SECONDS=45 ALTHAR_AGENTS=8 bun run test:responsiveness
 ```
 
 The "sync" rows of the run's results hold each window's figures.
 
 **Not measured:** the phone's part, through the relay; a real Electron
 window, whose renderer also has to draw; windows on other machines.
+
+## What is left
+
+- **Reruns that time things**, on a quiet machine: 0.1's SQLite alone
+  without the exclusive lock, beside a reader; 0.3's count of the time,
+  by the reading fiber's span; and 0.7, both ways, with each step held
+  again with the windows still, and the larger project weighed again as
+  0.5 now holds it.
+- **Nothing countable over the tree came out of Phase 0,** so
+  `.github/measures.json` gains no count from it. The feed's hand-kept
+  sets of what each screen follows (`feed.ts`) become one in the sync
+  plan's 2.5, as they retire.
