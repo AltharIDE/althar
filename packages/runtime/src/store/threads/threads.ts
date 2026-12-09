@@ -542,7 +542,7 @@ type ItemWrite = ReturnType<typeof updateItem>
 
 export interface ContextTrail {
   used?: number
-  started?: { reading?: number } | undefined
+  started?: { from?: number | undefined; reading?: number | undefined } | undefined
   waiting?: ((used: number) => ItemWrite) | undefined
 }
 
@@ -579,7 +579,14 @@ export const recorder = (
   /** Each compaction the agent reported, by its id: its line, and what it says so far. */
   const compactions = new Map<
     string,
-    { id: string | undefined; content: ItemContent<'notice'>; summary: string; from?: number | undefined; said?: true }
+    {
+      id: string | undefined
+      content: ItemContent<'notice'>
+      summary: string
+      from?: number | undefined
+      said?: true
+      later?: string | undefined
+    }
   >()
   /** The compaction reported last, by its id. */
   let lastCompaction: string | undefined
@@ -955,7 +962,10 @@ export const recorder = (
         return Effect.suspend(() => {
           const used = event.used
           trail.used = used
-          if (trail.started !== undefined) trail.started.reading = used
+          // The first reading below where the compaction began is what it took the context to: later ones, which the next
+          // calls move, never replace it.
+          if (trail.started !== undefined && trail.started.reading === undefined && used < (trail.started.from ?? 0))
+            trail.started.reading = used
           const waiting = trail.waiting
           if (trail.started !== undefined || waiting === undefined) return Effect.void
           trail.waiting = undefined
@@ -1029,39 +1039,52 @@ export const recorder = (
       }
     })
 
-  /** Writes under a compaction's line how far it took the context, once: the first figure it has stands. */
-  const say = (known: { id: string | undefined; content: ItemContent<'notice'>; said?: true }, description: string) =>
+  /**
+   * Writes under a compaction's line how far it took the context, once: the first figure stands. One that comes before the
+   * line is written waits for it (`later`).
+   */
+  const say = (
+    known: { id: string | undefined; content: ItemContent<'notice'>; said?: true; later?: string | undefined },
+    description: string,
+  ) =>
     Effect.suspend(() => {
-      if (known.id === undefined || known.said === true) return Effect.void
+      if (known.said === true) return Effect.void
+      if (known.id === undefined) {
+        known.later ??= description
+        return Effect.void
+      }
       known.said = true
+      known.later = undefined
       known.content = { ...known.content, description }
       return updateItem(place.projectId, known.id, 'notice', known.content)
     })
 
   /**
-   * A compaction began, was left under way or ended: where it completed, its span is made of how full the context was
-   * before it and the first reading that is lower since, as it said it, or the one that comes next, wherever that is heard.
+   * A compaction began, was left under way or ended, settled the moment it is heard and before anything is written, so a
+   * reading heard meanwhile by the other recorder of the session meets it as it stands: where it completed, its span is made
+   * of how full the context was before it and the first reading below that since, or the one that comes next.
    */
   const concluded = (
-    known: { id: string | undefined; content: ItemContent<'notice'>; from?: number | undefined; said?: true },
+    known: { id: string | undefined; content: ItemContent<'notice'>; from?: number | undefined; said?: true; later?: string | undefined },
     status: string,
-  ): ItemWrite => {
+  ) => {
     if (status === 'in_progress') {
-      trail.started ??= {}
-      return Effect.void
+      trail.started ??= { from: known.from }
+      return
     }
     const reading = trail.started?.reading
     trail.started = undefined
     trail.waiting = undefined
     const from = known.from
-    if (status !== 'completed' || from === undefined) return Effect.void
+    if (status !== 'completed' || from === undefined) return
     const span = (used: number) => compactedSpan({ used: from }, { used })
-    if (reading !== undefined && span(reading) !== null) return say(known, span(reading) ?? '')
-    trail.waiting = (used) => {
-      const words = span(used)
-      return words === null ? Effect.void : say(known, words)
-    }
-    return Effect.void
+    const words = reading === undefined ? null : span(reading)
+    if (words !== null) known.later ??= words
+    else
+      trail.waiting = (used) => {
+        const found = span(used)
+        return found === null ? Effect.void : say(known, found)
+      }
   }
 
   /**
@@ -1071,11 +1094,20 @@ export const recorder = (
    * written with how it ended, not one by one.
    */
   const compacted = (event: Extract<SessionEvent, { _tag: 'Compaction' | 'CompactionSummary' }>) =>
-    Effect.gen(function* () {
-      yield* flush
+    Effect.suspend(() => {
       const known = compactions.get(event.compactionId) ?? { id: undefined, content: {}, summary: '', from: trail.used }
       compactions.set(event.compactionId, known)
       lastCompaction = event.compactionId
+      if (event._tag === 'Compaction') concluded(known, event.status)
+      return writeCompaction(event, known)
+    })
+
+  const writeCompaction = (
+    event: Extract<SessionEvent, { _tag: 'Compaction' | 'CompactionSummary' }>,
+    known: NonNullable<ReturnType<typeof compactions.get>>,
+  ) =>
+    Effect.gen(function* () {
+      yield* flush
       if (event._tag === 'CompactionSummary') {
         known.summary = `${known.summary}${event.text}`.slice(0, SUMMARY_KEPT)
         if (known.id !== undefined) return
@@ -1098,7 +1130,7 @@ export const recorder = (
       }
       if (known.id === undefined) known.id = yield* addItem(place, 'notice', known.content)
       else yield* updateItem(place.projectId, known.id, 'notice', known.content)
-      if (event._tag === 'Compaction') yield* concluded(known, event.status)
+      if (known.later !== undefined) yield* say(known, known.later)
     })
 
   /**
@@ -1117,7 +1149,11 @@ export const recorder = (
         compaction: { ...had, status, ...(known.summary === '' ? {} : { summary: known.summary }) },
       }
       const id = known.id
-      return Effect.andThen(updateItem(place.projectId, id, 'notice', known.content), concluded(known, status))
+      concluded(known, status)
+      return Effect.andThen(
+        updateItem(place.projectId, id, 'notice', known.content),
+        known.later === undefined ? Effect.void : say(known, known.later),
+      )
     })
 
   /** How the compaction reported last stands, where one was. */
