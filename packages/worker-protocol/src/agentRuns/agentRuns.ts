@@ -103,6 +103,14 @@ export const withWorkerUpdateTiming = (given: Partial<typeof workerUpdateTiming>
   return () => void Object.assign(workerUpdateTiming, was)
 }
 const MAX_UPDATE_MESSAGE = 512
+/** How long a worker whose last stream ended has to come back before it is said gone: a lease's time. */
+export const workerLeaving = { graceMs: AGENT_WORKER_LEASE_MS }
+/** For tests: how long a worker has to come back, for the rest of the test; puts it back when called. */
+export const withWorkerLeavingGrace = (graceMs: number) => {
+  const was = workerLeaving.graceMs
+  workerLeaving.graceMs = graceMs
+  return () => void (workerLeaving.graceMs = was)
+}
 
 /**
  * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
@@ -816,7 +824,7 @@ export const makeAgentWorkerPool = (
     const timer = setTimeout(() => {
       leaving.delete(workerId)
       if (!slots.has(workerId)) reportConnection('disconnected', workerId)
-    }, AGENT_WORKER_LEASE_MS)
+    }, workerLeaving.graceMs)
     timer.unref()
     leaving.set(workerId, timer)
   }

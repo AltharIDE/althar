@@ -987,9 +987,11 @@ export class MergeLine extends Context.Service<
                 : changes.exclusive(
                     entry.taskId,
                     Effect.gen(function* () {
-                      // Its lead's work on its worker goes up from there first, so the pull request has all of it: nor while it can't.
+                      // Its lead's work on its worker comes home first, and goes up as its turn's end would send it, so the pull
+                      // request has all of it: nor while it can't. Gone up, the head read moved, and the host says so.
                       const unpushed = yield* provide(fromWorker(entry.taskId!))
                       if (unpushed !== null) return yield* new ActionNotPerformed({ message: refusalWords(unpushed) })
+                      yield* changes.publishLeft(entry.taskId!)
                       if (yield* changes.waitsForShip(entry.taskId!, entry.target))
                         return yield* new ActionNotPerformed({ message: 'Commits wait for Ship: ship them before merging.' })
                       // A press is the person's word only while it stands: Don't merge may have come while this waited on the
@@ -1227,8 +1229,10 @@ export class MergeLine extends Context.Service<
             if (change.draft) return yield* refused(`Not merged: ${name} is a draft.`)
             if (change.headSha !== input.head) return yield* refused(sentBack.pushed)
             if (yield* stacked(input.taskId, input.url)) return yield* refused(STACKED)
-            // Its lead's last work on its worker comes home first: what merges is all of it, or the press comes back saying so.
+            // Its lead's last work on its worker comes home first, and goes up as its turn's end would send it: what merges is all
+            // of it, or the press comes back saying so.
             yield* provide(homeFirst(input.taskId))
+            yield* changes.publishLeft(input.taskId)
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.
             const joined = (yield* provide(entriesOf(input.projectId))).find(

@@ -471,6 +471,12 @@ export class Changes extends Context.Service<
      * ended meanwhile left. Done apart: this returns before any is pushed.
      */
     pushNow(where: { readonly projectId?: string }): Effect.Effect<void>
+    /**
+     * What a task's lead left waiting goes up now, as its turn's end would send it, where the project's rules push it and
+     * nothing holds it: for what came home from its worker just before a merge. Run within the task's own lock, as a merge
+     * holds it; it fails for nothing, what couldn't go saying so on its card.
+     */
+    publishLeft(taskId: string): Effect.Effect<void>
     /** Does something with a task's pull request as one action: one at a time with replying, pushing, marking ready and merging. */
     exclusive<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -1847,8 +1853,11 @@ export class Changes extends Context.Service<
             locked(taskId)(
               Effect.gen(function* () {
                 const { link, snapshot } = yield* current(taskId, url)
-                // What its lead did on its worker comes home first: merged without it, the pull request would leave it out unseen.
+                // What its lead did on its worker comes home first, and goes up as its turn's end would send it, where the project's
+                // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
+                // pull request's head is past what the person saw, and they are told so.
                 yield* homeFirst(taskId)
+                yield* pushLeft(taskId)
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
                 if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
@@ -1962,6 +1971,7 @@ export class Changes extends Context.Service<
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushNow: (where) => Effect.asVoid(Effect.forkIn(provide(pushNow(where)), scope)),
+        publishLeft: (taskId) => provide(pushLeft(taskId)).pipe(Effect.ignore),
       })
     }),
   )

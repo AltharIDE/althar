@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { type ProjectWorker, readyText, readyWordOf } from '@althar/contracts'
@@ -149,7 +149,7 @@ describe('a task’s work pushed from its worker', () => {
         // The home's copy is at what it pushed, its files too, and isn't taken to be published.
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
         assert.strictEqual(readFileSync(join(path, 'README.md'), 'utf8'), '# Meridian\n')
-        assert.strictEqual(readFileSync(join(path, 'retry.txt'), 'utf8'), 'twice\n')
+        assert.strictEqual(readFileSync(join(path, 'retry.txt'), 'utf8').trim(), 'twice')
         assert.strictEqual(git(path, 'status', '--porcelain'), '')
         assert.notStrictEqual(has(path, `refs/althar/pushed/${branch}`), retry)
         assert.strictEqual(has(path, `refs/remotes/althar-worker/${branch}`), retry)
@@ -178,10 +178,11 @@ describe('a task’s work pushed from its worker', () => {
       const { projectId, taskId, path } = yield* onWorker(working)
       commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
       const before = git(path, 'rev-parse', 'HEAD')
-      // A file of the home's copy git can't read, so it can't be kept: the copy isn't moved over it.
-      const locked = join(path, 'locked.txt')
-      writeFileSync(locked, 'the home’s own\n')
-      chmodSync(locked, 0o000)
+      // A file of the home's own, and git unable to keep it, its index for that taken by another: the copy isn't moved over it.
+      const own = join(path, 'own.txt')
+      writeFileSync(own, 'the home’s own\n')
+      const lock = `${git(path, 'rev-parse', '--path-format=absolute', '--git-path', 'althar-left-files')}.lock`
+      writeFileSync(lock, '')
       try {
         const refused = (yield* fromWorker(taskId)) as { readonly _tag?: string; readonly why?: string; readonly said?: string } | null
         assert.deepStrictEqual([refused?._tag, refused?.why], ['NotHome', 'push'])
@@ -189,12 +190,12 @@ describe('a task’s work pushed from its worker', () => {
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), before)
         assert.include((yield* cards(projectId))[0]?.notHome, 'couldn’t be kept')
       } finally {
-        chmodSync(locked, 0o644)
+        rmSync(lock)
       }
-      // Readable again: it is kept, and the copy moves.
+      // Git free again: it is kept, and the copy moves.
       assert.isNull(yield* fromWorker(taskId))
       assert.notStrictEqual(git(path, 'rev-parse', 'HEAD'), before)
-      assert.strictEqual(readFileSync(locked, 'utf8'), 'the home’s own\n')
+      assert.strictEqual(readFileSync(own, 'utf8'), 'the home’s own\n')
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 

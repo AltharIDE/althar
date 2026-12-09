@@ -131,8 +131,7 @@ describe('a task whose last work is still on its worker', () => {
       const pushed = git(bare, 'rev-parse', taskBranch(bare) ?? '')
       const there = worker.checkoutOf(path)
       const retry = commitThere(there, 'retry.txt', 'twice\n', 'Retry twice')
-      // Nothing said of it before anything asks it to push.
-      assert.isUndefined((yield* cards(projectId))[0]?.notHome)
+      // Its turn's end asks it for its work already, where the project pushes by itself: away, nothing comes.
       assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotHome', 'kept', 'hermes-box'])
       // Asked to send its work from the task's folder there, over its own connection.
       assert.deepInclude(worker.pushes, { worktree: path })

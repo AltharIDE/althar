@@ -63,16 +63,29 @@ const knownIn = (folder: TaskFolder) =>
  * A commit, on the home copy's head, of the tree `fill` makes in an index of its own (the real one left as it is), or null
  * where it is the head's own tree: what the copy has in it, kept before the copy moves.
  */
-const keptAs = (worktree: string, name: string, fill: (env: Readonly<Record<string, string>>) => Effect.Effect<unknown, GitFailed>) =>
+const keptAs = (
+  worktree: string,
+  kept: { readonly name: string; readonly what: string },
+  fill: (env: Readonly<Record<string, string>>) => Effect.Effect<unknown, GitFailed>,
+) =>
   Effect.gen(function* () {
-    const index = yield* git(worktree, 'rev-parse', '--path-format=absolute', '--git-path', `althar-left-${name}`)
+    const index = yield* git(worktree, 'rev-parse', '--path-format=absolute', '--git-path', `althar-left-${kept.name}`)
     const env = { GIT_INDEX_FILE: index }
     return yield* Effect.gen(function* () {
       yield* fill(env)
       const tree = yield* gitWith(env, worktree, 'write-tree')
       if (tree === (yield* git(worktree, 'rev-parse', 'HEAD^{tree}'))) return null
       const { as } = yield* committerIdentity(worktree)
-      return yield* gitWith(as, worktree, 'commit-tree', tree, '-p', 'HEAD', '-m', `What this copy had ${name}, that its worker didn’t`)
+      return yield* gitWith(
+        as,
+        worktree,
+        'commit-tree',
+        tree,
+        '-p',
+        'HEAD',
+        '-m',
+        `What this copy had ${kept.what}, that its worker didn’t`,
+      )
     }).pipe(Effect.ensuring(cleanUp(index, 'the index a worker task’s copy was kept with')))
   })
 
@@ -84,14 +97,14 @@ const keptAs = (worktree: string, name: string, fill: (env: Readonly<Record<stri
 const keptFiles = (worktree: string) =>
   Effect.gen(function* () {
     const index = yield* git(worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'index')
-    const staged = yield* keptAs(worktree, 'staged', (env) =>
+    const staged = yield* keptAs(worktree, { name: 'staged', what: 'staged' }, (env) =>
       // A copy of its own index: what is staged, read as it is, not as the files have it since.
       Effect.tryPromise({
         try: () => copyFile(index, env.GIT_INDEX_FILE ?? ''),
         catch: (error) => new GitFailed({ args: ['index'], cwd: worktree, stderr: String(error) }),
       }),
     )
-    const files = yield* keptAs(worktree, 'in its files', (env) =>
+    const files = yield* keptAs(worktree, { name: 'files', what: 'in its files' }, (env) =>
       Effect.andThen(gitWith(env, worktree, 'read-tree', 'HEAD'), gitWith(env, worktree, 'add', '-A', '--', '.')),
     )
     return { staged, files }
