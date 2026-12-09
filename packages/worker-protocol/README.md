@@ -41,9 +41,11 @@ A task's folder on a worker is the worker's, not a stream's. Its leads, helpers,
 
 Each stream of the worker says in its hello which **connection** it is on (`connection_id`, `wcn_…`). All its streams name the same one until it dials again. One heartbeat keeps the connection: the worker sends it every second on the stream that waits for work, and the home answers it. No run has a lease, and nothing renews one.
 
-- A stream that ends, or a connection that goes quiet, ends no run. The worker keeps each one, with its commands, helpers and terminals. What they print, and what they're typed, waits on both sides.
+- A stream that ends, or a connection that goes quiet, ends no run. The worker keeps each one, with its commands, helpers and terminals, however long its home is away. Nothing on the worker ends a run for that: its home stops it, or settles it once back. What they print, and what they're typed, waits on both sides.
 - After 15 seconds without an answer, the worker gives the connection up and dials again. After 15 seconds without a heartbeat, the home ends the connection's streams and holds their runs as away. A hello on a newer connection ends an older connection's streams at once.
-- The next connection's hello names the runs the worker kept (`detached_runs`), once their streams on the older one have ended, within ten seconds. The home takes each up again where it was. It says how much of each command's output it has, the worker says how much of its input it has, and each sends the rest in order. A run the worker came back without, as after it restarted, is lost, and the home says so.
+- On the next connection, the home asks for each run it holds as away (`resume`). The hello's `detached_runs` is only a hint: a run whose stream ended just after the hello was said isn't in it. The worker's answer is the last word. It takes the run up where it was, or says how it ended, as after it restarted, and that is the run's end. A run a stream of the older connection still serves is taken up once that stream lets go of it, within ten seconds.
+- Taking a run up, the home says how much of each command's output it has, the worker says how much of its input it has, and each sends the rest in order. The home names 64 commands to a frame, and the worker answers for 32 to a frame, so a folder with more takes more frames.
+- A command's end, and what it printed before it, stay with the worker until the home says it has them (`managed_ended`). Where the connection drops in between, the worker sends them again on the next one.
 
 ```mermaid
 sequenceDiagram
@@ -57,10 +59,16 @@ sequenceDiagram
     Note over W,H: The connection drops, or goes quiet for 15 s
     Note over W: Runs, commands and terminals carry on
     Note over H: Holds their runs as away
-    W->>H: Hello naming connection wcn_2 and the runs it kept
-    H-->>W: Resume each, with how much output it has
-    W->>H: Resumed, with how much input it has
-    W-->>H: The rest of each, in order
+    W->>H: Hello naming connection wcn_2
+    H-->>W: Resume each run held as away, with how much output it has
+    alt The worker kept it
+        W->>H: Resumed, with how much input it has
+        W-->>H: The rest of each, in order
+    else It no longer has it
+        W->>H: How it ended
+    end
+    W->>H: A command's end
+    H-->>W: Ended: the worker lets its output go
 ```
 
 A worker of version 1 is served as before. Each of its streams is a connection of its own, kept for eight seconds by that stream's heartbeat. When one ends, the worker stops what ran on it and keeps only the task's folder, for the home to take up again.
