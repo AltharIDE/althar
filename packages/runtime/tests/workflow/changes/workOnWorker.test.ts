@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { type ProjectWorker, readyText, readyWordOf } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
@@ -154,11 +155,13 @@ const owning = () => {
 describe('a task on a worker that keeps its folder', () => {
   it.live('ships its branch from its folder there, with the sign-in the home has to lend, none where it has none', () => {
     const { working, bare } = hosted()
+    // A file's address as git and a worker take it, on Windows too (file:///D:/…).
+    const address = pathToFileURL(bare).href
     const github = hostOf(
       bare,
       () => PASSED,
       () => {},
-      { pushUrl: `file://${bare}` },
+      { pushUrl: address },
     )
     const worker = owning()
     return Effect.gen(function* () {
@@ -170,7 +173,7 @@ describe('a task on a worker that keeps its folder', () => {
       const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
       yield* ship(taskId)
       // Asked of the worker the task is on, from its folder there: the address as it is, and no sign-in, as a file has none.
-      assert.deepStrictEqual(worker.pushes, [{ workerId, projectId, worktree: path, url: `file://${bare}`, commit: retry, branch }])
+      assert.deepStrictEqual(worker.pushes, [{ workerId, projectId, worktree: path, url: address, commit: retry, branch }])
       assert.strictEqual(git(bare, 'rev-parse', branch), retry)
       // Althar keeps what it pushed, as for a push from here.
       assert.strictEqual(git(path, 'rev-parse', `refs/althar/pushed/${branch}`), retry)
@@ -183,7 +186,7 @@ describe('a task on a worker that keeps its folder', () => {
       bare,
       () => PASSED,
       () => {},
-      { pushUrl: `file://${bare}` },
+      { pushUrl: pathToFileURL(bare).href },
     )
     const worker = owning()
     return Effect.gen(function* () {
