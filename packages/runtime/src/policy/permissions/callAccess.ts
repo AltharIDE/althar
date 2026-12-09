@@ -461,6 +461,7 @@ export const callAccess = {
   Push: task('changes.ship'),
   PushBranch: task('changes.ship'),
   PushHere: task('changes.ship'),
+  PushFromWorker: task('changes.ship'),
   ReplacePullRequest: task('changes.ship'),
   ClosePullRequest: task('changes.ship'),
   Merge: task('changes.merge'),

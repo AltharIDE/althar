@@ -93,6 +93,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
       ReplacePullRequest: ({ taskId, head, replaces, url }) => api(Effect.asVoid(pullRequests.replace(taskId, head, replaces, url))),
       MergeNote: ({ taskId, url }) => api(Effect.map(pullRequests.mergeNote(taskId, url), ({ note }) => ({ note }))),
       PushHere: ({ taskId }) => api(Effect.asVoid(pullRequests.pushHere(taskId))),
+      PushFromWorker: ({ taskId }) => api(pullRequests.pushFromWorker(taskId)),
       PushBranch: ({ taskId, heads }) => api(Effect.asVoid(pullRequests.pushBranch(taskId, heads))),
       RefreshTask: ({ taskId }) => pullRequests.refresh(taskId),
       StopListening: ({ taskId, url }) => api(pullRequests.stopListening(taskId, url)),

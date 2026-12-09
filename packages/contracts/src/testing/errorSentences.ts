@@ -1167,10 +1167,28 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   ...byWhy(
     {
       unsent: 'hermes-box hasn’t sent the task’s last work home yet. Try again in a moment.',
-      kept: 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Try again once it’s back.',
+      kept: 'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.',
+      old: 'hermes-box runs an older release that can’t send the task’s work here. Update it in Settings › Computers.',
+      sign_in:
+        'hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. Sign in there (gh auth login, then gh auth setup-git), then try again.',
+      push: 'hermes-box couldn’t send the task’s work here.',
     },
     (why) => ({ _tag: 'NotHome', why, name: 'hermes-box' }),
   ),
+  // What git said there, in the host's own words, said after it.
+  {
+    code: { _tag: 'NotHome', why: 'push', name: 'hermes-box', said: '! [rejected] HEAD -> task (fetch first)' },
+    said: 'hermes-box couldn’t send the task’s work here. ! [rejected] HEAD -> task (fetch first).',
+  },
+  {
+    code: {
+      _tag: 'NotHome',
+      why: 'sign_in',
+      name: 'hermes-box',
+      said: "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    },
+    said: "hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. fatal: could not read Username for 'https://github.com': terminal prompts disabled. Sign in there (gh auth login, then gh auth setup-git), then try again.",
+  },
   ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts' })),
   ...byWhy(OPEN_BARE, (why) => ({ _tag: 'NoChangeToOpen', why })),
   // By their paths, which a home of this release sends beside the words it sent before: five named, the rest counted.

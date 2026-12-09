@@ -56,6 +56,7 @@ describe('a task before its thread is read', () => {
       () => model().keep(),
       () => model().mergeHere(),
       () => model().pushHere(),
+      () => model().pushFromWorker(),
       () => model().pushBranch(),
       () => model().accept([{ head: 'abc', url: change().url }]),
       () => model().push('abc'),
@@ -73,6 +74,7 @@ describe('a task before its thread is read', () => {
       client.keepTaskForLater,
       client.mergeHere,
       client.pushHere,
+      client.pushFromWorker,
       client.pushBranch,
       client.merge,
       client.push,
@@ -658,6 +660,24 @@ describe('what a press on a task shows, before the runtime says so', () => {
     await act(() => task.result.current.keep())
     expect(task.result.current.snapshot?.task.phase).toBe('ready')
     expect(task.result.current.error).toBe(unmovedText.pullOpen)
+  })
+
+  it('clears why its worker’s push failed at once on Try again, and puts it back, saying why, where the push fails again', async () => {
+    const said = 'hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch.'
+    const task = runtimeOf({ task: { ...snapshot().task, notHome: said } })
+    let refuse: (failure: unknown) => void = () => undefined
+    vi.mocked(task.client.pushFromWorker).mockImplementation(() => new Promise((_, reject) => (refuse = reject)))
+    await waitFor(() => expect(task.result.current.snapshot?.task.notHome).toBe(said))
+    let pressed: Promise<void> = Promise.resolve()
+    act(() => void (pressed = task.result.current.pushFromWorker()))
+    expect(task.result.current.snapshot?.task.notHome).toBeNull()
+    expect(task.client.pushFromWorker).toHaveBeenCalledWith({ taskId: 't1' })
+    await act(async () => {
+      refuse(new ApiError({ reason: 'NotHome', message: said }))
+      await pressed
+    })
+    expect(task.result.current.snapshot?.task.notHome).toBe(said)
+    expect(task.result.current.error).toBe(said)
   })
 
   it('takes Done back where it failed, saying why', async () => {
