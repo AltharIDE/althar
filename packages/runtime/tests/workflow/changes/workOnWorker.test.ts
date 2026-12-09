@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { type ProjectWorker, readyText, readyWordOf } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
@@ -7,6 +8,7 @@ import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
+import { gitOutcome } from '../../../src/kit/git/git'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
 import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -14,7 +16,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Runs } from '../../../src/workflow/runs/runs'
 import { Sessions } from '../../../src/sessions/sessions'
-import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
+import { type WorkerExecutionPlatform, WorkerPushFailed, type WorkerSetAside } from '../../../src/store/plans/workerExecution'
 import { ask, cards, git, hostOf, mergeHere, opened, PASSED, taskBranch, worktreeOf } from '../../support/conflictsSupport'
 import { fakeConnectors, hosted, repository, runtime, until } from '../../support/support'
 import { checkoutThere, commitThere, pushedFrom, withOrigin, type WorkerPush } from '../../support/workerPushes'
@@ -117,6 +119,139 @@ const ship = (taskId: string) =>
     const route = { review: false, far: 'push' } as const
     return yield* runs.ship({ envelope: yield* Runtime.envelope('task.ship', { taskId, route }), taskId, route })
   })
+
+/**
+ * A worker that keeps the task's own folder, made from the workspace's copy as a start sends it (`checkoutOf`), where the lead's
+ * work since is: it sends that workspace before the workspace ships, and pushes the task's branch to its code host from there
+ * (`pushBranch`). Each push asked of it is kept; `refuse` has the next ones refused there, in git's words.
+ */
+const owning = () => {
+  let checkout: string | undefined
+  const pushes: Array<Parameters<NonNullable<WorkerExecutionPlatform['pushBranch']>>[0]> = []
+  let refusing: string | undefined
+  let setAside: ((kept: WorkerSetAside) => Promise<void>) | undefined
+  const platform: WorkerExecutionPlatform = {
+    list: () => [hermes],
+    open: () => Effect.die('Nothing opens on the worker here.'),
+    setAsideOn: (tell) => void (setAside = tell),
+    pushFrom: (input) => (checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)),
+    pushBranch: (input) =>
+      Effect.suspend(() => {
+        pushes.push(input)
+        if (refusing !== undefined) return Effect.fail(new WorkerPushFailed({ why: 'refused', said: refusing }))
+        git(checkout ?? '', 'push', '-q', input.url, `${input.commit}:refs/heads/${input.branch}`)
+        return Effect.succeed('pushed' as const)
+      }),
+  }
+  return {
+    platform,
+    pushes,
+    refuse: (said: string) => void (refusing = said),
+    /** What the workspace tells the runtime as the task's folder there opens with work set aside. */
+    setAside: (kept: WorkerSetAside) => setAside?.(kept) ?? Promise.reject(new Error('The runtime hears nothing set aside.')),
+    checkoutOf: (worktree: string) => (checkout ??= checkoutThere(worktree)),
+  }
+}
+
+describe('a task on a worker that keeps its folder', () => {
+  it.live('ships its branch from its folder there, with the sign-in the workspace has to lend, none where it has none', () => {
+    const { working, bare } = hosted()
+    // A file's address as git and a worker take it, on Windows too (file:///D:/…).
+    const address = pathToFileURL(bare).href
+    const github = hostOf(
+      bare,
+      () => PASSED,
+      () => {},
+      { pushUrl: address },
+    )
+    const worker = owning()
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '')
+      yield* placed(taskId, threadId)
+      const { path } = yield* worktreeOf(taskId)
+      const branch = taskBranch(bare) ?? ''
+      // What the lead committed there since its pull request opened: it comes back, then goes up from there.
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      yield* ship(taskId)
+      // Ship's run publishes it, after Ship has answered: the branch there, and Althar's own ref of what it pushed, as for a
+      // push from here.
+      yield* until(
+        Effect.map(gitOutcome(path, 'rev-parse', '--verify', '--quiet', `refs/althar/pushed/${branch}`), (pushed) => [
+          git(bare, 'rev-parse', branch),
+          pushed.stdout,
+        ]),
+        ([there, pushed]) => there === retry && pushed === retry,
+        'the branch pushed, and kept as pushed',
+      )
+      // Asked of the worker the task is on, from its folder there: the address as it is, and no sign-in, as a file has none.
+      assert.deepStrictEqual(worker.pushes, [{ workerId, projectId, worktree: path, url: address, commit: retry, branch }])
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live('pushes from the workspace where its worker can’t sign in to the host, and not where the host refuses what it pushed', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(
+      bare,
+      () => PASSED,
+      () => {},
+      { pushUrl: pathToFileURL(bare).href },
+    )
+    const worker = owning()
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '')
+      yield* placed(taskId, threadId)
+      const { path } = yield* worktreeOf(taskId)
+      const branch = taskBranch(bare) ?? ''
+      const before = git(bare, 'rev-parse', branch)
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      const changes = yield* Changes
+      const url = (yield* cards(projectId))[0]?.change?.url ?? ''
+      // The host refuses what went up there: so it would from here, and nothing goes from the workspace behind it.
+      worker.refuse(' ! [remote rejected] HEAD -> branch (pre-receive hook declined)')
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(changes.push(taskId, retry, url))), ['PushRefused', 'refused', 'PushRefused'])
+      assert.strictEqual(git(bare, 'rev-parse', branch), before)
+      // Nothing lent, the worker's own git can't sign in there: the workspace's, as the person's own, pushes the same commit.
+      worker.refuse('git@github.com: Permission denied (publickey).')
+      yield* changes.push(taskId, retry, url)
+      // Each asked of the worker first, Althar's own push of what the lead committed among them.
+      assert.isTrue(worker.pushes.every((one) => one.workerId === workerId && one.commit === retry))
+      assert.strictEqual(git(bare, 'rev-parse', branch), retry)
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live('says in its thread what its folder there set aside as it opened again, and how to bring it back', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(
+      bare,
+      () => PASSED,
+      () => {},
+    )
+    const worker = owning()
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '')
+      const { path } = yield* worktreeOf(taskId)
+      const ref = `refs/althar/set-aside/war_${'1'.repeat(32)}`
+      yield* Effect.promise(() => worker.setAside({ workerId, worktree: path, directory: '', ref, came: true }))
+      yield* Effect.promise(() => worker.setAside({ workerId, worktree: path, directory: 'web', ref, came: { why: 'It was too large.' } }))
+      const sql = yield* SqlClient.SqlClient
+      const notices = yield* sql<{ severity: string; description: string }>`
+        SELECT json_extract(content, '$.severity') AS severity, json_extract(content, '$.description') AS description
+        FROM thread_items WHERE thread_id = ${threadId} AND kind = 'notice'
+          AND json_extract(content, '$.title') = 'Work only hermes-box had was set aside' ORDER BY rowid`
+      assert.deepStrictEqual(
+        notices.map(({ severity }) => severity),
+        ['warning', 'warning'],
+      )
+      // Come here, it is kept on both computers; else only there, and it says why.
+      assert.include(
+        notices[0]?.description,
+        `All of them are kept, here and there, at ${ref}: run git stash apply ${ref} in the task’s folder`,
+      )
+      assert.include(notices[1]?.description, `kept there, at ${ref}: run git stash apply ${ref} in the task’s web folder on hermes-box`)
+      assert.include(notices[1]?.description, 'They couldn’t come here: It was too large.')
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+})
 
 describe('a task whose last work is still on its worker', () => {
   it.live('holds Ship while its worker can’t push, its card saying why, and ships what the worker pushes once it can', () => {

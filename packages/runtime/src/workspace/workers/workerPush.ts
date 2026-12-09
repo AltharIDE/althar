@@ -2,15 +2,17 @@ import { copyFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import { cleanUp } from '@althar/provider-adapters'
+import { validRemoteUrl } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { GitFailed, NotInWorkspace } from '../../kit/errors/errors'
 import { committerIdentity } from '../../kit/git/commitIdentity'
-import { commitsOf, git, gitOutcome, gitWith } from '../../kit/git/git'
+import { commitsOf, git, gitOutcome, gitSignInFor, gitWith, PUSHED, pushTo } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
 import { touchCard } from '../../store/threads/cards'
+import { pushFailureOf } from '../../store/words/pushFailure'
 import { Instance } from '../../store/instance/instance'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { workerCalled } from './workerRun'
@@ -20,8 +22,9 @@ import { workerCalled } from './workerRun'
  * ships, merges or pushes the task, settles a conflict round on it, moves it, or pushes its lead's commits as a turn ends,
  * the worker sends its commits the workspace doesn't have, as a git bundle over its own connection, and the workspace fetches them
  * into its worktree: nothing of the work is copied workspace any other way, and nothing goes to the code host on the way
- * (ADR-103, 8 Dec 2026). The branch the pull request follows goes up from the workspace's copy after what holds it (Held for
- * Ship, the person's word, the pull request's own source), as a task's that works here does.
+ * (ADR-103, 8 Dec 2026). The branch the pull request follows goes up after what holds it (Held for Ship, the person's word,
+ * the pull request's own source) from the computer that owns the work: the folder its worker keeps for the task, with the
+ * sign-in the workspace lends (`pushTaskTo`), or the workspace's copy where the worker keeps none.
  */
 
 /**
@@ -58,6 +61,19 @@ const knownIn = (folder: TaskFolder) =>
     ]),
     (commits) => [...new Set(commits.flatMap((commit) => (commit === null ? [] : [commit])))],
   )
+
+/**
+ * What the workspace has of what a task's folder on its worker may be at, by the workspace's worktree: its own head, the last it took
+ * from there, and what it pushed of the branch. Its worker brings a folder at one of them, or at one the send builds on, in
+ * place, and sets aside anything else it has first.
+ */
+export const keptFolderKnown = (worktree: string) =>
+  Effect.gen(function* () {
+    const branch = yield* gitOutcome(worktree, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    const named = branch.code === 0 && branch.stdout !== '' ? [`${FROM_WORKER}${branch.stdout}`, `${PUSHED}${branch.stdout}`] : []
+    const commits = yield* commitsOf(worktree, ['HEAD', ...named])
+    return [...new Set(commits.flatMap((commit) => (commit === null ? [] : [commit])))]
+  })
 
 /**
  * A commit, on the home copy's head, of the tree `fill` makes in an index of its own (the real one left as it is), or null
@@ -212,3 +228,66 @@ export const fromWorker = (taskId: string) =>
 /** Refused where a task's worker couldn't send its work (`fromWorker`): nothing goes out of the workspace's copy behind it. */
 export const backFirst = (taskId: string) =>
   Effect.flatMap(fromWorker(taskId), (refused) => (refused === null ? Effect.void : Effect.fail(refused)))
+
+/**
+ * A worker's push refused for how it reached the host, not for what it pushed: its network, or, with nothing lent, its own
+ * sign-in there. The workspace's git, which reaches it as the person's own, pushes the same commits instead.
+ */
+const unreachedFrom = (failed: GitFailed, lent: boolean) => {
+  const why = pushFailureOf(failed)?.why
+  if (why === 'unreachable' || /host key verification failed/i.test(failed.stderr)) return true
+  return !lent && (why === 'denied' || why === 'forbidden' || /repository not found|returned error: 404/i.test(failed.stderr))
+}
+
+/**
+ * Pushes a task's branch to its code host from the computer that owns its work (ADR-103): from its folder on its worker,
+ * where the worker keeps one, with the sign-in the workspace lends (the connection's, or the workspace git's own), the commit brought
+ * there first where the workspace made it; with nothing to lend, as the worker's own git signs in there. Else, from the workspace's
+ * copy, as `pushTo` does: where the worker keeps no folder, can't be reached, or can't reach the host. The workspace's copy has
+ * all of the work by now (`backFirst`), so what goes up from here is the same commits. Refused there for what it pushed, it
+ * fails as git's push here would, with git's words.
+ */
+export const pushTaskTo = (
+  taskId: string,
+  cwd: string,
+  target: { readonly url: string; readonly header: string | null },
+  branch: string,
+  commit = 'HEAD',
+  lease?: string,
+  onto = branch,
+) =>
+  Effect.gen(function* () {
+    const here = pushTo(cwd, target, branch, commit, lease, onto)
+    const push = (yield* RuntimeConfig).workers?.pushBranch
+    const workerId = yield* taskWorker(taskId).pipe(Effect.orElseSucceed(() => null))
+    if (push === undefined || workerId === null || !validRemoteUrl(target.url)) return yield* here
+    const sql = yield* SqlClient.SqlClient
+    const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`.pipe(Effect.orDie)
+    if (task === undefined) return yield* here
+    // Lent for this push alone, never kept there.
+    const lent = target.header ?? (yield* gitSignInFor(cwd, target.url))
+    const resolved = yield* git(cwd, 'rev-parse', '--verify', `${commit}^{commit}`)
+    const went = yield* Effect.result(
+      push({
+        workerId,
+        projectId: task.projectId,
+        worktree: cwd,
+        url: target.url,
+        ...(lent === null ? {} : { header: lent }),
+        commit: resolved,
+        branch: onto,
+        ...(lease === undefined ? {} : { lease }),
+      }),
+    )
+    if (went._tag === 'Success') {
+      if (went.success === 'here') return yield* here
+      // Pushed by URL from there: Althar keeps its own ref of what it pushed, here, as `pushTo` does.
+      return yield* Effect.ignore(git(cwd, 'update-ref', `${PUSHED}${branch}`, resolved))
+    }
+    if (went.failure.why === 'refused') {
+      const failed = new GitFailed({ args: ['push', target.url, `${resolved}:refs/heads/${onto}`], cwd, stderr: went.failure.said })
+      if (!unreachedFrom(failed, lent !== null)) return yield* failed
+    }
+    yield* Effect.logWarning('A task’s branch goes up from the workspace: its worker couldn’t push it', went.failure.said)
+    return yield* here
+  })

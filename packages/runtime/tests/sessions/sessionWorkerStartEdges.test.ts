@@ -11,7 +11,9 @@ import { SqlClient } from 'effect/sql'
 import { Instance } from '../../src/store/instance/instance'
 import { Plans } from '../../src/workflow/plans/plans'
 import { Sessions } from '../../src/sessions/sessions'
+import { workerStartWithin } from '../../src/sessions/sessionConnections'
 import type { ProjectWorker } from '@althar/contracts'
+import { REMOTE_FETCH_MS } from '@althar/worker-protocol/agent-runs'
 import type { WorkerExecution, WorkerExecutionPlatform } from '../../src/store/plans/workerExecution'
 import { WorkerTaken } from '../../src/store/plans/workerWait'
 import { notices, repository, runtime, task, turns, until } from '../support/support'
@@ -68,6 +70,19 @@ const sessionRows = (threadId: string) =>
     return yield* sql<{ state: string; model: string | null; effort: string | null }>`
       SELECT state, model, effort FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY rowid`
   })
+
+describe('a start on a worker', () => {
+  it('waits as long as the fetches from the code host it may wait on: each repository’s as the folder opens, and a reviewer’s copy’s', () => {
+    const quarter = 15 * 60_000
+    const one = [{}]
+    assert.strictEqual(Duration.toMillis(workerStartWithin({ role: 'task', repositories: one })), quarter + REMOTE_FETCH_MS)
+    assert.strictEqual(Duration.toMillis(workerStartWithin({ role: 'task', repositories: [{}, {}] })), quarter + 2 * REMOTE_FETCH_MS)
+    // Its folder opening, then its own copy of what the round reads: two fetches, each within the worker's hour.
+    assert.strictEqual(Duration.toMillis(workerStartWithin({ role: 'reviewer', repositories: one })), quarter + 2 * REMOTE_FETCH_MS)
+    // Never shorter than the worker's own hour for a fetch, however the thread names its repositories.
+    assert.isAbove(Duration.toMillis(workerStartWithin({ role: 'task' })), REMOTE_FETCH_MS)
+  })
+})
 
 describe('reopening a lead on its worker', () => {
   it.live('releases a reservation on a taken race and retries without showing an unsent failure', () => {

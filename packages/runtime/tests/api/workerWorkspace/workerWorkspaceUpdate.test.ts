@@ -36,6 +36,8 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string, release: string, updatesOnRequest = true, sideBySide = false): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
   sideBySide,
   detachedRuns: [],
   // A worker of version 1: each stream a connection of its own.

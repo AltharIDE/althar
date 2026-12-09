@@ -589,17 +589,21 @@ describe('the brief of a reviewer', () => {
     ...over,
   })
 
-  it.live('names the one copy to read, and how to see the change in it, even where the base is not known', () =>
-    Effect.gen(function* () {
-      const { briefFor } = yield* briefs
-      const { project, task: created } = yield* task('Reviewed')
-      const text = yield* briefFor(reviewerOf(created, project.projectId), { kind: 'start' })
-      assert.include(text, 'The change is in /nowhere/meridian')
-      assert.include(text, '`git diff HEAD~1` there')
-      assert.notInclude(text, 'The lead says')
-      const described = yield* briefFor(reviewerOf(created, project.projectId, { description: 'Retry on timeout.' }), { kind: 'start' })
-      assert.include(described, 'The task: Retry checkout\n\nRetry on timeout.')
-    }).pipe(Effect.provide(runtime())),
+  it.live(
+    'reads the one copy where it starts, by no path of the workspace’s, and says how to see the change, even where the base is not known',
+    () =>
+      Effect.gen(function* () {
+        const { briefFor } = yield* briefs
+        const { project, task: created } = yield* task('Reviewed')
+        const text = yield* briefFor(reviewerOf(created, project.projectId), { kind: 'start' })
+        // Where it starts: the workspace's review copy, or, reviewing on the task's worker, a copy of its own there at another path.
+        assert.include(text, 'The change is in the repository you start in')
+        assert.notInclude(text, '/nowhere/meridian')
+        assert.include(text, '`git diff HEAD~1` there')
+        assert.notInclude(text, 'The lead says')
+        const described = yield* briefFor(reviewerOf(created, project.projectId, { description: 'Retry on timeout.' }), { kind: 'start' })
+        assert.include(described, 'The task: Retry checkout\n\nRetry on timeout.')
+      }).pipe(Effect.provide(runtime())),
   )
 
   it.live('lists each copy of a change in several repositories, with what the lead says of it', () =>

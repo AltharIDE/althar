@@ -67,6 +67,23 @@ export const ToolNeed = Schema.Struct({
 })
 export type ToolNeed = typeof ToolNeed.Type
 
+/**
+ * Whether a worker can fetch one of a project's repositories from its code host with its own sign-in, as its check of the
+ * project last found (an `ls-remote`, which reads and writes nothing): where it can't, git's words there, and the commands
+ * that sign its git in, in order, where its host has them (`gh auth login`, then `gh auth setup-git`).
+ */
+export const RepositoryAccess = Schema.Struct({
+  projectId: Schema.String,
+  /** The repository, as its host names it (`AltharIDE/althar`), or its address where no connection knows it. */
+  repository: Schema.String,
+  /** Its host, as a person calls it (GitHub); none where no connection knows it. */
+  host: Schema.optionalKey(Schema.String),
+  fetches: Schema.Boolean,
+  problem: Schema.optionalKey(Schema.String),
+  signIn: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+export type RepositoryAccess = typeof RepositoryAccess.Type
+
 /** A connected worker the workspace has granted access to this project. */
 export const ProjectWorker = Schema.Struct({
   workerId: Schema.String,
@@ -88,6 +105,8 @@ export const ProjectWorker = Schema.Struct({
   readiness: Schema.optionalKey(WorkerReadiness),
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
+  /** Whether it can fetch each of the project's repositories from its code host, where it has checked. None from an older workspace. */
+  access: Schema.optionalKey(Schema.Array(RepositoryAccess)),
   /**
    * It runs tasks side by side, as many at once as the workspace starts there, and keeps a task's folder through the workspace's
    * absence; `busy` is then only while it updates. An older release runs one task at a time.
@@ -193,6 +212,11 @@ export const WorkspaceWorker = Schema.Struct({
   update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */
   readiness: Schema.optionalKey(WorkerReadiness),
+  /**
+   * Whether it can fetch each repository of its projects from its code host, as its check of each found, while it is
+   * connected and has checked. None from an older workspace, or an older worker, which takes its task's code from its workspace.
+   */
+  access: Schema.optionalKey(Schema.Array(RepositoryAccess)),
   /** It works on whatever project it is given, as one the workspace set up does: its projects are picked in the window. */
   anyProject: Schema.optionalKey(Schema.Boolean),
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),

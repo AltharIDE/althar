@@ -120,6 +120,14 @@ const webKept = (
   return empty && had?.action === 'search' && typeof had.query === 'string' && had.query !== '' ? {} : { web: event.web }
 }
 
+/** Tokens in a line: 412k, 1.2M. */
+export const tokensWord = (tokens: number) =>
+  tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`
+
+/** How far a compaction took the context, from how full to how full, where the agent said both and it went down. */
+export const compactedSpan = (before: { readonly used: number } | null, after: { readonly used: number } | null) =>
+  before !== null && after !== null && after.used < before.used ? `${tokensWord(before.used)} → ${tokensWord(after.used)} tokens` : null
+
 /** What the thread says of a compaction, as it stands: its line draws its own words, and a transcript reads these. */
 const COMPACTION_TITLES = {
   in_progress: 'Compacting the context.',
@@ -542,7 +550,24 @@ export interface OutputSoFar {
  * tool calls, and is called when the turn ends. `gather` is how long what a
  * running call says is held before it is written (`TOOL_GATHER`).
  */
-export const recorder = (place: ItemPlace & { readonly sessionId: string; readonly gather?: Duration.Input }) => {
+/**
+ * What the agent said of how full its context is, kept for the whole session so each recorder of it, a turn's and the one
+ * between turns, reads the same: the last reading, the compaction under way with the first reading since it began, and
+ * the completed one still waiting for the reading after it.
+ */
+/** A write to an item of the thread. */
+type ItemWrite = ReturnType<typeof updateItem>
+
+export interface ContextTrail {
+  used?: number
+  started?: { from?: number | undefined; reading?: number | undefined } | undefined
+  waiting?: ((used: number) => ItemWrite) | undefined
+}
+
+export const recorder = (
+  place: ItemPlace & { readonly sessionId: string; readonly gather?: Duration.Input; readonly trail?: ContextTrail },
+) => {
+  const trail: ContextTrail = place.trail ?? {}
   let gathering:
     | {
         readonly kind: 'agent_message' | 'agent_thought'
@@ -572,7 +597,17 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   /** Commands that ended, whose output is kept. */
   const finished = new Set<string>()
   /** Each compaction the agent reported, by its id: its line, and what it says so far. */
-  const compactions = new Map<string, { id: string | undefined; content: ItemContent<'notice'>; summary: string }>()
+  const compactions = new Map<
+    string,
+    {
+      id: string | undefined
+      content: ItemContent<'notice'>
+      summary: string
+      from?: number | undefined
+      said?: true
+      later?: string | undefined
+    }
+  >()
   /** The compaction reported last, by its id. */
   let lastCompaction: string | undefined
   /** Each tool call as last written, by its id, while it runs. */
@@ -949,6 +984,20 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       case 'Compaction':
       case 'CompactionSummary':
         return compacted(event)
+      // How full the context is, as the agent says: where a compaction began from, or what it took it to.
+      case 'ContextUsage':
+        return Effect.suspend(() => {
+          const used = event.used
+          trail.used = used
+          // The first reading below where the compaction began is what it took the context to: later ones, which the next
+          // calls move, never replace it.
+          if (trail.started !== undefined && trail.started.reading === undefined && used < (trail.started.from ?? 0))
+            trail.started.reading = used
+          const waiting = trail.waiting
+          if (trail.started !== undefined || waiting === undefined) return Effect.void
+          trail.waiting = undefined
+          return waiting(used)
+        })
       // What it left running is read from its call next: written now, as far as it has come.
       case 'BackgroundStarted': {
         const toolCallId = event.toolCallId
@@ -1018,17 +1067,74 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
     })
 
   /**
+   * Writes under a compaction's line how far it took the context, once: the first figure stands. One that comes before the
+   * line is written waits for it (`later`).
+   */
+  const say = (
+    known: { id: string | undefined; content: ItemContent<'notice'>; said?: true; later?: string | undefined },
+    description: string,
+  ) =>
+    Effect.suspend(() => {
+      if (known.said === true) return Effect.void
+      if (known.id === undefined) {
+        known.later ??= description
+        return Effect.void
+      }
+      known.said = true
+      known.later = undefined
+      known.content = { ...known.content, description }
+      return updateItem(place.projectId, known.id, 'notice', known.content)
+    })
+
+  /**
+   * A compaction began, was left under way or ended, settled the moment it is heard and before anything is written, so a
+   * reading heard meanwhile by the other recorder of the session meets it as it stands: where it completed, its span is made
+   * of how full the context was before it and the first reading below that since, or the one that comes next.
+   */
+  const concluded = (
+    known: { id: string | undefined; content: ItemContent<'notice'>; from?: number | undefined; said?: true; later?: string | undefined },
+    status: string,
+  ) => {
+    if (status === 'in_progress') {
+      trail.started ??= { from: known.from }
+      return
+    }
+    const reading = trail.started?.reading
+    trail.started = undefined
+    trail.waiting = undefined
+    const from = known.from
+    if (status !== 'completed' || from === undefined) return
+    const span = (used: number) => compactedSpan({ used: from }, { used })
+    const words = reading === undefined ? null : span(reading)
+    if (words !== null) known.later ??= words
+    else
+      trail.waiting = (used) => {
+        const found = span(used)
+        return found === null ? Effect.void : say(known, found)
+      }
+  }
+
+  /**
    * The agent compacting its context: one line in the thread, placed when it
    * is first heard of and kept as it goes, with the summary it kept, whole
    * or as it came in pieces, and why it failed. Pieces of the summary are
    * written with how it ended, not one by one.
    */
   const compacted = (event: Extract<SessionEvent, { _tag: 'Compaction' | 'CompactionSummary' }>) =>
-    Effect.gen(function* () {
-      yield* flush
-      const known = compactions.get(event.compactionId) ?? { id: undefined, content: {}, summary: '' }
+    Effect.suspend(() => {
+      const known = compactions.get(event.compactionId) ?? { id: undefined, content: {}, summary: '', from: trail.used }
       compactions.set(event.compactionId, known)
       lastCompaction = event.compactionId
+      if (event._tag === 'Compaction') concluded(known, event.status)
+      return writeCompaction(event, known)
+    })
+
+  const writeCompaction = (
+    event: Extract<SessionEvent, { _tag: 'Compaction' | 'CompactionSummary' }>,
+    known: NonNullable<ReturnType<typeof compactions.get>>,
+  ) =>
+    Effect.gen(function* () {
+      yield* flush
       if (event._tag === 'CompactionSummary') {
         known.summary = `${known.summary}${event.text}`.slice(0, SUMMARY_KEPT)
         if (known.id !== undefined) return
@@ -1051,6 +1157,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       }
       if (known.id === undefined) known.id = yield* addItem(place, 'notice', known.content)
       else yield* updateItem(place.projectId, known.id, 'notice', known.content)
+      if (known.later !== undefined) yield* say(known, known.later)
     })
 
   /**
@@ -1068,7 +1175,12 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
         title: COMPACTION_TITLES[status],
         compaction: { ...had, status, ...(known.summary === '' ? {} : { summary: known.summary }) },
       }
-      return updateItem(place.projectId, known.id, 'notice', known.content)
+      const id = known.id
+      concluded(known, status)
+      return Effect.andThen(
+        updateItem(place.projectId, id, 'notice', known.content),
+        known.later === undefined ? Effect.void : say(known, known.later),
+      )
     })
 
   /** How the compaction reported last stands, where one was. */
@@ -1078,13 +1190,11 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
     return status === 'in_progress' || status === 'completed' || status === 'failed' || status === 'cancelled' ? status : undefined
   }
 
-  /** Says under the compaction reported last how far it took the context, as Althar knows it. */
+  /** Says under the compaction reported last how far it took the context, as Althar knows it: unless the agent's own readings already said. */
   const describeCompaction = (description: string) =>
     Effect.suspend(() => {
       const known = lastCompaction === undefined ? undefined : compactions.get(lastCompaction)
-      if (known?.id === undefined) return Effect.void
-      known.content = { ...known.content, description }
-      return updateItem(place.projectId, known.id, 'notice', known.content)
+      return known === undefined ? Effect.void : say(known, description)
     })
 
   /** A call to a server that was down, once it failed: which, and how, for the thread to say under it. */

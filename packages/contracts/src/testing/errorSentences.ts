@@ -899,6 +899,22 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     (why) => ({ _tag: 'PlacementRefused', why, name: 'Builder' }),
   ),
   {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'fetch',
+      name: 'Builder',
+      repository: 'meridian/api',
+      host: 'GitHub',
+      problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+      signIn: ['gh auth login', 'gh auth setup-git'],
+    },
+    said: 'Builder can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'fetch', name: 'Builder', repository: 'https://git.example.com/app.git', problem: '' },
+    said: 'Builder can’t fetch https://git.example.com/app.git. Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+  },
+  {
     code: { _tag: 'PlacementRefused', why: 'agent_starts', name: 'Builder', problem: 'spawn codex ENOENT' },
     said: 'The lead’s agent couldn’t start on Builder: spawn codex ENOENT',
   },

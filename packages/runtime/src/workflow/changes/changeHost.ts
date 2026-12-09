@@ -75,7 +75,6 @@ import {
   logBetween,
   namedRemotes,
   onHead,
-  pushTo,
   remoteOf,
   remoteTip,
   uncommittedFiles,
@@ -99,7 +98,7 @@ import {
 } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
 import { keepSnapshot } from '../../store/records/linkSnapshots'
-import { backFirst } from '../../workspace/workers/workerPush'
+import { backFirst, pushTaskTo } from '../../workspace/workers/workerPush'
 import { change, fact, timestamp } from '../../store/records/records'
 import { guardPush } from '../../policy/rules/repositoryGuard'
 import type { Sessions } from '../../sessions/sessions'
@@ -110,7 +109,11 @@ import type { ToolAccess } from '../../agents/tools/toolServer'
 import { words } from '../../store/words/words'
 
 // A connected token can be scoped to the target repository. The person's configured Git can also sign in to the fork.
-export const withContributorGit = <A>(contributor: boolean, target: PushTarget, run: (target: PushTarget) => Effect.Effect<A, GitFailed>) =>
+export const withContributorGit = <A, R>(
+  contributor: boolean,
+  target: PushTarget,
+  run: (target: PushTarget) => Effect.Effect<A, GitFailed, R>,
+) =>
   run(target).pipe(
     Effect.catchIf(
       (failed) => {
@@ -678,7 +681,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       })
       // Refused, it says why in a sentence, not git's hint: the pull request has commits the branch doesn't.
       yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
-        pushTo(folder.path, target, folder.branch, head, undefined, onto),
+        pushTaskTo(taskId, folder.path, target, folder.branch, head, undefined, onto),
       ).pipe(Effect.catchTag('GitFailed', (failed) => refusal(taskId, nameOf(snapshot), failed)))
       yield* settle
       return yield* pushedTo(taskId, link, snapshot, folder.path, seen, head, by === 'althar' ? 'althar' : 'person')
@@ -714,7 +717,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         ref: folder.base,
         head,
       })
-      yield* pushTo(folder.path, pushTarget, folder.branch, head, replaces, sourceOf(snapshot, folder.branch)).pipe(
+      yield* pushTaskTo(taskId, folder.path, pushTarget, folder.branch, head, replaces, sourceOf(snapshot, folder.branch)).pipe(
         Effect.catchTag('GitFailed', (failed) =>
           /\(stale info\)/i.test(failed.stderr)
             ? Effect.fail(new PushRefused({ taskId, why: 'moved', remote: where }))

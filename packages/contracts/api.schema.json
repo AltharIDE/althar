@@ -12149,6 +12149,16 @@
                 }
               ]
             },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "model": {
               "anyOf": [
                 {
@@ -12191,6 +12201,29 @@
                 }
               ]
             },
+            "repository": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "why": {
               "anyOf": [
                 {
@@ -12219,7 +12252,8 @@
                     "git",
                     "model",
                     "on_worker",
-                    "kept_there"
+                    "kept_there",
+                    "fetch"
                   ],
                   "type": "string"
                 },
@@ -12252,7 +12286,8 @@
                           "git",
                           "model",
                           "on_worker",
-                          "kept_there"
+                          "kept_there",
+                          "fetch"
                         ]
                       }
                     }
@@ -21593,6 +21628,12 @@
     "ProjectWorker": {
       "additionalProperties": true,
       "properties": {
+        "access": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAccess"
+          },
+          "type": "array"
+        },
         "busy": {
           "type": "boolean"
         },
@@ -22261,6 +22302,34 @@
     "RelayWorkerName": {
       "maxLength": 253,
       "type": "string"
+    },
+    "RepositoryAccess": {
+      "additionalProperties": true,
+      "properties": {
+        "fetches": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "signIn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["projectId", "repository", "fetches"],
+      "type": "object"
     },
     "RepositoryConventions": {
       "additionalProperties": true,
@@ -31269,6 +31338,12 @@
     "WorkspaceWorker": {
       "additionalProperties": true,
       "properties": {
+        "access": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAccess"
+          },
+          "type": "array"
+        },
         "anyProject": {
           "type": "boolean"
         },

@@ -803,6 +803,8 @@ export const ErrorCode = OpenUnion(
      * sandbox or agent said (`problem`), and where the workspace is (`workspace`). One whose work couldn't come back its workspace says.
      * Moved to Local while it runs on a worker (`on_worker`): it moves to the workspace first. Its worker connected but its work
      * not come back (`kept_there`): it stays there with it, whatever the person said of its last turn, and `problem` says why.
+     * A worker that can't fetch the project's repository from its code host (`fetch`): which (`repository`), from where
+     * (`host`), what git said there (`problem`), and the commands that sign its git in, where the host has them (`signIn`).
      */
     Schema.Struct({
       _tag: Schema.Literal('PlacementRefused'),
@@ -833,6 +835,7 @@ export const ErrorCode = OpenUnion(
           'model',
           'on_worker',
           'kept_there',
+          'fetch',
         ],
         'unknown',
       ),
@@ -843,6 +846,9 @@ export const ErrorCode = OpenUnion(
       model: Schema.optional(Schema.String),
       problem: Schema.optional(Schema.String),
       workspace: Schema.optional(Schema.String),
+      repository: Schema.optional(Schema.String),
+      host: Schema.optional(Schema.String),
+      signIn: Schema.optional(Schema.Array(Schema.String)),
     }),
   ],
   'Unknown',

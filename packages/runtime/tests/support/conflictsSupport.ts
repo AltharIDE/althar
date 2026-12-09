@@ -265,6 +265,8 @@ export const hostOf = (
     readonly says?: () => boolean | undefined
     /** The branch the pull request goes into, where it isn't main (ADR-093). */
     readonly into?: string
+    /** Where its branches are pushed, where it isn't the bare repository's path: its address as a URL, say. */
+    readonly pushUrl?: string
   } = {},
 ) => {
   const tip = () => {
@@ -276,7 +278,7 @@ export const hostOf = (
     }
   }
   const github = makeFakeService({
-    pushUrl: () => bare,
+    pushUrl: () => more.pushUrl ?? bare,
     headOf: tip,
     conflictsOf: () => {
       const said = more.says?.()

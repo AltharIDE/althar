@@ -7,6 +7,7 @@ import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope
 import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient, SqlError } from 'effect/sql'
 import type { Account, Accounts } from '../agents/accounts/accounts'
+import { type ContextTrail, compactedSpan } from '../store/threads/threads'
 import type { Artifacts } from '../store/artifacts/artifacts'
 import { canCompact, COMPACT, contextFull } from './briefs/compact'
 import type { AgentEntry, Agents, RuntimeConfig } from '../store/instance/config'
@@ -195,6 +196,11 @@ export interface ReviewThread {
   /** The copy of each repository's worktree it reads, and where it starts, as for the lead. */
   readonly repositories: ReadonlyArray<TaskRepository>
   readonly cwd: string
+  /**
+   * The lead's own worktrees the copies are of, for a review of a task's step: where a task on a worker has its folder
+   * there, beside which its reviewer runs (`openReviewer`). None for a review after a merge, which reads on the workspace.
+   */
+  readonly leads?: ReadonlyArray<TaskRepository>
 }
 
 export type ThreadContext = TaskThread | CoordinatorThread | ReviewThread
@@ -419,6 +425,8 @@ export interface Running {
   compacted?: symbol
   /** The agent is compacting on its own between turns. */
   nativeCompacting?: boolean
+  /** What it said of its context across the session, shared by the recorders of its turns and of the time between them. */
+  contextTrail?: ContextTrail
   /** When its turn running started, in milliseconds: what the person's wait for its first word is counted from. */
   turnStartedAt: number | null
   /**
@@ -717,14 +725,6 @@ export const asTold = (definition: AgentDefinition, prompt: string): string =>
   definition.commands === 'althar' && prompt !== COMPACT && prompt.trimStart().startsWith('/')
     ? `The person wrote this, which Althar passes on as words, not as one of your commands:\n\n${prompt}`
     : prompt
-
-/** Tokens in a line: 412k, 1.2M. */
-export const tokensWord = (tokens: number) =>
-  tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`
-
-/** How far a compaction took the context, from how full to how full, where the agent said both and it went down. */
-export const compactedSpan = (before: { readonly used: number } | null, after: { readonly used: number } | null) =>
-  before !== null && after !== null && after.used < before.used ? `${tokensWord(before.used)} → ${tokensWord(after.used)} tokens` : null
 
 /** What the thread says once the person stopped an agent's turn. */
 export const INTERRUPTED = 'Interrupted by you.'
