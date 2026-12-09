@@ -57,6 +57,13 @@ const overview: WorkspacesOverview = {
   opened: {},
 }
 /** The window's workspace in its bar, at both places the tabs give it: it shows at the one that's right (WorkspaceConnections.tsx). */
+/**
+ * The window's reads of Home, each of the cached one (data/reads.ts). The store's fake workspace reads Home too, with no
+ * payload, to list every project it names (tests/storeWorkspace.ts): that read is the workspace's, not the window's.
+ */
+const windowReadsOfHome = (client: ReturnType<typeof fakeClient>['client']) =>
+  vi.mocked(client.getHome).mock.calls.filter(([payload]) => payload?.cached === true)
+
 const Bar = ({ workspaces }: { workspaces: WorkspacesHost }) => (
   <>
     <Chip workspaces={workspaces} place="start" />
@@ -710,7 +717,7 @@ it('does not publish an unread project list, and reports an empty workspace with
   expect(client.getHome).not.toHaveBeenCalled()
   await act(async () => waiting.resolve({ cursor: 1, projects: [] }))
   await waitFor(() => expect(at.workspaces.report).toHaveBeenCalledExactlyOnceWith([]))
-  expect(client.getHome).not.toHaveBeenCalled()
+  expect(windowReadsOfHome(client)).toEqual([])
 })
 
 it('allows the same project reporting component without a native workspaces bridge', async () => {
@@ -1402,7 +1409,7 @@ it('reports an empty workspace without reading its task activity', async () => {
   const { client } = fakeClient({ listProjects: vi.fn(async () => ({ cursor: 3, projects: [] })) })
   withServices(<WorkspaceReport />, client, { ...fakeHost(), workspaces: at.workspaces })
   await waitFor(() => expect(at.workspaces.report).toHaveBeenCalledWith([]))
-  expect(client.getHome).not.toHaveBeenCalled()
+  expect(windowReadsOfHome(client)).toEqual([])
 })
 
 it('opens local and saved workspaces from the menu, and reaches Manage and Connect from File › Computers', async () => {
