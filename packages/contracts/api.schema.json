@@ -3888,6 +3888,16 @@
             }
           ]
         },
+        "notHomeAway": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -15347,6 +15357,16 @@
             }
           ]
         },
+        "notHomeAway": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -25802,6 +25822,16 @@
             }
           ]
         },
+        "notHomeAway": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -28155,6 +28185,16 @@
                 },
                 {
                   "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notHomeAway": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"

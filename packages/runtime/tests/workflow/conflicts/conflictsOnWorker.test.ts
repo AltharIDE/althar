@@ -117,7 +117,7 @@ const worker = (
         if (typeof pushes !== 'string') pushes.asked = (pushes.asked ?? 0) + 1
         if ((typeof pushes === 'string' ? pushes : pushes.now) === 'fail')
           return Effect.fail(
-            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t send the task’s work here now.' }),
+            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so the lead’s work there can’t be reached.' }),
           )
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
@@ -288,11 +288,11 @@ describe('a task on a worker bringing its branch up to date', () => {
       )
       git(path, 'merge', '-q', '-X', 'theirs', '-m', 'Merge main here', 'main')
       const ownMerge = git(path, 'rev-parse', 'HEAD')
-      const waiting = 'What the lead did on its worker hasn’t gone up yet.'
+      const waiting = 'The lead’s work on its worker hasn’t come in yet.'
       yield* titled(threadId, waiting)
       const waits = (yield* notices(threadId)).filter((notice) => notice.title === waiting)
       assert.lengthOf(waits, 1)
-      assert.include(waits[0]?.description, 'hermes-box isn’t connected, so it can’t send the task’s work here now.')
+      assert.include(waits[0]?.description, 'hermes-box isn’t connected.')
       // Nothing settled on the home's copy, and its card says why, not that it is being resolved.
       assert.deepStrictEqual(
         (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),

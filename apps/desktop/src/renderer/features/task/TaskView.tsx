@@ -15,7 +15,18 @@ import {
   runCommandOf,
 } from '../../shared/composer/composerCommands'
 import { useNavigate } from '@tanstack/react-router'
-import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import {
   codeWords,
@@ -484,6 +495,21 @@ const KeptDocumentPanel = memo(DocumentPanel)
  * changes, a word streamed, or a tick: each second while the task's clock runs
  * (`ticking`), else each minute, for how long ago each was said.
  */
+/**
+ * The line saying a task's worker is away, put aside, by task: its words when the person dismissed it, kept while the window
+ * is open, so leaving the task and coming back doesn't bring it back unchanged.
+ */
+const awayDismissedOf = new Map<string, string>()
+const awayListeners = new Set<() => void>()
+const onAwayDismissed = (listener: () => void) => {
+  awayListeners.add(listener)
+  return () => void awayListeners.delete(listener)
+}
+const dismissAway = (taskId: string, words: string) => {
+  awayDismissedOf.set(taskId, words)
+  for (const listener of awayListeners) listener()
+}
+
 function LiveRounds({
   snapshot,
   pending,
@@ -934,6 +960,8 @@ export function TaskView({
   // What its pull request says while the task is open shows on the pill over the composer for a moment.
   const heard = useHeard(model.snapshot?.items ?? null)
   const snapshot = model.snapshot
+  // Its worker away, the line saying so put aside, by its words: it comes back where it says something new.
+  const awayDismissed = useSyncExternalStore(onAwayDismissed, () => (snapshot === null ? undefined : awayDismissedOf.get(snapshot.task.id)))
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
@@ -1455,13 +1483,19 @@ export function TaskView({
     </>
   )
 
-  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and what asks again.
+  // Its lead's work on its worker that hasn't come home: said once, first, as what keeps Althar from looking for a conflict
+  // too. Its worker away, it comes home by itself once it's back, so there is nothing to try: it can be put aside.
+  const notHome = snapshot.task.notHome ?? null
+  const away = notHome !== null && snapshot.task.notHomeAway === true
+  const notHomeShown = notHome !== null && !(away && awayDismissed === notHome)
+  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and
+  // what asks again. Not looked for as its work isn't home: that alone is said.
   const conflict =
     snapshot.task.handedBack != null
       ? { words: snapshot.task.handedBack, act: text.resolveNow }
       : snapshot.task.conflictUnsent != null
         ? { words: text.conflictUnsent(snapshot.task.conflictUnsent), act: text.resolveNow }
-        : snapshot.task.conflictUnchecked != null
+        : snapshot.task.conflictUnchecked != null && notHome === null
           ? { words: text.conflictUnchecked(snapshot.task.conflictUnchecked), act: text.lookAgain }
           : null
 
@@ -1522,7 +1556,7 @@ export function TaskView({
           model.error !== null ||
           goalNote !== null ||
           conflict !== null ||
-          snapshot.task.notHome != null ||
+          notHomeShown ||
           line !== null ||
           aside?.notice != null ||
           turnUndo.notice !== null ||
@@ -1552,13 +1586,17 @@ export function TaskView({
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
                 </div>
               )}
-              {/* Its worker's last push of its branch failed: why, in the host's words, until one goes. */}
-              {snapshot.task.notHome != null && (
+              {/* Its lead's work on its worker hasn't come home: why, until it has; Try again where trying can help. */}
+              {notHomeShown && (
                 <div>
-                  {snapshot.task.notHome}{' '}
-                  <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
-                    {text.tryAgain}
-                  </LinkButton>
+                  {notHome}{' '}
+                  {away ? (
+                    <LinkButton onClick={() => dismissAway(snapshot.task.id, notHome)}>{text.dismiss}</LinkButton>
+                  ) : (
+                    <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
+                      {text.tryAgain}
+                    </LinkButton>
+                  )}
                 </div>
               )}
               {line !== null && <div>{line}</div>}

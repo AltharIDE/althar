@@ -2528,6 +2528,41 @@ describe('a task', () => {
     await waitFor(() => expect(second.client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
+  it('takes Look again at once: why it waits goes as the press is made, and comes back only with the runtime saying it again', async () => {
+    const why = 'Althar couldn’t fetch main to merge it with the branch here.'
+    let answer: () => void = () => {}
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, conflictUnchecked: why } })),
+      resolveConflictsNow: vi.fn(() => new Promise<void>((done) => (answer = done))),
+    })
+    withServices(<Task />, client)
+    const line = `Couldn’t check for a conflict with its default branch. ${why}`
+    expect(await screen.findByText(line, { exact: false })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
+    // Gone in the frame it was pressed, before the runtime answers.
+    expect(screen.queryByText(line, { exact: false })).toBeNull()
+    expect(client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' })
+    answer()
+  })
+
+  // #1380's card stacked "Couldn't check for a conflict… isn't connected… Try again once it's back." over the same line again,
+  // with Look again, which did nothing while its worker was away, and Try again.
+  it('says once that its worker is away, as the one thing in its way, with Dismiss rather than a press that can’t help', async () => {
+    const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
+    const unchecked = 'The lead’s work on its worker hasn’t come in yet. hermes-box isn’t connected.'
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, conflictUnchecked: unchecked, notHome: away, notHomeAway: true } })),
+    })
+    withServices(<Task />, client)
+    expect(await screen.findByText(away, { exact: false })).toBeTruthy()
+    expect(screen.queryAllByText(/isn’t connected/u)).toHaveLength(1)
+    expect(screen.queryByText(/Couldn’t check for a conflict/u)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Look again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(away, { exact: false })).toBeNull()
+  })
+
   it('says over the composer why its Ship and Merge wait, while its lead’s last work is still on its worker', async () => {
     const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
     const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, notHome: why } })) })

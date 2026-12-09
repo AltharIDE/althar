@@ -49,6 +49,15 @@ const failed = new Map<string, NotHome>()
 /** Why the task's last send from its worker failed, where it did: what its card says, beside Try again. */
 export const pushFailedOf = (taskId: string): NotHome | undefined => failed.get(taskId)
 
+/** The tasks whose last send failed as their worker wasn't connected: each is tried again once it is (`Changes.workComesHome`). */
+export const awayTasks = (): ReadonlyArray<string> => [...failed].flatMap(([taskId, why]) => (why.why === 'kept' ? [taskId] : []))
+
+/**
+ * What a task's card says where its worker isn't connected: nothing for the person to try, as its work comes home by
+ * itself once it is, and the card says nothing of it then.
+ */
+export const awayWords = (name: string) => `${name} isn’t connected. The lead’s work there comes in once it’s back.`
+
 /** The commits the home has of a task's repository that the worker may share, so only what it hasn't comes. */
 const knownIn = (folder: TaskFolder) =>
   Effect.map(

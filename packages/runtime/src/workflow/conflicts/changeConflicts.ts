@@ -6,6 +6,7 @@ import { Cause, Clock, Duration, Effect, Option, Result, Schema, type Scope } fr
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Busy } from '../busy/busy'
+import { ShipRefused } from '../../kit/errors/errors'
 import { touchCard, touchTask } from '../../store/threads/cards'
 import {
   type Askable,
@@ -482,8 +483,15 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * it reads in the home's copy as the worker pushed it: why not, in words, where it couldn't; null where it went, or the
      * task works here.
      */
+    /**
+     * Its lead's work brought home from its worker: null where it came, else why not, in a sentence. A worker that isn't
+     * connected is only said to be away: the round is looked at once its work comes in (`Changes.workComesHome`), with
+     * nothing for the person to try meanwhile.
+     */
     const workHome = (round: { readonly projectId: ProjectId; readonly taskId: string }) =>
-      Effect.map(fromWorker(round.taskId), (refused) => (refused === null ? null : refusalWords(refused)))
+      Effect.map(fromWorker(round.taskId), (refused) =>
+        refused === null ? null : refused.why === 'kept' ? `${refused.name} isn’t connected.` : refusalWords(refused),
+      )
 
     /**
      * Asks the lead: quietly, as Althar does, since the thread says it in a
@@ -701,14 +709,14 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     const awaitHome = (round: RoundRow, conflicts: ReadonlyArray<Conflict>, why: string) =>
       Effect.gen(function* () {
         const was = awaitingHome.get(round.taskId)
-        awaitingHome.set(round.taskId, { roundId: round.id, why: `What the lead did on its worker hasn’t gone up yet. ${why}` })
+        awaitingHome.set(round.taskId, { roundId: round.id, why: `The lead’s work on its worker hasn’t come in yet. ${why}` })
         yield* touchCard(round.taskId)
         if (was?.roundId === round.id && was.why.endsWith(why)) return
         yield* addItem({ projectId: round.projectId, threadId: round.threadId }, 'notice', {
           source: 'runtime',
           severity: 'warning',
-          title: 'What the lead did on its worker hasn’t gone up yet.',
-          description: `${why} Althar looks at the conflict with ${whereLine(conflicts)} again once it has, without asking the lead again: Look again tries now.`,
+          title: 'The lead’s work on its worker hasn’t come in yet.',
+          description: `${why} Althar looks at the conflict with ${whereLine(conflicts)} once it comes in, without asking the lead again.`,
         })
       })
 
@@ -826,8 +834,10 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
 
     /**
      * Pushes what a round has, up to `head`, to its pull request: then the
-     * round waits for the checks on it. Where it can't, the round is over,
-     * and the person pushes it from the card.
+     * round waits for the checks on it. Where its commits are held for Ship,
+     * nothing failed: the round is over, and it goes up with Ship, after its
+     * review, as the task's Ship says. Where the push failed, the round is
+     * over, and the person pushes it from the card.
      */
     const pushRound = (
       round: RoundRow,
@@ -841,8 +851,11 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       Effect.gen(function* () {
         const pushed = yield* Effect.exit(push(round.taskId, head, url))
         if (pushed._tag === 'Failure') {
-          // In the words the task's Push card would have for it.
           const failed = Option.getOrUndefined(Cause.findErrorOption(pushed.cause))
+          // Held for Ship: the way it goes, not a failure, and nothing for the person to do but Ship, which its card offers.
+          if (failed instanceof ShipRefused && failed.why === 'held')
+            return yield* endRound(round, ended, { title: `${said}. It goes up with Ship.` })
+          // In the words the task's Push card would have for it.
           const why = failed === undefined ? 'The push failed.' : words(failed, (agentId) => agentId).message
           return yield* endRound(round, ended, {
             severity: 'warning',

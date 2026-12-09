@@ -7,6 +7,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from '../../../src/kit/background/background'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { gitOutcome } from '../../../src/kit/git/git'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
@@ -45,7 +46,7 @@ const hermes: ProjectWorker = {
 }
 
 /** What the task's card says while its worker isn't connected to push its work. */
-const KEPT = 'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.'
+const KEPT = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
 
 /**
  * A worker that keeps the task's checkout while it isn't connected, as the home's record of it says, and pushes its branch
@@ -64,11 +65,12 @@ const keeping = () => {
         pushes.push({ worktree: input.worktree })
         if (!connected)
           return Effect.fail(
-            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so it can’t send the task’s work here now.' }),
+            new WorkerPushFailed({ why: 'away', said: 'hermes-box isn’t connected, so the lead’s work there can’t be reached.' }),
           )
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
     away: () => (connected ? undefined : { workerId, why: 'kept' }),
+    enrolled: () => [{ workerId, connected, busy: false, providers: [], projectIds: [] }],
   }
   return {
     platform,
@@ -287,6 +289,37 @@ describe('a task whose last work is still on its worker', () => {
       const [home] = yield* cards(projectId)
       assert.isUndefined(home?.notHome)
       assert.notStrictEqual(readyWordOf(home!), readyText.blocked)
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  // #1380's card said its worker wasn't connected, beside Try again, long after its update's restart was over.
+  it.live('brings its work home by itself once its worker is back, its card saying nothing of it then, with nothing pressed', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const worker = keeping()
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '')
+      yield* placed(taskId, threadId)
+      const { path } = yield* worktreeOf(taskId)
+      const retry = commitThere(worker.checkoutOf(path), 'retry.txt', 'twice\n', 'Retry twice')
+      assert.deepStrictEqual(tagOf(yield* Effect.flip(ship(taskId))), ['NotHome', 'kept', 'hermes-box'])
+      // Away: said once, as coming in by itself, with nothing to try.
+      const [away] = yield* cards(projectId)
+      assert.strictEqual(away?.notHome, KEPT)
+      assert.strictEqual(away?.notHomeAway, true)
+      // Still away, it's looked for and stays as it was.
+      const background = yield* Background
+      yield* background.tick('Changes.workComesHome')
+      assert.strictEqual((yield* cards(projectId))[0]?.notHome, KEPT)
+      // Back: brought home at its next look, and its card says nothing of it.
+      worker.back()
+      yield* background.tick('Changes.workComesHome')
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
+      yield* until(
+        Effect.map(cards(projectId), ([card]) => [card?.notHome]),
+        ([notHome]) => notHome === undefined,
+        'its card no longer saying its worker is away',
+      )
     }).pipe(Effect.provide(onRuntime(worker.platform, github)))
   })
 

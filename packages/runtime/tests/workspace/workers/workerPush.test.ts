@@ -245,18 +245,17 @@ describe('a task’s work pushed from its worker', () => {
       )
       assert.strictEqual(readyWordOf(yield* card), readyText.blocked)
       // Away: it can't push now.
-      worker.fails('away', 'hermes-box isn’t connected, so it can’t send the task’s work here now.')
+      worker.fails('away', 'hermes-box isn’t connected, so the lead’s work there can’t be reached.')
       assert.deepStrictEqual(said(yield* fromWorker(taskId)).slice(0, 3), ['NotHome', 'kept', 'hermes-box'])
-      assert.strictEqual(
-        (yield* card).notHome,
-        'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.',
-      )
+      // Its card says it comes in once it's back: nothing for the person to try.
+      assert.strictEqual((yield* card).notHome, 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.')
+      assert.strictEqual((yield* card).notHomeAway, true)
       // Back, but git there can't make what it sends: in git's own words there.
       worker.fails('refused', 'fatal: bad object HEAD')
       const refused = yield* fromWorker(taskId)
       assert.deepStrictEqual(said(refused).slice(0, 3), ['NotHome', 'push', 'hermes-box'])
       assert.include(said(refused)[3], 'fatal: bad object HEAD')
-      assert.include((yield* card).notHome, 'hermes-box couldn’t send the task’s work here.')
+      assert.include((yield* card).notHome, 'Couldn’t get the lead’s work from hermes-box.')
       assert.include((yield* card).notHome, 'fatal: bad object HEAD')
       // Nothing of the home's copy moved behind it.
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), pushed)
@@ -305,7 +304,7 @@ describe('a task’s work pushed from its worker', () => {
       assert.deepStrictEqual([refused?._tag, refused?.why], ['NotHome', 'old'])
       assert.strictEqual(
         (yield* cards(projectId))[0]?.notHome,
-        'hermes-box runs an older release that can’t send the task’s work here. Update it in Settings › Computers.',
+        'hermes-box runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.',
       )
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), pushed)
     }).pipe(Effect.provide(onRuntime(older, github)))

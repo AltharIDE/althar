@@ -742,8 +742,19 @@ export const useTask = (threadId: string): TaskModel => {
         setting: 'resolveConflicts',
         show: (task) => ({ ...task, resolveConflicts: { ...task.resolveConflicts, task: on } }),
       }),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    resolveConflictsNow: () => onTask((taskId) => client.resolveConflictsNow({ taskId })),
+    // Resolve now and Look again: why it waits goes at once, as asking its lead or looking again leaves it; back, with why,
+    // where Althar still can't look or ask.
+    resolveConflictsNow: () =>
+      onTask(
+        (taskId) => client.resolveConflictsNow({ taskId }),
+        presses.act,
+        (task) => ({
+          ...task,
+          handedBack: null,
+          conflictUnsent: null,
+          conflictUnchecked: null,
+        }),
+      ),
     setAllowEverything: (on) =>
       onTask((taskId) => client.setTaskAllowEverything({ taskId, allowEverything: on }), presses.act, {
         setting: 'allowEverything',
