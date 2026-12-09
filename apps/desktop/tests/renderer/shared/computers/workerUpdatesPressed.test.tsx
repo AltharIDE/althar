@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HomeWorker, HomeWorkers } from '@althar/contracts'
 
+import type { Host } from '../../../../src/renderer/data/Services'
+
 import { keys } from '../../../../src/renderer/data/reads'
 import { useServices } from '../../../../src/renderer/data/Services'
 import {
@@ -13,10 +15,12 @@ import {
   updateText,
   updatingWorkersOf,
   usePressed,
+  useWorkerRelease,
   useWorkerUpdates,
   withIntents,
+  workerUpdateOf,
 } from '../../../../src/renderer/shared/computers/workerUpdates'
-import { fakeClient } from '../../../fixtures'
+import { fakeClient, fakeHost } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 /*
@@ -72,6 +76,9 @@ function Probe() {
       <button type="button" onClick={() => updates.cancel('a')}>
         Cancel a
       </button>
+      <button type="button" onClick={() => updates.update(['a'], true)}>
+        Update a anyway
+      </button>
       <button type="button" onClick={() => void read.refetch()}>
         Read
       </button>
@@ -84,6 +91,25 @@ const state = (id: string) => screen.getByTestId(id).textContent
 beforeEach(() => {
   act(() => forgetPressed())
   Object.assign(confirmTiming, { firstMs: 5, maxMs: 20 })
+})
+
+describe('the release its home brings it to', () => {
+  function Release() {
+    const { client } = useServices()
+    const read = useQuery({ queryKey: keys.workers, queryFn: () => client.getWorkers(), staleTime: 0, retry: false })
+    return <p data-testid="release">{useWorkerRelease(read.data) ?? 'none'}</p>
+  }
+
+  it('is the home’s own where it names one, never a newer one published', async () => {
+    const release = vi.fn(async () => ({ kind: 'ready' as const, version: '0.4.0' }))
+    const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ ...home(worker('a')), release: '0.3.0' })) })
+    withServices(<Release />, client, fakeHost({ workers: { release } as unknown as NonNullable<Host['workers']> }))
+    await waitFor(() => expect(screen.getByTestId('release').textContent).toBe('0.3.0'))
+    expect(release).not.toHaveBeenCalled()
+    // A worker on it already has no update; one behind it is offered it, and one ahead too: one release for both.
+    expect(workerUpdateOf(worker('a', { release: '0.3.0' }), '0.3.0')).toBeUndefined()
+    expect(workerUpdateOf(worker('a', { release: '0.2.2' }), '0.3.0')).toMatchObject({ state: 'offer', to: '0.3.0' })
+  })
 })
 
 describe('what was pressed, over the reads', () => {
@@ -130,6 +156,25 @@ describe('what was pressed, over the reads', () => {
     )
     await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(4))
     expect([state('a'), state('b')]).toEqual(['running', 'running'])
+  })
+
+  it('shows an update asked anyway under way at once, and asks the home for it anyway', async () => {
+    const atWork = worker('a', {
+      busy: true,
+      task: { taskId: 't', threadId: 'th', title: 'Payout export', project: 'P' },
+      update: { state: 'waiting' },
+    })
+    const ask = later<void>()
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => home(atWork)),
+      updateWorker: vi.fn(() => ask.promise),
+    })
+    withServices(<Probe />, client)
+    await waitFor(() => expect(state('a')).toBe('afterTask'))
+    await userEvent.click(screen.getByRole('button', { name: 'Update a anyway' }))
+    expect(state('a')).toBe('running')
+    expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'a', anyway: true })
+    expect(withIntents(home(atWork), new Map([['a', 'anyway']]))?.workers[0]?.update).toEqual({ state: 'started' })
   })
 
   it('says on the update under way that a Cancel came too late, where it was pressed', async () => {

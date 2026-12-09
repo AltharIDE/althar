@@ -156,6 +156,8 @@ const workerThere = () => {
     updateOf: () => undefined,
     refusedFor: () => undefined,
     retryUpdate: () => undefined,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
     stopRun: () => false,
     keepRuns: () => undefined,
     list: () => [

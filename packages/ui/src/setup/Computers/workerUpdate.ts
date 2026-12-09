@@ -9,13 +9,19 @@
 export type WorkerUpdateView =
   /** A newer release is out, and its home can ask it to update now. */
   | { readonly state: 'offer'; readonly to: string; readonly from?: string | undefined }
-  /** A newer release is out, and it can't be asked (an older worker, or one set up by hand): it updates on its own timer. */
+  /** A newer release is out, and it can't be asked (one set up by hand, or from before workers could be). */
   | { readonly state: 'byItself'; readonly to: string }
   /**
    * Asked while something runs there: it updates once that ends, before its next task. What it waits for, where its home
    * says: a task's work, a command the person runs in a task's folder, or a task's last work there, not yet back.
    */
-  | { readonly state: 'afterTask'; readonly to: string; readonly waitsFor?: readonly WorkerUpdateWait[] | undefined }
+  | {
+      readonly state: 'afterTask'
+      readonly to: string
+      readonly waitsFor?: readonly WorkerUpdateWait[] | undefined
+      /** False where Update anyway can't move it sooner: its updater waits for its runs whatever it's told. */
+      readonly anyway?: boolean | undefined
+    }
   /** Asked while it's offline: it updates once it connects. */
   | { readonly state: 'whenOnline'; readonly to: string }
   /**
@@ -62,7 +68,9 @@ export interface WorkerUpdateText {
     many: (atWork: number) => string
   }
   byItself: { one: (name: string, to: string) => string; line: string; also: (count: number) => string }
-  press: { one: string; atWork: string; all: string; tryAgain: string; cancel: string }
+  press: { one: string; atWork: string; all: string; tryAgain: string; cancel: string; anyway: string }
+  /** What Update anyway does to what runs there, beside its press. */
+  anyway: string
   afterTask: {
     one: (name: string) => string
     many: (count: number) => string
@@ -94,7 +102,7 @@ const workers = (count: number) => (count === 1 ? '1 worker' : `${count} workers
 export const workerUpdateText: WorkerUpdateText = {
   short: {
     offer: (to) => `Can update to ${to}`,
-    byItself: (to) => `Updates to ${to} on its own`,
+    byItself: (to) => `Can update to ${to} by hand`,
     afterTask: () => 'Updates once its tasks are done',
     whenOnline: () => 'Updates when it connects',
     done: (to) => `Updated to ${to}`,
@@ -118,10 +126,11 @@ export const workerUpdateText: WorkerUpdateText = {
   },
   byItself: {
     one: (name, to) => `${name} can update to ${to}`,
-    line: 'It updates on its own within the hour, between its tasks.',
-    also: (count) => (count === 1 ? '1 more updates on its own within the hour.' : `${count} more update on their own within the hour.`),
+    line: 'It can’t be asked to update. Run its update on it yourself.',
+    also: (count) => (count === 1 ? '1 more can’t be asked to update.' : `${count} more can’t be asked to update.`),
   },
-  press: { one: 'Update', atWork: 'Update once free', all: 'Update all', tryAgain: 'Try again', cancel: 'Cancel' },
+  press: { one: 'Update', atWork: 'Update once free', all: 'Update all', tryAgain: 'Try again', cancel: 'Cancel', anyway: 'Update anyway' },
+  anyway: 'Stops the work running there now.',
   afterTask: {
     one: (name) => `${name} updates once its tasks are done`,
     many: (count) => `${workers(count)} update after their tasks`,
@@ -188,6 +197,8 @@ export interface FleetUpdate {
   readonly ids: readonly string[]
   /** One asked and not started, that can be taken back. */
   readonly cancel?: string
+  /** Those waiting for the tasks at work there, which Update anyway updates now, stopping that work. */
+  readonly anyway?: readonly string[]
   /** The command to run by hand: where it can't be asked, or failed. */
   readonly byHand: boolean
 }
@@ -253,6 +264,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
                 : t.afterTask.line(titles(single)),
           ids: [],
           cancel: single.id,
+          ...(update.anyway === false ? {} : { anyway: [single.id] }),
           byHand: false,
         }
       }
@@ -348,6 +360,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
       byHand: true,
     }
   const waiting = [...afterTask, ...whenOnline]
+  const movable = afterTask.filter((one) => one.update?.state !== 'afterTask' || one.update.anyway !== false)
   if (waiting.length > 0)
     return {
       state: 'waiting',
@@ -363,6 +376,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
       line: done.length > 0 ? t.rest.on(done.length, to(done[0])) : t.afterTask.line([]),
       ids: [],
       ...(waiting.length === 1 && waiting[0] !== undefined ? { cancel: waiting[0].id } : {}),
+      ...(movable.length > 0 ? { anyway: ids(movable) } : {}),
       byHand: false,
     }
   return { state: 'done', one: null, title: t.done.many(to(done[0])), line: t.done.line, ids: [], byHand: false }
