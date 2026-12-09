@@ -128,6 +128,18 @@ export interface ComputerWorker {
         note?: string | undefined
       }
     | undefined
+  /**
+   * The repositories of its projects its check found it can't fetch from their code host with its own sign-in (ADR-103):
+   * which, from where, what git said there, and the commands that sign its git in, to copy, where the host has them.
+   */
+  cantFetch?:
+    | readonly {
+        repository: string
+        host?: string | undefined
+        problem: string
+        signIn?: readonly string[] | undefined
+      }[]
+    | undefined
   /** The Althar release it runs, where it says. */
   release?: string | undefined
   /** Where its update stands, where a newer release is out or one was asked for. */
@@ -170,7 +182,21 @@ export interface ComputersText {
   memoryFree: string
   diskFree: string
   unknown: string
-  facts: { computer: string; agents: string; projects: string; id: string; memory: string; workers: string; ready: string }
+  facts: {
+    computer: string
+    agents: string
+    projects: string
+    id: string
+    memory: string
+    workers: string
+    ready: string
+    codeHost: string
+  }
+  /** A repository it can't fetch, from where; what signs its git in there; and that it checks again by itself. */
+  cantFetch: (repository: string, host: string | undefined) => string
+  signInGit: string
+  signInGitAnyHow: string
+  fetchChecksItself: string
   checkAgain: string
   checkingAgain: string
   noAgents: string
@@ -259,9 +285,12 @@ export const computersText: ComputersText = {
         // Its check found what stops a task there: its sandbox, said on its Ready line; or each agent signed in there,
         // none of which could start, by name, each with why on its row.
         const failed = worker.agents.filter((agent) => agent.signedIn === true && agent.started === false).map((agent) => agent.name)
-        return worker.unready === undefined && failed.length > 0
-          ? `${new Intl.ListFormat(undefined).format(failed)} couldn’t start`
-          : 'Can’t take a task yet'
+        if (worker.unready === undefined && failed.length > 0) return `${new Intl.ListFormat(undefined).format(failed)} couldn’t start`
+        // Or a repository of its projects its git can't fetch.
+        const [refused, ...others] = worker.cantFetch ?? []
+        if (worker.unready === undefined && refused !== undefined)
+          return others.length === 0 ? `Can’t fetch ${refused.repository}` : `Can’t fetch ${others.length + 1} repositories`
+        return 'Can’t take a task yet'
       }
       case 'full':
         return 'Out of memory or disk space'
@@ -294,7 +323,12 @@ export const computersText: ComputersText = {
     memory: 'Memory',
     workers: 'Workers',
     ready: 'Ready',
+    codeHost: 'Code host',
   },
+  cantFetch: (repository, host) => (host === undefined ? `Can’t fetch ${repository}` : `Can’t fetch ${repository} from ${host}`),
+  signInGit: 'Sign its git in there:',
+  signInGitAnyHow: 'Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+  fetchChecksItself: 'It checks again by itself within a minute.',
   checkAgain: 'Check again',
   checkingAgain: 'Checking…',
   noAgents: 'None it has said',
@@ -821,6 +855,30 @@ function WorkerSheet({
                     ) : (
                       worker.managed === true && <CheckOnIt t={t} />
                     )}
+                  </span>
+                </SheetFact>
+              )}
+              {(worker.cantFetch ?? []).length > 0 && (
+                <SheetFact label={t.facts.codeHost}>
+                  <span className={s.agentRows}>
+                    {(worker.cantFetch ?? []).map((refused) => (
+                      <span key={refused.repository} className={s.stopped}>
+                        <Problem as="span" size="small">
+                          {t.cantFetch(refused.repository, refused.host)}
+                        </Problem>
+                        <span className={s.addressHint}>{refused.problem}</span>
+                        <span className={s.addressHint}>
+                          {refused.signIn === undefined || refused.signIn.length === 0 ? t.signInGitAnyHow : t.signInGit}
+                        </span>
+                        {(refused.signIn ?? []).map((command) => (
+                          <span key={command} className={s.lineToRun}>
+                            <Code className={s.lineToRunText}>{command}</Code>
+                            <CopyButton value={command} ghost />
+                          </span>
+                        ))}
+                      </span>
+                    ))}
+                    <span className={s.addressHint}>{t.fetchChecksItself}</span>
                   </span>
                 </SheetFact>
               )}

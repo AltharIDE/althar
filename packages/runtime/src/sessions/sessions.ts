@@ -1013,13 +1013,8 @@ export class Sessions extends Context.Service<
                 return { ...repository, worktree, baseCommit: yield* reviewBaseOf(worktree, target, repository.baseCommit) }
               }),
             )
-            return {
-              role: 'reviewer',
-              threadId,
-              ...task,
-              repositories: copies,
-              cwd: startIn(copies),
-            } satisfies ThreadContext as ThreadContext
+            const copied = { role: 'reviewer' as const, threadId, ...task, repositories: copies, cwd: startIn(copies), leads: repositories }
+            return copied satisfies ThreadContext as ThreadContext
           }
           return {
             role: 'task',

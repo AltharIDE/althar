@@ -2,6 +2,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     io,
+    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::OnceLock,
@@ -574,10 +575,124 @@ async fn run_workspace_setup(
     }
 }
 
+/// Where a task's folder kept on the worker says which setup last ran in it to its end and passed: in its git folder,
+/// which no checkout of it shows, or, for a set, the folder above its repositories.
+fn set_up_record(root: &Path) -> PathBuf {
+    let git = root.join(".git");
+    if std::fs::symlink_metadata(&git).is_ok_and(|found| found.is_dir()) {
+        git.join("althar-set-up")
+    } else {
+        root.join(".althar-set-up")
+    }
+}
+
+/// The digest a task's folder is said to be set up by.
+fn record_of(setup: &[u8]) -> String {
+    setup.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether a task's folder kept here was set up by `setup`, the digest of the setup its home sends (none: nothing to set
+/// up): only once that setup ran in it to its end and passed. A folder whose first setup failed, or stopped halfway as the
+/// worker did, isn't, and its next run sets it up.
+pub(crate) fn set_up_by(root: &Path, setup: Option<&[u8]>) -> bool {
+    let Some(setup) = setup else {
+        return true;
+    };
+    let mut said = String::new();
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(set_up_record(root))
+        .and_then(|file| {
+            std::io::Read::read_to_string(&mut std::io::Read::take(file, 256), &mut said)
+        })
+        .is_ok_and(|_| said.trim() == record_of(setup))
+}
+
+/// Says a task's folder isn't set up, before its setup runs in it: stopped halfway, it stays not set up.
+pub(crate) fn not_set_up(root: &Path) -> io::Result<()> {
+    match std::fs::remove_file(set_up_record(root)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Says a task's folder is set up by `setup`, once it ran there to its end and passed.
+pub(crate) fn set_up_with(root: &Path, setup: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    not_set_up(root)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .mode(0o600)
+        .write(true)
+        .open(set_up_record(root))?;
+    file.write_all(record_of(setup).as_bytes())?;
+    file.sync_all()
+}
+
+/// Whether a setup ran to its end and passed: its commands, and each repository's of a set.
+pub(crate) fn passed(result: &AgentWorkspaceSetupResult) -> bool {
+    result.exit_code == 0
+        && !result.timed_out
+        && result
+            .repositories
+            .iter()
+            .all(|one| one.exit_code == 0 && !one.timed_out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn a_task_s_folder_is_set_up_only_by_a_setup_that_ran_there_to_its_end_and_passed()
+    -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let root = folder.path();
+        fs::create_dir(root.join(".git"))?;
+        let setup = [7u8; 32];
+        // Nothing to set up: set up as it is.
+        assert!(set_up_by(root, None));
+        // Its first setup failed, or the worker stopped halfway through it: not set up, so the next run sets it up.
+        assert!(!set_up_by(root, Some(&setup)));
+        not_set_up(root)?;
+        assert!(!set_up_by(root, Some(&setup)));
+        // It passed: set up by that setup, and by no other the home sends since.
+        set_up_with(root, &setup)?;
+        assert!(set_up_by(root, Some(&setup)));
+        assert!(!set_up_by(root, Some(&[8u8; 32])));
+        // Run again, its record goes first: stopped halfway, it isn't set up.
+        not_set_up(root)?;
+        assert!(!set_up_by(root, Some(&setup)));
+        // A record an agent there made a link of is read through no link, nor written through one.
+        let elsewhere = folder.path().join("elsewhere");
+        fs::write(&elsewhere, record_of(&setup))?;
+        symlink(&elsewhere, root.join(".git/althar-set-up"))?;
+        assert!(!set_up_by(root, Some(&setup)));
+        set_up_with(root, &[9u8; 32])?;
+        assert_eq!(fs::read_to_string(&elsewhere)?, record_of(&setup));
+        // A set's, above its repositories, where it has no git of its own.
+        let set = tempfile::tempdir()?;
+        set_up_with(set.path(), &setup)?;
+        assert!(set.path().join(".althar-set-up").is_file());
+        assert!(set_up_by(set.path(), Some(&setup)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_setup_passed_only_where_it_and_each_repository_s_ended_well_in_time() {
+        let mut result = AgentWorkspaceSetupResult::default();
+        assert!(passed(&result));
+        result.repositories.push(AgentRepositorySetupResult {
+            exit_code: 1,
+            ..AgentRepositorySetupResult::default()
+        });
+        assert!(!passed(&result));
+        result.repositories.clear();
+        result.timed_out = true;
+        assert!(!passed(&result));
+    }
 
     #[tokio::test]
     async fn workspace_setup_runs_in_its_checked_folder_and_keeps_the_output_tail() -> io::Result<()>

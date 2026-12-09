@@ -102,6 +102,19 @@ export interface WorkerTerminal {
 }
 
 /** What a task's folder on a worker opens with: the folder, its repositories and setup, and the agent it is opened for. */
+/**
+ * What a task's folder on its worker had that the home never did, set aside there as it opened again: by the home's worktree
+ * of the repository, the folder there (`''` for the task's own), and the ref it is under, in the folder there and, where it
+ * `came`, here too; else why it didn't.
+ */
+export interface WorkerSetAside {
+  readonly workerId: string
+  readonly worktree: string
+  readonly directory: string
+  readonly ref: string
+  readonly came: true | { readonly why: string }
+}
+
 export interface WorkerOpening {
   readonly workspaceId: string
   /** The task's own folder, the first repository's where it has several. */
@@ -130,6 +143,35 @@ export interface WorkerHeld {
   readonly workspaceId: string
   readonly agents: number
   readonly commands: number
+}
+
+/**
+ * Where a worker fetches a repository from: its code host's address (HTTPS, as the home's connection to it names it, which
+ * `gh auth setup-git` signs git in for; or the remote's own, where no connection knows it), the remote here whose branches
+ * say what the host has, the repository as the host names it, the host as a person calls it, and the commands that sign a
+ * computer's git in to it, in order, where it has them.
+ */
+export interface WorkerFetchSource {
+  readonly url: string
+  readonly remote: string
+  readonly repository: string
+  readonly host?: string
+  readonly signIn?: ReadonlyArray<string>
+  /**
+   * The sign-in the home lends the worker's git for each fetch and check, as git sends it (`http.extraHeader`): its code
+   * host connection's, or its own git's. None where it has none for that address: the worker fetches with its own.
+   */
+  readonly header?: string
+}
+
+/**
+ * The task folders a worker is to keep, as the runtime finds them: its tasks placed there that haven't settled, each by its
+ * project and workspace, and the projects whose other task folders there it lets go (the home's; another home's beside it
+ * on the same computer aren't named).
+ */
+export interface WorkerOwned {
+  readonly projectIds: ReadonlyArray<string>
+  readonly folders: ReadonlyArray<{ readonly projectId: string; readonly workspaceId: string }>
 }
 
 export interface AssignedRepository {
@@ -279,6 +321,55 @@ export interface WorkerExecutionPlatform {
   /** The home's own tools' port, which a task's folder taken up again after a restart reaches its tools by. */
   readonly homeTools?: (port: number) => void
   /**
+   * Where a worker fetches a task's repository from, by the home's worktree of it: given once by the runtime, which knows
+   * the code hosts the home is connected to. Without it, or where it finds none, the worker takes all of it from the home.
+   */
+  readonly fetchesFrom?: (find: (worktree: string) => Promise<WorkerFetchSource | null>) => void
+  /**
+   * Which task folders a worker keeps for the home, by worker: given once by the runtime, which knows where each task is
+   * placed and whether it settled. The home tells each worker that keeps task folders, and it lets the rest go.
+   */
+  readonly ownedOn?: (find: (workerId: string) => Promise<WorkerOwned>) => void
+  /**
+   * How a task's folder opens on its worker, by the home's worktree of it, as a command's would: given once by the runtime,
+   * which knows the task's repositories and setup. None where the worktree is no task's on a worker.
+   */
+  readonly openingOn?: (find: (worktree: string) => Promise<WorkerOpening | null>) => void
+  /**
+   * Who hears that a task's folder on its worker opened again with work the home never had (as after a crash, or a stop
+   * before its work came home), which the worker set aside there before bringing the folder to the home's send: given once by
+   * the runtime, which says so in the task's thread. `came` where it came home too, under the same ref; else why not.
+   */
+  readonly setAsideOn?: (tell: (kept: WorkerSetAside) => Promise<void>) => void
+  /**
+   * Pushes a commit of a task's repository to its code host as its branch, from the task's folder on the worker that owns
+   * it (ADR-103), with the sign-in the home lends: its folder there opened for it where nothing of the task has it open, and
+   * the commit brought there first where the home made it (its commits credited). `here` where that worker can't push from
+   * a folder of the task's own (an older release): the home pushes its own copy. Fails with git's words there (`refused`),
+   * or as the worker isn't connected (`away`).
+   */
+  readonly pushBranch?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly url: string
+      readonly header?: string
+      readonly commit: string
+      /** The branch there. */
+      readonly branch: string
+      /** The commit the branch must still be on there for this to replace it (empty: it mustn't be there yet); none, never forced. */
+      readonly lease?: string
+    },
+  ) => Effect.Effect<'pushed' | 'here', WorkerPushFailed>
+  /**
+   * Whether a connected worker can fetch a repository from its code host, with the sign-in the home lends it (`header`) or
+   * else its own, as it finds now: its check of a project. Fails with words where it can't be asked (not connected, or a
+   * release that takes its code from its home).
+   */
+  readonly checkRepository?: (
+    workerId: string,
+    url: string,
+    header?: string,
+  ) => Effect.Effect<{ readonly fetches: boolean; readonly problem?: string }, string>
+  /**
    * What holds the task folder a worker has open for this home now, where it has one: none where nothing of a task holds
    * it there, when the home's copy is all of its work (`behind` says where its last changes didn't come home).
    */
@@ -353,6 +444,15 @@ export interface WorkerExecutionPlatform {
     },
   ) => Effect.Effect<{ readonly commit: string; readonly dirty: boolean; readonly bundle: string | null } | 'here', WorkerPushFailed>
   readonly openHelper?: (input: AssignedHelper) => Effect.Effect<WorkerExecution, AgentStartFailed, Scope.Scope>
+  /**
+   * A task's reviewer on its worker, where the task's work is: the task's folder there opened as its lead's start opens it, or
+   * joined where it is open, and the reviewer started beside it in a copy of its own, made there of the home's review copy
+   * (`copy`) from the code host and what the host lacks, as a helper's copy is. It reads the work where it runs, and nothing
+   * it does reaches the task's folder.
+   */
+  readonly openReviewer?: (
+    input: Parameters<WorkerExecutionPlatform['open']>[0] & { readonly copy: string; readonly directory: string },
+  ) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>
   /**
    * Holds a free worker for a task's workspace while its lead starts there, so no other start takes it in between: let go
    * by what it gives back. None where another run holds it or is being readied there.

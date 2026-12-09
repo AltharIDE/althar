@@ -12,6 +12,7 @@ import {
   acceptWorkerPatch,
   prepareWorkerRefs,
   prepareWorkerWorkspace,
+  publishedOf,
   verifyWorkerIndex,
 } from '../../../src/api/workerHome/workerWorkspace'
 import { sentWords } from '../../../src/store/words/words'
@@ -495,4 +496,70 @@ it.live(
         )
       }),
     ),
+)
+
+it.live('sends a worker that fetches from the code host only what the host hasn’t, and nothing where it has it all', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = repository()
+      const remote = { url: 'https://github.com/AltharIDE/meridian.git', name: 'origin' }
+      const head = yield* git(home, 'rev-parse', 'HEAD')
+      const commit = (message: string) =>
+        execFileSync('git', ['-c', 'user.name=Home', '-c', 'user.email=home@althar.test', 'commit', '-qam', message], { cwd: home })
+      const bytesOf = (source: { readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array> }) =>
+        Effect.promise(async (signal) => {
+          const chunks = []
+          for await (const chunk of source.contents(signal)) chunks.push(chunk)
+          return Buffer.concat(chunks)
+        })
+
+      // The host has none of it as this repository last fetched it: all of it goes, and the worker fetches nothing it needs.
+      assert.deepStrictEqual(yield* publishedOf(home, head, 'origin'), [])
+      const unpublished = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024, remote })
+      assert.deepStrictEqual(unpublished.remote, { url: remote.url, have: [] })
+      assert.isAbove(unpublished.size, 0)
+
+      // The host has the task's commit, and nothing changed since: nothing goes at all.
+      yield* git(home, 'update-ref', 'refs/remotes/origin/main', head)
+      assert.deepStrictEqual(yield* publishedOf(home, head, 'origin'), [head])
+      const nothing = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024, remote }, true)
+      assert.strictEqual(nothing.size, 0)
+      assert.strictEqual(nothing.head, head)
+      assert.deepStrictEqual(nothing.remote, { url: remote.url, have: [head] })
+      assert.strictEqual((yield* bytesOf(nothing)).length, 0)
+      // The basis of its files, as the worker makes it as it takes the commit in.
+      assert.strictEqual(yield* git(home, 'rev-parse', `${nothing.basis}^{tree}`), nothing.tree)
+
+      // A file not committed: only it goes, as a snapshot on the published commit, which the worker fetched itself.
+      writeFileSync(join(home, 'draft.txt'), 'Not committed\n')
+      const draft = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024, remote })
+      assert.isAbove(draft.size, 0)
+      const draftBundle = join(home, '.git', 'draft.bundle')
+      writeFileSync(draftBundle, yield* bytesOf(draft))
+      assert.include(yield* git(home, 'bundle', 'verify', draftBundle), head)
+
+      // A commit of the task's own: it goes, built on the published one.
+      execFileSync('git', ['add', 'draft.txt'], { cwd: home })
+      commit('The task’s own')
+      const own = yield* git(home, 'rev-parse', 'HEAD')
+      assert.deepStrictEqual(yield* publishedOf(home, own, 'origin'), [head])
+      const ownSend = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024, remote })
+      assert.deepStrictEqual(ownSend.remote?.have, [head])
+      const ownBundle = join(home, '.git', 'own.bundle')
+      writeFileSync(ownBundle, yield* bytesOf(ownSend))
+      // It needs the published commit, and carries the task's own.
+      const verified = execFileSync('git', ['bundle', 'verify', ownBundle], {
+        cwd: home,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      assert.include(verified, head)
+      const listed = execFileSync('git', ['bundle', 'list-heads', ownBundle], { cwd: home, encoding: 'utf8' })
+      assert.match(listed, /refs\/althar\/worker-snapshot/)
+      // Without a remote, as to an older worker, the whole history goes.
+      const whole = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
+      assert.isUndefined(whole.remote)
+      assert.isAbove(whole.size, ownSend.size)
+    }),
+  ),
 )

@@ -251,13 +251,15 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
       return Promise.reject(error instanceof Error ? error : new Error(AWAY))
     }
   }
-  const { startHelper, startTerminal, listFiles, readFile, writeFile, bringRefs } = first
+  const { startHelper, startTerminal, listFiles, readFile, writeFile, bringRefs, pushBranch } = first
   return {
     runId: first.runId,
     ...(first.copiesStaging === undefined ? {} : { copiesStaging: first.copiesStaging }),
     workspacePath: first.workspacePath,
     ...(first.toolPort === undefined ? {} : { toolPort: first.toolPort }),
     ...(first.setup === undefined ? {} : { setup: first.setup }),
+    ...(first.kept === undefined ? {} : { kept: first.kept }),
+    ...(first.setAside === undefined ? {} : { setAside: first.setAside }),
     ...(first.skillsPath === undefined ? {} : { skillsPath: first.skillsPath }),
     ...(first.localMcp === undefined ? {} : { localMcp: first.localMcp }),
     startCommand: (input) => away((process) => process.startCommand(input)),
@@ -271,6 +273,8 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
     ...(bringRefs === undefined
       ? {}
       : { bringRefs: (refs, bundle, workspaceId) => away((process) => process.bringRefs!(refs, bundle, workspaceId)) }),
+    // Pushed from whichever stream has it now: one that drops meanwhile fails it, and the home pushes again.
+    ...(pushBranch === undefined ? {} : { pushBranch: (push) => away((process) => process.pushBranch!(push)) }),
     readPatch: (baseTree, baseHead, workspaceId, captureIndex) =>
       away((process) => process.readPatch(baseTree, baseHead, workspaceId, captureIndex)),
     output: first.output,

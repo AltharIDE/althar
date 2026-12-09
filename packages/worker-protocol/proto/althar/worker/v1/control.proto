@@ -46,6 +46,12 @@ message AgentWorkerFrame {
     AgentFileListing file_listing = 20;
     // Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
     AgentRefsResult refs_result = 21;
+    // Its answer to a repository_check, on the same stream.
+    AgentRepositoryChecked repository_checked = 22;
+    // Its answer to a folders_keep, on the same stream.
+    AgentTaskFoldersKept folders_kept = 23;
+    // Its answer to a branch_push, on the run's stream.
+    AgentBranchPushed branch_pushed = 24;
   }
 }
 
@@ -104,6 +110,18 @@ message AgentHomeFrame {
     // before it. The worker keeps both until then, to say again on the stream that takes the run up where this one drops
     // first.
     AgentManagedRef managed_ended = 30;
+    // Asks a worker of version 2 whether it can fetch a repository from its code host (repository_checked): its check of
+    // a project. Sent on the stream that waits for work.
+    AgentRepositoryCheck repository_check = 31;
+    // Which task folders a worker that keeps them (keeps_task_folders) is to keep: each other it keeps of the projects
+    // named it lets go. Sent on the stream that waits for work, as the worker connects and once a task settles or moves;
+    // the worker says which it let go (folders_kept).
+    AgentTaskFoldersKeep folders_keep = 32;
+    // Pushes a commit of a repository of the run's task folder to its code host, as the task's branch, with the sign-in
+    // the home lends: the task's Ship, from the computer that owns its work. The commit is there already, the run's own
+    // or one the home brought (refs_put). The worker says how it went (branch_pushed). Sent only to one that keeps task
+    // folders.
+    AgentBranchPush branch_push = 33;
   }
 }
 
@@ -151,9 +169,64 @@ message AgentWorkerHello {
   // asked: the home names its own as the worker connects. One of 0.3.4 or before updates to the newest release it
   // finds, whatever its home names, and only between runs.
   bool takes_named_release = 19;
+  // It fetches a task's repository from its code host itself, with the sign-in
+  // its home lends (AgentRepositoryRemote), and answers repository checks
+  // (AgentRepositoryCheck). One that doesn't say so takes the whole of a task's
+  // code from its home, whatever version it speaks.
+  bool fetches_from_code_host = 20;
+  // It keeps a task's folder for the task, not a run: a start that names it (AgentRunStart.task_folder) opens the one it
+  // keeps where it has it, brought to what the start sends, and makes it only where it hasn't; it stays through the
+  // run's end, the home's restart and the worker's own, until the home no longer names it to keep (folders_keep). It
+  // pushes the task's branch from there (branch_push).
+  bool keeps_task_folders = 21;
   // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
   // the folder goes. A worker that doesn't say so is asked for none, as before.
-  bool brings_home = 20;
+  bool brings_home = 22;
+}
+
+// A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
+message AgentTaskFolder {
+  string project_id = 1;
+  string workspace_id = 2;
+}
+
+// The task folders of `project_ids` the worker keeps: `folders`. Any other it keeps of those projects it lets go, save
+// one a run has open, which goes once a later keep leaves it out. Folders of a project not named stay as they are:
+// another home's, beside this one on the same computer, are never this one's to name.
+message AgentTaskFoldersKeep {
+  string keep_id = 1;
+  repeated string project_ids = 2;
+  repeated AgentTaskFolder folders = 3;
+}
+
+message AgentTaskFoldersKept {
+  string keep_id = 1;
+  // Those it let go.
+  repeated AgentTaskFolder dropped = 2;
+}
+
+// A commit pushed to a branch of a code host from a repository of the run's task folder (the task's own, by an empty
+// workspace_id, or one of its set's), never forced unless `leased`: then it replaces what the branch has there only where
+// that is still `lease` (git's --force-with-lease; empty for a branch that must not be there yet). The sign-in the home
+// lends goes as `header`, as a fetch's does (AgentRepositoryRemote).
+message AgentBranchPush {
+  string run_id = 1;
+  string push_id = 2;
+  string workspace_id = 3;
+  string url = 4;
+  string header = 5;
+  string commit = 6;
+  string branch = 7;
+  bool leased = 8;
+  string lease = 9;
+}
+
+message AgentBranchPushed {
+  string run_id = 1;
+  string push_id = 2;
+  bool pushed = 3;
+  // Where it wasn't: git's words, for the task's card.
+  string problem = 4;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -289,6 +362,10 @@ message AgentRunStart {
   // they keep them (kept_helpers, keeps_helpers). Only for a run with no agent of its own. A worker of version 2 keeps
   // every run so, its commands and terminals too, and has none with an agent of its own.
   bool keep = 10;
+  // To a worker that keeps task folders: opens the task's own folder, the one it keeps where it has it, brought to the
+  // source in place (what Git ignores there, as what its setup made, kept as it is, and no setup run again), and made
+  // from the source only where it hasn't. A run of the task alone has it open at a time.
+  bool task_folder = 11;
 }
 
 message AgentRunResume {
@@ -355,6 +432,11 @@ message AgentRepositorySetup {
 
 // A single Git bundle with one scoped snapshot ref, staged before launch. To a
 // worker that keeps history, its prerequisites are commits it said it holds.
+// With a remote (version 2), the worker fetches the repository from its code
+// host first, with its own sign-in, and the bundle carries only what the host
+// hasn't: the task's commits not pushed yet and its files not committed. Where
+// the host has all of it, `size` is 0, no bundle follows, and the checkout is
+// `head` as fetched.
 message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
@@ -362,6 +444,43 @@ message AgentWorkspaceSource {
   // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
   // is made that, so what was staged stays staged. Empty where the home sends none.
   string index = 4;
+  AgentRepositoryRemote remote = 5;
+  // For a task's folder kept on the worker: the commits the home has of what it may be at, the last it took from there.
+  // A kept folder at one of them, or at a commit the send builds on, with nothing changed in it, is brought to the send in
+  // place; one with anything else is set aside first (AgentRunReady.set_aside), never overwritten.
+  repeated string known = 6;
+}
+
+// Where a worker fetches a repository from: its code host's address, as the
+// home's connection to it says it (HTTPS, never a credential in it), and the
+// commits of it the home's send builds on, each one the host has. The worker
+// fetches its branches as `origin`'s, and any of `have` they don't bring by
+// itself.
+message AgentRepositoryRemote {
+  string url = 1;
+  repeated string have = 2;
+  // The sign-in the home lends for this fetch alone, as git sends it: one HTTP
+  // header (`http.extraHeader`, `Authorization: …`), its code host connection's
+  // or its own git's. Empty where it has none to lend, and the worker fetches
+  // with its own. The worker never writes it down.
+  string header = 3;
+}
+
+// Whether the worker can fetch a repository from its code host, with the
+// sign-in its home lends or else its own, without writing anything: its project check. Sent on the stream
+// that waits for work, only to a worker of version 2.
+message AgentRepositoryCheck {
+  string check_id = 1;
+  string url = 2;
+  // The sign-in the home lends for the check, as `AgentRepositoryRemote.header`.
+  string header = 3;
+}
+
+message AgentRepositoryChecked {
+  string check_id = 1;
+  bool fetches = 2;
+  // Where it can't: git's own words, at most 512 characters.
+  string problem = 3;
 }
 
 message AgentRunAccepted {
@@ -382,6 +501,23 @@ message AgentRunReady {
   // same run, as a frame holds only so many. This one carries only them; the last, which says no more follow, says the
   // rest, and the run is taken up with it.
   bool more_helpers = 8;
+  // Its task's folder was kept here already (AgentRunStart.task_folder), set up by this same setup, brought to the source
+  // in place, and no setup run.
+  bool kept = 9;
+  // What a kept folder has set aside that its home hasn't taken yet: what it had that its home didn't as this run opened
+  // it, and what an earlier run set aside that never came home (the worker stopped before that run was ready, or the home
+  // couldn't take it). Each is a commit the shape of git's stash (its tree all the folder had, untracked files included;
+  // its parents the commit it was at and what was staged) under refs/althar/set-aside/<run_id>. It stays there until the
+  // home has it and deletes that ref in the folder; at most 16 for each repository, the latest first.
+  repeated AgentSetAside set_aside = 10;
+}
+
+message AgentSetAside {
+  // The repository of a set it was in; empty for a folder of one.
+  string workspace_id = 1;
+  string commit = 2;
+  // The run that set it aside, whose name its ref has.
+  string run_id = 3;
 }
 
 // A tool registered by name on the execution worker for this project.

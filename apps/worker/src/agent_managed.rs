@@ -353,6 +353,22 @@ impl ManagedCommands {
                 })
             })
             .transpose()?;
+        // Its copy fetched from its code host, with nothing sent and no skills: nothing is to come, so it starts now.
+        if skills.is_none()
+            && checkout
+                .as_ref()
+                .is_some_and(|upload| upload.transfer.complete())
+        {
+            return self.launch(
+                Some(managed),
+                request.directory,
+                program,
+                HelperFiles {
+                    checkout,
+                    skills: None,
+                },
+            );
+        }
         self.pending = Some(PendingHelper {
             managed,
             directory: request.directory,

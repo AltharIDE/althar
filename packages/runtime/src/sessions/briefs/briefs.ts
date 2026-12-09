@@ -7,6 +7,7 @@ import { type ModelNamer, modelNamer } from './coordinatorNews'
 import { thisDevice } from '../../store/words/device'
 import { errandLines } from '../../connections/errands/errands'
 import { evidenceForReview } from '../../store/artifacts/evidence'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
@@ -205,7 +206,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const shown =
         taskThread === undefined || first === undefined
           ? ''
-          : yield* evidenceForReview(taskThread.id, evidenceFolderOf(first.worktree)).pipe(Effect.orElseSucceed(() => ''))
+          : yield* evidenceForReview(
+              taskThread.id,
+              evidenceFolderOf(first.worktree),
+              // A task's reviewer runs on its worker where it can, and reads nothing written here.
+              thread.merged === undefined && (yield* taskWorker(thread.taskId)) !== null,
+            ).pipe(Effect.orElseSucceed(() => ''))
       // A review after a merge reads what merged, for the person, who decides what becomes of it.
       if (thread.merged !== undefined) {
         const [copy] = thread.repositories
@@ -231,7 +237,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         `The task: ${thread.title}${thread.description === '' ? '' : `\n\n${thread.description}`}`,
         ...askedFor(thread),
         thread.repositories.length === 1
-          ? `The change is in ${thread.repositories[0]?.worktree ?? thread.cwd}: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
+          ? // Named by no path: it starts in its copy, on the home or, its review on the task's worker, in one of its own there.
+            `The change is in the repository you start in: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
           : `The change spans several repositories, each copied as the lead's work stood when this round began, side by side in ${thread.cwd}; Althar throws them away after, and nothing you do there reaches the lead. See each one's change with git diff there; new files are in it:\n${thread.repositories.map((repository) => `- ${repository.name}: ${repository.worktree}, \`git diff ${repository.baseCommit ?? 'HEAD~1'}\``).join('\n')}`,
         ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
         ...(shown === '' ? [] : [shown]),

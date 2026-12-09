@@ -74,6 +74,60 @@ sequenceDiagram
 
 A worker of version 1 is served as before. Each of its streams is a connection of its own, kept for eight seconds by that stream's heartbeat. When one ends, the worker stops what ran on it and keeps only the task's folder, for the home to take up again.
 
+## A worker fetches from its code host
+
+A worker that says so in its hello (`fetches_from_code_host`, from the release that has it) fetches a task's repository from its code host itself, and the home sends only what the host hasn't. It needs no sign-in of its own: the home lends it the one it has (`remote.header`, `repository_check.header`), its code host connection's or its own git's, as one header git sends (`http.extraHeader`). The worker gives it to git in its environment for that one command and never writes it down. It goes only to that host (`http.<scheme://host/>.extraHeader`), never after a redirect, and git reads none of the worker's own settings meanwhile, so no `insteadOf` or proxy of the account's sends it elsewhere; for an address that isn't HTTP(S), none is lent. Where the home has none to lend, the header is empty and the worker's git signs in as its account does; for a code host Althar knows, such as GitHub, the home then names its HTTPS address, which the commands a refused check says (`gh auth setup-git`) sign in. The checkout's source names where (`remote.url`, an HTTPS address, `ssh://`, or `user@host:path`) and the host's commits the task builds on (`remote.have`, at most 64). The worker fetches the host's branches into its copy of the project's history, under a namespace of that address's own (`refs/althar/hosts/<key>/`), so two repositories of a project never mix, and each `have` it lacks by its id, then takes the bundle on them. The worker gives a repository's whole fetch, a second try and the commits it fetches by their ids included, one hour, and the home waits a minute more for a start, so a large first fetch never times it out. A source of size 0 carries no bundle: the task is the host's commit at `head`, with nothing changed or staged. The worktree gets `origin` and its branches, so a lead fetches as it would anywhere. Git runs as the worker's own account, with no prompt (`GIT_TERMINAL_PROMPT=0`), so a sign-in that's missing fails in git's words rather than waiting.
+
+The home asks a worker whether it can fetch a repository with `repository_check` (`wrc_…`, the address), on any of its streams; the worker answers `repository_checked` with whether `git ls-remote` reached it and, where not, git's words. A check takes at most 30 seconds on the worker. A worker that doesn't say it fetches is never asked, is refused a start whose source names a remote, and takes all of a task's code from the home as before.
+
+```mermaid
+sequenceDiagram
+    participant W as Rust worker
+    participant H as Node home
+    participant G as Code host
+    H-->>W: repository_check (address, lent sign-in)
+    W->>G: git ls-remote, with the sign-in the home lends
+    W->>H: repository_checked (fetches, or git's words)
+    H-->>W: Source: head, remote (address, have, lent sign-in), bundle of what the host hasn't, or none
+    W->>G: git fetch branches, and each have it lacks
+    W->>W: Take the bundle, make the worktree with origin
+```
+
+## A worker keeps each task's folder
+
+A task placed on a worker is that worker's until it moves. A worker that says so in its hello (`keeps_task_folders`) keeps one folder for each task that runs there, `<project>/<workspace>.task`. It opens that folder for every run of the task that the home starts with `task_folder`, rather than a folder of the run's own. The folder is the task's own copy of its work: it outlasts its runs and the restarts of both ends. When a run opens it again, the worker brings it to what the home sends, in place, rather than making it anew:
+
+1. It makes the folder's git its own again before running any git there. An agent in the folder can write its `.git/config`, and a filter, a file system monitor or another work tree set there would run in the worker, outside the agent's sandbox. So the worker writes the config anew, puts its own guard against a push back in place, and refuses a `.git` that isn't a plain repository of its own.
+2. It fetches into the folder and checks the commit the task builds on.
+3. It sets aside what the home never had. The start names the commits the home has of where the folder may be (`source.known`): its own head, the last it took from there, what it pushed. The folder records what the home last brought it to (`.git/althar-applied`): the commit, and its files and what was staged, as trees. The folder may hold more, as after a crash, a forced stop, or a stop before its work came home: a commit none of those nor one the send builds on, or files and a staged state that aren't, as a pair, what the home last brought it to or what the send brings it to now. An edit the home staged and the lead unstaged is that: its files are the send's, and what is staged is its commit's, but not in the place the home had them. Then the worker keeps all of it first, as a commit in the shape of git's stash, under `refs/althar/set-aside/<run>`: its tree is everything the folder had that Git doesn't ignore, and its parents are the folder's commit and what was staged. `ready.set_aside` names each one the folder still has, this run's and any an earlier run set aside that the home hasn't taken, as where the worker stopped before that run was ready (at most 16 for each repository). The home brings each home under the same ref, durably, and then deletes it on the worker: until then, every start says it again. It says in the task's thread where it is and that `git stash apply <ref>` brings it back.
+4. It sets the checkout to the home's commit (`reset --hard`, then `clean -d` without `-x`), so ignored files and builds stay.
+5. It stages what the home staged, and sets `origin` and its branches again.
+
+A folder is set up once, by a setup that ran there to its end and passed: exit 0, in time, each repository of a set too. The worker records that in the folder (`.git/althar-set-up`, or `.althar-set-up` above a set's repositories), as the digest of the setup. It removes the record before a setup runs, so one that fails or stops halfway runs again with the next run. A run that opens a folder set up by the same setup says so in `ready.kept`, and runs none. A run holds its folder by a lock on it (`flock`) while it lasts.
+
+The home says which folders to keep with `folders_keep` (`wfk_…`). It names the projects it speaks for, and each folder of them to keep, by project and workspace: those of its tasks placed on that worker that are still at work, and any open there now. It says so when a task's folder opens there, when a task settles, and when a task moves. The worker removes each other task folder of those projects that no run holds. It answers with `folders_kept`, naming those it removed. A worker that wasn't connected hears it the next time a folder opens there.
+
+The task's branch goes up to its code host from that folder, with `branch_push` (`wbp_…`). It names the run, the repository of a set, the address, a lent sign-in, the commit, the branch, and a lease where the push replaces what is there. The commit is in the folder already. Where it isn't, the home brings it there first (`refs/althar/pushing/<branch>`), as when crediting rewrote it. The worker pushes from a scratch bare repository whose objects are the folder's (`objects/info/alternates`), so none of the folder's git settings or hooks run. It signs in as for a fetch. It never forces a push unless the home gives a lease (`--force-with-lease=refs/heads/<branch>:<lease>`); an empty lease means the branch must not exist there yet. The worker gives a push ten minutes, and answers with `branch_pushed`: whether the branch went and, where it didn't, git's words. A run that isn't its task's folder refuses the push. The home waits a minute longer than the worker gives it.
+
+The home's copy takes all of the task's work before the push, as [an agent run](#an-agent-run-belongs-to-its-worker) keeps it. So where the worker can't be reached, or can't reach the host, the home pushes the same commits itself.
+
+```mermaid
+sequenceDiagram
+    participant W as Rust worker
+    participant H as Node home
+    participant G as Code host
+    H-->>W: Start, task_folder, the commits it has of the folder (known)
+    W->>W: Open <workspace>.task: what the home never had set aside, then brought to the home's send
+    W->>H: ready (kept, set_aside)
+    H->>W: Send what was set aside (refs/althar/set-aside/<run>)
+    H-->>W: Delete it there, once the home has it
+    H-->>W: folders_keep (the folders of its tasks there)
+    W->>H: folders_kept (those it removed)
+    H-->>W: branch_push (commit, branch, lent sign-in, lease)
+    W->>G: git push from a scratch repository on the folder's objects
+    W->>H: branch_pushed (pushed, or git's words)
+```
+
 ## Execution leases
 
 Diagnostics and project commands still run on leases. A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.
