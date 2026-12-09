@@ -80,6 +80,7 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
         name: 'packages',
         dirs: [
           'packages/access',
+          'packages/client-store',
           'packages/connectors',
           'packages/contracts',
           'packages/transport-node',

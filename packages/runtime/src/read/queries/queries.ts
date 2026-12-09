@@ -1,6 +1,10 @@
 import type {
   BoardSnapshot,
   CodeFound,
+  CollectionAsk,
+  CollectionChanges,
+  CollectionNotFound,
+  CollectionRange,
   CodePlace,
   CodeText,
   CoordinatorSnapshot,
@@ -36,6 +40,7 @@ import { boardReads } from './board'
 import { cardReads } from './cards'
 import { watchCards } from './cardWatcher'
 import { codeReads } from './code'
+import { collectionReads } from './collections'
 import { type LogHead, type LogPlace, type ThreadChange, feedReads } from './feed'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
@@ -162,6 +167,16 @@ export class Queries extends Context.Service<
      * many watch: by the cursor of the change each goes with, the last of the batch that moved it.
      */
     objectsFor(changes: ReadonlyArray<ThreadChange>, wanted: ObjectsWanted): Effect.Effect<ReadonlyMap<number, ReadonlyArray<FeedObject>>>
+    /**
+     * Collections a client asks for, each read as the feed makes its members (collections.ts), at one place in the home's
+     * order: in the order asked.
+     */
+    collections(
+      asks: ReadonlyArray<CollectionAsk>,
+    ): Effect.Effect<
+      { readonly cursor: number; readonly collections: ReadonlyArray<CollectionRange | CollectionChanges | CollectionNotFound> },
+      unknown
+    >
     /** While the scope is open, a watch asks for these kinds of object: what no watch asks for is neither kept nor made. */
     askingObjects(wanted: ObjectsWanted): Effect.Effect<void, never, Scope.Scope>
     /** When the clock alone moves a task's card next, as its card was last worked out: null where nothing it read turns on time. */
@@ -196,6 +211,7 @@ export class Queries extends Context.Service<
         ...home,
         objectsFor: objects.objectsFor,
         askingObjects: objects.asking,
+        ...collectionReads(kit, cards, { shown: items.shown, projects: home.projects }),
         turnsAt: (taskId) => Effect.sync(() => cards.turnsAt(taskId)),
         ...linkReads(kit),
         ...feedReads(kit),

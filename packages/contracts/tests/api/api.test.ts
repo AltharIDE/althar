@@ -938,7 +938,7 @@ describe("each call's rules", () => {
     }
     assert.deepStrictEqual(
       rpcs.filter((rpc) => Context.get(rpc.annotations, Lane) === 'background').map((rpc) => rpc._tag),
-      ['GetHome', 'ListProjects', 'GetBoard', 'GetThread', 'GetThreadItem', 'GetThreadItems', 'GetCoordinator'],
+      ['GetHome', 'ListProjects', 'GetBoard', 'GetThread', 'GetThreadItem', 'GetThreadItems', 'GetCoordinator', 'GetCollections'],
     )
   })
 })

@@ -32,6 +32,7 @@ import { identify } from '@althar/testing'
 /** Tables that grow with every turn, every event, every change: a key read finds its rows by an index, never by reading them all. */
 const GROWING = [
   'thread_items',
+  'change_log_of',
   'turn_deliveries',
   'record_events',
   'change_log',
@@ -125,6 +126,13 @@ const scansIn = (text: string, growing: ReadonlyArray<string> = GROWING) =>
     })
   })
 
+/** A coordinator thread's version, as its view says it. */
+const coordinatorVersion = (threadId: string) =>
+  Effect.map(
+    Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ revision: number }>`SELECT revision FROM threads WHERE id = ${threadId}`),
+    ([row]) => row?.revision ?? 1,
+  )
+
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
 
 describe('the reads the person waits on', () => {
@@ -158,8 +166,19 @@ describe('the reads the person waits on', () => {
         ...(yield* traced.during(queries.home())),
         ...(yield* traced.during(queries.thread(card.threadId, { fresh: true }))),
         ...(yield* traced.during(queries.coordinator(project.projectId))),
+        // A client's collections: a thread caught up by what moved in it since, and a board's cards.
+        ...(yield* traced.during(
+          queries.collections([
+            { key: { of: 'items', threadId: card.threadId }, since: { cursor: 1, version: 1 } },
+            { key: { of: 'items', threadId }, since: { cursor: 1, version: yield* coordinatorVersion(threadId) } },
+            { key: { of: 'open', projectId: project.projectId } },
+            { key: { of: 'settled', projectId: project.projectId } },
+          ]),
+        )),
       ]
       assert.isAbove(read.length, 20)
+      // The thread caught up through its changes, found by the thread.
+      assert.isTrue(read.some((text) => text.includes('FROM change_log_of o')))
       const scans = (yield* Effect.forEach([...new Set(read)], (text) => scansIn(text))).flat()
       assert.deepStrictEqual(scans, [])
       // What a model picker reads again after each change the person makes in it: each agent's latest session among all of them.

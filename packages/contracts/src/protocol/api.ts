@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AccountsApi } from '../api/accounts'
 import { CloudApi } from '../api/cloud'
+import { CollectionsApi } from '../api/collections'
 import { AttentionApi } from '../api/attention'
 import { AutomationsApi } from '../api/automations'
 import { CanvasesApi } from '../api/canvases'
@@ -188,6 +189,7 @@ export const Api = HomeApi.merge(
   LaunchesApi,
   SkillsApi,
   CoordinatorApi,
+  CollectionsApi,
 )
 export type Api = typeof Api
 
@@ -263,6 +265,7 @@ export const apiLayer = <E = never, R = never>(build: ApiHandlers | Effect.Effec
         LaunchesApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof LaunchesApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         SkillsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof SkillsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         CoordinatorApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CoordinatorApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        CollectionsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CollectionsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
       ),
     ),
   )

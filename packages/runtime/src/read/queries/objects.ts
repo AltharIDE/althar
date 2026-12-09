@@ -76,10 +76,10 @@ interface Kept {
  * items that can't be found cheaply (a session's model, which every item of its turns shows), and the change goes
  * without objects, so the client reads again what it touched.
  */
-type Found = ReadonlyArray<Row> | 'unknown'
+export type Found = ReadonlyArray<Row> | 'unknown'
 
 /** An item, by id, and the thread it is in. */
-type Row = { readonly id: string; readonly threadId: string }
+export type Row = { readonly id: string; readonly threadId: string }
 
 const keyOf = (kind: string, id: string) => `${kind}:${id}`
 const kindOf = (object: FeedObject) => (object.kind === 'gone' ? object.of : object.kind)
@@ -87,9 +87,9 @@ const kindOf = (object: FeedObject) => (object.kind === 'gone' ? object.of : obj
 const holdsFor = (kept: Kept) => Math.max(kept.object.at, kept.for ?? 0)
 
 /** What a change moves of items in the thread it is in, found by its own record. */
-const IN_THREAD = new Set(['thread_item', 'user_input', 'turn_delivery', 'provider_session'])
+export const IN_THREAD = new Set(['thread_item', 'user_input', 'turn_delivery', 'provider_session'])
 /** What moves items that stand for its record wherever they are: a card in the coordinator's thread, a call, a draft. */
-const BY_RECORD = new Set(['card', 'decision', 'attention_request', 'issue_draft', 'review_draft'])
+export const BY_RECORD = new Set(['card', 'decision', 'attention_request', 'issue_draft', 'review_draft'])
 
 /**
  * A task's card as an object: its board's card and the calls it waits on, where it shows, when the clock alone moves it
@@ -166,6 +166,132 @@ export const projectObject = (
     ? { kind: 'gone', of: 'project', id, at }
     : { kind: 'project', id, at, project: listed.project, settledTotal: listed.settledTotal }
 
+/** What a change is of, and the thread it is in: what finds the items it moved. */
+type Moving = Pick<ThreadChange, 'aggregateType' | 'aggregateId' | 'threadId'>
+
+/** The items a change moved through the records they show, found for it alone (`itemsMoved` finds a batch's at once). */
+const lookUp = (change: Moving, itemsOf: ReadonlyMap<string, Found>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const { aggregateType: type, aggregateId: id, threadId } = change
+    switch (type) {
+      case 'thread_item':
+        return itemsOf.get(id) ?? [{ id, threadId: threadId ?? '' }]
+      // A session's model is what each item of its turns names, where the turn kept none, and its state says whether a
+      // message waiting in its thread is read: more than is found cheaply.
+      case 'provider_session':
+        return 'unknown'
+      // A message delivered changes its input, not its item, and so does the turn that took it: what shows it moves.
+      case 'user_input':
+        return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE thread_id = ${threadId} AND user_input_id = ${id}`
+      case 'turn_delivery':
+        return yield* sql<Row>`
+          SELECT i.id, i.thread_id FROM turn_delivery_inputs di JOIN thread_items i ON i.user_input_id = di.user_input_id
+          WHERE di.delivery_id = ${id} AND i.thread_id = ${threadId}`
+      // A task's card in a coordinator's thread is its card.
+      case 'card':
+        return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = 'task'`
+      case 'attention_request':
+        return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = 'question'`
+      case 'issue_draft':
+      case 'review_draft':
+        return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = ${type}`
+      // A call answered: the tool call whose permission it decides, or the question it answers.
+      case 'decision':
+        return yield* sql<Row>`
+          SELECT i.id, i.thread_id FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id
+            JOIN thread_items i ON i.provider_session_id = r.provider_session_id AND i.tool_call_id = r.tool_call_id
+            WHERE d.id = ${id} AND i.kind = 'tool_call'
+          UNION SELECT i.id, i.thread_id FROM decisions d JOIN thread_items i ON i.subject_id = d.attention_request_id
+            WHERE d.id = ${id} AND i.kind = 'question'`
+      default:
+        return []
+    }
+  })
+
+/**
+ * The items each of a batch's changes moved through the records they show, in order: what the feed sends with a
+ * watch's changes (`objectsFor`) and what a collection caught up since a place reads (collections.ts) alike. An item
+ * changed moves itself, and as a question, the tool call it asks for, which it stands in place of; a notice that a
+ * thread's start failed moves whether each message waiting there is read, which isn't found cheaply.
+ */
+export const itemsMoved = (changes: ReadonlyArray<Moving>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // The batch's items changed, read once: a question's tool call, and a notice that a start failed.
+    const ids = changes.flatMap((change) => (change.aggregateType === 'thread_item' ? [change.aggregateId] : []))
+    const itemsOf = new Map<string, Found>()
+    if (ids.length > 0) {
+      const rows = yield* sql<{
+        id: string
+        threadId: string
+        kind: 'question' | 'notice'
+        providerSessionId: string | null
+        content: string
+      }>`
+        SELECT id, thread_id, kind, provider_session_id, content FROM thread_items
+        WHERE id IN ${sql.in(ids)} AND kind IN ('question', 'notice')`
+      for (const row of rows) {
+        if (row.kind === 'notice') {
+          const notice = contentOf('notice', row.content)
+          if (notice?.startFailed !== undefined || notice?.waitsForWorker !== undefined) itemsOf.set(row.id, 'unknown')
+          continue
+        }
+        // Its tool call shows whether it asks, by the call's own columns.
+        const toolCallId = contentOf('question', row.content)?.toolCallId
+        const [call] =
+          toolCallId === undefined || row.providerSessionId === null
+            ? []
+            : yield* sql<Row>`
+                SELECT id, thread_id FROM thread_items
+                WHERE provider_session_id = ${row.providerSessionId} AND tool_call_id = ${toolCallId}`
+        itemsOf.set(row.id, [{ id: row.id, threadId: row.threadId }, ...(call === undefined ? [] : [call])])
+      }
+    }
+    return yield* Effect.forEach(changes, (change) => lookUp(change, itemsOf))
+  })
+
+/** A task's row, as a card is made from it. */
+export interface CardRow {
+  readonly id: string
+  readonly projectId: string
+  readonly state: string
+  readonly createdAt: string
+  readonly settledAt: string | null
+}
+
+/**
+ * A task's card as an object, from its row and its project's calls, as the feed and a collection's read make it alike:
+ * as a board reads it, so one that came out other than the watcher last said, moved by what no change says, is said again.
+ */
+export const taskCard =
+  (deviceId: string, { cardSeen, turnsAt }: Pick<Cards, 'cardSeen' | 'turnsAt'>) =>
+  (row: CardRow, at: number, calls: ReadonlyArray<{ readonly call: BoardCall }>) =>
+    Effect.map(cardSeen(row), (shown) =>
+      cardObject({
+        id: row.id,
+        projectId: row.projectId,
+        at,
+        task: shown.read[0],
+        calls: calls.filter((one) => one.call.taskId === row.id).map((one) => one.call),
+        turnsAt: turnsAt(row.id),
+        deviceId,
+      }),
+    )
+
+/** A project's own card: the calls of no task, which wait in its coordinator's conversation. */
+export const ownCard = (deviceId: string, projectId: string, at: number, calls: ReadonlyArray<{ readonly call: BoardCall }>) =>
+  cardObject({
+    id: projectId,
+    projectId,
+    at,
+    task: undefined,
+    calls: calls.filter((one) => one.call.taskId === null).map((one) => one.call),
+    turnsAt: null,
+    deviceId,
+    own: true,
+  })
+
 /**
  * The objects the feed sends, kept as made: `keep`, for the cards the watcher worked out as it said so, `asking`, which
  * says while a watch asks for which kinds, and `objectsFor`, the objects a batch of a watch's changes moved, each made
@@ -173,7 +299,7 @@ export const projectObject = (
  */
 export const objectReads = (
   { run, onReaders, cursor, instance }: QueriesKit,
-  { cardSeen, turnsAt }: Cards,
+  cards: Cards,
   reads: Pick<Queries['Service'], 'shown' | 'projectListed'>,
 ) => {
   const made = new Map<string, Kept>()
@@ -228,31 +354,20 @@ export const objectReads = (
     ).pipe(Effect.asVoid)
   }
 
+  const cardOf = taskCard(instance.deviceId, cards)
+
   /** A task's card, or a project's own calls, made as the watcher works it out: where the feed stood first, then its rows. */
   const makeCard = (id: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const at = yield* cursor
-      const [row] = yield* sql<{ id: string; projectId: string; state: string; createdAt: string; settledAt: string | null }>`
-        SELECT id, project_id, state, created_at, settled_at FROM tasks WHERE id = ${id}`
+      const [row] = yield* sql<CardRow>`SELECT id, project_id, state, created_at, settled_at FROM tasks WHERE id = ${id}`
       if (row === undefined) {
         const [project] = yield* sql<{ id: string }>`SELECT id FROM projects WHERE id = ${id}`
         if (project === undefined) return { kind: 'gone', of: 'card', id, at } satisfies GoneObject
-        const calls = (yield* callsIn(id)).filter((one) => one.call.taskId === null).map((one) => one.call)
-        return cardObject({ id, projectId: id, at, task: undefined, calls, turnsAt: null, deviceId: instance.deviceId, own: true })
+        return ownCard(instance.deviceId, id, at, yield* callsIn(id))
       }
-      // As a board reads it: one that came out other than the watcher last said, moved by what no change says, is said again.
-      const shown = yield* cardSeen(row)
-      const calls = (yield* callsIn(row.projectId)).filter((one) => one.call.taskId === id).map((one) => one.call)
-      return cardObject({
-        id,
-        projectId: row.projectId,
-        at,
-        task: shown.read[0],
-        calls,
-        turnsAt: turnsAt(id),
-        deviceId: instance.deviceId,
-      })
+      return yield* cardOf(row, at, yield* callsIn(row.projectId))
     })
 
   /** A thread's item as a window reads it: gone where the thread keeps it for Althar alone, or has it no more. */
@@ -325,46 +440,6 @@ export const objectReads = (
         )
     })
 
-  /** The items a change moved through the records they show, found for it alone (`foundFor` finds a batch's at once). */
-  const lookUp = (change: ThreadChange, itemsOf: ReadonlyMap<string, Found>) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const { aggregateType: type, aggregateId: id, threadId } = change
-      switch (type) {
-        case 'thread_item':
-          return itemsOf.get(id) ?? [{ id, threadId: threadId ?? '' }]
-        // A session's model is what each item of its turns names, where the turn kept none, and its state says whether a
-        // message waiting in its thread is read: more than is found cheaply.
-        case 'provider_session':
-          return 'unknown'
-        // A message delivered changes its input, not its item, and so does the turn that took it: what shows it moves.
-        case 'user_input':
-          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE thread_id = ${threadId} AND user_input_id = ${id}`
-        case 'turn_delivery':
-          return yield* sql<Row>`
-            SELECT i.id, i.thread_id FROM turn_delivery_inputs di JOIN thread_items i ON i.user_input_id = di.user_input_id
-            WHERE di.delivery_id = ${id} AND i.thread_id = ${threadId}`
-        // A task's card in a coordinator's thread is its card.
-        case 'card':
-          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = 'task'`
-        case 'attention_request':
-          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = 'question'`
-        case 'issue_draft':
-        case 'review_draft':
-          return yield* sql<Row>`SELECT id, thread_id FROM thread_items WHERE subject_id = ${id} AND kind = ${type}`
-        // A call answered: the tool call whose permission it decides, or the question it answers.
-        case 'decision':
-          return yield* sql<Row>`
-            SELECT i.id, i.thread_id FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id
-              JOIN thread_items i ON i.provider_session_id = r.provider_session_id AND i.tool_call_id = r.tool_call_id
-              WHERE d.id = ${id} AND i.kind = 'tool_call'
-            UNION SELECT i.id, i.thread_id FROM decisions d JOIN thread_items i ON i.subject_id = d.attention_request_id
-              WHERE d.id = ${id} AND i.kind = 'question'`
-        default:
-          return []
-      }
-    })
-
   /**
    * The items each of a batch's changes moved through the records they show, by cursor, found once for every watch: of
    * a change in a thread a watch follows, by its own record, and of one that moves an item wherever it is (a card, a
@@ -395,44 +470,7 @@ export const objectReads = (
         found.delete(oldest)
       }
       if (mine.length === 0) return each
-      const looked = yield* run(
-        onReaders(
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient
-            // The batch's items changed, read once: a question's tool call, and a notice that a start failed.
-            const ids = mine.flatMap(({ change }) => (change.aggregateType === 'thread_item' ? [change.aggregateId] : []))
-            const itemsOf = new Map<string, Found>()
-            if (ids.length > 0) {
-              const rows = yield* sql<{
-                id: string
-                threadId: string
-                kind: 'question' | 'notice'
-                providerSessionId: string | null
-                content: string
-              }>`
-                SELECT id, thread_id, kind, provider_session_id, content FROM thread_items
-                WHERE id IN ${sql.in(ids)} AND kind IN ('question', 'notice')`
-              for (const row of rows) {
-                if (row.kind === 'notice') {
-                  const notice = contentOf('notice', row.content)
-                  if (notice?.startFailed !== undefined || notice?.waitsForWorker !== undefined) itemsOf.set(row.id, 'unknown')
-                  continue
-                }
-                // Its tool call shows whether it asks, by the call's own columns.
-                const toolCallId = contentOf('question', row.content)?.toolCallId
-                const [call] =
-                  toolCallId === undefined || row.providerSessionId === null
-                    ? []
-                    : yield* sql<Row>`
-                        SELECT id, thread_id FROM thread_items
-                        WHERE provider_session_id = ${row.providerSessionId} AND tool_call_id = ${toolCallId}`
-                itemsOf.set(row.id, [{ id: row.id, threadId: row.threadId }, ...(call === undefined ? [] : [call])])
-              }
-            }
-            return yield* Effect.forEach(mine, ({ change }) => lookUp(change, itemsOf))
-          }),
-        ),
-      ).pipe(
+      const looked = yield* run(onReaders(itemsMoved(mine.map(({ change }) => change)))).pipe(
         Effect.orElseSucceed(() => mine.map((): Found => 'unknown')),
         // Interrupted, what waits on it is let go as not found, and the next to ask finds it again.
         Effect.onExit((exit) =>

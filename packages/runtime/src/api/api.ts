@@ -58,6 +58,7 @@ import { workersHandlers } from './workers'
 import { launchesHandlers } from './launches'
 import { skillsHandlers } from './skills'
 import { coordinatorHandlers } from './coordinator'
+import { collectionsHandlers } from './collections'
 
 /*
  * The runtime's side of the API (`@althar/contracts`): each call runs the
@@ -111,6 +112,7 @@ export const handlers = apiLayer(
         launches: yield* launchesHandlers(kit),
         skills: yield* skillsHandlers(kit),
         coordinator: yield* coordinatorHandlers(kit),
+        collections: yield* collectionsHandlers(kit),
       },
       'none',
     )
@@ -139,6 +141,7 @@ export const handlers = apiLayer(
       ...areas.launches,
       ...areas.skills,
       ...areas.coordinator,
+      ...areas.collections,
     } satisfies ApiHandlers
   }),
 )

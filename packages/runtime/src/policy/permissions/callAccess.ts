@@ -123,6 +123,10 @@ export const callAccess = {
   // Open here only as the home, the place with no project, needs nothing, and a locator names one field; the handler
   // finds the place and refuses one the connection doesn't see, an archived project's or another person's conversation.
   SayPresence: open,
+  // Several collections, of a thread, a project or the projects, each ask naming its own: a member's needs a check per
+  // ask, by its thread's or project's project, and the projects cut to those the member can see. Not applied yet, as
+  // WatchFrom's isn't.
+  GetCollections: visible,
   WatchAttention: visible,
   GetSearchDocuments: visible,
 

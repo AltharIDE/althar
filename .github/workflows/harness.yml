@@ -2,11 +2,11 @@ name: harness
 
 # On a pull request: the checks and unit tests its change reaches (packages/testing/src/ci/select.ts). Once it is ready
 # for review, every package it reaches that gates on its coverage measures its whole suite with it: the runtime in four
-# parts and a job that gates the whole, each other package (connectors, contracts, transport-node, domain,
-# persistence-sqlite, provider-adapters, skills and the CLI) in a job of its own, which runs its selected tests too. So a
-# change that lowers a package's coverage fails on its own pull request, not on main after it lands. In the merge queue,
-# only the checks and unit tests that both an entry and what landed beneath it reach (queue.yml). Every test on Linux
-# and Windows, and every coverage gate, run after merge, in post-merge.yml.
+# parts and a job that gates the whole, each other package (client-store, connectors, contracts, transport-node,
+# domain, persistence-sqlite, provider-adapters, skills and the CLI) in a job of its own, which runs its selected tests
+# too. So a change that lowers a package's coverage fails on its own pull request, not on main after it lands. In the
+# merge queue, only the checks and unit tests that both an entry and what landed beneath it reach (queue.yml). Every
+# test on Linux and Windows, and every coverage gate, run after merge, in post-merge.yml.
 on:
   # From queue.yml, for a pull request in the merge queue.
   workflow_call:
@@ -15,6 +15,7 @@ on:
     paths:
       [
         'packages/access/**',
+        'packages/client-store/**',
         'packages/connectors/**',
         'packages/contracts/**',
         'packages/transport-node/**',

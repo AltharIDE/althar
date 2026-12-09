@@ -442,6 +442,8 @@ CREATE TABLE change_log_of (
   thread_id TEXT
 ) STRICT;
 
+CREATE INDEX change_log_of_thread ON change_log_of (thread_id, cursor) WHERE thread_id IS NOT NULL;
+
 CREATE TABLE change_log_places (
   -- The change, by its cursor in change_log.
   cursor INTEGER PRIMARY KEY,

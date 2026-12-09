@@ -6970,6 +6970,444 @@
       "required": ["path", "text", "from", "total", "cut"],
       "type": "object"
     },
+    "CollectionAsk": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "before": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "key": {
+              "$ref": "#/$defs/CollectionKey"
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "since": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["key"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "before": {
+              "$ref": "#/$defs/CollectionPlace"
+            },
+            "key": {
+              "$ref": "#/$defs/CollectionKey"
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "since": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["key", "before"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "before": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "key": {
+              "$ref": "#/$defs/CollectionKey"
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "since": {
+              "$ref": "#/$defs/CollectionSince"
+            }
+          },
+          "required": ["key", "since"],
+          "type": "object"
+        }
+      ]
+    },
+    "CollectionChanges": {
+      "additionalProperties": true,
+      "properties": {
+        "_tag": {
+          "enum": ["Changes"],
+          "type": "string"
+        },
+        "log": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeedLog"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CardObject"
+              },
+              {
+                "$ref": "#/$defs/ItemObject"
+              },
+              {
+                "$ref": "#/$defs/ProjectObject"
+              },
+              {
+                "$ref": "#/$defs/GoneObject"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "allOf": [
+                      {
+                        "not": {
+                          "enum": ["card", "item", "project", "gone"]
+                        }
+                      }
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind"],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["_tag", "members", "version", "log"],
+      "type": "object"
+    },
+    "CollectionKey": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "of": {
+              "enum": ["items"],
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["of", "threadId"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "of": {
+              "enum": ["open"],
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": ["of", "projectId"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "of": {
+              "enum": ["settled"],
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": ["of", "projectId"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "of": {
+              "enum": ["projects"],
+              "type": "string"
+            }
+          },
+          "required": ["of"],
+          "type": "object"
+        }
+      ]
+    },
+    "CollectionNotFound": {
+      "additionalProperties": true,
+      "properties": {
+        "_tag": {
+          "enum": ["NotFound"],
+          "type": "string"
+        }
+      },
+      "required": ["_tag"],
+      "type": "object"
+    },
+    "CollectionPlace": {
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          }
+        ]
+      },
+      "maxItems": 4,
+      "type": "array"
+    },
+    "CollectionRange": {
+      "additionalProperties": true,
+      "properties": {
+        "_tag": {
+          "enum": ["Range"],
+          "type": "string"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CollectionPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeedLog"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CardObject"
+              },
+              {
+                "$ref": "#/$defs/ItemObject"
+              },
+              {
+                "$ref": "#/$defs/ProjectObject"
+              },
+              {
+                "$ref": "#/$defs/GoneObject"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "allOf": [
+                      {
+                        "not": {
+                          "enum": ["card", "item", "project", "gone"]
+                        }
+                      }
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind"],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "restarted": {
+          "anyOf": [
+            {
+              "enum": ["far", "version", "unfilled", "ahead", "whole"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["far", "version", "unfilled", "ahead", "whole"]
+                  }
+                }
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["_tag", "members", "from", "version", "log"],
+      "type": "object"
+    },
+    "CollectionRead": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CollectionRange"
+        },
+        {
+          "$ref": "#/$defs/CollectionChanges"
+        },
+        {
+          "$ref": "#/$defs/CollectionNotFound"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["Range", "Changes", "NotFound"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
+    "CollectionSince": {
+      "additionalProperties": true,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/Cursor"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["cursor", "version"],
+      "type": "object"
+    },
+    "CollectionsRead": {
+      "additionalProperties": true,
+      "properties": {
+        "collections": {
+          "items": {
+            "$ref": "#/$defs/CollectionRead"
+          },
+          "type": "array"
+        },
+        "cursor": {
+          "$ref": "#/$defs/Cursor"
+        },
+        "positions": {
+          "$ref": "#/$defs/FeedPositions"
+        }
+      },
+      "required": ["cursor", "positions", "collections"],
+      "type": "object"
+    },
     "CommandId": {
       "type": "string"
     },
@@ -33922,6 +34360,33 @@
       "socket": false,
       "success": {
         "$ref": "#/$defs/CloudSignInWays"
+      }
+    },
+    "GetCollections": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "background",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/$defs/CollectionAsk"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": ["collections"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/CollectionsRead"
       }
     },
     "GetConnectGuide": {
