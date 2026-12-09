@@ -1661,12 +1661,12 @@ export const makeAgentWorkerPool = (
           }
           // Its home's own release, named as it connects on another, or comes back from an update on another: it updates
           // to it before its next task. Each new connection names it again. A worker whose updater takes none of its
-          // home's (0.3.4 and before) is left to its own, which takes the newest release, and one that takes it then.
+          // home's (0.3.4 and before) is asked all the same, and takes no new task meanwhile, so its updater finds no
+          // run holding it: it moves to the newest release, which takes its home's, named as it comes back.
           const was = updates.get(workerId)?.update.state
           if (
             options.release !== undefined &&
             hello.updatesOnRequest &&
-            hello.takesNamedRelease &&
             hello.release !== '' &&
             hello.release !== options.release &&
             (connected || was === 'done') &&

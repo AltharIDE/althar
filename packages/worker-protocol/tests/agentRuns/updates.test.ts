@@ -239,18 +239,31 @@ describe('the home’s own release', () => {
     expect(updates(waiting)).toBe(1)
   })
 
-  it('is left to a worker of 0.3.4 or before its own updater, which takes none of its home’s and waits for its runs', async () => {
+  it('asks a worker of 0.3.4 or before to update as it connects, holding its tasks, and names its own once it takes it', async () => {
     const { pool } = home({}, { release: '1.1.0' })
     const call = connect(pool, updatable)
-    // Not named as it connects: its updater would take the newest instead, and say it's current on it.
-    expect(updates(call)).toBe(0)
-    expect(pool.updateOf(workerId)).toBeUndefined()
-    void pool.start(workerId, { projectId, providerId: 'codex', workspaceId }).catch(() => undefined)
-    await heard(call, 'start')
-    // Anyway, asked by the person all the same: it waits for its run, as such a worker's updater would.
-    pool.update(workerId, undefined, undefined, true)
-    expect(updates(call)).toBe(0)
+    // Asked as it connects, as the person's Update was: its updater takes the newest release, ignoring the one named.
+    expect(last(call, 'update').value).toMatchObject({ release: '1.1.0', anyway: false })
+    said(call, AgentWorkerUpdateOutcome.WAITING)
     expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
+    // While it waits, no new task starts there, so nothing keeps its updater from moving.
+    expect(pool.list(projectId)[0]).toMatchObject({ busy: true })
+    // Anyway asks it again, as Update would, never forced: its updater waits for its runs whatever it's told.
+    pool.update(workerId, undefined, undefined, true)
+    expect(last(call, 'update').value.anyway).toBe(false)
+    call.emit('close')
+    // Back on the newest release, whose updater takes its home's: named again, at once.
+    const back = connect(pool, { ...naming, release: '1.2.0' })
+    expect(last(back, 'update').value).toMatchObject({ release: '1.1.0' })
+  })
+
+  it('takes a task on a worker of 0.3.4 or before that says it has nothing newer, until it connects again', async () => {
+    const { pool } = home({}, { release: '1.1.0' })
+    const call = connect(pool, updatable)
+    said(call, AgentWorkerUpdateOutcome.CURRENT, { version: '1.0.0' })
+    // Nothing it can move to: held no longer, as it couldn't be anything but stuck.
+    expect(pool.updateOf(workerId)).toMatchObject({ state: 'current' })
+    expect(pool.list(projectId)[0]).toMatchObject({ busy: false })
   })
 
   it('is named again as a worker connects anew, not on each stream it opens within its lease', () => {

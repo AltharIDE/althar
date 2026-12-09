@@ -96,6 +96,13 @@ jobs:
           # The app brings its workers to the worker release built beside it (apps/host's version) as they connect: that
           # release has to be out, or its workers can't get it.
           worker="$(jq -r .version apps/host/package.json)"
+          # Workers take the release their home names from host 0.3.5 on; one of 0.3.4 or before takes the newest it
+          # finds instead, so the app can't name one.
+          if [ "$(printf '%s\n' 0.3.5 "$worker" | sort -V | head -n 1)" != 0.3.5 ]; then
+            echo "::error::$version brings its workers to host $worker, whose workers don't take the release their home" \
+              "names. Bump apps/host to 0.3.5 or later and publish it first (apps/host/README.md, Producing a release)."
+            exit 1
+          fi
           if [ "$(gh release view "host-v$worker" --json isDraft --jq .isDraft 2>/dev/null)" != false ]; then
             echo "::error::$version brings its workers to host $worker, which isn't published. Publish host-v$worker first" \
               "(apps/host/README.md, Producing a release), then re-run this."
