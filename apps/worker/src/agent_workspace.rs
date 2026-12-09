@@ -206,7 +206,7 @@ impl WorkspaceTransfer {
         // Its code host as `origin`, its branches as the copy last fetched them: the lead fetches again itself.
         if let Some(remote) = &source.remote {
             run_git(checkout, &["remote", "add", "origin", &remote.url]).await?;
-            history.branches_into(checkout).await?;
+            history.branches_into(checkout, &remote.url).await?;
         }
         install_git_guard(checkout).await?;
         renameat_with(
@@ -640,6 +640,74 @@ mod tests {
             .await?
             .trim()
             .to_owned())
+    }
+
+    #[tokio::test]
+    async fn keeps_each_repository_of_a_project_apart_when_two_are_made_at_once() -> io::Result<()>
+    {
+        let fixture = tempfile::tempdir()?;
+        // Two repositories of one project, on two hosts, each with its own main.
+        let mut hosts = Vec::new();
+        for name in ["api", "web"] {
+            let host = fixture.path().join(name);
+            private_directory(&host)?;
+            run_git(&host, &["init", "--quiet", "--template=", "-b", "main"]).await?;
+            fs::write(host.join("README.md"), format!("{name}\n"))?;
+            run_git(&host, &["add", "README.md"]).await?;
+            let main = commit_in(&host, name).await?;
+            hosts.push((format!("file://{}", host.canonicalize()?.display()), main));
+        }
+        let project = fixture.path().join("project");
+        private_directory(&project)?;
+        let source = |(url, main): &(String, String)| AgentWorkspaceSource {
+            size: 0,
+            sha256: Vec::new(),
+            head: main.clone(),
+            index: String::new(),
+            remote: Some(crate::wire::AgentRepositoryRemote {
+                url: url.clone(),
+                have: vec![main.clone()],
+                header: String::new(),
+            }),
+        };
+        let (api, web) = (source(&hosts[0]), source(&hosts[1]));
+        let first = WorkspaceTransfer::create(project.join("api"), "api", &api, &project)?;
+        let second = WorkspaceTransfer::create(project.join("web"), "web", &web, &project)?;
+        // Both at once, into the project's one copy of the history.
+        let (api_checkout, web_checkout) = tokio::join!(first.install(&api), second.install(&web));
+        for (checkout, (url, main), name) in [
+            (api_checkout?, &hosts[0], "api"),
+            (web_checkout?, &hosts[1], "web"),
+        ] {
+            assert_eq!(
+                fs::read_to_string(checkout.join("README.md"))?,
+                format!("{name}\n")
+            );
+            assert_eq!(
+                run_git(&checkout, &["remote", "get-url", "origin"])
+                    .await?
+                    .trim(),
+                url
+            );
+            // Its own origin's main, and nothing of the other's.
+            assert_eq!(
+                run_git(&checkout, &["rev-parse", "refs/remotes/origin/main"])
+                    .await?
+                    .trim(),
+                main
+            );
+            let branches = run_git(
+                &checkout,
+                &[
+                    "for-each-ref",
+                    "--format=%(objectname)",
+                    "refs/remotes/origin",
+                ],
+            )
+            .await?;
+            assert_eq!(branches.trim(), main.as_str());
+        }
+        Ok(())
     }
 
     #[tokio::test]

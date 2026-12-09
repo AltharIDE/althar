@@ -1,3 +1,4 @@
+import { productInfo } from '@althar/connectors'
 import type { ProjectWorker, RepositoryAccess } from '@althar/contracts'
 import { validRemoteUrl } from '@althar/worker-protocol/agent-runs'
 import { Clock, Context, Effect, Layer } from 'effect'
@@ -73,10 +74,22 @@ export const fetchSourceOf = (worktree: string): Effect.Effect<WorkerFetchSource
         }
       }
     }
+    // The code host at its address, where Althar knows it with no connection to it (a hosted service's): named, with the
+    // commands that sign a computer's git in to it.
+    const place = yield* connections.placeOf(remote.url).pipe(Effect.orElseSucceed(() => null))
+    const hosting = place?.code === null || place === null ? undefined : (productInfo(place.code.product)?.hosting ?? undefined)
+    const signIn = hosting?.gitSignIn ?? null
+    const named =
+      place === null || hosting === undefined
+        ? { repository: remote.url }
+        : { repository: place.path.join('/'), host: hosting.service, ...(signIn === null ? {} : { signIn }) }
     const https = httpsOf(remote.url)
     const header = https === undefined || !validRemoteUrl(https) ? null : yield* gitSignInFor(worktree, https)
-    if (https !== undefined && header !== null) return { url: https, remote: remote.name, repository: remote.url, header }
-    return validRemoteUrl(remote.url) ? { url: remote.url, remote: remote.name, repository: remote.url } : null
+    if (https !== undefined && header !== null) return { url: https, remote: remote.name, ...named, header }
+    // Nothing to lend: the worker signs in itself. Where its host's commands sign a computer's git in over HTTPS
+    // (`gh auth setup-git`), it fetches over HTTPS, so what its check says to run is what lets it.
+    if (https !== undefined && signIn !== null && validRemoteUrl(https)) return { url: https, remote: remote.name, ...named }
+    return validRemoteUrl(remote.url) ? { url: remote.url, remote: remote.name, ...named } : null
   })
 
 /** Each repository's folder of a project on this device, as its tasks' worktrees are made from. */

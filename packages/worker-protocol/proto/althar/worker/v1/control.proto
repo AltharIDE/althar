@@ -151,6 +151,11 @@ message AgentWorkerHello {
   // of its streams once it goes quiet, and those of a worker's older connection once a newer one says hello. None from
   // a worker of version 1, whose each stream is a connection of its own, with its own heartbeat and lease.
   string connection_id = 18;
+  // It fetches a task's repository from its code host itself, with the sign-in
+  // its home lends (AgentRepositoryRemote), and answers repository checks
+  // (AgentRepositoryCheck). One that doesn't say so takes the whole of a task's
+  // code from its home, whatever version it speaks.
+  bool fetches_from_code_host = 20;
 }
 
 // The newest commits a worker's copy of a project's history holds.

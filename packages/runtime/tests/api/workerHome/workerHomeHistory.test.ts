@@ -37,6 +37,7 @@ const known = 'c'.repeat(40)
 
 const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' | 'histories'>): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  fetchesFromCodeHost: false,
   sideBySide: false,
   detachedRuns: [],
   // A worker of version 1: each stream a connection of its own.

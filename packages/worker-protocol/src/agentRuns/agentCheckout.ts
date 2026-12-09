@@ -82,6 +82,17 @@ export const sendLimitOf = (keepsHistory: boolean): number => (keepsHistory ? MA
 /** How much longer a send of `bytes` may take than a small one: as at 256 KiB a second, a slow link's pace. */
 export const transferMsOf = (bytes: number): number => Math.ceil(bytes / (256 * 1024)) * 1_000
 
+/**
+ * How long a worker may take to fetch a repository from its code host before it takes its send in: as long as it gives a
+ * fetch itself (apps/worker's agent_remote.rs, 30 minutes, once more after a failure), so a large project's first fetch,
+ * still under way, never times its start out.
+ */
+export const REMOTE_FETCH_MS = 61 * 60_000
+
+/** How long the fetches of a start's repositories may take, one after another: none where none fetches. */
+export const fetchMsOf = (checkouts: ReadonlyArray<Pick<WorkerCheckout, 'remote'> | undefined>): number =>
+  checkouts.filter((checkout) => checkout?.remote !== undefined).length * REMOTE_FETCH_MS
+
 export const validCheckout = (checkout: WorkerCheckout, maxBytes = MAX_WORKER_BUNDLE_BYTES): boolean =>
   Number.isSafeInteger(checkout.size) &&
   // Nothing to send only where the worker fetches it all from the host.

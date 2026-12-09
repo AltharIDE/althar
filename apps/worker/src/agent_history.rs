@@ -192,9 +192,13 @@ impl History {
         })
     }
 
-    /// The copy's branches as its code host had them when it last fetched, into a checkout, as `origin`'s there: its lead
-    /// finds `origin/main` as it would after a clone.
-    pub(crate) async fn branches_into(&self, checkout: &Path) -> io::Result<()> {
+    /// The branches of the repository at `url` as the copy last fetched them, into a checkout, as `origin`'s there: its
+    /// lead finds `origin/main` as it would after a clone. Only that repository's, never another's of the project.
+    pub(crate) async fn branches_into(&self, checkout: &Path, url: &str) -> io::Result<()> {
+        let from = format!(
+            "+{}*:refs/remotes/origin/*",
+            crate::agent_remote::host_refs(url)
+        );
         run_git(
             checkout,
             &[
@@ -204,7 +208,7 @@ impl History {
                 "--no-write-fetch-head",
                 "--no-recurse-submodules",
                 path_text(&self.path)?,
-                "+refs/remotes/origin/*:refs/remotes/origin/*",
+                &from,
             ],
         )
         .await

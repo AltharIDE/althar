@@ -1459,6 +1459,9 @@ async fn watch_slot(
             worker_id: enrollment.worker_id.into(),
             version: PROTOCOL_VERSION,
             connection_id: connection.id.clone(),
+            // It fetches a task's repository from its code host itself, with the sign-in its home lends, and answers
+            // its home's repository checks (agent_remote.rs).
+            fetches_from_code_host: true,
             journal_id,
             capacity: worker_capacity(&config.root),
             reserve_before_transfer: true,

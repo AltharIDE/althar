@@ -153,6 +153,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       detachedRuns: [],
       // A worker on its home's own version: its streams name the connection they share.
       connectionId: `wcn_${'4'.repeat(32)}`,
+      fetchesFromCodeHost: false,
       moreDetached: false,
       anyProject: false,
       reportsSignIn: false,

@@ -224,6 +224,7 @@ const hello = (
     // the native tests below are of version 2.
     version: 1,
     connectionId: '',
+    fetchesFromCodeHost: false,
     journalId: journal,
     capabilities: [
       {
@@ -2051,7 +2052,8 @@ void test(
       if (pool.list(projectId).some((slot) => !slot.busy)) break
     }
     ok(pool.history(workerId, projectId)?.fetches, stderr)
-    // Its check: git ls-remote, with a sign-in the home lends it or its own, git's words where it can't.
+    // Its check: git ls-remote, git's words where it can't. A sign-in lent goes only to an HTTP(S) host, never to a folder
+    // like this one, and takes nothing away (apps/worker's agent_remote.rs tests it against a host that asks for one).
     const lent = 'Authorization: Basic eDp5'
     deepEqual(await pool.checkRepository(workerId, url), { fetches: true })
     deepEqual(await pool.checkRepository(workerId, url, lent), { fetches: true })
@@ -2062,7 +2064,8 @@ void test(
       checkout: {
         size: 0,
         head,
-        sha256: new Uint8Array(),
+        // Nothing sent: the digest of nothing.
+        sha256: createHash('sha256').digest(),
         remote: { url, have: [head], header: lent },
         contents: async function* () {},
       },

@@ -40,6 +40,7 @@ import {
   gitObjectId as objectId,
   sendLimitOf,
   sendSizeWords,
+  fetchMsOf,
   sourceOf,
   transferMsOf,
   validCheckout,
@@ -514,6 +515,11 @@ interface Slot {
   readonly workerId: string
   /** The protocol version it speaks with its home: from 2, its runs are all its worker's, kept through any stream ending. */
   readonly version: number
+  /**
+   * It fetches a task's repository from its code host itself and answers repository checks, as its hello says: a worker
+   * that doesn't say so, of any version, takes all of a task's code from its home.
+   */
+  readonly fetches: boolean
   /** Its worker runs tasks side by side, a stream each. */
   readonly sideBySide: boolean
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
@@ -1229,7 +1235,8 @@ export const makeAgentWorkerPool = (
         () => fail(status.DEADLINE_EXCEEDED, 'The worker did not start the agent in time.'),
         (checkout === undefined && repositories === undefined && assets === undefined
           ? START_TIMEOUT_MS
-          : CHECKOUT_TIMEOUT_MS + transferMsOf(sending)) + (plan === undefined ? 0 : SETUP_TIMEOUT_MS),
+          : CHECKOUT_TIMEOUT_MS + transferMsOf(sending) + fetchMsOf([checkout, ...(repositories ?? []).map((one) => one.checkout)])) +
+          (plan === undefined ? 0 : SETUP_TIMEOUT_MS),
       )
       starting.unref()
       const transfer = new AbortController()
@@ -1693,6 +1700,7 @@ export const makeAgentWorkerPool = (
           slot = {
             workerId,
             version: speaks,
+            fetches: hello.fetchesFromCodeHost,
             sideBySide,
             get said() {
               return on.said
@@ -1766,7 +1774,8 @@ export const makeAgentWorkerPool = (
             },
             checkRepository: (url, header) => {
               if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
-              if (speaks < 2) return Promise.reject(new Error('Update this worker: it fetches from code hosts from its next release.'))
+              if (!hello.fetchesFromCodeHost)
+                return Promise.reject(new Error('Update this worker: it fetches from code hosts from its next release.'))
               if (!validRemoteUrl(url)) return Promise.reject(new Error('That isn’t an address a worker fetches from.'))
               if (header !== undefined && !validRemoteHeader(header))
                 return Promise.reject(new Error('That isn’t a sign-in a worker’s git sends.'))
@@ -2336,7 +2345,7 @@ export const makeAgentWorkerPool = (
         keeps: slot.history.keeps,
         commits: [...new Set([...said, ...sent])],
         maxBytes: sendLimitOf(slot.history.keeps),
-        ...(slot.version >= 2 ? { fetches: true } : {}),
+        ...(slot.fetches ? { fetches: true } : {}),
       }
     },
     /**
@@ -2449,8 +2458,8 @@ export const makeAgentWorkerPool = (
       const offered = capabilitiesFor(known, placement.projectId, placement.providerId)
       const limit = sendLimitOf(known.history.keeps)
       if (checkout !== undefined && !validCheckout(checkout, limit)) throw new Error('The worker needs a valid, bounded Git bundle.')
-      // Only a worker of version 2 fetches from the code host itself: an older one takes the whole send.
-      if (known.version < 2 && [checkout, ...(repositories ?? []).map((one) => one.checkout)].some((one) => one?.remote !== undefined))
+      // Only a worker that says it fetches from the code host does: any other takes the whole send.
+      if (!known.fetches && [checkout, ...(repositories ?? []).map((one) => one.checkout)].some((one) => one?.remote !== undefined))
         throw new Error('Update this worker: it fetches a task’s code from its code host from its next release.')
       if (repositories !== undefined) {
         const together = repositories.reduce((sum, one) => sum + one.checkout.size, 0)

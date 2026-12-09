@@ -19,6 +19,8 @@ import { repository } from '../../support/support'
 const remoteIn = (url: string) => {
   const path = repository()
   execFileSync('git', ['remote', 'add', 'origin', url], { cwd: path })
+  // None of this computer's own credential helpers: a test never reads a sign-in of the person's.
+  execFileSync('git', ['config', 'credential.helper', ''], { cwd: path })
   return path
 }
 
@@ -60,7 +62,9 @@ describe('the sign-in a worker borrows', () => {
     Effect.gen(function* () {
       // The home's git signs in to its host by a credential helper, as `gh auth setup-git` or the keychain's does.
       const signed = remoteIn('git@git.example.com:team/app.git')
-      execFileSync('git', ['config', 'credential.helper', '!f() { echo username=someone; echo password=secret; }; f'], { cwd: signed })
+      execFileSync('git', ['config', '--add', 'credential.helper', '!f() { echo username=someone; echo password=secret; }; f'], {
+        cwd: signed,
+      })
       assert.deepStrictEqual(yield* fetchSourceOf(signed), {
         url: 'https://git.example.com/team/app.git',
         remote: 'origin',
@@ -70,6 +74,20 @@ describe('the sign-in a worker borrows', () => {
       // None to lend: the remote as written, which the worker reaches with its own sign-in.
       const own = 'git@git.example.com:team/other.git'
       assert.deepStrictEqual(yield* fetchSourceOf(remoteIn(own)), { url: own, remote: 'origin', repository: own })
+    }).pipe(Effect.provide(runtimeWith({}))),
+  )
+
+  it.live('names a host Althar knows with no connection, over HTTPS where its commands sign a computer in for that', () =>
+    Effect.gen(function* () {
+      // Nothing to lend for an SSH remote of a hosted service: the worker fetches over HTTPS, which the commands its
+      // check says sign it in for, so running them is what lets it.
+      assert.deepStrictEqual(yield* fetchSourceOf(remoteIn('git@github.com:meridian/api.git')), {
+        url: 'https://github.com/meridian/api.git',
+        remote: 'origin',
+        repository: 'meridian/api',
+        host: 'GitHub',
+        signIn: ['gh auth login', 'gh auth setup-git'],
+      })
     }).pipe(Effect.provide(runtimeWith({}))),
   )
 

@@ -85,9 +85,36 @@ fn search_path() -> std::ffi::OsString {
         .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
-/// Git signed in with what the home lends (`header`, in its environment, never on its command line or on disk), or as the
-/// person signed it in here: their own configuration and helpers, never a prompt, nothing run from a hook.
-pub(crate) fn signed_in_git(directory: &Path, header: &str) -> Command {
+/// Where a repository's branches go in its project's copy of the history, which every repository of the project shares:
+/// a namespace of their own, by the address it fetches from, so two repositories' never mix. FNV-1a's 64 bits of the
+/// address, written out: the same in every release.
+pub(crate) fn host_refs(url: &str) -> String {
+    let key = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("refs/althar/hosts/{key:016x}/")
+}
+
+/// Where a header the home lends may go: the scheme and host of the HTTP(S) address it was lent for, as git scopes its
+/// `http.<url>.*` settings. None for any other address, which it is never sent to.
+fn lent_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let host = rest
+        .split('/')
+        .next()
+        .filter(|host| !host.is_empty() && !host.contains('@'))?;
+    Some(format!("{scheme}://{host}/"))
+}
+
+/// Git for `url`, signed in with what the home lends (`header`) or as the person signed it in here, never a prompt and
+/// nothing run from a hook. Lent, the header goes in git's environment, never on its command line or on disk, scoped to
+/// the address's own host, with no redirect followed and none of this computer's git configuration read, so no rewrite
+/// (`url.insteadOf`) or helper here sends it anywhere else. Not lent, git runs with the person's own configuration and
+/// helpers here, rewrites included.
+pub(crate) fn signed_in_git(directory: &Path, url: &str, header: &str) -> Command {
     let mut command = Command::new("/usr/bin/git");
     command.env_clear().env("PATH", search_path());
     for name in ["HOME", "LANG", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK"] {
@@ -95,11 +122,15 @@ pub(crate) fn signed_in_git(directory: &Path, header: &str) -> Command {
             command.env(name, value);
         }
     }
-    if !header.is_empty() {
+    if let Some(origin) = lent_origin(url).filter(|_| !header.is_empty()) {
         command
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
-            .env("GIT_CONFIG_VALUE_0", header);
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", format!("http.{origin}.extraHeader"))
+            .env("GIT_CONFIG_VALUE_0", header)
+            .env("GIT_CONFIG_KEY_1", "http.followRedirects")
+            .env("GIT_CONFIG_VALUE_1", "false");
     }
     command
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -170,8 +201,13 @@ pub(crate) async fn check(url: &str, header: &str) -> Result<(), String> {
     if !valid_header(header) {
         return Err("That isn't a sign-in git sends.".to_owned());
     }
-    let home = env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
-    let mut git = signed_in_git(&home, header);
+    check_at(url, header).await
+}
+
+/// `check`, of an address taken as it is.
+async fn check_at(url: &str, header: &str) -> Result<(), String> {
+    // From no repository's folder, whose own configuration might rewrite the address.
+    let mut git = signed_in_git(Path::new("/"), url, header);
     git.args(["ls-remote", "--heads", "--", url]);
     run(git, CHECK_TIME).await.map(drop)
 }
@@ -186,11 +222,11 @@ async fn has(copy: &Path, commit: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Fetches the project's branches from its code host into `copy`, a bare repository, as `origin`'s, with the sign-in its
+/// Fetches the project's branches from its code host into `copy`, a bare repository, under the address's own namespace
+/// there (`host_refs`), with the sign-in its
 /// home lends (`header`) or else its own, and makes sure it has each of `have`, fetching by its id any of them a branch
 /// no longer brings. Where it can't, why, with git's words, for the task's card.
 pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str) -> io::Result<()> {
-    let refuse = |words: String| io::Error::new(io::ErrorKind::PermissionDenied, words);
     if !valid_url(url)
         || !valid_header(header)
         || have
@@ -202,8 +238,14 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str)
             "The home named a repository the worker can't fetch from",
         ));
     }
+    fetch_at(copy, url, have, header).await
+}
+
+/// `fetch`, from an address taken as it is.
+async fn fetch_at(copy: &Path, url: &str, have: &[String], header: &str) -> io::Result<()> {
+    let refuse = |words: String| io::Error::new(io::ErrorKind::PermissionDenied, words);
     let branches = || {
-        let mut git = signed_in_git(copy, header);
+        let mut git = signed_in_git(copy, url, header);
         git.args([
             "fetch",
             "--quiet",
@@ -213,7 +255,7 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str)
             "--no-recurse-submodules",
             "--",
             url,
-            "+refs/heads/*:refs/remotes/origin/*",
+            &format!("+refs/heads/*:{}*", host_refs(url)),
         ]);
         git
     };
@@ -229,7 +271,7 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str)
             continue;
         }
         // On no branch now (pushed over since the home fetched, say): the host may still have it by its id.
-        let mut git = signed_in_git(copy, header);
+        let mut git = signed_in_git(copy, url, header);
         git.args([
             "fetch",
             "--quiet",
@@ -256,6 +298,10 @@ pub(crate) async fn fetch(copy: &Path, url: &str, have: &[String], header: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     async fn git(directory: &Path, args: &[&str]) -> String {
         let output = Command::new("/usr/bin/git")
@@ -347,7 +393,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            git(&copy, &["rev-parse", "refs/remotes/origin/main"]).await,
+            git(&copy, &["rev-parse", &format!("{}main", host_refs(&url))]).await,
             head
         );
         // A commit no branch has any more, still on the host: fetched by its id.
@@ -382,7 +428,7 @@ mod tests {
     #[test]
     fn lends_git_the_homes_sign_in_in_its_environment_alone_and_only_a_header() {
         let lent = "Authorization: Basic eDp5";
-        let git = signed_in_git(Path::new("/"), lent);
+        let git = signed_in_git(Path::new("/"), "https://github.com/o/r.git", lent);
         let envs: Vec<(String, String)> = git
             .as_std()
             .get_envs()
@@ -391,9 +437,13 @@ mod tests {
             })
             .collect();
         for pair in [
-            ("GIT_CONFIG_COUNT", "1"),
-            ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+            // Only to the repository's own host, never on a redirect, with nothing of this computer's configuration.
+            ("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader"),
             ("GIT_CONFIG_VALUE_0", lent),
+            ("GIT_CONFIG_KEY_1", "http.followRedirects"),
+            ("GIT_CONFIG_VALUE_1", "false"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
         ] {
             assert!(
                 envs.contains(&(pair.0.to_owned(), pair.1.to_owned())),
@@ -407,7 +457,7 @@ mod tests {
                 .any(|arg| arg.to_string_lossy().contains("eDp5"))
         );
         // None lent: the worker's own sign-in, nothing set.
-        let own = signed_in_git(Path::new("/"), "");
+        let own = signed_in_git(Path::new("/"), "https://github.com/o/r.git", "");
         assert!(
             !own.as_std()
                 .get_envs()
@@ -427,5 +477,107 @@ mod tests {
             "Authorization: {}",
             "a".repeat(9000)
         )));
+    }
+
+    /// A code host that serves a bare repository over plain HTTP, git's "dumb" protocol, only to a request carrying
+    /// `Authorization: Basic eDp5`, and counts the requests that came without it.
+    async fn host_needing_sign_in(repository: PathBuf) -> (String, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let refused = Arc::new(AtomicUsize::new(0));
+        let counted = refused.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let repository = repository.clone();
+                let counted = counted.clone();
+                tokio::spawn(async move {
+                    let mut asked = Vec::new();
+                    let mut buffer = [0u8; 4096];
+                    while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match socket.read(&mut buffer).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => asked.extend_from_slice(&buffer[..read]),
+                        }
+                    }
+                    let asked = String::from_utf8_lossy(&asked).into_owned();
+                    let path = asked
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .split('?')
+                        .next()
+                        .unwrap_or("/")
+                        .to_owned();
+                    let signed = asked
+                        .lines()
+                        .any(|line| line.eq_ignore_ascii_case("authorization: basic eDp5"));
+                    let file = repository.join(path.trim_start_matches("/repo.git/"));
+                    let answer = if !signed {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"host\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                    } else if let Ok(bytes) = std::fs::read(&file).map_err(drop).and_then(|bytes| {
+                        if path.contains("..") {
+                            Err(())
+                        } else {
+                            Ok(bytes)
+                        }
+                    }) {
+                        let mut answer = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).into_bytes();
+                        answer.extend_from_slice(&bytes);
+                        answer
+                    } else {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    };
+                    let _ = socket.write_all(&answer).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}/repo.git"), refused)
+    }
+
+    #[tokio::test]
+    async fn fetches_from_a_host_that_wants_a_sign_in_with_the_one_its_home_lends() {
+        let fixture = tempfile::tempdir().unwrap();
+        let work = fixture.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        git(&work, &["init", "--quiet", "-b", "main"]).await;
+        git(
+            &work,
+            &["commit", "--quiet", "--allow-empty", "-m", "Published"],
+        )
+        .await;
+        let head = git(&work, &["rev-parse", "HEAD"]).await;
+        let bare = fixture.path().join("repo.git");
+        git(
+            fixture.path(),
+            &["clone", "--quiet", "--bare", "work", "repo.git"],
+        )
+        .await;
+        git(&bare, &["update-server-info"]).await;
+        let (url, refused) = host_needing_sign_in(bare).await;
+        let lent = "Authorization: Basic eDp5";
+
+        // Without it, the host turns the worker away, and git says so rather than asking.
+        assert!(check_at(&url, "").await.is_err());
+        let before = refused.load(Ordering::SeqCst);
+        assert!(before > 0);
+        // With it, the check and the fetch get in, each request signed.
+        assert_eq!(check_at(&url, lent).await, Ok(()));
+        let copy = fixture.path().join("copy.git");
+        git(fixture.path(), &["init", "--quiet", "--bare", "copy.git"]).await;
+        fetch_at(&copy, &url, std::slice::from_ref(&head), lent)
+            .await
+            .unwrap();
+        assert_eq!(
+            git(&copy, &["rev-parse", &format!("{}main", host_refs(&url))]).await,
+            head
+        );
+        assert_eq!(refused.load(Ordering::SeqCst), before);
+        // Nothing of it written down in the copy.
+        let config = std::fs::read_to_string(copy.join("config")).unwrap();
+        assert!(!config.contains("eDp5"), "{config}");
     }
 }
