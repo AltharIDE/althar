@@ -85,7 +85,7 @@ import {
   waitingOf,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
-import { homeFirst } from '../../store/plans/workerExecution'
+import { homeFirst } from '../../workspace/workers/workerPush'
 import { type Placed, makeRunRecovery } from './recovery'
 import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'

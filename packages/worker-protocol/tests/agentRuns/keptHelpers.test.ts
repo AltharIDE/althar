@@ -23,6 +23,7 @@ class Call extends EventEmitter {
   readonly written: Buffer[] = []
   readonly cancelled = false
   readonly writableLength = 0
+  ended = false
   constructor() {
     super()
     this.on('error', () => undefined)
@@ -32,7 +33,9 @@ class Call extends EventEmitter {
     done?.()
     return true
   }
-  end() {}
+  end() {
+    this.ended = true
+  }
   pause() {
     return this
   }
@@ -59,6 +62,7 @@ const last = <C extends NonNullable<AgentHomeFrame['payload']['case']>>(call: Ca
   return found as Extract<AgentHomeFrame['payload'], { case: C }>
 }
 /** What the home sent the lead on a stream, as text. */
+const kindsOf = (call: Call) => frames(call).map((frame) => frame.case)
 const sentTo = (call: Call) =>
   frames(call)
     .flatMap((frame) => (frame.case === 'helperInput' ? [Buffer.from(frame.value.data).toString()] : []))
@@ -181,6 +185,33 @@ it('keeps a lead on a worker going through a dropped connection and takes it up 
   send(second, { case: 'managedExit', value: { managed: { runId, commandId: lead }, outcome: AgentRunOutcome.STOPPED } })
   await stopping
   await expect(agent.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.STOPPED })
+})
+
+it('lets a kept folder’s stream go without stopping it, for its worker to keep through an update, and takes it up again', async () => {
+  const { pool, folder, agent, runId, first } = await openFolder()
+  const stopping = folder.stop
+  let stopped = false
+  void agent.exit.then(
+    () => (stopped = true),
+    () => (stopped = true),
+  )
+  folder.release?.()
+  // Its stream ended by the home, as one that drops: nothing told to stop, the folder away until the worker brings it back.
+  expect(first.ended).toBe(true)
+  expect(kindsOf(first)).not.toContain('stop')
+  expect(folder.away?.()).toBe(true)
+  await Promise.resolve()
+  expect(stopped).toBe(false)
+  const second = new Call()
+  pool.connect(second as never, `home_${'5'.repeat(32)}`, () => workerId)
+  hello(second, [runId])
+  expect(last(second, 'resume').value.runId).toBe(runId)
+  send(second, {
+    case: 'resumed',
+    value: { runId, workspacePath: '/private/worker/workspace', helpers: [{ commandId: lead, inputReceived: 0n }] },
+  })
+  await vi.waitFor(() => expect(folder.ownsRun()).toBe(true))
+  expect(folder.stop).toBe(stopping)
 })
 
 it('loses a kept lead, in words that say why, where its worker comes back without its run', async () => {

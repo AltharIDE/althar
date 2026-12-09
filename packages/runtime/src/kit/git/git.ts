@@ -1118,6 +1118,22 @@ export const isUnder = (cwd: string, commit: string, under: string): Effect.Effe
     (said) => said === true,
   )
 
+/**
+ * Whether `commit` is in `branch`: here, or as its remote has it, as last fetched (the branch it follows, else the remote's
+ * branch of that name). Merged on its host counts as merged, whether or not this Mac has pulled since: a host merges a
+ * pull request, or work goes up from another computer, and the person's own copy of the branch is behind until they pull.
+ * As T3 Code and Orca tell a worktree's work merged, by the remote's default branch, never by this copy alone.
+ */
+export const inBranchOrItsRemote = (cwd: string, commit: string, branch: string): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    if (yield* isUnder(cwd, commit, `refs/heads/${branch}`)) return true
+    const followed = yield* gitOutcome(cwd, 'for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`)
+    const upstream = followed.code === 0 && followed.stdout.startsWith('refs/remotes/') ? followed.stdout : null
+    const remote = upstream === null ? yield* remoteOf(cwd, branch) : null
+    const theirs = upstream ?? (remote === null ? null : `refs/remotes/${remote}/${branch}`)
+    return theirs !== null && (yield* isUnder(cwd, commit, theirs))
+  }).pipe(Effect.orElseSucceed(() => false))
+
 /** How many commits `head` has that `base` doesn't: kept where both are ids and the history is whole. */
 export const countBetween = (cwd: string, base: string, head: string): Effect.Effect<number, GitFailed> => {
   const ask = commitsAhead(cwd, base, head)

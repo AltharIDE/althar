@@ -236,6 +236,38 @@ describe('a worker’s stream', () => {
       expect(ended(call)).toEqual([])
       vi.advanceTimersByTime(1_000)
       expect(ended(call)).toEqual([{ code: status.DEADLINE_EXCEEDED, message: 'The agent worker lease expired.' }])
+      // Gone once no stream of it has come back within a lease's time.
+      expect(connections).toEqual([['connected', workerId]])
+      vi.advanceTimersByTime(8_000)
+      expect(connections).toEqual([
+        ['connected', workerId],
+        ['disconnected', workerId],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('isn’t said gone where one run’s stream ends and the worker’s next says hello at once', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { pool, connections } = home()
+      const run = connect(pool, { sideBySide: true })
+      // A run's stream ended by the home's refusal, as a request of it that timed out did: the worker opens another at once.
+      run.emit('close')
+      expect(pool.connected()).toEqual([])
+      vi.advanceTimersByTime(1_000)
+      const again = connect(pool, { sideBySide: true })
+      vi.advanceTimersByTime(7_000)
+      send(again, { case: 'heartbeat', value: { sequence: 1 } })
+      vi.advanceTimersByTime(7_000)
+      expect(ended(again)).toEqual([])
+      expect(connections).toEqual([['connected', workerId]])
+      // Gone for good, it is said gone, a lease's time after its last stream.
+      again.emit('close')
+      vi.advanceTimersByTime(7_999)
+      expect(connections).toEqual([['connected', workerId]])
+      vi.advanceTimersByTime(1)
       expect(connections).toEqual([
         ['connected', workerId],
         ['disconnected', workerId],
@@ -293,15 +325,23 @@ describe('a worker’s copy of each project’s history', () => {
 
 describe('removing a worker', () => {
   it('tells it the person removed it, and ends each of its streams', async () => {
-    const { pool, connections } = home()
-    const first = connect(pool, { sideBySide: true })
-    const second = connect(pool, { sideBySide: true })
-    expect(pool.remove(workerId)).toBe(true)
-    expect(kinds(first)).toContain('removed')
-    // The one told ends once the worker has its words.
-    await vi.waitFor(() => expect([first.ended, second.ended]).toEqual([true, true]))
-    expect(pool.connected()).toEqual([])
-    expect(connections.at(-1)).toEqual(['disconnected', workerId])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { pool, connections } = home()
+      const first = connect(pool, { sideBySide: true })
+      const second = connect(pool, { sideBySide: true })
+      expect(pool.remove(workerId)).toBe(true)
+      expect(kinds(first)).toContain('removed')
+      // The one told ends once the worker has its words.
+      await vi.waitFor(() => expect([first.ended, second.ended]).toEqual([true, true]))
+      expect(pool.connected()).toEqual([])
+      // Said gone once no stream of it has come back within a lease's time.
+      expect(connections.at(-1)).toEqual(['connected', workerId])
+      vi.advanceTimersByTime(8_000)
+      expect(connections.at(-1)).toEqual(['disconnected', workerId])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does nothing for a worker that isn’t connected', () => {

@@ -60,6 +60,8 @@ import type { Sessions } from '../../sessions/sessions'
 import { spanOf } from '../../sessions/stalls/stallWatch'
 import { addItem } from '../../store/threads/threads'
 import { bringToWorker, taskWorker } from '../../store/plans/workerExecution'
+import { refusalWords } from '../../store/tools/toolRefusal'
+import { fromWorker } from '../../workspace/workers/workerPush'
 import { summarize, words } from '../../store/words/words'
 
 export interface ChangeConflictsDependencies {
@@ -476,22 +478,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       })
 
     /**
-     * Where the task works on a worker, what its lead did there comes home
-     * before Althar looks at the branch, which it reads in the home's copy:
-     * why not, in words, where it couldn't; null where it came, or the task
-     * works here.
+     * Where the task works on a worker, what its lead did there goes up from there before Althar looks at the branch, which
+     * it reads in the home's copy as the worker pushed it: why not, in words, where it couldn't; null where it went, or the
+     * task works here.
      */
-    const workHome = (round: { readonly projectId: ProjectId; readonly taskId: string }, worktrees: ReadonlyMap<string, string>) =>
-      Effect.gen(function* () {
-        const workerId = yield* taskWorker(round.taskId)
-        const checkpoint = (yield* RuntimeConfig).workers?.checkpointWorktree
-        if (workerId === null || checkpoint === undefined) return null
-        for (const worktree of worktrees.values()) {
-          const came = yield* Effect.result(checkpoint({ workerId, projectId: round.projectId, worktree }))
-          if (Result.isFailure(came)) return came.failure.message
-        }
-        return null
-      })
+    const workHome = (round: { readonly projectId: ProjectId; readonly taskId: string }) =>
+      Effect.map(fromWorker(round.taskId), (refused) => (refused === null ? null : refusalWords(refused)))
 
     /**
      * Asks the lead: quietly, as Althar does, since the thread says it in a
@@ -705,22 +697,22 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * for the person; not, the lead is asked once more with why, unless it
      * was stopped or has been asked enough, and then it is the person's.
      */
-    /** A round whose lead's work hasn't come home waits for it: said in the thread once, for as long as the reason stays. */
+    /** A round whose lead's work on its worker couldn't go up waits for it: said in the thread once, for as long as the reason stays. */
     const awaitHome = (round: RoundRow, conflicts: ReadonlyArray<Conflict>, why: string) =>
       Effect.gen(function* () {
         const was = awaitingHome.get(round.taskId)
-        awaitingHome.set(round.taskId, { roundId: round.id, why: `What the lead did on its worker hasn’t come home yet. ${why}` })
+        awaitingHome.set(round.taskId, { roundId: round.id, why: `What the lead did on its worker hasn’t gone up yet. ${why}` })
         yield* touchCard(round.taskId)
         if (was?.roundId === round.id && was.why.endsWith(why)) return
         yield* addItem({ projectId: round.projectId, threadId: round.threadId }, 'notice', {
           source: 'runtime',
           severity: 'warning',
-          title: 'What the lead did on its worker hasn’t come home yet.',
-          description: `${why} Althar looks at the conflict with ${whereLine(conflicts)} again once it has, without asking the lead again.`,
+          title: 'What the lead did on its worker hasn’t gone up yet.',
+          description: `${why} Althar looks at the conflict with ${whereLine(conflicts)} again once it has, without asking the lead again: Look again tries now.`,
         })
       })
 
-    /** A round that waited for its lead's work, looked at again: settled once it has come home, or the task left its worker. */
+    /** A round that waited for its lead's work, looked at again: settled once it has gone up, or the task left its worker. */
     const lookHomeAgain = (taskId: string): Effect.Effect<void, unknown, Store> =>
       Effect.suspend(() => {
         const waits = awaitingHome.get(taskId)
@@ -740,7 +732,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (round === undefined || round.state !== 'resolving') return
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
-        const away = yield* workHome(round, worktrees)
+        const away = yield* workHome(round)
         // Not home, the branch here isn't what the lead did: the round waits for its work, unless the person stopped the lead.
         if (away !== null && how.stopped !== true) return yield* awaitHome(round, conflicts, away)
         awaitingHome.delete(round.taskId)
@@ -1464,7 +1456,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
         // Not brought home, the home's copy isn't the branch as it is: the lead is asked again rather than the round settled.
-        const away = yield* workHome(round, worktrees)
+        const away = yield* workHome(round)
         const left = yield* Effect.forEach(conflicts, (conflict) => {
           const worktree = worktrees.get(conflict.repository)
           return worktree === undefined || !existsSync(worktree)
