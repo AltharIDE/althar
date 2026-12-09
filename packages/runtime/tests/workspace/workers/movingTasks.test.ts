@@ -385,7 +385,8 @@ describe('a task moving between the home and its workers', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
-  it.live(
+  // A worker runs on Linux or macOS, where its commands are process groups the home's stop ends whole: Windows has none.
+  it.live.skipIf(process.platform === 'win32')(
     'moves a task off a worker whose command commits after the move’s first push: the same move stops it, brings that commit home, and closes the folder',
     () => {
       const worker = workerThere()
