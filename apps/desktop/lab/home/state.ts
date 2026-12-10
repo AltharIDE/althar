@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * What the lab's bar picks, kept across reloads; the address picks it on load, for a screenshot
- * (`?d=b&quiet=1&dark=1`). 0 is today's home; A–C a chat not bound to a project; D–F a home with more use to it.
+ * (`?d=b&quiet=1&dark=1`). 0 is today's home; A–C a chat not bound to a project; D–F a home with more use to it;
+ * G–J the bolder round, made to be looked at.
  */
 
 export interface Direction {
@@ -10,8 +11,8 @@ export interface Direction {
   /** Its key on the bar. */
   readonly key: string
   readonly name: string
-  /** Which of the two rounds it is in. */
-  readonly round: 'today' | 'chat' | 'home'
+  /** Which round it is in. */
+  readonly round: 'today' | 'chat' | 'home' | 'bold'
 }
 
 export const DIRECTIONS = [
@@ -22,6 +23,10 @@ export const DIRECTIONS = [
   { id: 'd', key: 'D', name: 'The day', round: 'home' },
   { id: 'e', key: 'E', name: 'Start', round: 'home' },
   { id: 'f', key: 'F', name: 'This Mac', round: 'home' },
+  { id: 'g', key: 'G', name: 'Sky', round: 'bold' },
+  { id: 'h', key: 'H', name: 'Front page', round: 'bold' },
+  { id: 'i', key: 'I', name: 'Instruments', round: 'bold' },
+  { id: 'j', key: 'J', name: 'River', round: 'bold' },
 ] as const satisfies ReadonlyArray<Omit<Direction, 'id'> & { id: string }>
 
 export type DirectionId = (typeof DIRECTIONS)[number]['id']

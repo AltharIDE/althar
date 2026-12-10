@@ -20,7 +20,7 @@ import s from './lab.module.css'
 
 /*
  * The home lab (README.md): the desktop app's window, whole, in the browser, on made-up data, with the lab's bar under
- * it. 0 is today's home; A–C a chat bound to no project; D–F a home with more use to it. Q empties what needs you (the
+ * it. 0 is today's home; A–C a chat bound to no project; D–F a home with more use to it; G–J bolder. Q empties what needs you (the
  * home at rest), N narrows the window to the app's narrowest, T turns it dark.
  */
 
@@ -111,12 +111,14 @@ function Bar() {
       <span className={s.name}>Home</span>
       {round('', 'today')}
       <span className={s.rule} />
-      {round('A chat on no project', 'chat')}
+      {round('Chat', 'chat')}
       <span className={s.rule} />
       {round('More use', 'home')}
+      <span className={s.rule} />
+      {round('Bolder', 'bold')}
       <span className={s.gap} />
       <button type="button" aria-pressed={quiet} onClick={() => setQuiet(!quiet)}>
-        <kbd>Q</kbd> Nothing needs you
+        <kbd>Q</kbd> Quiet
       </button>
       <button type="button" aria-pressed={narrow} onClick={() => lab.set({ narrow: !narrow })}>
         <kbd>N</kbd> Narrow

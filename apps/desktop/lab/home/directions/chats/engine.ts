@@ -30,6 +30,8 @@ export interface Chat {
   readonly agentId: string
   /** Made a task in a project: it left This Mac's chats. */
   readonly movedTo?: string
+  /** A picture stands beside it (I), so its answers are short. */
+  readonly brief?: boolean
 }
 
 /** How long a chat stays once nothing more is said in it. */
@@ -94,6 +96,18 @@ const DISK: ReadonlyArray<Beat> = [
   },
 ]
 
+/** The same, where a picture of the disk stands beside the chat (I): the words say only what to decide. */
+const DISK_BRIEF: ReadonlyArray<Beat> = [
+  ...DISK.slice(0, -1),
+  {
+    wait: 900,
+    item: () =>
+      items.says(
+        'Your disk is **95% full**, with 55 GB free. Five things can go, and three of them lose nothing: Xcode’s DerivedData, unused simulators and the worktrees of settled tasks, **75 GB** together. Clear those?',
+      ),
+  },
+]
+
 const DISK_YES: ReadonlyArray<Beat> = [
   ...run('rm -rf ~/Library/Developer/Xcode/DerivedData', '', 1200),
   ...run('xcrun simctl delete unavailable', '', 1400),
@@ -137,6 +151,23 @@ const SLOW: ReadonlyArray<Beat> = [
   },
 ]
 
+const SLOW_YES: ReadonlyArray<Beat> = [
+  ...run('touch ~/Charrette/.metadata_never_index', '', 600),
+  ...run('mdutil -E ~/Charrette', '/Users/balazs/Charrette:\n\tIndexing disabled.', 900),
+  ...run(
+    'top -l 2 -o cpu -n 4 -stats command,cpu,mem',
+    'COMMAND          %CPU  MEM\nnode             141.2 2.3G\nclaude           58.0  890M\nWindowServer     31.9  640M\nAlthar Helper    11.4  410M',
+    1300,
+  ),
+  {
+    wait: 700,
+    item: () =>
+      items.says(
+        'Spotlight leaves `~/Charrette` alone now, and `mds_stores` has stopped. What’s left is the dev server and Claude Code, as expected.',
+      ),
+  },
+]
+
 const ELSE: ReadonlyArray<Beat> = [
   {
     wait: 900,
@@ -148,11 +179,12 @@ const ELSE: ReadonlyArray<Beat> = [
 ]
 
 /** The script for what the person said, given what was said before in the chat. */
-const scriptFor = (said: string, before: ReadonlyArray<ThreadItem>): ReadonlyArray<Beat> => {
+const scriptFor = (said: string, before: ReadonlyArray<ThreadItem>, brief = false): ReadonlyArray<Beat> => {
   const words = said.toLowerCase()
   const earlier = before.map((item) => (item.kind === 'user_message' ? item.content.text.toLowerCase() : '')).join(' ')
-  if (/^(yes|yeah|yep|go|do it|please|clear|ok)/.test(words) && /space|disk|free/.test(earlier)) return DISK_YES
-  if (/space|disk|free up|storage|room/.test(words)) return DISK
+  if (/^(yes|yeah|yep|go|do it|please|clear|ok|leave)/.test(words) && /space|disk|free/.test(earlier)) return DISK_YES
+  if (/^(yes|yeah|yep|go|do it|please|ok|leave)/.test(words) && /slow|cpu|fan|hot/.test(earlier)) return SLOW_YES
+  if (/space|disk|free up|storage|room/.test(words)) return brief ? DISK_BRIEF : DISK
   if (/port|localhost|listen/.test(words)) return PORT
   if (/slow|cpu|fan|hot|memory|sluggish/.test(words)) return SLOW
   return ELSE
@@ -257,7 +289,7 @@ export const chatStore = {
     cache = queries
   },
   /** A new chat, with what the person first said, answered at once. */
-  start: (said: string, agentId = 'claude-code'): Chat => {
+  start: (said: string, agentId = 'claude-code', brief = false): Chat => {
     made += 1
     const taskId = `chat_new${made}`
     const chat: Chat = {
@@ -268,10 +300,11 @@ export const chatStore = {
       running: true,
       latestAt: new Date().toISOString(),
       agentId,
+      brief,
     }
     chats = [chat, ...chats]
     changed(chat.threadId)
-    play(chat.threadId, scriptFor(said, []))
+    play(chat.threadId, scriptFor(said, [], brief))
     return chat
   },
   send: (threadId: string, said: string) => {

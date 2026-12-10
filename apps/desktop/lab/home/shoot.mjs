@@ -93,6 +93,51 @@ const SHOTS = [
     ],
     height: 1240,
   },
+  { name: 'g-sky', query: 'd=g', dark: true },
+  { name: 'g-quiet', query: 'd=g&quiet=1' },
+  { name: 'h-front', query: 'd=h', height: 1300, dark: true },
+  { name: 'h-top', query: 'd=h', dark: true },
+  { name: 'i-rest', query: 'd=i', height: 900, dark: true },
+  {
+    name: 'i-disk',
+    query: 'd=i',
+    steps: [
+      ['click', "button:has-text('See what can go')"],
+      ['wait', 9500],
+    ],
+    dark: true,
+  },
+  {
+    name: 'i-cleared',
+    query: 'd=i',
+    steps: [
+      ['click', "button:has-text('See what can go')"],
+      ['wait', 9500],
+      ['click', "button:has-text('Clear 75 GB')"],
+      ['wait', 7500],
+    ],
+  },
+  {
+    name: 'i-slow',
+    query: 'd=i',
+    steps: [
+      ['click', "button:has-text('Why so busy')"],
+      ['wait', 6000],
+    ],
+    dark: true,
+  },
+  { name: 'j-river', query: 'd=j', dark: true },
+  { name: 'j-narrow', query: 'd=j&narrow=1' },
+  { name: 'g-narrow', query: 'd=g&narrow=1' },
+  {
+    name: 'j-merged',
+    query: 'd=j',
+    steps: [
+      ['click', "button:has-text('Accept and merge')"],
+      ['click', "button:has-text('Allow once')"],
+      ['wait', 400],
+    ],
+  },
   {
     name: 'a-narrow',
     query: 'd=a&narrow=1',

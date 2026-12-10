@@ -1,0 +1,366 @@
+/* H · Front page: the evening's paper. A serif for what is written, mono for the paper's furniture, ink rules. */
+.page {
+  --serif: 'Iowan Old Style', 'Charter', 'Georgia', ui-serif, serif;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  background-color: var(--n-2);
+  /* newsprint's grain, faint */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.3 0 0 0 0 0.25 0 0 0 0 0.15 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.sheet {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 26px 48px 72px;
+  color: var(--t-1);
+}
+
+/* The masthead */
+.dateline {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--t-1);
+  font: 500 10.5px/1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--t-2);
+}
+.flag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 16px 0 12px;
+}
+.flagWord {
+  margin: 0;
+  font: 700 66px/1 var(--serif);
+  letter-spacing: -0.02em;
+  color: var(--t-1);
+}
+.rules {
+  height: 6px;
+  margin-bottom: 26px;
+  border-top: 2.5px solid var(--t-1);
+  border-bottom: 1px solid var(--t-1);
+}
+
+/* Above the fold: the lead, and what's ready beside it */
+.above {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 40px;
+  padding-bottom: 26px;
+  border-bottom: 1px solid var(--t-1);
+}
+.lead {
+  padding-right: 40px;
+  border-right: 1px solid var(--line-3);
+}
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 10.5px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--t-2);
+}
+.kicker[data-call] {
+  color: var(--signal-ink);
+}
+.kickerRule {
+  width: 18px;
+  height: 1px;
+  background: currentColor;
+}
+.leadHead {
+  margin: 16px 0 14px;
+  font: 700 54px/1.02 var(--serif);
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+.leadHead button,
+.secondHead button,
+.storyHead button {
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  color: inherit;
+}
+.leadHead button:hover,
+.secondHead button:hover,
+.storyHead button:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.12em;
+  text-decoration-color: var(--line-3);
+}
+.leadHead button:focus-visible,
+.secondHead button:focus-visible,
+.storyHead button:focus-visible {
+  outline: 1.5px solid var(--signal);
+  outline-offset: 2px;
+}
+.standfirst {
+  max-width: 32em;
+  margin: 0;
+  font: 400 19px/1.45 var(--serif);
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+
+/* The call, answered in the story */
+.ask {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+  margin-top: 24px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 10px;
+  background: var(--signal-paper);
+  box-shadow: 0 0 0 1px var(--signal-line);
+}
+.askKind {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--signal-ink);
+}
+.askCommand {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 14px/1.4 var(--mono);
+  color: var(--t-1);
+}
+.prompt {
+  color: var(--t-4);
+}
+.askActs,
+.secondActs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.answered {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--t-2);
+}
+.byline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+.second {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.halftone {
+  display: block;
+  width: 100%;
+}
+.caption {
+  margin: -2px 0 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-2);
+  font: italic 400 12.5px/1.4 var(--serif);
+  color: var(--t-3);
+}
+.secondHead {
+  margin: 4px 0 0;
+  font: 700 30px/1.08 var(--serif);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+.secondActs {
+  margin-top: 6px;
+}
+
+/* Under the fold: a column per project, and the margin */
+.below {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 250px;
+  padding-top: 22px;
+}
+.column {
+  display: flex;
+  flex-direction: column;
+  padding: 0 22px;
+  border-left: 1px solid var(--line-3);
+}
+.column:first-child {
+  padding-left: 0;
+  border-left: none;
+}
+.columnHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-bottom: 9px;
+  border-bottom: 2px solid currentColor;
+  font: 600 11px/1 var(--mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.story {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.story .halftone {
+  margin-bottom: 6px;
+}
+.storyHead {
+  margin: 0;
+  font: 700 21px/1.14 var(--serif);
+  letter-spacing: -0.008em;
+  text-wrap: balance;
+}
+.storyText {
+  margin: 0;
+  font: 400 15px/1.5 var(--serif);
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+.story .byline {
+  margin-top: 2px;
+}
+.number {
+  font: 12.5px var(--mono);
+  color: var(--t-2);
+}
+.address {
+  font: 11.5px var(--mono);
+  color: var(--t-3);
+}
+.brief {
+  margin-top: 28px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-3);
+}
+.briefHead {
+  margin: 0 0 10px;
+  font: 600 10.5px/1 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--t-1);
+}
+.brief ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 15px/1.45 var(--serif);
+  color: var(--t-2);
+}
+.brief li {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.margin {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-left: 22px;
+  border-left: 1px solid var(--line-3);
+}
+.box {
+  padding: 12px 14px 14px;
+  border-top: 2.5px solid var(--t-1);
+  background: var(--n-1);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.boxHead {
+  margin: 0 0 10px;
+  font: 600 10.5px/1 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--t-1);
+}
+.room {
+  margin: 0;
+  font-size: 13px;
+  color: var(--t-2);
+}
+.big {
+  font: 700 34px/1 var(--serif);
+  color: var(--t-1);
+}
+.disk {
+  height: 6px;
+  margin: 10px 0 12px;
+  border-radius: 99px;
+  background: var(--track);
+  overflow: hidden;
+}
+.disk span {
+  display: block;
+  height: 100%;
+  background: var(--t-1);
+}
+.runs,
+.listings {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.runs li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.runName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listings li {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 6px;
+  line-height: 1.4;
+}
+.time {
+  font: 12px/1.6 var(--mono);
+  color: var(--t-2);
+}
+.whose {
+  color: var(--t-3);
+}
+
+@media (max-width: 1100px) {
+  .below {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 24px;
+  }
+  .column:nth-child(3) {
+    padding-left: 0;
+    border-left: none;
+  }
+  .leadHead {
+    font-size: 42px;
+  }
+}
