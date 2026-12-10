@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { type CheckLogShown, checkFailuresIn } from '@althar/contracts'
 import type {
   Account,
@@ -767,15 +769,50 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         return queued !== undefined && Option.isSome(yield* sessions.running(queued.threadId))
       })
 
-    /** The messages that told a task's lead the checks on this pull request failed, since `since` (`tellLead`), and where each is. */
-    const checksSent = (linkId: string, since = '') =>
+    /** A delivery row is prepared before dispatch. The prompt receipt says it reached the agent. */
+    const receivedBy = (sql: SqlClient.SqlClient, byTurn: string, input = sql`i.id`) => sql`EXISTS (
+      SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
+      JOIN turn_deliveries ended ON ended.id = ${byTurn} AND ended.thread_id = d.thread_id
+      JOIN record_events e ON e.aggregate_type = 'turn_delivery' AND e.aggregate_id = d.id AND e.type = 'turn_delivery.prompt_sent'
+      WHERE di.user_input_id = ${input} AND d.rowid <= ended.rowid
+    )`
+
+    /** The messages that told the lead checks failed since `since`, optionally only those received by the named turn. */
+    const checksSent = (linkId: string, since = '', byTurn?: string, includeNudges = false) =>
       Effect.flatMap(
         SqlClient.SqlClient,
         (sql) => sql<{ id: string; threadId: string; projectId: string; state: string }>`
             SELECT i.id, i.thread_id, i.project_id, i.state FROM observations o JOIN user_inputs i ON i.id = json_extract(o.payload, '$.inputId')
-            WHERE o.subject_type = 'external_link' AND o.subject_id = ${linkId} AND o.kind = 'checks_sent' AND o.observed_at >= ${since}
+            WHERE o.subject_type = 'external_link' AND o.subject_id = ${linkId} AND o.observed_at >= ${since}
+            AND ${includeNudges ? sql`o.kind IN ('checks_sent', 'checks_nudged')` : sql`o.kind = 'checks_sent'`}
+            ${byTurn === undefined ? sql`` : sql`AND ${receivedBy(sql, byTurn)}`}
             ORDER BY o.observed_at`,
       )
+
+    /** The reminder for this failure, with the input it queued where that was recorded. */
+    const nudgeOf = (link: LinkRow, key: string, since: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const rows = yield* sql<{ at: string; payload: string }>`SELECT observed_at AS at, payload FROM observations
+          WHERE subject_type = 'external_link' AND subject_id = ${link.id} AND kind = 'checks_nudged' AND observed_at >= ${since}`
+        for (const { at, payload } of rows) {
+          const { id, inputId } = JSON.parse(payload) as { id?: unknown; inputId?: unknown }
+          if (id === key) return { at, inputId: typeof inputId === 'string' ? inputId : undefined }
+        }
+      })
+
+    const nudgeReceived = (nudge: { readonly at: string; readonly inputId?: string | undefined }, byTurn: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        // An older reminder kept no input ID. A turn sent before it was recorded cannot have answered it.
+        const [row] = yield* sql<{ received: number }>`SELECT ${
+          nudge.inputId === undefined
+            ? sql`EXISTS (SELECT 1 FROM turn_deliveries d JOIN record_events e ON e.aggregate_type = 'turn_delivery'
+                AND e.aggregate_id = d.id AND e.type = 'turn_delivery.prompt_sent' WHERE d.id = ${byTurn} AND d.requested_at >= ${nudge.at})`
+            : receivedBy(sql, byTurn, sql`${nudge.inputId}`)
+        } AS received`
+        return row?.received === 1
+      })
 
     /**
      * Checks handed to the person are theirs: a message that told the lead to fix them, waiting still for its next turn, is
@@ -783,7 +820,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      */
     const withdrawChecks = (linkId: string) =>
       Effect.gen(function* () {
-        for (const one of yield* checksSent(linkId)) {
+        for (const one of yield* checksSent(linkId, '', undefined, true)) {
           if (one.state !== 'queued' && one.state !== 'noted') continue
           const revision = yield* change('user_inputs', one.id, { state: 'withdrawn' })
           yield* fact({
@@ -1043,7 +1080,13 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * with its next turn. So is all of it for a task merged or settled, or
      * a pull request merged or closed: nothing Althar says starts its lead.
      */
-    const tellLead = (link: LinkRow, parts: ReadonlyArray<string>, wake = false, how: 'turn' | 'note' = 'turn') =>
+    const tellLead = (
+      link: LinkRow,
+      parts: ReadonlyArray<string>,
+      wake = false,
+      how: 'turn' | 'note' = 'turn',
+      nudge?: { readonly key: string; readonly sha: string | null },
+    ) =>
       Effect.gen(function* () {
         if (parts.length === 0) return true
         const sql = yield* SqlClient.SqlClient
@@ -1055,8 +1098,13 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         const running = Option.isSome(yield* sessions.running(thread.id))
         // A note is kept whatever: the lead reads it with its next turn, in this session or the next.
         if (!running && !wake && !note) return false
+        // On replay after an interrupted write, the send receipt gives the reminder's original input ID.
+        const commandId =
+          nudge === undefined
+            ? undefined
+            : `cmd_${createHash('sha256').update(`checks-nudge\0${link.id}\0${nudge.key}`).digest('hex').slice(0, 32)}`
         const sent = yield* sessions.send({
-          envelope: yield* envelope('thread.send', { threadId: thread.id, heard: link.id }, undefined, instance.systemId),
+          envelope: yield* envelope('thread.send', { threadId: thread.id, heard: link.id }, commandId, instance.systemId),
           threadId: thread.id,
           body: parts.join('\n\n'),
           quiet: true,
@@ -1064,7 +1112,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         })
         // Which message told it this pull request's checks failed, by this link, not its words: another repository's pull
         // request can have the same number (`toldSince`), and a hand-off withdraws it (`withdrawChecks`).
-        if (parts.some((part) => part.startsWith('Checks failed')))
+        if (nudge !== undefined) yield* heard(link, 'checks_nudged', nudge.key, { sha: nudge.sha, inputId: sent.inputId })
+        else if (parts.some((part) => part.startsWith('Checks failed')))
           yield* heard(link, 'checks_sent', `sent:${sent.inputId}`, { inputId: sent.inputId })
         // Whether its lead takes it: one with no session to start again from doesn't.
         return running || note || (yield* sessions.startLast(thread.id))
@@ -1676,6 +1725,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       handsOf,
       heard,
       leadRanAgain,
+      nudgeOf,
+      nudgeReceived,
       othersFirst,
       poll,
       publishing,
