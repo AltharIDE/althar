@@ -152,7 +152,8 @@
   min-width: 0;
   min-height: 24px;
 }
-.rowControl > * {
+/* a select given a width gives it up when the row is short of room */
+.rowControl > [style*='width'] {
   min-width: 0;
   max-width: 100%;
 }
