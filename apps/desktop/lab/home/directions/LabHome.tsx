@@ -8,10 +8,10 @@ import { Scratch } from './b/Scratch'
 import { Day } from './d/Day'
 import { Start } from './e/Start'
 import { ThisMac } from './f/ThisMac'
-import { Sky } from './g/Sky'
-import { FrontPage } from './h/FrontPage'
-import { Instruments } from './i/Instruments'
-import { River } from './j/River'
+import { Greeting } from './g/Greeting'
+import { OneByOne } from './h/OneByOne'
+import { BlankPage } from './i/BlankPage'
+import { Spread } from './j/Spread'
 
 /** The home as the direction picked draws it, given everything the real home worked out (HomeView). */
 export function LabHome({ Real, onTask, ...props }: HomeProps & { Real: ComponentType<HomeProps>; onTask: (threadId: string) => void }) {
@@ -28,13 +28,13 @@ export function LabHome({ Real, onTask, ...props }: HomeProps & { Real: Componen
     case 'f':
       return <ThisMac props={props} />
     case 'g':
-      return <Sky props={props} onTask={onTask} />
+      return <Greeting props={props} onTask={onTask} />
     case 'h':
-      return <FrontPage props={props} onTask={onTask} />
+      return <OneByOne props={props} onTask={onTask} />
     case 'i':
-      return <Instruments props={props} />
+      return <BlankPage props={props} />
     case 'j':
-      return <River props={props} onTask={onTask} />
+      return <Spread props={props} onTask={onTask} />
     default:
       return <Real {...props} />
   }

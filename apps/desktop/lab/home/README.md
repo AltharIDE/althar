@@ -57,36 +57,28 @@ Each keeps what needs you first, as today's lines, and the projects at the side.
 
 ## Bolder
 
-Four that go further, each a picture of the work as much as a list of it. They draw from the whole day
-(`directions/day.ts`): every task of today, merged ones too, each step with its agent and when.
+Four made to be looked at, and calm: the app's paper and ink, no colour of their own, the beauty in the type, the space
+and the order. They draw from the whole day (`directions/day.ts`): every task of today, merged ones too, each step with
+its agent and when.
 
-- **G · Sky**: everything at once, as a night sky. Each project a constellation, its tasks its stars: what an agent is
-  at now cobalt and twinkling, what needs you violet and ringed with its call beside it (answered there), what merged
-  today bright white, what settled before fainter with age. A star that moved since you looked trails a tail. Althar's
-  light stands on the horizon; in light, the same sky is a printed star chart.
-- **H · Front page**: the home as the evening's paper, written by your coordinators from what happened since you
-  looked. What needs you is the lead, its call answered in the story; what's ready to merge stands beside it with the
-  picture its task handed in, printed in halftone as Althar's mark is (`h/Halftone.tsx`, from the app's real load
-  popover). Under the fold a column per project; in the margin, this Mac and what's due tonight. A serif for what is
-  written, which the kit doesn't have: the system's Iowan Old Style.
-- **I · Instruments**: a chat about this Mac that answers with a picture as well as words. Ask what space can go and the
-  disk draws itself ring by ring as each command comes back, what can go lit in cobalt; tick what goes and Clear says
-  yes in the chat, each slice closing as its removal comes back. Ask why it's slow and the processes stand as discs,
-  the cause ringed in violet with the one press that deals with it. Its agent answers briefly, since the picture says
-  the rest. At rest: this Mac's three gauges, each the way into its chat, over Althar's light, and this week's chats
-  fading as they near the day they clear.
-- **J · River**: the day as each project's main, with the tasks that branch off it and flow back when they merge. Each
-  step in the project's ink, the one at work in cobalt up to the now line, and past it what each is doing; a call ends
-  its line in violet, answered there. The hours since you looked are shaded; ahead, an automation's run and a task
-  that starts once another merges (merge #1497 and it starts). A narrower window shows fewer hours past, never fewer
-  ahead.
+- **G · Greeting**: the home as a few sentences. Good evening, then what needs you written out, each project a chip in
+  the line and each call a word in it (Allow it or not, Merge it), answered there; a quieter line for what's at work
+  and what's due. Under a rule, the three projects, each its mark and what runs in it. At rest it says so.
+- **H · One by one**: one thing at a time. What needs you is a stack of cards in the middle of the page, the next ones'
+  edges behind; answer the top one and it lifts away, the next comes forward. Under the last, nothing needs you and
+  what's at work.
+- **I · Page**: a chat on no project, given the whole page. A line to write on in large type, and this week's chats
+  under it, fainter as they near the day they clear; what needs you folds open from the corner. A chat open takes the
+  page, its title large over it.
+- **J · Spread**: the day as two facing pages. On the left, what happened since you looked, a line each with its time,
+  then what merged today; on the right, the rest of the day: what waits on you (answered there), what's at work, what's
+  due later. The date at the foot. In a narrow window the pages stack, the rest of the day first.
 
 ## What's the lab's own
 
 - The data is made up (`world.ts`, `directions/extra.ts`, `directions/day.ts`): three projects, a call and a ready
   change waiting, four tasks at work, six things since you looked, three earlier chats, the day's merged work.
-- H's two pictures (`directions/h/*.png`) are crops of the lab itself: the app's load popover and the window's bar.
 - The chats' answers are scripts (`directions/chats/engine.ts`); anything else asked gets a line saying so.
 - E's Start, F's Stop and Clear, the calls answered in G, H and J, and Make it a task change only the page. E's
   message to a project lands in its coordinator's conversation with a canned reply.
-- F's and I's CPU and memory, the runs and the disk are made up; nothing reads the Mac.
+- F's CPU and memory, the runs and the disk are made up; nothing reads the Mac.
