@@ -43,7 +43,8 @@ import { Connections, NotConnected } from '../../connections/connections'
 import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
 import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors'
-import { homeFirst } from '../../workspace/workers/workerPush'
+import { awayTasks, fromWorker, homeFirst } from '../../workspace/workers/workerPush'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { taskShown } from '../../store/artifacts/evidence'
 import { contained } from '../../store/instance/failures'
 import { FastLane } from '../reviews/fastLane'
@@ -58,6 +59,7 @@ import type { LiveEvent } from '../../store/instance/live'
 import { conflictsOf } from './localMerge'
 import { Models } from '../../agents/models/models'
 import { BETWEEN_AGENTS_MS } from '../../workspace/tasks/needsYou'
+
 import { reconcileOutward } from '../../store/records/outward'
 import { Policies, resolvesConflictsFor } from '../../policy/policies'
 import { type SessionNamer, detailsOf, reviewRecordOf, reviewSeal, sealOf, unreviewedNote, unreviewedOf } from './pullRequestReview'
@@ -77,6 +79,9 @@ import { Sessions } from '../../sessions/sessions'
 import { afterOpen, startup } from '../../kit/background/startup'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { ToolServer } from '../../agents/tools/toolServer'
+
+/** How often a task's work on a worker that wasn't connected is looked for again: soon after the worker is back. */
+const COMES_HOME_EVERY = Duration.seconds(5)
 
 /*
  * A task's change on its code host (docs/architecture/06; docs/plans/
@@ -1117,6 +1122,8 @@ export class Changes extends Context.Service<
         forgetUnsent,
         look,
         lookAt,
+        lookedAt,
+        lookingAt,
         notSent,
         reportsWithin,
         resumeRound,
@@ -1697,6 +1704,33 @@ export class Changes extends Context.Service<
         ),
       )
 
+      /*
+       * A task's work on a worker that wasn't connected comes home by itself once it is, as Try again would bring it, under
+       * the task's lock; then a conflict round that waited for it is looked at, rather than at its pull request's next look.
+       * Its card then says nothing of it, with nothing the person had to do: an update's restart, a dropped connection.
+       */
+      const workers = (yield* RuntimeConfig).workers
+      yield* background.every(
+        'Changes.workComesHome',
+        COMES_HOME_EVERY,
+        provide(
+          Effect.gen(function* () {
+            const away = awayTasks()
+            if (away.length === 0) return
+            const connected = new Set((workers?.enrolled?.() ?? []).flatMap((one) => (one.connected ? [one.workerId] : [])))
+            for (const taskId of away) {
+              const workerId = yield* taskWorker(taskId)
+              if (workerId === null || !connected.has(workerId)) continue
+              yield* locked(taskId)(
+                Effect.gen(function* () {
+                  if ((yield* fromWorker(taskId)) === null) yield* lookHomeAgain(taskId)
+                }),
+              ).pipe(contained('Changes.workComesHome', () => undefined))
+            }
+          }),
+        ),
+      )
+
       yield* background.run('Changes.sweep', (loop) =>
         provide(
           Effect.forever(
@@ -1942,7 +1976,16 @@ export class Changes extends Context.Service<
               )
             }),
           ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record the lead stopped', cause))),
-        resolveNow: (where, force) => Effect.asVoid(Effect.forkIn(provide(resolveNow(where, force)), scope)),
+        // Asked of a task, its card stops saying what kept the last look before this answers, so a read after it shows the
+        // press, not what it pressed; and says what this one found once it ends.
+        resolveNow: (where, force) =>
+          Effect.gen(function* () {
+            const taskId = 'taskId' in where ? where.taskId : null
+            if (taskId !== null) yield* provide(lookingAt(taskId)).pipe(Effect.orElseSucceed(() => undefined))
+            const looks =
+              taskId === null ? resolveNow(where, force) : resolveNow(where, force).pipe(Effect.ensuring(Effect.ignore(lookedAt(taskId))))
+            yield* Effect.forkIn(provide(looks), scope)
+          }),
         setResolveConflicts: (input) => provide(setResolveConflicts(input)),
         // The person looking at the task counts as something happening on it.
         refresh: (taskId) =>

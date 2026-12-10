@@ -193,11 +193,11 @@ const asSaid = (said: string | undefined) => {
 const notHome = {
   // A home of the release before, which copied a task's work home.
   unsent: (name: string) => `${name} hasn’t sent the task’s last work home yet. Try again in a moment.`,
-  kept: (name: string) => `${name} isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.`,
-  old: (name: string) => `${name} runs an older release that can’t send the task’s work here. Update it in Settings › Computers.`,
+  kept: (name: string) => `${name} isn’t connected, so the lead’s work there can’t be reached. Try again once it’s back.`,
+  old: (name: string) => `${name} runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.`,
   sign_in: (name: string, said?: string) =>
     `${name} isn’t signed in to the code host for git, so it can’t push the task’s branch.${asSaid(said)} Sign in there (gh auth login, then gh auth setup-git), then try again.`,
-  push: (name: string, said?: string) => `${name} couldn’t send the task’s work here.${asSaid(said)}`,
+  push: (name: string, said?: string) => `Couldn’t get the lead’s work from ${name}.${asSaid(said)}`,
 } as const
 
 /** Why a task has no pull request to open, by why, with the files it concerns where it names them. */

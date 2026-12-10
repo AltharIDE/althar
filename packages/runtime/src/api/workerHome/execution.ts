@@ -2051,7 +2051,7 @@ export const workerExecution = (
       Effect.gen(function* () {
         const name = nameOf(input.workerId, true)
         const away = () =>
-          new WorkerPushFailed({ why: 'away', said: `${name} isn’t connected, so it can’t send the task’s work here now.` })
+          new WorkerPushFailed({ why: 'away', said: `${name} isn’t connected, so the lead’s work there can’t be reached.` })
         let found = holdAt(input)
         // Kept there while its stream comes back, as after a dropped connection or a restart: waited for, a reconnect's time.
         for (let waited = 0; waited < Duration.toMillis(TAKING_UP_FOR); waited += 100) {

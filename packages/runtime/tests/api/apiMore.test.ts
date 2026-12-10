@@ -496,7 +496,7 @@ describe('a normal task assigned to a worker', () => {
             modelName: 'Codex',
             inCopy: true,
           }),
-          "Althar couldn't copy the task’s change for the helper: Linux worker 777777 runs an older release that can’t send the task’s work here. Update it in Settings › Computers.",
+          "Althar couldn't copy the task’s change for the helper: Linux worker 777777 runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.",
         )
         assert.isEmpty(yield* helpers.working(task.id))
         const approval = awaiting.attention.find((attention) => attention.kind === 'permission') ?? assert.fail('The lead did not ask.')
@@ -1582,7 +1582,7 @@ describe('a normal task assigned to a worker', () => {
         // Not connected, it can't push: no copy of its work there is made of the home's behind it.
         const unavailable = yield* Effect.flip(client.PrepareWorkerSnapshot(requested))
         assert.strictEqual(unavailable.reason, 'WorkerUnavailable')
-        assert.include(unavailable.message, 'isn’t connected, so it can’t send the task’s work here now.')
+        assert.include(unavailable.message, 'isn’t connected, so the lead’s work there can’t be reached.')
         const homeCopy = yield* client.PrepareWorkerSnapshot({ ...requested, source: 'home_copy' })
         assert.strictEqual(homeCopy.source, 'home_copy')
         assert.strictEqual((yield* Effect.flip(client.PrepareWorkerSnapshot(requested))).reason, 'WorkerUnavailable')
@@ -1861,7 +1861,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
               pushFrom: () =>
                 pushFails
                   ? Effect.fail(
-                      new WorkerPushFailed({ why: 'away', said: 'runner-2 isn’t connected, so it can’t send the task’s work here now.' }),
+                      new WorkerPushFailed({ why: 'away', said: 'runner-2 isn’t connected, so the lead’s work there can’t be reached.' }),
                     )
                   : Effect.succeed('here' as const),
               closeFolder: (input) =>
