@@ -2391,8 +2391,8 @@ describe('how Althar looks, on the Settings tab', () => {
       'Silent night',
       'Jumper',
       'Fireside',
-      'Gingerbread',
-      'Cocoa',
+      'Cranberry',
+      'Spruce',
     ])
     expect(within(icons).getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
     await userEvent.click(within(icons).getByRole('radio', { name: 'Ink' }))
@@ -2472,7 +2472,7 @@ describe('how Althar looks, on the Settings tab', () => {
 
   it('offers none of Christmas’s icons from 15 January 2027, and shows Cobalt for one still kept', async () => {
     on(AFTER_CHRISTMAS)
-    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'spruce') }))
     const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
     expect(
       within(icons)
@@ -2486,9 +2486,9 @@ describe('how Althar looks, on the Settings tab', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
     vi.setSystemTime(BEFORE_CHRISTMAS_ENDS)
     onTestFinished(() => void vi.useRealTimers())
-    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'spruce') }))
     const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
-    await waitFor(() => expect(within(icons).getByRole('radio', { name: 'Cocoa' }).getAttribute('aria-checked')).toBe('true'))
+    await waitFor(() => expect(within(icons).getByRole('radio', { name: 'Spruce' }).getAttribute('aria-checked')).toBe('true'))
 
     await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
     const after = screen.getByRole('radiogroup', { name: 'App icon' })
