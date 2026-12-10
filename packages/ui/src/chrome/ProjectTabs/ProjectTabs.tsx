@@ -13,6 +13,7 @@ import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { ChromeButton } from '../ChromeButton/ChromeButton'
+import type { TitleBarProps } from '../TitleBar/TitleBar'
 import { dotControls, type WindowControls, WindowButtons } from '../WindowButtons/WindowButtons'
 import s from './ProjectTabs.module.css'
 import { type Dragging, useReorder } from '../../lib/motion/useReorder'
@@ -177,7 +178,7 @@ export type ProjectTabsProps = RootProps<
     /** At the far end: what the screen under the tabs puts in the bar. */
     end?: ReactNode
     /** space: reserve the Mac's traffic lights. overlay: respect the system's overlay. drawn: draw the buttons. none: no buttons. */
-    lights?: 'space' | 'overlay' | 'drawn' | 'none'
+    lights?: TitleBarProps['lights']
     /** The window's own buttons, where the system draws none (lights='drawn'). */
     onCloseWindow?: () => void
     onMinimize?: () => void

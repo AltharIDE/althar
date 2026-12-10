@@ -1,4 +1,4 @@
-import type { TitleBarWindow, WindowControls } from '@althar/ui/chrome'
+import type { TitleBarProps, TitleBarWindow, WindowControls } from '@althar/ui/chrome'
 import { useEffect, useState } from 'react'
 
 import type { DesktopChrome } from '../../../main/windows/desktop'
@@ -15,7 +15,7 @@ import { type Host, useServices } from '../../data/Services'
  */
 
 export interface WindowChrome {
-  readonly lights: 'space' | 'overlay' | 'drawn' | 'none'
+  readonly lights: NonNullable<TitleBarProps['lights']>
   readonly window?: TitleBarWindow
   readonly controls?: WindowControls
 }
