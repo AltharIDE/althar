@@ -1159,9 +1159,14 @@ export class Changes extends Context.Service<
        * The failing checks on a task's open pull requests its lead was told
        * to see through (ADR-070) and did nothing with that shows: no fix
        * pushed or asked to be, no rerun since, no line for the person. Not
-       * where the person spoke since, when they are at it together.
+       * where the person spoke since, when they are at it together. Only
+       * once a turn of its lead's that had the message saying they failed has
+       * ended (`hadTurnOn`): one still waiting for its turn, or in a turn
+       * under way, it hasn't done anything with yet, however late this is
+       * asked, as after another turn's end, or while a look that told it
+       * held the task. Its agent gone (`gone`), it never will.
        */
-      const unsettledChecks = (taskId: string) =>
+      const unsettledChecks = (taskId: string, gone: boolean) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const left: Array<{
@@ -1176,7 +1181,7 @@ export class Changes extends Context.Service<
             const snapshot = yield* decodeSnapshot(link.snapshot)
             if (snapshot.headSha === null) continue
             const told = yield* toldOf(link, snapshot.headSha)
-            if (told === undefined) continue
+            if (told === undefined || (!gone && !(yield* hadTurnOn(link.id, told.at)))) continue
             const [reran] = yield* sql<{ one: number }>`
               SELECT 1 AS one FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
                 AND kind = 'checks_rerun' AND json_extract(payload, '$.sha') = ${snapshot.headSha} AND observed_at >= ${told.at} LIMIT 1`
@@ -1184,6 +1189,18 @@ export class Changes extends Context.Service<
             left.push({ link, snapshot, told })
           }
           return left
+        })
+
+      /** Whether a turn of its lead's that had a message telling it the checks on this pull request failed, sent since `since`, has ended. */
+      const hadTurnOn = (linkId: string, since: string) =>
+        Effect.gen(function* () {
+          const sent = (yield* checksSent(linkId, since)).map((one) => one.id)
+          if (sent.length === 0) return false
+          const sql = yield* SqlClient.SqlClient
+          const [ended] = yield* sql<{ one: number }>`
+            SELECT 1 AS one FROM turn_delivery_inputs i JOIN turn_deliveries d ON d.id = i.delivery_id
+            WHERE i.user_input_id IN ${sql.in(sent)} AND d.ended_at IS NOT NULL LIMIT 1`
+          return ended !== undefined
         })
 
       /**
@@ -1279,7 +1296,7 @@ export class Changes extends Context.Service<
           const [asking] = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'question' AND state = 'open' LIMIT 1`
           if (asking !== undefined || (yield* roundUnderWay(taskId))) return
-          if ((yield* unsettledChecks(taskId)).length === 0) return
+          if ((yield* unsettledChecks(taskId, gone)).length === 0) return
           // Not at once: a lead may say what it did just after its turn, and one at work still is waited for. Its agent going
           // meanwhile is looked at as it goes.
           if (!waited && !gone) {
@@ -1299,7 +1316,7 @@ export class Changes extends Context.Service<
           }
           yield* locked(taskId)(
             Effect.gen(function* () {
-              for (const { link, snapshot, told } of yield* unsettledChecks(taskId)) {
+              for (const { link, snapshot, told } of yield* unsettledChecks(taskId, gone)) {
                 const failing = snapshot.checks?.failing ?? []
                 // Asked once for each time it was told, it is asked to finish, started again where its agent went; asked, and
                 // ending so again, or not started again, they are the person's.
