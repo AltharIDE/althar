@@ -4,7 +4,7 @@ import s from './ChecksWait.module.css'
 export interface ChecksWaitText {
   /** How many of its checks still run, while Ship waits at its merge stop. */
   toGo: (n: number) => string
-  /** Where it can't say how many: no checks listed yet. */
+  /** Where it can't say how many: its host doesn't say what merging requires. */
   waiting: string
   /** Each check's tick, as a screen reader hears the lot. */
   passed: (passed: number, total: number) => string
@@ -26,18 +26,19 @@ export interface ChecksWaitCheck {
 }
 
 export interface ChecksWaitProps {
-  /** Its pull request's checks, each a tick. */
+  /** The checks merging requires, each once, as a tick: none where the host doesn't say. */
   checks: ReadonlyArray<ChecksWaitCheck>
+  /** How many of them merging still waits on, as its host's requirement says; absent where it doesn't say, said generally. */
+  left?: number
   /** Don't merge: it stops at Ready instead. */
   onLeave: () => void
   text?: Partial<ChecksWaitText>
 }
 
 /** What a merge waits on, under Ship at its merge stop: its checks as ticks, how many to go, and Don't merge, quietly. */
-export function ChecksWait({ checks, onLeave, text }: ChecksWaitProps) {
+export function ChecksWait({ checks, left, onLeave, text }: ChecksWaitProps) {
   const t = { ...checksWaitText, ...text }
   const counted = checks.filter((one) => one.state !== 'skipped' && one.state !== 'neutral')
-  const left = counted.filter((one) => one.state === 'queued' || one.state === 'running').length
   const passed = counted.filter((one) => one.state === 'passed').length
   return (
     <div className={s.line} role="status">
@@ -48,7 +49,7 @@ export function ChecksWait({ checks, onLeave, text }: ChecksWaitProps) {
           ))}
         </span>
       )}
-      <span className={s.says}>{left === 0 ? t.waiting : t.toGo(left)}</span>
+      <span className={s.says}>{left === undefined || left <= 0 ? t.waiting : t.toGo(left)}</span>
       <LinkButton className={s.leave} onClick={onLeave}>
         {t.leave}
       </LinkButton>

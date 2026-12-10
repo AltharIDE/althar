@@ -97,6 +97,7 @@ export const WaitingOnChecks: Story = {
           { name: 'unit', state: 'running' },
           { name: 'e2e', state: 'queued' },
         ]}
+        left={2}
         onLeave={fn()}
       />
     </div>

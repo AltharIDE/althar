@@ -38,4 +38,16 @@ describe('finding an artifact fuzzily', () => {
     expect(fuzzy('load zebra', row('Load popover'))).toBeNull()
     expect(fuzzy('  ', row('Load popover'))).toEqual({ score: 0, hits: [] })
   })
+
+  it('always finds what was typed as it is, inside a word too, in the title, its name or who made it', () => {
+    expect([...hitsIn('p', 'Mockup')]).toEqual([5])
+    expect(fuzzy('p', row('Mockup'))).not.toBeNull()
+    expect(fuzzy('rdinator', row('Sign-in page', 'Lead of the Coordinator'))).not.toBeNull()
+    expect(fuzzy('sandb', row('Sign-in page', '', 'lab-sandbox'))).not.toBeNull()
+  })
+
+  it('counts places in code points, so a title with an emoji is found and marked where it matched', () => {
+    expect(fuzzy('a🚀', row('A🚀 launch'))).not.toBeNull()
+    expect([...hitsIn('launch', '🚀 launch')]).toEqual([2, 3, 4, 5, 6, 7])
+  })
 })

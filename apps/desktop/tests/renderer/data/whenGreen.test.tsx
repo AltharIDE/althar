@@ -100,17 +100,38 @@ describe('Merge when checks pass on a task’s Change card', () => {
   it('waits, with Don’t merge beside it; once in its queue, the card’s own word says so and Don’t merge stays', async () => {
     const one = pr('api', 12)
     const { onLeave } = show(task([one]), { waiting: [one.url] })
-    // A quiet line in the pill's place: its checks as ticks, how many to go.
-    expect(screen.getByText('1 check to go')).toBeTruthy()
-    expect(screen.getByRole('img', { name: '1 of 2 passed' })).toBeTruthy()
+    // A quiet line in the pill's place; where the host doesn't say what merging requires, said generally, nothing counted.
+    expect(screen.getByText('Merges once checks pass')).toBeTruthy()
+    expect(screen.queryByRole('img')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(onLeave).toHaveBeenCalledWith(one.url)
+  })
+
+  it('counts only what merging requires: each required check once, one not yet run too, none of the optional ones', () => {
+    const one = pr('api', 12, {
+      checks: {
+        ...running,
+        running: 3,
+        total: 4,
+        list: [
+          { name: 'lint', state: 'passed', summary: null },
+          { name: 'test', state: 'running', summary: null },
+          { name: 'test', state: 'failed', summary: null },
+          { name: 'docs', state: 'running', summary: null },
+          { name: 'preview', state: 'running', summary: null },
+        ],
+      },
+      needs: [{ kind: 'checks', state: 'waiting', have: 1, need: 3, required: ['lint', 'test', 'build'] }],
+    })
+    show(task([one]), { waiting: [one.url] })
+    expect(screen.getByText('2 checks to go')).toBeTruthy()
+    expect(screen.getByRole('img', { name: '1 of 3 passed' })).toBeTruthy()
   })
 
   it('in its queue, offers only Don’t merge', async () => {
     const one = pr('api', 12, { queued: true })
     const { onLeave } = show(task([one]), { waiting: [one.url] })
-    expect(screen.queryByText('1 check to go')).toBeNull()
+    expect(screen.queryByText('Merges once checks pass')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(onLeave).toHaveBeenCalledWith(one.url)
   })
@@ -134,7 +155,7 @@ describe('Merge when checks pass on a change of several pull requests', () => {
   it('waits there with Don’t merge, or only Don’t merge once queued', async () => {
     const first = pr('api', 12)
     const { onLeave } = show(task([first, pr('web', 7)]), { waiting: [first.url] })
-    expect(screen.getByText('1 check to go')).toBeTruthy()
+    expect(screen.getByText('Merges once checks pass')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(onLeave).toHaveBeenCalledWith(first.url)
   })

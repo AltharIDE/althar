@@ -314,12 +314,14 @@ export const shownRows = (
 function Marked({ title, words }: { title: string; words: string }) {
   const hits = hitsIn(words, title)
   if (hits.size === 0) return <>{title}</>
+  // By code points, as the hits are counted, so a title with an emoji is marked where it matched.
+  const points = [...title]
   const runs: Array<{ at: number; text: string; hit: boolean }> = []
-  for (let at = 0; at < title.length; at++) {
+  for (let at = 0; at < points.length; at++) {
     const hit = hits.has(at)
     const last = runs.at(-1)
-    if (last !== undefined && last.hit === hit) last.text += title[at]
-    else runs.push({ at, text: title[at] ?? '', hit })
+    if (last !== undefined && last.hit === hit) last.text += points[at]
+    else runs.push({ at, text: points[at] ?? '', hit })
   }
   return (
     <>
@@ -398,6 +400,8 @@ export function Artifacts({
   const [kind, setKind] = useState<CanvasKind | 'all'>('all')
   const [words, setWords] = useState('')
   const [sort, setSort] = useState<Sort>({ key: 'updated', descending: true })
+  // While something is typed, the cards put the best match first, until another order is picked in View.
+  const [bestFirst, setBestFirst] = useState(true)
   const [ownLayout, setLayout] = useState<ArtifactsLayout>(givenLayout ?? 'cards')
   const [ownFilter, setFilter] = useState<ArtifactsFilter>(givenFilter ?? NO_FILTER)
   const layout = onLayout !== undefined && givenLayout !== undefined ? givenLayout : ownLayout
@@ -414,7 +418,7 @@ export function Artifacts({
     () => filtered(shownRows(canvases, chosen, words, sort, t.kinds), filter),
     [canvases, chosen, words, sort, t.kinds, filter],
   )
-  const rows = layout === 'cards' ? ranked : ordered
+  const rows = layout === 'cards' && bestFirst ? ranked : ordered
   const lay = (next: ArtifactsLayout) => {
     setLayout(next)
     onLayout?.(next)
@@ -497,7 +501,17 @@ export function Artifacts({
           </Heading>
           {!none && (
             <span className={s.headEnd}>
-              <Spotlight t={t} words={words} onWords={setWords} found={ranked.slice(0, 6)} onOpen={openRow} />
+              <Spotlight
+                t={t}
+                words={words}
+                onWords={(next) => {
+                  setWords(next)
+                  // A search started afresh puts the best match first again.
+                  if (next.trim() === '') setBestFirst(true)
+                }}
+                found={ranked.slice(0, 6)}
+                onOpen={openRow}
+              />
               {present.length > 1 && (
                 <Menu
                   label={t.kind}
@@ -521,7 +535,20 @@ export function Artifacts({
                   </MenuRadioGroup>
                 </Menu>
               )}
-              <ViewMenu t={t} layout={layout} typing={words.trim() !== ''} sort={sort} onSort={setSort} filter={filter} onFilter={narrow} />
+              <ViewMenu
+                t={t}
+                layout={layout}
+                typing={words.trim() !== ''}
+                best={bestFirst}
+                onBest={() => setBestFirst(true)}
+                sort={sort}
+                onSort={(next) => {
+                  setBestFirst(false)
+                  setSort(next)
+                }}
+                filter={filter}
+                onFilter={narrow}
+              />
               <Segmented
                 label={t.layout}
                 value={layout}
@@ -696,6 +723,8 @@ function Spotlight({
           value={words}
           onChange={(event) => type(event.target.value)}
           onKeyDown={(event) => {
+            // Mid-composition (an input method's candidates), the keys are the input method's: Return confirms a word.
+            if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') {
               if (open) setAway(true)
               else if (words !== '') type('')
@@ -771,6 +800,8 @@ function ViewMenu({
   t,
   layout,
   typing,
+  best,
+  onBest,
   sort,
   onSort,
   filter,
@@ -779,6 +810,9 @@ function ViewMenu({
   t: ArtifactsText
   layout: ArtifactsLayout
   typing: boolean
+  /** While something is typed, the best match first: a choice of its own, beside the orders. */
+  best: boolean
+  onBest: () => void
   sort: Sort
   onSort: (sort: Sort) => void
   filter: ArtifactsFilter
@@ -787,7 +821,8 @@ function ViewMenu({
   const filters = Number(filter.saved) + Number(filter.commented)
   const order = sort.key === 'title' || sort.key === 'comments' ? sort.key : 'updated'
   const cards = layout === 'cards'
-  const says = cards ? (typing ? t.best : t.sorts[order]) : t.filter
+  const ranked = typing && best
+  const says = cards ? (ranked ? t.best : t.sorts[order]) : t.filter
   return (
     <Menu
       label={cards ? t.view : t.filter}
@@ -802,9 +837,12 @@ function ViewMenu({
         <>
           <MenuRadioGroup
             label={t.sort}
-            value={order}
-            onChange={(key) => onSort({ key: key as SortKey, descending: FIRST_DESCENDING.has(key as SortKey) })}
+            value={ranked ? 'best' : order}
+            onChange={(key) =>
+              key === 'best' ? onBest() : onSort({ key: key as SortKey, descending: FIRST_DESCENDING.has(key as SortKey) })
+            }
           >
+            {typing && <MenuRadioItem value="best">{t.best}</MenuRadioItem>}
             {(['updated', 'title', 'comments'] as const).map((key) => (
               <MenuRadioItem key={key} value={key}>
                 {t.sorts[key]}

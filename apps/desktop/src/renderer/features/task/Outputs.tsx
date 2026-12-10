@@ -8,6 +8,7 @@ import {
   ChangeTrack,
   type ChangeReview,
   ChecksWait,
+  type ChecksWaitCheck,
   Diverged,
   type PullRequest,
   type TrackStanding,
@@ -176,6 +177,32 @@ const filesIn = (files: ReadonlyArray<ChangedFile>, name: string, several: boole
   }))
 
 /** The model a reviewer ran on, as the plan named it. */
+type CheckRun = NonNullable<ChangeSummary['checks']>['list'][number]
+
+/** A check's runs as one tick: still going while any run is, passed once one has, else as its last run stands. */
+const asOne = (name: string, runs: ReadonlyArray<CheckRun>): ChecksWaitCheck => {
+  const its = runs.filter((run) => run.name === name)
+  const state = its.some((run) => run.state === 'queued' || run.state === 'running')
+    ? 'running'
+    : its.some((run) => run.state === 'passed')
+      ? 'passed'
+      : (its.at(-1)?.state ?? 'queued')
+  return { name, state }
+}
+
+/**
+ * What Merge when checks pass waits on, as the host's checks requirement says (`MergeNeed`), the one that gates merging:
+ * each required check once, a required one not yet run included, and how many are left; every check where the host
+ * requires them all; nothing counted where it doesn't say, so the line says it generally.
+ */
+const checksWaitOf = (change: ChangeSummary): { checks: ReadonlyArray<ChecksWaitCheck>; left?: number } => {
+  const need = change.needs?.find((one) => one.kind === 'checks')
+  if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [] }
+  const runs = change.checks?.list ?? []
+  const names = need.required !== undefined && need.required.length > 0 ? need.required : [...new Set(runs.map((run) => run.name))]
+  return { checks: names.map((name) => asOne(name, runs)), left: Math.max(0, need.need - (need.have ?? 0)) }
+}
+
 const reviewModelOf = (snapshot: ThreadSnapshot, agentId: string) =>
   snapshot.task.steps.find((step) => step.key === 'review' && step.agentId === agentId)?.model ?? null
 
@@ -449,7 +476,7 @@ export function Outputs({
                       {mergeButtonText.leave}
                     </Button>
                   ) : (
-                    <ChecksWait key="green" checks={first.checks?.list ?? []} onLeave={() => whenGreen.onLeave(first.url)} />
+                    <ChecksWait key="green" {...checksWaitOf(first)} onLeave={() => whenGreen.onLeave(first.url)} />
                   ),
                 ]
               : offersGreen
@@ -588,7 +615,7 @@ export function Outputs({
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <ChecksWait key="green" checks={next.checks?.list ?? []} onLeave={() => whenGreen.onLeave(next.url)} />
+          <ChecksWait key="green" {...checksWaitOf(next)} onLeave={() => whenGreen.onLeave(next.url)} />
         )
       ) : standing &&
         offersMergeWhenGreen(next, {

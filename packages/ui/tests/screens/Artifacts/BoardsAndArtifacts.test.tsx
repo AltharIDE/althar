@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -405,6 +405,36 @@ describe('the Artifacts view as cards', () => {
     expect(madeBy('Drawn in its chat')).toBe('')
     expect(madeBy('Drawn by a lead')).toBe('Lead of Gift a class')
     expect(madeBy('Drawn by the coordinator')).toBe('Coordinator')
+  })
+
+  it('while typed, offers Best match beside the orders: another order picked orders the cards found', async () => {
+    const rows = [
+      row({ id: 'b', title: 'Load popover', at: '2026-11-21T09:00:00.000Z' }),
+      row({ id: 'a', title: 'A long popover list', at: '2026-11-21T12:00:00.000Z' }),
+    ]
+    render(<Artifacts canvases={rows} onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    await userEvent.type(screen.getByRole('combobox', { name: 'Find an artifact' }), 'pop')
+    const titles = () =>
+      within(screen.getByRole('list', { name: 'The project’s artifacts' }))
+        .getAllByRole('listitem')
+        .map((one) => one.textContent)
+    await userEvent.click(screen.getByRole('button', { name: 'Best match' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Best match' })).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }))
+    expect(screen.getByRole('button', { name: 'Name' })).toBeInTheDocument()
+    expect(titles()).toEqual([expect.stringContaining('A long popover list'), expect.stringContaining('Load popover')])
+  })
+
+  it('leaves the keys to an input method while it composes: Return confirms its word, opening nothing', async () => {
+    const onOpen = vi.fn()
+    render(<Artifacts canvases={[row({ id: 'pop', title: 'Load popover' })]} onOpen={onOpen} />)
+    const field = screen.getByRole('combobox', { name: 'Find an artifact' })
+    await userEvent.type(field, 'pop')
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 
   it('finds fuzzily as you type: the best matches under the field, the cards narrowed and marked, opened by key', async () => {
