@@ -4,9 +4,10 @@ import s from './LabBar.module.css'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the hero's foot (1 to 4) and the features after it (A to F), by its
- * buttons or those keys. The address keeps both (`?foot=2&features=b`), so a
- * reload or a shared link opens on them.
+ * the hero's foot (1 to 4), the features after it (A to F) and the edge of
+ * their drawings' frames (X to Z), by its buttons or those keys. The address
+ * keeps all three (`?foot=2&features=b&frame=y`), so a reload or a shared
+ * link opens on them.
  */
 
 export const FEET = [
@@ -27,8 +28,16 @@ export const TAKES = [
 ] as const
 export type TakeId = (typeof TAKES)[number]['id']
 
+export const FRAMES = [
+  { id: 'x', name: 'Flat', note: 'Each drawing on a flat tint a shade under the page, no line, no shadow' },
+  { id: 'y', name: 'White', note: 'Each drawing on white, a shade over the page, no line, no shadow' },
+  { id: 'z', name: 'Bare', note: 'No frame: the drawings sit on the page itself' },
+] as const
+export type FrameId = (typeof FRAMES)[number]['id']
+
 const isFoot = (v: string | null): v is FootId => FEET.some((d) => d.id === v)
 const isTake = (v: string | null): v is TakeId => TAKES.some((d) => d.id === v)
+const isFrame = (v: string | null): v is FrameId => FRAMES.some((d) => d.id === v)
 const asked = (key: string) => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(key))
 
 export function useLab() {
@@ -40,13 +49,18 @@ export function useLab() {
     const v = asked('features')
     return isTake(v) ? v : 'a'
   })
+  const [frame, setFrame] = useState<FrameId>(() => {
+    const v = asked('frame')
+    return isFrame(v) ? v : 'x'
+  })
 
   useEffect(() => {
     const url = new URL(window.location.href)
     url.searchParams.set('foot', foot)
     url.searchParams.set('features', take)
+    url.searchParams.set('frame', frame)
     window.history.replaceState(null, '', url)
-  }, [foot, take])
+  }, [foot, take, frame])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -57,6 +71,7 @@ export function useLab() {
       const key = e.key.toLowerCase()
       if (isFoot(key)) setFoot(key)
       else if (isTake(key)) setTake(key)
+      else if (isFrame(key)) setFrame(key)
       else return
       e.preventDefault()
     }
@@ -64,12 +79,12 @@ export function useLab() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  return { foot, setFoot, take, setTake }
+  return { foot, setFoot, take, setTake, frame, setFrame }
 }
 
-export function LabBar({ foot, setFoot, take, setTake }: ReturnType<typeof useLab>) {
+export function LabBar({ foot, setFoot, take, setTake, frame, setFrame }: ReturnType<typeof useLab>) {
   return (
-    <div className={s.bar} role="group" aria-label="Directions for the hero's foot and the features (prototype)">
+    <div className={s.bar} role="group" aria-label="Directions for the hero's foot, the features and their frames (prototype)">
       <span className={s.name}>Foot</span>
       {FEET.map((d) => (
         <button key={d.id} type="button" className={s.option} aria-pressed={d.id === foot} title={d.note} onClick={() => setFoot(d.id)}>
@@ -81,6 +96,14 @@ export function LabBar({ foot, setFoot, take, setTake }: ReturnType<typeof useLa
       <span className={s.name}>Features</span>
       {TAKES.map((d) => (
         <button key={d.id} type="button" className={s.option} aria-pressed={d.id === take} title={d.note} onClick={() => setTake(d.id)}>
+          <kbd>{d.id.toUpperCase()}</kbd>
+          <span>{d.name}</span>
+        </button>
+      ))}
+      <span className={s.rule} aria-hidden="true" />
+      <span className={s.name}>Frames</span>
+      {FRAMES.map((d) => (
+        <button key={d.id} type="button" className={s.option} aria-pressed={d.id === frame} title={d.note} onClick={() => setFrame(d.id)}>
           <kbd>{d.id.toUpperCase()}</kbd>
           <span>{d.name}</span>
         </button>

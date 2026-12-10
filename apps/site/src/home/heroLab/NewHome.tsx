@@ -29,7 +29,7 @@ export function NewHome() {
   const lab = useLab()
   const Take = TAKE[lab.take]
   return (
-    <div className={s.page} id="top">
+    <div className={s.page} id="top" data-frame={lab.frame}>
       <Bar />
       <div className={s.narrow}>
         <Nav />
