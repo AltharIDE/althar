@@ -188,4 +188,27 @@ mod tests {
         // Busy past all the time between: no more than all of it.
         assert_eq!(cpu_percent((0, 1000), (900, 1100)), Some(100));
     }
+
+    #[test]
+    fn successive_reports_carry_cpu_use_and_memory_from_this_machine() {
+        let root = tempfile::tempdir().expect("a folder");
+        // The first report may have no reading to measure from; each after it measures from the one before.
+        let _first = worker_capacity(root.path()).expect("a report");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let second = worker_capacity(root.path()).expect("a report");
+        let third = worker_capacity(root.path()).expect("a report");
+        for report in [&second, &third] {
+            assert!(report.total_memory_mib > 0);
+            assert!(report.free_memory_mib <= report.total_memory_mib);
+            if let Some(percent) = report.cpu_percent {
+                assert!(percent <= 100);
+            }
+        }
+        // A report beside it elsewhere may have just read the CPUs: within a moment, one measures some time.
+        let measured = (0..50).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            worker_capacity(root.path()).and_then(|report| report.cpu_percent)
+        });
+        assert!(measured.is_some_and(|percent| percent <= 100));
+    }
 }

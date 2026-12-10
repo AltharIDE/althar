@@ -263,8 +263,8 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
  */
 export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => string = (id) => id, now: Date = new Date()): LoadWorker => {
   const { activity, capacity, atOnce } = worker
-  const standing = workerStateOf(worker)
-  const working = activity === 'working' || (activity !== 'idle' && standing === 'working')
+  // Readiness is its own: a task's folder kept there reads working to an older home's standing, but not here.
+  const working = activity === 'working' || (activity !== 'idle' && workerStateOf(worker) === 'working')
   const state = !worker.connected
     ? 'offline'
     : activity === 'updating' || worker.update?.state === 'started'
@@ -273,7 +273,7 @@ export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => stri
         ? 'working'
         : capacity?.freeMemoryMib === 0 || capacity?.freeDiskMib === 0
           ? 'full'
-          : standing === 'unready'
+          : unreadyOf(worker) !== undefined || failedStartsOf(worker) !== undefined || cantFetchOf(worker).length > 0
             ? 'unready'
             : 'free'
   const away = state === 'offline' && worker.seen?.leftAt !== undefined ? ago(worker.seen.leftAt, now) : ''
@@ -296,6 +296,10 @@ export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => stri
     ...(capacity?.totalMemoryMib === undefined ? {} : { memory: Math.max(0, 1 - capacity.freeMemoryMib / capacity.totalMemoryMib) }),
     ...(away === '' ? {} : { away }),
     ...(why === '' ? {} : { why }),
+    // Asked or waiting on its tasks, an update holds it from new work, whatever else it is: Free would say otherwise.
+    ...(state !== 'offline' && state !== 'updating' && (worker.update?.state === 'asked' || worker.update?.state === 'waiting')
+      ? { updateNext: true as const }
+      : {}),
   }
 }
 
