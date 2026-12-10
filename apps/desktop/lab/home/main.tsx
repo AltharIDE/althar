@@ -21,7 +21,7 @@ import s from './lab.module.css'
 /*
  * The home lab (README.md): the desktop app's window, whole, in the browser, on made-up data, with the lab's bar under
  * it. 0 is today's home; A–C a chat bound to no project; D–F a home with more use to it; G–J bolder. Q empties what needs you (the
- * home at rest), N narrows the window to the app's narrowest, T turns it dark.
+ * home at rest), W narrows the window to the app's narrowest, T turns it dark.
  */
 
 // For a screenshot (?shot=1), nothing arrives moving: what enters is there at once, as with reduced motion.
@@ -75,7 +75,7 @@ function Bar() {
             }
           : key === 'Q'
             ? () => setQuiet(!now.quiet)
-            : key === 'N'
+            : key === 'W'
               ? () => lab.set({ narrow: !now.narrow })
               : key === 'T'
                 ? () => lab.set({ dark: !now.dark })
@@ -88,20 +88,23 @@ function Bar() {
     window.addEventListener('keydown', onKey, { capture: true })
     return () => window.removeEventListener('keydown', onKey, { capture: true })
   }, [])
+  // The round in view names its directions; the others show only their keys, so the bar keeps to one line.
+  const inView = DIRECTIONS.find((one) => one.id === pick)?.round
   const round = (name: string, which: string) => (
-    <span className={s.choice} role="group" aria-label={name}>
+    <span className={s.choice} role="group" aria-label={name} data-folded={(which !== inView && which !== 'today') || undefined}>
       <span className={s.choiceName}>{name}</span>
       {DIRECTIONS.filter((one) => one.round === which).map((one) => (
         <button
           key={one.id}
           type="button"
           aria-pressed={pick === one.id}
+          title={one.name}
           onClick={() => {
             lab.set({ pick: one.id })
             goHome()
           }}
         >
-          <kbd>{one.key}</kbd> {one.name}
+          <kbd>{one.key}</kbd> <span className={s.choiceLabel}>{one.name}</span>
         </button>
       ))}
     </span>
@@ -115,13 +118,15 @@ function Bar() {
       <span className={s.rule} />
       {round('More use', 'home')}
       <span className={s.rule} />
-      {round('Bolder', 'bold')}
+      {round('Calm', 'bold')}
+      <span className={s.rule} />
+      {round('Drawn', 'drawn')}
       <span className={s.gap} />
       <button type="button" aria-pressed={quiet} onClick={() => setQuiet(!quiet)}>
         <kbd>Q</kbd> Quiet
       </button>
       <button type="button" aria-pressed={narrow} onClick={() => lab.set({ narrow: !narrow })}>
-        <kbd>N</kbd> Narrow
+        <kbd>W</kbd> Narrow
       </button>
       <button type="button" aria-pressed={dark} onClick={() => lab.set({ dark: !dark })}>
         <kbd>T</kbd> Dark

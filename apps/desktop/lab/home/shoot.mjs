@@ -117,6 +117,32 @@ const SHOTS = [
   },
   { name: 'j-spread', query: 'd=j', height: 940, dark: true },
   { name: 'j-narrow', query: 'd=j&narrow=1', height: 1240 },
+  { name: 'k-tree', query: 'd=k', height: 1000, dark: true },
+  {
+    name: 'k-answered',
+    query: 'd=k',
+    height: 1000,
+    steps: [
+      ['click', "button:has-text('Allow once')"],
+      ['wait', 600],
+    ],
+  },
+  { name: 'k-narrow', query: 'd=k&narrow=1', height: 1100 },
+  { name: 'l-ruler', query: 'd=l', height: 860, dark: true },
+  { name: 'l-narrow', query: 'd=l&narrow=1', height: 860 },
+  { name: 'm-ask', query: 'd=m', dark: true },
+  {
+    name: 'm-chat',
+    query: 'd=m',
+    height: 860,
+    steps: [
+      ['fill', 'textarea', DISK],
+      ['press', 'Enter'],
+      ['wait', 4200],
+    ],
+  },
+  { name: 'n-bento', query: 'd=n', height: 860, dark: true },
+  { name: 'n-quiet', query: 'd=n&quiet=1', height: 860 },
   {
     name: 'a-narrow',
     query: 'd=a&narrow=1',

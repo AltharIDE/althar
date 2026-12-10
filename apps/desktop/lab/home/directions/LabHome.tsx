@@ -12,6 +12,10 @@ import { Greeting } from './g/Greeting'
 import { OneByOne } from './h/OneByOne'
 import { BlankPage } from './i/BlankPage'
 import { Spread } from './j/Spread'
+import { Tree } from './k/Tree'
+import { Ruler } from './l/Ruler'
+import { AskMac } from './m/AskMac'
+import { Bento } from './n/Bento'
 
 /** The home as the direction picked draws it, given everything the real home worked out (HomeView). */
 export function LabHome({ Real, onTask, ...props }: HomeProps & { Real: ComponentType<HomeProps>; onTask: (threadId: string) => void }) {
@@ -35,6 +39,14 @@ export function LabHome({ Real, onTask, ...props }: HomeProps & { Real: Componen
       return <BlankPage props={props} />
     case 'j':
       return <Spread props={props} onTask={onTask} />
+    case 'k':
+      return <Tree props={props} onTask={onTask} />
+    case 'l':
+      return <Ruler props={props} onTask={onTask} />
+    case 'm':
+      return <AskMac props={props} />
+    case 'n':
+      return <Bento props={props} onTask={onTask} />
     default:
       return <Real {...props} />
   }

@@ -1,0 +1,287 @@
+/* The drawing's materials, as the site's feature drawings have them, in the app's tokens. */
+.ground {
+  --dot: color-mix(in srgb, var(--t-1) 17%, transparent);
+  --wire: color-mix(in srgb, var(--t-1) 20%, transparent);
+  --ring: color-mix(in srgb, var(--t-1) 8%, transparent);
+  --track: color-mix(in srgb, var(--t-1) 8%, transparent);
+  --done: color-mix(in srgb, var(--t-1) 26%, transparent);
+  --edge: linear-gradient(180deg, rgb(20 20 28 / 0.055), rgb(20 20 28 / 0.1) 40%, rgb(20 20 28 / 0.12));
+  --card-bg: linear-gradient(180deg, #ffffff 0%, rgb(255 255 255 / 0.94) 100%);
+  --card-shadow:
+    inset 0 1px 0 #ffffff, 0 1px 2px rgb(64 44 20 / 0.06), 0 6px 14px -6px rgb(64 44 20 / 0.08),
+    0 24px 44px -24px rgb(64 44 20 / 0.2);
+  --node-bg: radial-gradient(circle at 50% 22%, #ffffff 0%, #fbfaf7 55%, #f1eee8 100%);
+  --node-shadow: inset 0 1px 0 #ffffff, 0 1px 3px rgb(64 44 20 / 0.08), 0 12px 24px -10px rgb(64 44 20 / 0.24);
+  --gloss: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0));
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  background:
+    radial-gradient(ellipse 60% 46% at 50% 8%, rgb(255 255 255 / 0.75), rgb(255 255 255 / 0) 70%),
+    radial-gradient(ellipse 100% 90% at 50% 30%, #fcfbf8 0%, #f8f6f1 50%, var(--n-2) 100%);
+}
+:global([data-theme='dark']) .ground {
+  --dot: rgb(255 238 220 / 0.13);
+  --wire: rgb(255 238 220 / 0.17);
+  --ring: rgb(255 242 228 / 0.075);
+  --track: rgb(255 244 232 / 0.085);
+  --done: rgb(240 236 229 / 0.32);
+  --edge: linear-gradient(180deg, rgb(255 244 232 / 0.15), rgb(255 244 232 / 0.06) 38%, rgb(255 244 232 / 0.035));
+  --card-bg: linear-gradient(180deg, #2a2621 0%, #24201c 60%, #211d19 100%);
+  --card-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 18px 36px -16px rgb(0 0 0 / 0.75), 0 3px 6px rgb(0 0 0 / 0.3);
+  --node-bg: radial-gradient(circle at 50% 22%, #35302a 0%, #25211c 52%, #1b1814 100%);
+  --node-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 12px 26px -8px rgb(0 0 0 / 0.75);
+  --gloss: linear-gradient(180deg, rgb(255 248 238 / 0.09), rgb(255 248 238 / 0));
+  background:
+    radial-gradient(ellipse 60% 50% at 50% 10%, rgb(255 226 196 / 0.05), transparent 70%),
+    radial-gradient(ellipse 100% 90% at 50% 30%, #221e1a 0%, #1b1815 50%, #161310 100%);
+}
+.groundIn {
+  position: relative;
+  min-height: 100%;
+}
+.groundIn::before {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--dot) 0.65px, transparent 1.2px);
+  background-position: 50% 10px;
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 70% 72% at 50% 34%, #000 18%, rgb(0 0 0 / 0.45) 58%, transparent 88%);
+  pointer-events: none;
+  content: '';
+}
+
+/* The wires, under what they join */
+.drawing {
+  position: relative;
+}
+.wires {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.line {
+  fill: none;
+  stroke: var(--wire);
+  stroke-width: 1;
+}
+.halo {
+  fill: none;
+  stroke-width: 4;
+  opacity: 0.1;
+}
+.end {
+  fill: var(--wire);
+}
+.wire[data-tone='live'] .line {
+  stroke: var(--live);
+  stroke-width: 1.25;
+  opacity: 0.8;
+}
+.wire[data-tone='live'] .halo {
+  stroke: var(--live);
+}
+.wire[data-tone='live'] .end {
+  fill: var(--live);
+}
+.wire[data-tone='call'] .line {
+  stroke: var(--signal);
+  stroke-width: 1.25;
+  opacity: 0.85;
+}
+.wire[data-tone='call'] .halo {
+  stroke: var(--signal);
+}
+.wire[data-tone='call'] .end {
+  fill: var(--signal);
+}
+.wire[data-tone='ok'] .line {
+  stroke: color-mix(in srgb, var(--ok) 60%, transparent);
+}
+.wire[data-tone='ok'] .end {
+  fill: var(--ok);
+}
+.wire[data-tone='dim'] .line {
+  stroke-dasharray: 2 4;
+}
+.beadHalo {
+  fill: var(--live);
+  opacity: 0.16;
+}
+.beadCore {
+  fill: var(--live);
+}
+.beadHeart {
+  fill: #ffffff;
+}
+
+/* A node: whoever leads, round, with rings fading downwards */
+.nodeAt {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.ringA,
+.ringB {
+  position: absolute;
+  border-radius: 50%;
+  mask-image: linear-gradient(180deg, #000 0%, rgb(0 0 0 / 0.5) 55%, transparent 82%);
+  pointer-events: none;
+}
+.ringA {
+  inset: -36%;
+  border: 1px solid var(--ring);
+}
+.ringB {
+  inset: -82%;
+  border: 1px dashed var(--ring);
+}
+.node {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--node-bg);
+  box-shadow: var(--node-shadow);
+}
+.node::before {
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--edge);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  content: '';
+}
+.node::after {
+  position: absolute;
+  top: 1px;
+  right: 22%;
+  left: 22%;
+  height: 30%;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background: var(--gloss);
+  content: '';
+}
+.node > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* A card: lifted, its edge a fine gradient, lit from the top in the colour of what it's at */
+.card {
+  position: relative;
+  z-index: 1;
+  border-radius: 14px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+.card::before {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 1px;
+  border-radius: inherit;
+  background: var(--edge);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+  content: '';
+}
+.card[data-tone='live']::before {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--live) 46%, transparent),
+    color-mix(in srgb, var(--live) 12%, transparent) 50%,
+    rgb(20 20 28 / 0.07)
+  );
+}
+.card[data-tone='call']::before {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--signal) 62%, transparent),
+    color-mix(in srgb, var(--signal) 22%, transparent) 50%,
+    color-mix(in srgb, var(--signal) 14%, transparent)
+  );
+}
+.card[data-tone='ok']::before {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ok) 42%, transparent),
+    color-mix(in srgb, var(--ok) 10%, transparent) 50%,
+    rgb(20 20 28 / 0.07)
+  );
+}
+.card > :not(.lit) {
+  position: relative;
+}
+.lit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--base) var(--ease-out);
+}
+.card[data-tone='live'] .lit {
+  background: radial-gradient(90% 60% at 50% 0%, color-mix(in srgb, var(--live) 6%, transparent), transparent 70%);
+  opacity: 1;
+}
+.card[data-tone='call'] .lit {
+  background: radial-gradient(90% 70% at 50% 0%, color-mix(in srgb, var(--signal) 8%, transparent), transparent 72%);
+  opacity: 1;
+}
+.card[data-tone='dim'] > :not(.lit) {
+  opacity: 0.5;
+}
+
+/* A task's steps: a track of segments */
+.steps {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.seg {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.seg[data-state='done'] {
+  background: var(--done);
+}
+.seg[data-state='now'] {
+  background: linear-gradient(90deg, var(--live), color-mix(in srgb, var(--live) 80%, transparent) 60%, var(--track) 60%);
+}
+.seg[data-state='now']::after {
+  position: absolute;
+  top: 50%;
+  left: 60%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1.5px var(--live),
+    0 0 0 4px color-mix(in srgb, var(--live) 14%, transparent);
+  content: '';
+}
+.seg[data-state='waits'] {
+  background: var(--signal);
+}
+.steps[data-ready] .seg {
+  background: var(--ok);
+}

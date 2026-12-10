@@ -1,0 +1,211 @@
+/* M · Ask, drawn: This Mac as the node, the line you ask on, this week's chats fanned out under it. */
+.page {
+  padding: 84px 32px 80px;
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.head {
+  position: relative;
+}
+.label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 22px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+.name {
+  font: 600 17px/1.2 var(--font-display);
+  letter-spacing: -0.012em;
+  color: var(--t-1);
+}
+.line {
+  font-size: 13.5px;
+  color: var(--t-3);
+}
+
+/* The line you ask on: the kit's composer, lifted as the drawing's cards are */
+.askAt {
+  position: relative;
+  z-index: 1;
+  width: min(680px, 100%);
+  margin-top: 64px;
+}
+.ask.ask {
+  gap: 14px;
+  padding: 18px 16px 12px 20px;
+  border: none;
+  border-radius: 16px;
+  background: var(--card-bg);
+  box-shadow:
+    var(--card-shadow),
+    0 0 0 1px color-mix(in srgb, var(--t-1) 9%, transparent);
+}
+.ask.ask:focus-within {
+  box-shadow:
+    var(--card-shadow),
+    0 0 0 1px color-mix(in srgb, var(--live) 40%, transparent);
+}
+.ask.ask textarea {
+  font: 400 19px/1.4 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* This week's chats */
+.chats {
+  display: flex;
+  gap: 18px;
+  justify-content: center;
+  margin: 72px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.chat {
+  width: 268px;
+}
+.chatButton {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 15px 17px 14px;
+  text-align: left;
+}
+.chatTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 18px;
+  color: var(--t-2);
+}
+.idx {
+  font: 11.5px var(--mono);
+  color: var(--t-3);
+}
+.chatTitle {
+  margin-top: 12px;
+  overflow: hidden;
+  font: 600 15.5px/1.3 var(--font-display);
+  letter-spacing: -0.012em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-1);
+}
+.chatButton:hover .chatTitle {
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.command {
+  margin-top: 8px;
+  overflow: hidden;
+  font: 11.5px/1.4 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-3);
+}
+.days {
+  margin: 16px 0 11px;
+}
+.clears {
+  font-size: 13px;
+  color: var(--t-3);
+}
+.moved {
+  margin: 28px 0 0;
+  font-size: 13.5px;
+  color: var(--t-2);
+}
+
+/* What needs you, at the top corner, opened in place */
+.needsAt {
+  position: absolute;
+  top: 22px;
+  right: 28px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+.needs {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 10px 5px 12px;
+  border-radius: 99px;
+  font-size: 13.5px;
+  color: var(--t-1);
+  background: var(--card-bg);
+  box-shadow:
+    var(--card-shadow),
+    0 0 0 1px color-mix(in srgb, var(--signal) 30%, transparent);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+.needsCard {
+  width: 440px;
+  padding: 6px 10px 10px;
+}
+
+/* A chat open: the node, its name, the conversation as a card on the wire */
+.openPage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 26px 32px 24px;
+}
+.openSheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+}
+.back {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 13.5px;
+  color: var(--t-2);
+}
+.back:hover {
+  color: var(--t-1);
+}
+.thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: min(820px, 100%);
+  min-height: 0;
+  margin-top: 44px;
+  overflow: hidden;
+}
+.thread > :not(span) {
+  flex: 1;
+  min-height: 0;
+}
+/* The conversation takes the card's paper, so it reads as one sheet */
+.thread {
+  --n-2: var(--paper);
+}
+:global([data-theme='dark']) .thread {
+  --n-2: #25211c;
+}

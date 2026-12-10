@@ -1,0 +1,153 @@
+/* K · Tree: each project a node, a wire down to each task at work in it. */
+.page {
+  padding: 76px 32px 80px;
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 1160px;
+  margin: 0 auto;
+}
+.band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 88px;
+  column-gap: clamp(48px, 9vw, 120px);
+  justify-content: center;
+  margin-top: 92px;
+}
+
+/* The node, its name beside it */
+.head {
+  position: relative;
+}
+.label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 22px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+.name {
+  font: 600 17px/1.2 var(--font-display);
+  letter-spacing: -0.012em;
+  color: var(--t-1);
+}
+.line {
+  font-size: 13.5px;
+  color: var(--t-2);
+}
+.line[data-tone='ok'] {
+  color: var(--ok-ink);
+}
+.line[data-tone='call'] {
+  color: var(--signal-ink);
+}
+
+.fan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  justify-content: center;
+  margin-top: 70px;
+}
+
+/* A task's card */
+.card {
+  display: flex;
+  flex-direction: column;
+  width: 252px;
+  padding: 15px 17px 14px;
+}
+.cardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 18px;
+  color: var(--t-2);
+}
+.idx {
+  font: 11.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--t-3);
+}
+.title {
+  display: -webkit-box;
+  min-height: calc(2 * 1.3em);
+  margin-top: 12px;
+  overflow: hidden;
+  font: 600 15.5px/1.3 var(--font-display);
+  letter-spacing: -0.012em;
+  text-align: left;
+  color: var(--t-1);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+button.title:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.lead {
+  margin: 4px 0 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-3);
+}
+.track {
+  margin: 18px 0 12px;
+}
+.status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+}
+.doing {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13.5px;
+  color: var(--live);
+}
+.card[data-tone='idle'] .doing {
+  color: var(--t-3);
+}
+.count {
+  font: 12px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--t-2);
+}
+.ok {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13.5px;
+  color: var(--ok-ink);
+}
+.ask {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--signal-ink);
+}
+.code {
+  font: 12.5px var(--mono);
+}
+.acts {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
