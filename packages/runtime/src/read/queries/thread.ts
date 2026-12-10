@@ -1161,7 +1161,12 @@ export const threadReads = (
       const found =
         folders === undefined ? [] : skillsFoundIn(folders({ env: process.env, homeDir, cwd }), definition?.strategy.skillsSaidBy)
       const role = running?.role ?? (thread?.kind === 'coordinator' ? 'coordinator' : 'lead')
-      const turnedOff = thread === undefined ? new Set<string>() : (yield* heldSkillsFor(role, thread.projectId)).names
+      const off = thread === undefined ? undefined : yield* heldSkillsFor(role, thread.projectId)
+      // By its folder's name and by what its SKILL.md calls it, which the list and Codex name it by, as the session holds both.
+      const turnedOff = new Set([
+        ...(off?.names ?? []),
+        ...(off?.agent ?? []).flatMap((one) => (one.called === undefined ? [] : [one.called])),
+      ])
       return {
         started: running !== undefined,
         said: said !== undefined,

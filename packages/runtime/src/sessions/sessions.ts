@@ -2,14 +2,7 @@ import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, runnableGoal 
 import { type MessageSender, type SentCanvasComment, type UndoTurnResult, workerName, workerNameOf } from '@althar/contracts'
 import { type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { Commands, bumpRevision } from '@althar/persistence-sqlite'
-import type {
-  AgentCommand,
-  AgentExited,
-  AgentRequestFailed,
-  PermissionDecision,
-  PermissionRequest,
-  SessionEvent,
-} from '@althar/provider-adapters'
+import type { AgentExited, AgentRequestFailed, PermissionDecision, PermissionRequest, SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { type Account, Accounts } from '../agents/accounts/accounts'
@@ -47,7 +40,6 @@ import { makeKeyedLock } from '../kit/background/keyedLock'
 import {
   type LeftRunning,
   QUIET_FOR,
-  type ShownLeftRunning,
   TRAILS_FOR,
   WAKE_FOR,
   addressOf,
@@ -89,8 +81,7 @@ import {
   IDLE_EVERY,
   PORTS_EVERY,
   type Running,
-  cwdOf,
-  toolRoleOf,
+  type RunningSummary,
   SERVING_EVERY,
   SERVING_TRIES,
   type Store,
@@ -106,6 +97,7 @@ import {
   passedOnOf,
   settleEffort,
   startIn,
+  summaryOf,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
 import { makeThreadMoves } from './turns/threadMoves'
@@ -356,36 +348,7 @@ export class Sessions extends Context.Service<
      */
     quiet<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A | null, E, R>
     /** The session running on a thread, if there is one. */
-    running(threadId: string): Effect.Effect<
-      Option.Option<{
-        readonly sessionId: string
-        readonly agentId: string
-        readonly accountId: string
-        readonly turnRunning: boolean
-        /** When the turn running started, in milliseconds; null between turns. */
-        readonly turnStartedAt: number | null
-        /** When its last turn ended, in milliseconds; null before its first. */
-        readonly turnEndedAt: number | null
-        /** The agent's process, where it runs as one. */
-        readonly pid: number | null
-        /** How full its context is, in tokens, as the agent last said; null until it says. */
-        readonly context: { readonly used: number; readonly size: number } | null
-        /** It is being stopped: on its way out, not one to carry on with. */
-        readonly stopping: boolean
-        /** What it left running in the background. */
-        readonly background: ReadonlyArray<ShownLeftRunning>
-        /** The commands its agent last said it has, its skills among them; absent until it says. */
-        readonly commands?: ReadonlyArray<AgentCommand>
-        /** Where its agent works and reads the repository's skills from; null for a review's, which loads none of them. */
-        readonly cwd: string | null
-        /** Its role, as its Althar tools and the skills turned on for it go by. */
-        readonly role: ReturnType<typeof toolRoleOf>
-        /** Who leads from its next turn, where `changeLead` changed that. */
-        readonly nextLead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
-        /** Its queued turn waits for its account's usage limit to reset: which agent and account, and until when. */
-        readonly usageOut?: { readonly agentId: string; readonly accountId: string; readonly until: string }
-      }>
-    >
+    running(threadId: string): Effect.Effect<Option.Option<RunningSummary>>
     /**
      * A switch or a fresh session taking the thread over, from its start until the new session holds the thread, even where
      * the one going out has already let it go: who leads its first turn, as the switch asked and as picked meanwhile. A
@@ -3890,28 +3853,7 @@ export class Sessions extends Context.Service<
         running: (threadId) =>
           Effect.sync(() => {
             const running = threads.get(threadId)
-            return running === undefined
-              ? Option.none()
-              : Option.some({
-                  sessionId: running.sessionId,
-                  agentId: running.entry.definition.id,
-                  accountId: running.account.id,
-                  turnRunning: running.turnRunning,
-                  turnStartedAt: running.turnRunning ? running.turnStartedAt : null,
-                  turnEndedAt: running.turnEndedAt,
-                  pid: running.connection.process?.pid ?? null,
-                  context: running.context,
-                  stopping: running.stopping,
-                  background: [...running.background.values()].map(shownOf),
-                  ...(running.commands === undefined ? {} : { commands: running.commands }),
-                  cwd:
-                    running.thread.role === 'reviewer' || (running.thread.role === 'task' && running.thread.review !== null)
-                      ? null
-                      : cwdOf(running.thread),
-                  role: toolRoleOf(running.thread),
-                  ...(running.nextLead === undefined ? {} : { nextLead: running.nextLead }),
-                  ...(running.deliveryHeld === 'usage_limit' && running.usageOut !== undefined ? { usageOut: running.usageOut } : {}),
-                })
+            return running === undefined ? Option.none() : Option.some(summaryOf(running))
           }),
         handingOver: (threadId) =>
           Effect.sync(() => {
