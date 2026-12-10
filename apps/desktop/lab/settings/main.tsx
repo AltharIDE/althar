@@ -14,7 +14,7 @@ import { makeRouter } from '../../src/renderer/router'
 import { PROJECT_GROUPS } from '../../src/renderer/features/projectSettings/sections'
 import { GROUPS } from '../../src/renderer/features/settings/setting/sections'
 import { fakeHost } from '../../tests/fixtures'
-import { HEADERS, lab, LOOKS, useLab } from './state.ts'
+import { lab, LOOKS, useLab } from './state.ts'
 import { ALTHAR, makeClient, makeHomes, NEWS, TABS } from './world.ts'
 import s from './lab.module.css'
 
@@ -73,7 +73,7 @@ const step = (by: 1 | -1) => {
 }
 
 function Bar() {
-  const { look, narrow, header } = useLab()
+  const { look, narrow } = useLab()
   const location = useRouterState({ router, select: (state) => state.location })
   const where = whereOf(location.pathname, location.search as Record<string, unknown>)
   useEffect(() => {
@@ -85,23 +85,20 @@ function Bar() {
         return
       const key = event.key.toUpperCase()
       const toLook = LOOKS.find((one) => one.key === key)
-      const toHeader = HEADERS.find((one) => one.key === key)
       const act =
         toLook !== undefined
           ? () => lab.set({ look: toLook.id })
-          : toHeader !== undefined
-            ? () => lab.set({ header: toHeader.id })
-            : key === 'P'
-              ? () => toProject('general')
-              : key === 'S'
-                ? () => toAlthar('agents')
-                : key === '['
-                  ? () => step(-1)
-                  : key === ']'
-                    ? () => step(1)
-                    : key === 'N'
-                      ? () => lab.set({ narrow: !lab.get().narrow })
-                      : null
+          : key === 'P'
+            ? () => toProject('general')
+            : key === 'S'
+              ? () => toAlthar('agents')
+              : key === '['
+                ? () => step(-1)
+                : key === ']'
+                  ? () => step(1)
+                  : key === 'N'
+                    ? () => lab.set({ narrow: !lab.get().narrow })
+                    : null
       if (act === null) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -135,24 +132,6 @@ function Bar() {
           <kbd>]</kbd>
         </button>
       </span>
-      {look === 'b' && where.area === 'project' && where.section === 'general' && (
-        <>
-          <span className={s.rule} />
-          <span className={s.choice} role="group" aria-label="Header">
-            {HEADERS.map((one) => (
-              <button
-                key={one.id}
-                type="button"
-                title={one.what}
-                aria-pressed={one.id === header}
-                onClick={() => lab.set({ header: one.id })}
-              >
-                <kbd>{one.key}</kbd> {one.name}
-              </button>
-            ))}
-          </span>
-        </>
-      )}
       <span className={s.gap} />
       <button type="button" aria-pressed={narrow} onClick={() => lab.set({ narrow: !narrow })}>
         <kbd>N</kbd> Narrow

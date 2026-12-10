@@ -9,7 +9,7 @@ import { useLook } from '../../state.ts'
 import { Quiet, Row, Rows, Section } from '../../system/Page'
 import type { BodyProps } from './ProjectBody'
 import { BRIGHT, type Ink, inkById, MUTED, WHEEL } from './inks'
-import { Stage } from './Stage'
+import { Pulse } from './Pulse'
 import g from './general.module.css'
 
 /*
@@ -118,25 +118,29 @@ function Tiles({ seed, identity }: { seed: string; identity: Identity }) {
   )
 }
 
-/* ---- B · Poster: the mark on a stage, its inks a strip that spins under it ---------------------------------------- */
+/* ---- B · Pulse over a strip of inks that turns under it ------------------------------------------------------------ */
 
 const STEP = 36
 const ROUND = WHEEL.length
+/** The wheel four times over: inks either side of every one, and room for a roll's whole turn and more. */
+const COPIES = 4
 
 /**
- * Where the strip stands: the wheel three times over, the middle one to press, so there are inks either side of every
- * one. It turns the shorter way to the ink shown, and once still, steps back into the middle unseen.
+ * Where the strip stands, by dots from its start: at rest in the second wheel, the one to press. It turns the shorter
+ * way to the ink shown, a roll the long way, a whole turn and more, slowing as it lands; once still it steps back into
+ * the second wheel unseen.
  */
 function useStrip(at: number) {
   const [place, setPlace] = useState(at + ROUND)
   const [was, setWas] = useState(at)
   const [snap, setSnap] = useState(false)
+  const [roll, setRoll] = useState<{ readonly land: () => void } | null>(null)
   if (was !== at) {
     setWas(at)
-    // With motion reduced it doesn't turn, so it never needs to step back.
+    // With motion reduced it doesn't turn, so it never needs to step back; a roll's place stays where it landed.
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const ways = still ? [at + ROUND] : [at, at + ROUND, at + 2 * ROUND]
-    setPlace(ways.reduce((best, one) => (Math.abs(one - place) < Math.abs(best - place) ? one : best)))
+    const ways = still ? [at + ROUND] : Array.from({ length: COPIES }, (_, copy) => at + copy * ROUND)
+    if (roll === null) setPlace(ways.reduce((best, one) => (Math.abs(one - place) < Math.abs(best - place) ? one : best)))
   }
   useEffect(() => {
     if (!snap) return
@@ -144,117 +148,90 @@ function useStrip(at: number) {
     return () => cancelAnimationFrame(frame)
   }, [snap])
   const settle = () => {
+    if (roll !== null) {
+      setRoll(null)
+      roll.land()
+    }
     if (place >= ROUND && place < 2 * ROUND) return
     setSnap(true)
     setPlace((place % ROUND) + ROUND)
   }
-  return { place, snap, settle }
+  /** Turns to an ink the long way, and lands it once still. */
+  const spin = (to: number, land: () => void) => {
+    const ahead = to + 2 * ROUND - place >= ROUND * 0.75 ? to + 2 * ROUND : to + 3 * ROUND
+    setRoll({ land })
+    setPlace(ahead)
+  }
+  return { place, snap, rolling: roll !== null, settle, spin }
 }
 
-function Poster({
-  seed,
-  identity,
-  model,
-  repositories,
-  onSection,
-}: {
-  seed: string
-  identity: Identity
-  model: BodyProps['model']
-  repositories: BodyProps['repositories']
-  onSection: BodyProps['onSection']
-}) {
+function Poster({ seed, identity }: { seed: string; identity: Identity }) {
   const at = WHEEL.findIndex((one) => one.id === identity.shown.id)
   const strip = useStrip(at)
-  const [rolling, setRolling] = useState(false)
-  const timer = useRef<number | null>(null)
-  useEffect(() => () => void (timer.current !== null && window.clearInterval(timer.current)), [])
+  const [landed, setLanded] = useState(0)
   const step = (by: number) =>
     identity.pick(WHEEL[(WHEEL.findIndex((one) => one.id === identity.chosen.id) + by + WHEEL.length) % WHEEL.length]!)
-  // A roll: a few inks go by under the mark, and it lands on one it didn't have.
+  // A roll: the strip turns a whole way round and more, slowing, and lands on an ink it didn't have.
   const roll = () => {
-    if (rolling) return
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const land = () => {
-      const others = WHEEL.filter((one) => one.id !== identity.chosen.id)
-      return others[Math.floor(Math.random() * others.length)]!
-    }
-    if (reduced) return identity.pick(land())
-    setRolling(true)
-    let left = 7
-    timer.current = window.setInterval(() => {
-      left -= 1
-      identity.point(left === 0 ? null : WHEEL[Math.floor(Math.random() * WHEEL.length)]!)
-      if (left === 0) {
-        window.clearInterval(timer.current!)
-        timer.current = null
-        identity.pick(land())
-        setRolling(false)
-      }
-    }, 70)
+    if (strip.rolling) return
+    const others = WHEEL.filter((one) => one.id !== identity.chosen.id)
+    const to = others[Math.floor(Math.random() * others.length)]!
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return identity.pick(to)
+    strip.spin(WHEEL.indexOf(to), () => {
+      identity.pick(to)
+      setLanded((n) => n + 1)
+    })
   }
+  const dot = (one: Ink, copy: number) =>
+    copy === 1 ? (
+      <Tooltip key={one.id} label={labelOf(one, identity)}>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={identity.chosen.id === one.id}
+          aria-label={one.name}
+          className={g.spinDot}
+          style={{ '--swatch': one.hex } as CSSProperties}
+          data-taken={identity.whose(one) === undefined ? undefined : ''}
+          onClick={() => identity.pick(one)}
+        />
+      </Tooltip>
+    ) : (
+      <button
+        key={`${copy}-${one.id}`}
+        type="button"
+        tabIndex={-1}
+        aria-hidden="true"
+        className={g.spinDot}
+        style={{ '--swatch': one.hex } as CSSProperties}
+        onClick={() => identity.pick(one)}
+      />
+    )
   return (
     <div className={g.poster}>
-      <Stage
+      <Pulse
         projectId={seed}
-        seed={seed}
         ink={identity.shown}
         kept={identity.kept}
+        landed={landed}
         name={(className) => <NameField identity={identity} className={className} />}
-        project={model.project}
-        repositories={repositories ?? []}
-        onSection={onSection}
       />
       <div className={g.spin}>
         <button type="button" className={g.spinStep} aria-label="The ink before" onClick={() => step(-1)}>
           <Icon name="chevronL" size={12} />
         </button>
         <div className={g.spinWindow}>
-          <span className={g.spinNotch} aria-hidden="true" />
+          <span className={g.spinNotch} aria-hidden="true" data-landed={landed === 0 ? undefined : landed % 2 === 1 ? 'odd' : 'even'} />
           <div
             className={g.spinTrack}
             role="radiogroup"
             aria-label="Colour"
             data-snap={strip.snap || undefined}
+            data-rolling={strip.rolling || undefined}
             style={{ transform: `translateX(${-(strip.place * STEP + STEP / 2)}px)` }}
             onTransitionEnd={(event) => event.target === event.currentTarget && strip.settle()}
           >
-            {WHEEL.map((one) => (
-              <button
-                key={`before-${one.id}`}
-                type="button"
-                tabIndex={-1}
-                aria-hidden="true"
-                className={g.spinDot}
-                style={{ '--swatch': one.hex } as CSSProperties}
-                onClick={() => identity.pick(one)}
-              />
-            ))}
-            {WHEEL.map((one) => (
-              <Tooltip key={one.id} label={labelOf(one, identity)}>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={identity.chosen.id === one.id}
-                  aria-label={one.name}
-                  className={g.spinDot}
-                  style={{ '--swatch': one.hex } as CSSProperties}
-                  data-taken={identity.whose(one) === undefined ? undefined : ''}
-                  onClick={() => identity.pick(one)}
-                />
-              </Tooltip>
-            ))}
-            {WHEEL.map((one) => (
-              <button
-                key={`after-${one.id}`}
-                type="button"
-                tabIndex={-1}
-                aria-hidden="true"
-                className={g.spinDot}
-                style={{ '--swatch': one.hex } as CSSProperties}
-                onClick={() => identity.pick(one)}
-              />
-            ))}
+            {Array.from({ length: COPIES }, (_, copy) => WHEEL.map((one) => dot(one, copy)))}
           </div>
         </div>
         <button type="button" className={g.spinStep} aria-label="The ink after" onClick={() => step(1)}>
@@ -341,7 +318,7 @@ function Flood({ seed, identity }: { seed: string; identity: Identity }) {
   )
 }
 
-export function General({ model, projectId, repositories, onSection }: BodyProps) {
+export function General({ model, projectId }: BodyProps) {
   const look = useLook()
   const identity = useIdentity(model)
   const navigate = useNavigate()
@@ -349,7 +326,7 @@ export function General({ model, projectId, repositories, onSection }: BodyProps
   return (
     <>
       {look === 'a' && <Tiles seed={projectId} identity={identity} />}
-      {look === 'b' && <Poster seed={projectId} identity={identity} model={model} repositories={repositories} onSection={onSection} />}
+      {look === 'b' && <Poster seed={projectId} identity={identity} />}
       {look === 'c' && <Flood seed={projectId} identity={identity} />}
       <Section title="Where it lives">
         <Rows>

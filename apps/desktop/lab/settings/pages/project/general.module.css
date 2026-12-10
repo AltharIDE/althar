@@ -131,7 +131,7 @@
     var(--lift-card);
 }
 
-/* its stage, the head's idea, is Stage.tsx's */
+/* its stage, the project's pulse, is Pulse.tsx's */
 
 .spin {
   display: flex;
@@ -181,6 +181,27 @@
   pointer-events: none;
 }
 
+/* the notch takes a roll's landing: a tick, a little wider and back (two names, so the next landing plays again) */
+.spinNotch[data-landed='odd'] {
+  animation: notch 420ms var(--ease-out);
+}
+
+.spinNotch[data-landed='even'] {
+  animation: notchAgain 420ms var(--ease-out);
+}
+
+@keyframes notch {
+  40% {
+    transform: scale(1.16);
+  }
+}
+
+@keyframes notchAgain {
+  40% {
+    transform: scale(1.16);
+  }
+}
+
 .spinTrack {
   position: absolute;
   top: 0;
@@ -189,6 +210,11 @@
   align-items: center;
   height: 40px;
   transition: transform var(--move) var(--ease-slide);
+}
+
+/* a roll: one long turn, quick at first and slowing a good while, as a wheel let go */
+.spinTrack[data-rolling] {
+  transition: transform 1400ms cubic-bezier(0.12, 0.8, 0.16, 1);
 }
 
 .spinTrack[data-snap] {
@@ -342,5 +368,9 @@
   .tileMark,
   .spinTrack {
     transition: none;
+  }
+
+  .spinNotch[data-landed] {
+    animation: none;
   }
 }

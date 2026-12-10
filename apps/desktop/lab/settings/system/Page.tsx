@@ -182,10 +182,25 @@ export interface ItemProps {
   readonly open?: ReactNode
   readonly onOpen?: () => void
   readonly opened?: boolean
+  /** Just added: it lights up a moment where it landed. */
+  readonly fresh?: boolean
 }
 
 /** One thing the page keeps. */
-export function Item({ icon, mark, name, detail, mono = false, aside, actions, control, open, onOpen, opened = false }: ItemProps) {
+export function Item({
+  icon,
+  mark,
+  name,
+  detail,
+  mono = false,
+  aside,
+  actions,
+  control,
+  open,
+  onOpen,
+  opened = false,
+  fresh = false,
+}: ItemProps) {
   const head = (
     <>
       {(icon !== undefined || mark != null) && (
@@ -208,6 +223,7 @@ export function Item({ icon, mark, name, detail, mono = false, aside, actions, c
       data-opened={opened || undefined}
       data-picture={icon !== undefined || mark != null || undefined}
       data-actions={actions != null || undefined}
+      data-fresh={fresh || undefined}
     >
       {onOpen !== undefined ? (
         <button type="button" className={s.itemHead} aria-expanded={opened} onClick={onOpen}>

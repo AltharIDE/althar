@@ -3,6 +3,9 @@
 //   node lab/settings/shoot.mjs a-general b-rules    only those (by the start of their names: look-page)
 //   node lab/settings/shoot.mjs --check              load every page in every look and say any error, shooting nothing
 //   node lab/settings/shoot.mjs a-rules --press=Show  press the first button so named; the shot ends -pressed
+//   node lab/settings/shoot.mjs b-rules --press=Show#2 --type="bunx vitest" --as=typed
+//                                                    the second so named, then type into the field with the focus (or
+//                                                    else the first that says Add…); --as names the shot's end
 // Each shot is as tall as its page (up to 2400), so a page is whole in one picture.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,6 +18,8 @@ const args = process.argv.slice(2)
 const check = args.includes('--check')
 const narrow = args.includes('--narrow')
 const press = args.find((one) => one.startsWith('--press='))?.slice('--press='.length)
+const typing = args.find((one) => one.startsWith('--type='))?.slice('--type='.length)
+const as = args.find((one) => one.startsWith('--as='))?.slice('--as='.length)
 const only = args.filter((one) => !one.startsWith('--'))
 const wanted = (name) => only.length === 0 || only.some((one) => name.startsWith(one))
 
@@ -37,16 +42,10 @@ const ALTHAR = [
 ]
 const LOOKS = ['today', 'a', 'b', 'c']
 
-// The ideas for the head of General in Modules, each its own shot: b-general-pulse.
-const HEADERS = ['poster', 'figures', 'pulse', 'orbit', 'pass']
-
-const SHOTS = [
-  ...LOOKS.flatMap((look) => [
-    ...PROJECT.map((page) => ({ name: `${look}-${page}`, query: `look=${look}&section=${page}` })),
-    ...ALTHAR.map((page) => ({ name: `${look}-althar-${page}`, query: `look=${look}&to=/settings/${page}` })),
-  ]),
-  ...HEADERS.map((header) => ({ name: `b-general-${header}`, query: `look=b&section=general&header=${header}` })),
-]
+const SHOTS = LOOKS.flatMap((look) => [
+  ...PROJECT.map((page) => ({ name: `${look}-${page}`, query: `look=${look}&section=${page}` })),
+  ...ALTHAR.map((page) => ({ name: `${look}-althar-${page}`, query: `look=${look}&to=/settings/${page}` })),
+])
 
 const browser = await chromium.launch()
 for (const shot of SHOTS.filter((one) => wanted(one.name))) {
@@ -68,12 +67,20 @@ for (const shot of SHOTS.filter((one) => wanted(one.name))) {
     continue
   }
   if (press !== undefined) {
-    // a name between slashes is a pattern: --press=/^althar /
-    const name = press.startsWith('/') ? new RegExp(press.slice(1, -1)) : press
+    // a name between slashes is a pattern: --press=/^althar /; #2 after it, the second so named
+    const [said, nth] = press.split('#')
+    const name = said.startsWith('/') ? new RegExp(said.slice(1, -1)) : said
     // a button, or else a choice of one (a colour)
     const button = page.getByRole('button', { name, exact: true })
-    await ((await button.count()) > 0 ? button : page.getByRole('radio', { name, exact: true })).first().click()
+    const found = (await button.count()) > 0 ? button : page.getByRole('radio', { name, exact: true })
+    await found.nth(Number(nth ?? 1) - 1).click()
     await page.waitForTimeout(900)
+  }
+  if (typing !== undefined) {
+    const focused = await page.evaluate(() => document.activeElement?.tagName === 'INPUT')
+    if (!focused) await page.locator('input[placeholder^="Add"]').first().click()
+    await page.keyboard.type(typing, { delay: 20 })
+    await page.waitForTimeout(500)
   }
   // The page scrolls inside the window: as tall as what it holds, the bar's and the lab's bars beside.
   const tall = await page.evaluate(() => {
@@ -86,7 +93,7 @@ for (const shot of SHOTS.filter((one) => wanted(one.name))) {
     await page.setViewportSize({ width, height: Math.min(2400, 800 + tall) })
     await page.waitForTimeout(300)
   }
-  const named = press === undefined ? shot.name : `${shot.name}-pressed`
+  const named = as !== undefined ? `${shot.name}-${as}` : press === undefined ? shot.name : `${shot.name}-pressed`
   await page.screenshot({ path: join(out, `${named}.png`) })
   say('shot', named)
   await page.close()

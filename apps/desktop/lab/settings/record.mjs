@@ -1,9 +1,9 @@
 // A GIF of something moving in the settings lab, at 1×, into lab/settings/shots (git-ignored), with the lab running on
 // port 6236 and ffmpeg on the path:
-//   node lab/settings/record.mjs b-orbit "look=b&section=general&header=orbit" --of="[data-header]" --for=8 --speed=3
-//   node lab/settings/record.mjs b-pass "look=b&section=general&header=pass" --of="[data-header]" --sweep
+//   node lab/settings/record.mjs b-pulse "look=b&section=general" --of="[class*=poster]" --for=6 --sweep
 // --of: the part of the page to record; --for: seconds; --speed: how much faster it plays than it ran; --sweep: the
-// pointer goes across the part and back as it records.
+// pointer goes across the part and back as it records; --press: a button pressed, by its name, --at seconds in (a list).
+//   node lab/settings/record.mjs b-roll "look=b&section=general" --of="[class*=poster]" --press="Surprise me" --at=0.4,3
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +16,8 @@ const of = flag('of', 'body')
 const seconds = Number(flag('for', '6'))
 const speed = Number(flag('speed', '1'))
 const sweep = rest.includes('--sweep')
+const press = flag('press', null)
+const pressAt = flag('at', '0.4').split(',').map(Number)
 
 const out = join(import.meta.dirname, 'shots')
 mkdirSync(out, { recursive: true })
@@ -30,6 +32,10 @@ const box = await part.boundingBox()
 const started = Date.now()
 let count = 0
 while (Date.now() - started < seconds * 1000) {
+  if (press !== null && pressAt.length > 0 && Date.now() - started >= pressAt[0] * 1000) {
+    pressAt.shift()
+    await page.getByRole('button', { name: press }).first().click()
+  }
   if (sweep && box !== null) {
     // across and back once, a little inside the part
     const t = (Date.now() - started) / (seconds * 1000)

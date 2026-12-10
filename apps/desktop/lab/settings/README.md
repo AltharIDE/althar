@@ -7,7 +7,7 @@ cd apps/desktop && ../../node_modules/.bin/vp dev --config lab/settings/vite.con
 # http://localhost:6236 (kept as the project's run "Settings lab")
 ```
 
-Keys, and the lab's bar along the foot: `0` today, `A` Panels, `B` Modules, `C` Studio; `P` a project's settings, `S` Althar's own; `[` and `]` the page before and after; `N` a narrow window. On a project's General in Modules, `1` to `5` pick an idea for its head. The address keeps them: `?look=b&section=rules`, `?look=c&to=/settings/notifications`, `?look=b&section=general&header=orbit`.
+Keys, and the lab's bar along the foot: `0` today, `A` Panels, `B` Modules, `C` Studio; `P` a project's settings, `S` Althar's own; `[` and `]` the page before and after; `N` a narrow window. The address keeps them: `?look=b&section=rules`, `?look=c&to=/settings/notifications`.
 
 ## The system
 
@@ -35,19 +35,15 @@ Today's kit parts reach the system through seams (`vite.config.ts`): `SettingsLa
 
 ## A project's pages
 
-- **General**: its name and colour first, without a heading, and playful each its own way. 24 colours: the 12 kept today and 12 brighter ones (lab only: `pages/project/inks.ts`; the contract keeps 12, so a bright one isn't saved). A: the project's own mark in every ink, as tiles to press, the bright row over the calm one. B: the mark on a stage lit by its colour, the inks a strip that spins under it, stepped or rolled with Surprise me. C: a hero washed in the colour, which a new ink floods from the drop pressed, the inks Calm or Bright. Each previews on hover; a dot under an ink says another project has it. Where it lives: the computer it's kept on, and where task folders go. The quick cards above the nav are gone from a project's settings; Althar's keep theirs.
-- **General's head in Modules** (`pages/project/Stage.tsx`), five ideas over the same colour strip:
-  1. **Poster**: the mark alone on a stage lit by its colour.
-  2. **Figures**: the mark and name, then four modules to press: at work (its agents' marks), needs you, merged in 30 days (twelve weeks in bars of its colour), repositories (to Code and issues).
-  3. **Pulse**: half a year of merged work, a square a day in the project's colour, the day pointed at said under it.
-  4. **Orbit**: the agents at work going round the mark on a slanted ring, its repositories further out; one passes behind the mark. Pointing stops them, and each says its task.
-  5. **Pass**: the project as a Wallet pass in its colour, its name editable on it, its figures in small capitals, a barcode drawn from what merged; it tilts and shines under the pointer.
-
-  What's at work, what needs the person and its repositories are the window's own reads; when the project began and what merged each day are made up (`pages/project/story.ts`).
+- **General**: its name and colour first, without a heading, and playful each its own way. 24 colours: the 12 kept today and 12 brighter ones (lab only: `pages/project/inks.ts`; the contract keeps 12, so a bright one isn't saved). A: the project's own mark in every ink, as tiles to press, the bright row over the calm one. B: Pulse (below), the inks a strip that turns under it, stepped or rolled with Surprise me: a roll turns the strip a whole way round and more, quick at first and slowing a good while, as a wheel let go; once still, the notch ticks, the stage's colour glides to the new ink and the mark lands with a small spring. C: a hero washed in the colour, which a new ink floods from the drop pressed, the inks Calm or Bright. Each previews on hover; a dot under an ink says another project has it. Where it lives: the computer it's kept on, and where task folders go. The quick cards above the nav are gone from a project's settings; Althar's keep theirs.
+- **General's head in Modules: Pulse** (`pages/project/Pulse.tsx`): the mark, the name and what merged since the project began, beside half a year of merged work, a square a day in the project's colour, the day pointed at said under it. When the project began and what merged each day are made up (`pages/project/story.ts`).
 - **Code and issues**: each repository wired to where its work goes: in A and C a short wire at its end to its remote, the wires in one column; in B the map, opened into a repository's own page (where it is, where its work goes, the branch it works toward, and leaving it out). Trackers as one line when there are none; Artifacts as a section like the others.
 - **Tasks**: Start (where new tasks start, what they work toward: one row for every repository, and a repository set apart only when it differs), While they work, When they finish (the pull request preview and its seal kept, the finished sentence without its label and rule, then its switches). Review bots and repository files are folded under More.
-- **Rules**: every rule a row with the same control, Ask me, Go ahead or Never; commands with a rule of their own as a list; the sandbox named for what it means (Full access, Sites without asking), each a count that opens to its list, grouped (in B, over the page); the last 14 days as two figures and a line.
-- **Running**: what Run starts as a list, the first tagged, its actions on hover; each repository's setup and teardown opening flat (in B, over the page), edited in the kit's editor only when asked.
+- **Rules**: every rule a row with the same control, Ask me, Go ahead or Never; the sandbox named for what it means (Full access, Sites without asking), each a count that opens to its list (in B, over the page); the last 14 days as two figures and a line.
+  - **Commands with a rule of their own**: a list, Never first, then Ask me, then Go ahead. Add a command opens a composer (in B, over the page; in A and C, in place): the command large and mono, how it matches, and the three outcomes as cards; under them, live, what the rule will do, the rule it changes, and the broader rule beside it that wins or that it wins over. A rule that would change nothing can't be added. The one just added is lit a moment in the list.
+  - **The sandbox's lists** (`pages/project/SandboxList.tsx`): an entry typed at the top says the group it goes in, or that it's there already, before it's added; added, it's lit where it lands. Each entry shows its program or its site's domain in bold.
+  - **Their groups** (`pages/project/sandboxGroups.ts`, tested beside it with `node --test`) are worked out the same way every time: every entry in exactly one group, the groups in a fixed order, entries in a group by program and then by line, so adding one never moves the others. A command goes by the program it runs, past runners (`bunx`, `npx`, `env`, `bundle exec`, variables set before it), by the word after it where that decides (`cargo run` is a server, `cargo fetch` a build), by the script a package manager runs, and by the path of a file an interpreter runs (`node scripts/e2e.ts` is a test); a program the table doesn't know goes in Other. A site goes by who runs it, the longest suffix the table knows winning (`playwright.download.prss.microsoft.com` is Playwright's); a domain it doesn't know is a group of its own once it has two sites, and alone goes in Other, last; localhost and 127.x are This Mac.
+- **Running**: what Run starts as a list, the first tagged, its actions on hover. A repository's setup (`pages/project/Setup.tsx`) opens as the timeline of a task's folder (in B, over the page; in A and C, flat in place): what's copied in from the checkout, the commands run in order, the lead starting, and what runs as the folder goes. Each line is edited where it is (pressed, Enter keeps it, Escape leaves it), a command moves up or goes on hover, and each step adds another; under them, whose the setup is, and letting an agent record it again.
 - **Instructions** and **Notes**: as the kit draws them, in the system's parts.
 
 ## Lab only
@@ -62,12 +58,13 @@ Today's kit parts reach the system through seams (`vite.config.ts`): `SettingsLa
 cd apps/desktop
 node lab/settings/shoot.mjs                     # every page in every look, at 1×, into lab/settings/shots (ignored)
 node lab/settings/shoot.mjs b-rules c-code      # only those
-node lab/settings/shoot.mjs a-rules --press=Show  # press a button first
+node lab/settings/shoot.mjs a-rules --press=Show  # press a button first; Show#2 the second so named, /^althar.*2 commands/ a pattern
+node lab/settings/shoot.mjs b-rules --press=Show "--type=bunx vitest" --as=typed  # then type; --as names the shot
 node lab/settings/shoot.mjs --check             # every page in every look, errors only
 node lab/settings/sheet.mjs sheet-b --start=b-  # a contact sheet of shots taken, to scan
-node lab/settings/shoot.mjs b-general-          # each idea for General's head in Modules
-node lab/settings/record.mjs b-orbit "look=b&section=general&header=orbit" --of="[data-header]" --for=8 --speed=3
-                                                # a GIF of what moves (ffmpeg); --sweep moves the pointer across it
+node lab/settings/record.mjs b-roll "look=b&section=general" --of="[class*=poster]" --press="Surprise me" --at=0.4,3.4
+                                                # a GIF of what moves (ffmpeg); --press presses a button --at seconds in,
+                                                # --sweep moves the pointer across it, --speed plays it faster
 ```
 
 Chromium must run outside the sandbox.

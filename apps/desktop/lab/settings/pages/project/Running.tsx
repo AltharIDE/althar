@@ -1,30 +1,26 @@
 import { useState } from 'react'
 
-import type { KeptSetup, ProjectRepository } from '@althar/contracts'
+import type { KeptSetup } from '@althar/contracts'
 import { IconButton } from '@althar/ui/primitives'
-import { RepositorySetups } from '@althar/ui/setup'
 
 import { listedOf, RunDialogs, useRunDialogs } from '../../../../src/renderer/features/runs/Runs'
 import { useSetups } from '../../../../src/renderer/features/projectSettings/useSetups'
-import { shortFolder } from '../../../../src/renderer/shared/words/folders'
 import { useLook } from '../../state'
 import { Drill, useDrill } from '../../system/Drill'
-import { Code, Item, List, Quiet, Section } from '../../system/Page'
+import { Item, List, Quiet, Section } from '../../system/Page'
 import type { BodyProps } from './ProjectBody'
+import { Setup } from './Setup'
 import r from './running.module.css'
 
 /*
  * Running: what Run starts, a list in the person's order, the first what Run starts; each changed, made first or taken
- * out on hover. Then each repository's setup and teardown, a row each that opens to its commands, flat, and is edited
- * in the kit's editor only when asked. Where tasks' folders are isn't said here again: it is General's, and where
- * new tasks start is Tasks'. In B a repository's setup sits with the repository, in Code and issues, and this page
- * says so in one row.
+ * out on hover. Then each repository's setup and teardown, a row each that opens to a task's folder through its life
+ * (Setup.tsx), each line changed where it is; in B over the page, with a way back. Where tasks' folders are isn't said
+ * here again: it is General's, and where new tasks start is Tasks'.
  */
 
 const SHOWN = 6
 const FROM = { repository: 'worked out', person: 'yours', coordinator: 'the coordinator’s', agent: 'an agent’s' } as const
-
-type Repository = Pick<ProjectRepository, 'id' | 'name' | 'path' | 'setup'>
 
 /** A setup in a few words: what it runs and copies, and whether anything is undone. */
 export const setupLine = (setup: KeptSetup | null): string => {
@@ -36,50 +32,6 @@ export const setupLine = (setup: KeptSetup | null): string => {
     (setup.teardown ?? []).length === 0 ? null : 'undone as it goes',
   ].filter((one) => one !== null)
   return said.join(' · ')
-}
-
-/** A repository's setup, opened: its commands, what it copies and its teardown, flat; edited in the kit's editor. */
-export function SetupOpen({
-  repository,
-  setup,
-  onChange,
-  onClear,
-  failed,
-}: {
-  repository: Repository
-  setup: KeptSetup | null
-  onChange: (id: string, setup: KeptSetup | null) => void
-  onClear: (id: string) => void
-  failed: string | null
-}) {
-  const [editing, setEditing] = useState(false)
-  if (editing)
-    return (
-      <div className={r.edit}>
-        <RepositorySetups
-          repositories={[
-            { id: repository.id, name: repository.name, checkout: repository.path === null ? null : shortFolder(repository.path), setup },
-          ]}
-          onChange={onChange as never}
-          onClear={onClear}
-          error={failed ?? undefined}
-        />
-        <Quiet onClick={() => setEditing(false)}>Done</Quiet>
-      </div>
-    )
-  return (
-    <div className={r.open}>
-      <Code label="Setup" lines={setup?.commands ?? []} empty="No commands" />
-      {(setup?.copy ?? []).length > 0 && <Code label="Copied from your checkout" lines={setup?.copy ?? []} files />}
-      <Code label="Teardown, as its folder goes" lines={setup?.teardown ?? []} empty="Nothing to undo" />
-      <span className={r.foot}>
-        {setup?.by === 'agent' ? 'Recorded by an agent as it set a task up' : 'Set by you'}
-        <Quiet onClick={() => setEditing(true)} icon="pencil">
-          Edit
-        </Quiet>
-      </span>
-    </div>
-  )
 }
 
 export function Running({ projectId, model, runnables, repositories }: BodyProps) {
@@ -101,15 +53,12 @@ export function Running({ projectId, model, runnables, repositories }: BodyProps
     const setup = setups.shown(drilled.id, drilled.setup)
     return (
       <Drill title={drilled.name} back="Running" aside="Setup and teardown" onBack={drill.back}>
-        <div className={r.drilled}>
-          <SetupOpen
-            repository={drilled}
-            setup={setup}
-            onChange={setups.change as never}
-            onClear={(id) => setups.change(id, null)}
-            failed={setups.failed}
-          />
-        </div>
+        <Setup
+          setup={setup}
+          onChange={(next) => setups.change(drilled.id, next)}
+          onClear={() => setups.change(drilled.id, null)}
+          failed={setups.failed}
+        />
       </Drill>
     )
   }
@@ -178,11 +127,11 @@ export function Running({ projectId, model, runnables, repositories }: BodyProps
                   opened={opened}
                   onOpen={() => (look === 'b' ? drill.open(one.id) : setChosen(opened ? null : one.id))}
                   open={
-                    <SetupOpen
-                      repository={one}
+                    <Setup
+                      flat
                       setup={setup}
-                      onChange={setups.change as never}
-                      onClear={(id) => setups.change(id, null)}
+                      onChange={(next) => setups.change(one.id, next)}
+                      onClear={() => setups.change(one.id, null)}
                       failed={setups.failed}
                     />
                   }

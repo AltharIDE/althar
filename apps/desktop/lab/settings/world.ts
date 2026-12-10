@@ -175,32 +175,37 @@ const threadOf = (threadId: string): ThreadSnapshot => {
   })
 }
 
+// Each repository's setup as the person last changed it, until the page reloads; null cleared.
+const setupsKept = new Map<string, unknown>()
+
 const repositoriesOf = (projectId: string): ReadonlyArray<ProjectRepository> => {
   const base = fixtureRepositories[0]!
   const names = projectId === ALTHAR ? REPOS : (['meridian'] as const)
-  return names.map((name, index) => ({
-    ...base,
-    id: `repo_${name}`,
-    name,
-    path: index === 0 ? `/Users/balazs/Projects/charrette-project/${name}` : `/Users/balazs/Projects/${name}`,
-    branch: 'main',
-    defaultBranch: 'main',
-    workToward: 'main',
-    branches: ['main', 'release/0.10', 'release/host-0.2'],
-    host: { ...base.host!, path: `charrette/${name}`, url: `https://github.com/charrette/${name}` },
-    setup:
-      index === 0
-        ? {
-            copy: ['.env.local', 'apps/desktop/.env'],
-            commands: ['bun install --frozen-lockfile', 'bun run build:contracts'],
-            teardown: ['docker compose down --volumes'],
-            by: 'agent',
-          }
-        : index === 2
-          ? { copy: [], commands: ['cargo fetch'], by: 'person' }
-          : null,
-    tasks: index === 0 ? 4 : 0,
-  })) as ReadonlyArray<ProjectRepository>
+  return names
+    .map((name, index) => ({
+      ...base,
+      id: `repo_${name}`,
+      name,
+      path: index === 0 ? `/Users/balazs/Projects/charrette-project/${name}` : `/Users/balazs/Projects/${name}`,
+      branch: 'main',
+      defaultBranch: 'main',
+      workToward: 'main',
+      branches: ['main', 'release/0.10', 'release/host-0.2'],
+      host: { ...base.host!, path: `charrette/${name}`, url: `https://github.com/charrette/${name}` },
+      setup:
+        index === 0
+          ? {
+              copy: ['.env.local', 'apps/desktop/.env'],
+              commands: ['bun install --frozen-lockfile', 'bun run build:contracts'],
+              teardown: ['docker compose down --volumes'],
+              by: 'agent',
+            }
+          : index === 2
+            ? { copy: [], commands: ['cargo fetch'], by: 'person' }
+            : null,
+      tasks: index === 0 ? 4 : 0,
+    }))
+    .map((one) => (setupsKept.has(one.id) ? { ...one, setup: setupsKept.get(one.id) } : one)) as ReadonlyArray<ProjectRepository>
 }
 
 /** A call's project, given as its id or in its input. */
@@ -501,6 +506,8 @@ export const makeClient = (): Client =>
     getThread: async (input) => threadOf(threadIdOf(input)),
     getProjectRules: async (input) => ({ ...RULES, projectId: idOf(input) }),
     getRepositories: async (input) => repositoriesOf(idOf(input)),
+    setRepository: async ({ repositoryId, setup }) =>
+      void (setup === undefined ? undefined : setupsKept.set(repositoryId, setup === null ? null : { ...setup, by: 'person' })),
     listConnections: async () => ({ ...connectionList, connections: [githubConnection] }),
     listCanvases: async (input) => canvasesOf(idOf(input)) as never,
     getAutomations: async (input) => automationsSnapshot({ automations: idOf(input) === ALTHAR ? AUTOMATIONS() : [] } as never),

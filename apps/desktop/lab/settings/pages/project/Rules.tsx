@@ -1,15 +1,17 @@
 import { useState } from 'react'
 
-import { type CommandRule, commandStartOf, hostOf, type ProjectRulesView } from '@althar/contracts'
-import { CommandMatch, Icon, PermissionPolicy, RuleKind, RulePlace } from '@althar/ui/foundations'
-import { Field, IconButton, Problem, Select, Switch } from '@althar/ui/primitives'
+import type { CommandRule, ProjectRulesView } from '@althar/contracts'
+import { PermissionPolicy, RuleKind, RulePlace } from '@althar/ui/foundations'
+import { IconButton, Problem, Select, Switch } from '@althar/ui/primitives'
 import { projectRulesText } from '@althar/ui/screens'
 
-import { askPlaceOf, listsWith, listsWithAsk, sandboxEdited, withCommand } from '../../../../src/renderer/features/rules/RulesSection'
+import { askPlaceOf, listsWith, listsWithAsk, sandboxEdited } from '../../../../src/renderer/features/rules/RulesSection'
 import { useLook } from '../../state'
 import { Drill } from '../../system/Drill'
 import { Figures, Item, List, Quiet, Row, Rows, Section } from '../../system/Page'
+import { CommandComposer } from './CommandComposer'
 import type { BodyProps } from './ProjectBody'
+import { countOf, SandboxList } from './SandboxList'
 import r from './rules.module.css'
 
 /*
@@ -80,119 +82,31 @@ const DECISIONS: ReadonlyArray<{ value: CommandRule['decision']; label: string }
   { value: 'never', label: 'Never' },
 ]
 
-/* ---- the sandbox's lists, grouped by what they're for ------------------------------------------------------------- */
-
-const COMMAND_GROUPS: ReadonlyArray<readonly [string, RegExp]> = [
-  ['Tests', /test|vitest|jest|playwright|e2e|bench/],
-  ['Mobile', /xcrun|xcode|pod |pod$|expo|emulator|gradle|codesign|simctl|security/],
-  [
-    'Servers and builds',
-    /dev\b|start|serve|wrangler|vite|webpack|storybook|relay|docker|electron|althar(-host)?\.js|next|nuxt|astro|cargo/,
-  ],
-  ['Git', /^git /],
-]
-const commandGroups = (commands: ReadonlyArray<string>) => {
-  const groups = new Map<string, string[]>()
-  for (const one of commands) {
-    const name = COMMAND_GROUPS.find(([, test]) => test.test(one))?.[0] ?? 'Shell'
-    groups.set(name, [...(groups.get(name) ?? []), one])
-  }
-  return [...COMMAND_GROUPS.map(([name]) => name), 'Shell'].flatMap((name) =>
-    groups.has(name) ? [{ name, items: groups.get(name) ?? [] }] : [],
-  )
-}
-const SITES: Record<string, string> = {
-  github: 'GitHub',
-  githubusercontent: 'GitHub',
-  npmjs: 'npm',
-  crates: 'Rust crates',
-  playwright: 'Playwright',
-  microsoft: 'Playwright',
-  azureedge: 'Playwright',
-  nodejs: 'Node',
-  linear: 'Linear',
-  clickup: 'ClickUp',
-  trello: 'Trello',
-}
-const hostGroups = (hosts: ReadonlyArray<string>) => {
-  const groups = new Map<string, string[]>()
-  for (const one of hosts) {
-    const parts = one.split('.')
-    const name = SITES[parts.at(-2) ?? ''] ?? parts.slice(-2).join('.')
-    groups.set(name, [...(groups.get(name) ?? []), one])
-  }
-  return [...groups].map(([name, items]) => ({ name, items }))
-}
-
-/** A sandbox list, opened: its entries by what they're for, each taken out on hover, and one added by typing. */
-function Tokens({
-  groups,
-  onRemove,
-  onAdd,
-  add,
-}: {
-  groups: ReadonlyArray<{ name: string; items: ReadonlyArray<string> }>
-  onRemove: (value: string) => void
-  onAdd: (typed: string) => string | undefined
-  add: string
-}) {
-  const [typed, setTyped] = useState('')
-  const [problem, setProblem] = useState<string | null>(null)
-  return (
-    <div className={r.tokens}>
-      {groups.map((group) => (
-        <div key={group.name} className={r.group}>
-          <span className={r.groupName}>
-            {group.name} <span className={r.count}>{group.items.length}</span>
-          </span>
-          <span className={r.list}>
-            {group.items.map((one) => (
-              <span key={one} className={r.token}>
-                <code>{one}</code>
-                <button type="button" className={r.remove} aria-label={`Take out ${one}`} onClick={() => onRemove(one)}>
-                  <Icon name="close" size={9} />
-                </button>
-              </span>
-            ))}
-          </span>
-        </div>
-      ))}
-      <form
-        className={r.add}
-        onSubmit={(event) => {
-          event.preventDefault()
-          const said = onAdd(typed)
-          setProblem(said ?? null)
-          if (said === undefined) setTyped('')
-        }}
-      >
-        <Field value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={add} aria-label={add} className={r.addField} />
-        {problem !== null && (
-          <Problem as="span" size="small">
-            {problem}
-          </Problem>
-        )}
-      </form>
-    </div>
-  )
-}
+/** Commands in the order they're checked: Never, then Ask me, then Go ahead; each by its words. */
+const RANK: Record<CommandRule['decision'], number> = { never: 0, ask: 1, allow: 2 }
+const inOrder = (commands: ProjectRulesView['commands']) =>
+  commands.toSorted((a, b) => RANK[a.decision] - RANK[b.decision] || a.pattern.localeCompare(b.pattern))
 
 /* ---- the page ----------------------------------------------------------------------------------------------------- */
 
 export function Rules({ rules: model }: BodyProps) {
   const look = useLook()
   const rules = model.rules
-  const [open, setOpen] = useState<'commands' | 'hosts' | null>(null)
-  const [adding, setAdding] = useState<string | null>(null)
-  const [addProblem, setAddProblem] = useState<string | null>(null)
+  // A sandbox list opened, or (in B) a command being added, over the page.
+  const [open, setOpen] = useState<'commands' | 'hosts' | 'add' | null>(null)
+  // A and C: a command being added, under the list.
+  const [adding, setAdding] = useState(false)
+  // The command just added, lit where it landed.
+  const [fresh, setFresh] = useState<string | null>(null)
   if (rules === null) return null
   const project = model.project ?? 'this project'
-  const sandboxAdd = (list: 'commands' | 'hosts', typed: string): string | undefined => {
-    const value = list === 'hosts' ? hostOf(typed) : commandStartOf(typed)
-    if (value === null) return list === 'hosts' ? t.sandbox.empty.hosts : t.sandbox.empty.commands
-    if (rules.sandbox[list].includes(value)) return undefined
+  const sandboxAdd = (list: 'commands' | 'hosts', value: string) =>
     model.change((now) => ({ sandbox: { [list]: sandboxEdited(now.sandbox.edits[list], value, 'add') } }))
-    return undefined
+  const commandAdded = (commands: ReadonlyArray<CommandRule>, pattern: string) => {
+    model.change({ commands })
+    setFresh(pattern)
+    setAdding(false)
+    setOpen(null)
   }
   const sandboxRemove = (list: 'commands' | 'hosts', value: string) =>
     model.change((now) => ({ sandbox: { [list]: sandboxEdited(now.sandbox.edits[list], value, 'remove') } }))
@@ -201,21 +115,28 @@ export function Rules({ rules: model }: BodyProps) {
   const tally = rules.tally
   const sum = (key: 'asked' | 'allowed' | 'refused' | 'workedAround') => tally.reduce((n, one) => n + one[key], 0)
   const most = [...tally].sort((a, b) => b.refused - a.refused)[0]
+  // B · a command being added, over the page, with a way back.
+  if (look === 'b' && open === 'add')
+    return (
+      <Drill title="New command" back="Rules" onBack={() => setOpen(null)}>
+        <CommandComposer rules={rules} onAdd={commandAdded} onCancel={() => setOpen(null)} />
+      </Drill>
+    )
   // B · a sandbox list opened in place, as a computer opens in Computers.
-  if (look === 'b' && open !== null)
+  if (look === 'b' && (open === 'commands' || open === 'hosts'))
     return (
       <Drill
         title={open === 'commands' ? 'Full access' : 'Sites without asking'}
         back="Rules"
-        aside={open === 'commands' ? `${rules.sandbox.commands.length} commands` : `${rules.sandbox.hosts.length} sites`}
+        aside={countOf(open, rules.sandbox[open])}
         onBack={() => setOpen(null)}
       >
         <div className={r.drilled}>
-          <Tokens
-            groups={open === 'commands' ? commandGroups(rules.sandbox.commands) : hostGroups(rules.sandbox.hosts)}
+          <SandboxList
+            list={open}
+            values={rules.sandbox[open]}
+            onAdd={(value) => sandboxAdd(open, value)}
             onRemove={(value) => sandboxRemove(open, value)}
-            onAdd={(typed) => sandboxAdd(open, typed)}
-            add={open === 'commands' ? 'Add a command, as it starts' : 'Add a site, such as registry.npmjs.org'}
           />
         </div>
       </Drill>
@@ -315,18 +236,19 @@ export function Rules({ rules: model }: BodyProps) {
         title="Commands"
         tip="A command with a rule of its own, matched by how it starts (or the whole line, where it says so). Never and Ask me come before Go ahead."
         action={
-          <Quiet icon="plus" onClick={() => setAdding(adding === null ? '' : null)}>
+          <Quiet icon="plus" onClick={() => (look === 'b' ? setOpen('add') : setAdding(!adding))}>
             Add a command
           </Quiet>
         }
       >
         <List>
-          {rules.commands.map((one) => (
+          {inOrder(rules.commands).map((one) => (
             <Item
               key={`${one.decision}:${one.pattern}`}
               icon="terminal"
               name={<code className={r.pattern}>{one.pattern}</code>}
               {...(one.match === 'exact' ? { detail: 'The whole line' } : {})}
+              fresh={one.pattern === fresh}
               actions={<IconButton icon="close" size="small" label={`Take out ${one.pattern}`} onClick={() => removeCommand(one)} />}
               control={
                 <Select<CommandRule['decision']>
@@ -346,37 +268,8 @@ export function Rules({ rules: model }: BodyProps) {
               }
             />
           ))}
-          {adding !== null && (
-            <form
-              className={r.newCommand}
-              onSubmit={(event) => {
-                event.preventDefault()
-                const added = withCommand(rules, RulePlace.Ask, adding, CommandMatch.Prefix)
-                if (added !== null && 'problem' in added) return setAddProblem(added.problem)
-                if (added !== null) model.change({ commands: added.commands })
-                setAdding(null)
-                setAddProblem(null)
-              }}
-            >
-              <Field
-                autoFocus
-                value={adding}
-                onChange={(event) => setAdding(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') setAdding(null)
-                }}
-                placeholder="How the command starts; it asks you first"
-                aria-label="A command"
-                className={r.addField}
-              />
-              {addProblem !== null && (
-                <Problem as="span" size="small">
-                  {addProblem}
-                </Problem>
-              )}
-            </form>
-          )}
         </List>
+        {adding && look !== 'b' && <CommandComposer rules={rules} onAdd={commandAdded} onCancel={() => setAdding(false)} />}
       </Section>
       <Section
         title="Outside the sandbox"
@@ -386,18 +279,18 @@ export function Rules({ rules: model }: BodyProps) {
           <Row
             name="Full access"
             tip="These commands run outside the sandbox, as if you ran them: with all of this Mac and the network. However they’re started, npx vite as vite."
-            line={`${rules.sandbox.commands.length} commands`}
+            line={countOf('commands', rules.sandbox.commands)}
             control={
               <Quiet onClick={() => setOpen(open === 'commands' ? null : 'commands')}>{open === 'commands' ? 'Hide' : 'Show'}</Quiet>
             }
             {...(open === 'commands' && look !== 'b'
               ? {
                   under: (
-                    <Tokens
-                      groups={commandGroups(rules.sandbox.commands)}
+                    <SandboxList
+                      list="commands"
+                      values={rules.sandbox.commands}
+                      onAdd={(value) => sandboxAdd('commands', value)}
                       onRemove={(value) => sandboxRemove('commands', value)}
-                      onAdd={(typed) => sandboxAdd('commands', typed)}
-                      add="Add a command, as it starts"
                     />
                   ),
                 }
@@ -406,16 +299,16 @@ export function Rules({ rules: model }: BodyProps) {
           <Row
             name="Sites without asking"
             tip="Agents reach these from the sandbox without asking. Any other site asks first."
-            line={`${rules.sandbox.hosts.length} sites`}
+            line={countOf('hosts', rules.sandbox.hosts)}
             control={<Quiet onClick={() => setOpen(open === 'hosts' ? null : 'hosts')}>{open === 'hosts' ? 'Hide' : 'Show'}</Quiet>}
             {...(open === 'hosts' && look !== 'b'
               ? {
                   under: (
-                    <Tokens
-                      groups={hostGroups(rules.sandbox.hosts)}
+                    <SandboxList
+                      list="hosts"
+                      values={rules.sandbox.hosts}
+                      onAdd={(value) => sandboxAdd('hosts', value)}
                       onRemove={(value) => sandboxRemove('hosts', value)}
-                      onAdd={(typed) => sandboxAdd('hosts', typed)}
-                      add="Add a site, such as registry.npmjs.org"
                     />
                   ),
                 }
