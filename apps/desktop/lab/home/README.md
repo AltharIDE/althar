@@ -15,7 +15,8 @@ In Althar it's kept as the run **Home lab**.
 
 ## The bar along the bottom
 
-- **0** is today's home, **A** the baseline, **E** the next step from it, **B–D** the takes on it.
+- **0** is today's home, **A** the baseline, **E** the next step from it with **F–K** what could stand over its
+  composer, **B–D** the takes on A.
 - **Q** empties what needs you (the home at rest), **N** narrows the window to the app's narrowest, **T** turns it dark.
 - The address picks too, for a screenshot: `?d=c&quiet=1&dark=1`, `&to=/projects/p_althar` for any place in the window,
   `&shot=1` to stop motion.
@@ -38,6 +39,11 @@ task moves it into a project, and Clear throws it away now.
   The composer's lower row says where what's asked goes before who answers it: **No project**, a chat on This Mac that
   clears itself after a week, or a project, where it starts as a task there (the side says so, and it leaves This
   Mac's chats). The chats stay beside the projects, as A's.
+- **F–K**, over E's composer, which stays where it is so only what's over it changes: **F** a greeting by the time of
+  day; **G** Althar's mark; **H** the mark printed as the launch sets it, coming up dot by dot in its breathing halo;
+  **I** the mark and the greeting on one line; **J** "Ask Althar to …", its end changing every few seconds and
+  offered to the composer as its suggestion, for Tab to take; **K** the mark, its cobalt point breathing while agents
+  are at work, and how many.
 - **B · Noticed**: This Mac speaks first. Before you ask, Althar has looked around and says what it found, each with
   the one figure that matters: the disk 95% full and the 75 GB of it that can go (drawn as the disk), a lab still
   holding port 6196 and which task started it, Spotlight at 212% on the worktrees. Your replies wait under each as

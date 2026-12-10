@@ -115,7 +115,7 @@ function Bar() {
       <span className={s.rule} />
       {round('Next', 'next')}
       <span className={s.rule} />
-      {round('Takes on A', 'takes')}
+      {round('Takes', 'takes')}
       <span className={s.gap} />
       <button type="button" aria-pressed={quiet} onClick={() => setQuiet(!quiet)}>
         <kbd>Q</kbd> Quiet

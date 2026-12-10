@@ -21,8 +21,10 @@
 /* The composer's middle at the page's, a touch above it, as the eye has it */
 .middle {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  flex-direction: column;
+  gap: 26px;
+  align-items: center;
+  justify-content: flex-end;
   min-height: calc(46% + 38px);
   padding: 0 40px;
 }
@@ -30,10 +32,9 @@
   width: 100%;
   max-width: 680px;
 }
+/* The kit's own edge, lifted a little more: one ring, not two. */
 .composer {
-  box-shadow:
-    0 0 0 1px var(--line-2),
-    var(--lift-2);
+  box-shadow: var(--lift-2);
 }
 .below {
   position: relative;

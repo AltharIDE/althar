@@ -220,10 +220,9 @@
 .ask {
   margin-top: -18px;
 }
+/* The kit's own edge, lifted a little more: one ring, not two. */
 .composer {
-  box-shadow:
-    0 0 0 1px var(--line-2),
-    var(--lift-2);
+  box-shadow: var(--lift-2);
 }
 
 /* An open chat fills the middle, as A's */

@@ -1,0 +1,108 @@
+/* Over E's composer: a greeting, the mark, the mark printed, the two together, or what to ask. */
+.greeting,
+.hello,
+.examples {
+  margin: 0;
+  font: 560 30px/1.2 var(--font-display);
+  letter-spacing: -0.025em;
+  text-align: center;
+  color: var(--t-1);
+  text-wrap: balance;
+}
+
+.mark {
+  color: var(--t-1);
+}
+
+/* The mark as the launch prints it, in the first screen's halo of fine dots, breathing */
+.printed {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 220px;
+  height: 150px;
+  margin-bottom: -10px;
+}
+.halo {
+  position: absolute;
+  inset: -40px -80px;
+  background-image: radial-gradient(circle, var(--t-1) 0.75px, transparent 1.25px);
+  background-size: 9px 9px;
+  opacity: 0.16;
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 0%, rgb(0 0 0 / 0.35) 45%, transparent 100%);
+  pointer-events: none;
+  animation: halo 9s ease-in-out infinite alternate;
+}
+@keyframes halo {
+  to {
+    opacity: 0.1;
+    transform: scale(1.02);
+  }
+}
+
+/* The mark and the greeting, one line */
+.hello {
+  display: inline-flex;
+  gap: 14px;
+  align-items: center;
+}
+
+/* What to ask, the end changing every few seconds */
+.ask {
+  color: var(--t-3);
+}
+.example {
+  display: inline-block;
+  animation: next 520ms var(--ease-out);
+}
+@keyframes next {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(10px);
+  }
+}
+
+/* The mark, its point breathing while agents work, and how many */
+.pulse {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+}
+.live {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.glow {
+  position: absolute;
+  top: 60%;
+  left: 50%;
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in oklab, var(--live) 55%, transparent) 0%, transparent 68%);
+  animation: breathe 2.8s ease-in-out infinite alternate;
+}
+@keyframes breathe {
+  from {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+.live .mark {
+  position: relative;
+}
+.working {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--t-2);
+}

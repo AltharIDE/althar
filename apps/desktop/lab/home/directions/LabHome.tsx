@@ -27,6 +27,18 @@ export function LabHome({
       return <Answers props={props} />
     case 'e':
       return <Centred props={props} />
+    case 'f':
+      return <Centred props={props} above="greeting" />
+    case 'g':
+      return <Centred props={props} above="mark" />
+    case 'h':
+      return <Centred props={props} above="printed" />
+    case 'i':
+      return <Centred props={props} above="hello" />
+    case 'j':
+      return <Centred props={props} above="examples" />
+    case 'k':
+      return <Centred props={props} above="pulse" />
     default:
       return <Real {...props} />
   }
