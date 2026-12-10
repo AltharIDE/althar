@@ -210,10 +210,13 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
     adding: waiting > 0,
     error,
     setTarget: (repositoryId, target) => change(repositoryId, { target }),
-    /* oxlint-disable althar/press-at-once -- Not instant yet: the repository changes once the runtime has it and they are read again. */
-    leaveOut: (repositoryId) => doing(() => client.leaveOutRepository({ projectId, repositoryId })),
+    leaveOut: (repositoryId) => {
+      // Gone at once; they are read again either way, so one the runtime kept comes back, saying why.
+      cache.setQueryData<ReadonlyArray<ProjectRepository>>(key, (now) => now?.filter((repository) => repository.id !== repositoryId))
+      return doing(() => client.leaveOutRepository({ projectId, repositoryId }))
+    },
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: the remote is added once the runtime has it and they are read again.
     addParentRemote: (repositoryId) => doing(() => client.addParentRemote({ projectId, repositoryId })),
-    /* oxlint-enable althar/press-at-once */
     // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once; each repository in it shows coming as it is read.
     add: async () => addGranted(await host.pickFolder('project')),
     // oxlint-disable-next-line althar/press-at-once -- What was dropped is a folder only once the main process grants it; each repository in it shows coming as it is read.

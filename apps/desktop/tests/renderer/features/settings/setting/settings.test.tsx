@@ -39,7 +39,7 @@ import {
   skillCard,
   withoutOpenCode,
 } from '../../../../fixtures'
-import { servicesFor, withServices } from '../../../../render'
+import { infoOf, servicesFor, withServices } from '../../../../render'
 
 /*
  * Althar's settings: the quick settings, from the gear at the end of the
@@ -419,7 +419,7 @@ describe('the Settings tab', () => {
     expect(screen.getByRole('heading', { name: 'Instructions', level: 1 })).toBeTruthy()
     const field = await screen.findByRole('textbox', { name: 'Instructions' })
     expect(screen.getByRole('heading', { name: 'For every project', level: 2 })).toBeTruthy()
-    expect(screen.getByText(/reviewers don’t/)).toBeTruthy()
+    expect(await infoOf(screen, 'About for every project')).toMatch(/reviewers don’t/)
     await userEvent.type(field, 'Write in British English.')
     await toSection('Skills')
     await toSection('Instructions')
@@ -1912,9 +1912,8 @@ describe('the Settings tab', () => {
     const page = screen.getByRole('main')
     const line = await within(page).findByRole('switch', { name: 'Let the command line reach Althar' })
     expect(line.getAttribute('aria-checked')).toBe('true')
-    expect(
-      within(page).getByText('So can anything else running as you, agents too. None of it can speak for you or let a device in.'),
-    ).toBeTruthy()
+    expect(within(page).getByText('So can anything else running as you, agents too.')).toBeTruthy()
+    expect(await infoOf(within(page), 'Let the command line reach Althar')).toBe('None of it can speak for you or let a device in.')
     await userEvent.click(line)
     expect(host.setPreference).toHaveBeenLastCalledWith('commandLine', false)
     await waitFor(() => expect(line.getAttribute('aria-checked')).toBe('false'))

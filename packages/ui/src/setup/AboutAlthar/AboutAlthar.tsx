@@ -166,17 +166,21 @@ export interface HelpImproveProps {
   text?: Partial<HelpImproveText>
 }
 
-/** Whether Althar sends anonymous usage data and crash reports: a switch each, side by side, under the one line on what they send. */
+/** Whether Althar sends anonymous usage data and crash reports: a switch each, side by side, with the one line on what they send under them. */
 export function HelpImprove({ usage, onUsage, crashes, onCrashes, doNotTrack = false, text }: HelpImproveProps) {
   const t = { ...helpImproveText, ...text }
   const id = useId()
   const note = `${id}-n`
   return (
-    <SettingGroup title={t.title} note={<span id={note}>{doNotTrack ? t.doNotTrack : t.note}</span>}>
+    <SettingGroup title={t.title}>
       <div className={s.pair}>
         <Pair title={t.usage} on={usage && !doNotTrack} onChange={onUsage} disabled={doNotTrack} note={note} />
         <Pair title={t.crashes} on={crashes && !doNotTrack} onChange={onCrashes} disabled={doNotTrack} note={note} />
       </div>
+      {/* The one line on what both send, which each switch is described by: always in sight, never under an ⓘ. */}
+      <p id={note} className={s.pairNote}>
+        {doNotTrack ? t.doNotTrack : t.note}
+      </p>
     </SettingGroup>
   )
 }

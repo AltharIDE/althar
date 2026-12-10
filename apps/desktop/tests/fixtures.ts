@@ -1221,6 +1221,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
     getOlderSettled: vi.fn(async () => []),
+    // A project made in the spring, with nothing merged yet.
+    getProjectPulse: vi.fn(async () => ({ since: '2026-03-02T09:00:00.000Z', days: [] })),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),
     listEditors: vi.fn(async () => [

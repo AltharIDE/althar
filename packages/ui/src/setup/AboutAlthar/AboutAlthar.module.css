@@ -85,6 +85,14 @@
   gap: 10px;
 }
 
+.pairNote {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--t-3);
+}
+
 .one {
   display: flex;
   flex: 1 1 200px;

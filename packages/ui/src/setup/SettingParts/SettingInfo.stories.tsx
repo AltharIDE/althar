@@ -19,7 +19,7 @@ export const Default: Story = {
     const c = within(canvasElement)
     await userEvent.tab()
     await expect(c.getByRole('button', { name: 'More about this' })).toHaveFocus()
-    await expect(cutNote('Short. And the rest.')).toEqual({ line: 'Short', more: 'And the rest.' })
+    await expect(cutNote('Short. And the rest.')).toEqual({ line: 'Short.', more: 'And the rest.' })
   },
 }
 

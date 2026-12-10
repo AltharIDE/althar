@@ -54,11 +54,11 @@ const projectAt = (section: string) => {
 
 describe('a window on another computer’s home', () => {
   it.each([
-    ['general', 'Name'],
+    ['general', 'Where it lives'],
     ['tasks', 'New tasks start in'],
     ['rules', 'Rules'],
     ['code', 'Repositories'],
-    ['running', 'What it runs'],
+    ['running', 'What Run starts'],
     ['notes', 'Notes'],
   ])('shows and changes the project’s %s on the home, as this computer’s window does', async (section, shown) => {
     projectAt(section)
@@ -100,7 +100,9 @@ describe('a window on another computer’s home', () => {
 
   it('names the home, not this Mac, where the project’s repositories are', async () => {
     projectAt('code')
-    expect(await screen.findByText('On runner-1')).toBeTruthy()
+    // The repositories here are listed as on the home, never on this Mac.
+    expect(await screen.findByRole('list', { name: 'On runner-1' })).toBeTruthy()
+    expect(screen.queryByRole('list', { name: /this Mac/ })).toBeNull()
     expect(screen.queryByText(/On this Mac/)).toBeNull()
   })
 

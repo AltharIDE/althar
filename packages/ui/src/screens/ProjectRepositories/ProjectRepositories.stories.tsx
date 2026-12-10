@@ -2,9 +2,9 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fireEvent, fn, userEvent, within } from 'storybook/test'
 
-import { device } from '../../foundations/device'
 import { CLONE_HOSTS, CLONE_REPOSITORIES, MAP_HALYARD, MAP_HOSTS, MAP_KESTREL } from '../../fixtures/setup/setup'
 import { RepositoryClone } from '../../setup/RepositoryClone/RepositoryClone'
+import { InSettingsPage } from '../../setup/SettingParts/inSettingsPage'
 import type { MapRepository, ReadingFolder } from '../../setup/RepositoryMap/RepositoryMap'
 import { States } from '../../storybook/States'
 import { ProjectRepositories } from './ProjectRepositories'
@@ -13,23 +13,20 @@ const meta = {
   title: 'Screens/ProjectRepositories',
   component: ProjectRepositories,
   parameters: { layout: 'fullscreen' },
-  // On a section's sheet, at the width a project's settings give it.
+  // On a settings page's canvas, at the width a project's settings give a section.
   decorators: [
     (Story) => (
-      <div style={{ background: 'var(--n-2)', padding: '24px 48px 72px', minHeight: '100vh' }}>
-        <div style={{ maxWidth: 980, padding: '18px 22px', borderRadius: 12, background: 'var(--n-1)' }}>{Story()}</div>
-      </div>
+      <InSettingsPage.Provider value>
+        <div style={{ background: 'var(--n-2)', padding: '24px 48px 72px', minHeight: '100vh' }}>
+          <div style={{ maxWidth: 760 }}>{Story()}</div>
+        </div>
+      </InSettingsPage.Provider>
     ),
   ],
   args: {
-    project: 'Kestrel',
     repositories: MAP_KESTREL,
     hosts: MAP_HOSTS,
-    worktrees: '~/Althar/kestrel',
-    onTowardChange: fn(),
-    onTowardCreate: fn(),
-    onTargetChange: fn(),
-    onLeaveOut: fn(),
+    note: 'Where each is on this Mac, and the host its work goes to. Tasks work in their own worktrees, never in yours.',
     onOpen: fn(),
     onConnect: fn(),
     onAdd: fn(),
@@ -43,18 +40,18 @@ type Story = StoryObj<typeof meta>
 /** The repositories themselves, which take the drops. */
 const regionOf = (canvasElement: HTMLElement) => within(canvasElement).getByRole('region', { name: 'Repositories' })
 
-/** Kestrel's three: where each is on this computer, and where its work goes. */
+/** Kestrel's three: where each is on this computer, and where its work goes; a card opens the repository's own page. */
 export const Default: Story = {
-  play: async ({ canvasElement }) => {
+  play: async ({ args, canvasElement }) => {
     const page = within(canvasElement)
     await expect(page.getByRole('heading', { level: 2, name: 'Repositories' })).toBeVisible()
-    // The map says what it is: no line under the title, its columns named in plain words.
-    await expect(page.getByRole('heading', { level: 3, name: `On ${device.this}` })).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: /^kestrel-infra/ }))
+    await expect(args.onOpen).toHaveBeenCalledWith('infra')
   },
 }
 
 /** Halyard's one, a fork. */
-export const OneFork: Story = { args: { project: 'Halyard', repositories: MAP_HALYARD, worktrees: '~/Althar/halyard' } }
+export const OneFork: Story = { args: { repositories: MAP_HALYARD } }
 
 /** A folder picked, being read: the button says it is busy, and the folder waits on the left. */
 export const Adding: Story = {
@@ -65,7 +62,7 @@ export const Adding: Story = {
   },
 }
 
-/** Cloning one it doesn't have yet: chosen from your repositories on GitHub, or a URL pasted, over the map. */
+/** Cloning one it doesn't have yet: chosen from your repositories on GitHub, or a URL pasted, under the map. */
 export const Cloning: Story = {
   args: {
     cloning: (
@@ -87,7 +84,7 @@ export const Cloning: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
     await expect(page.getByRole('region', { name: 'Clone a repository' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Clone a repository' })).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('button', { name: 'Clone', expanded: true })).toBeVisible()
   },
 }
 
@@ -149,7 +146,7 @@ export const CloningShort: Story = {
   },
 }
 
-/** All of it, to try: Clone a repository opens the panel, a row chosen says where it lands, Clone folds it away and the clone settles onto the map, then joins. */
+/** All of it, to try: Clone opens the panel, a row chosen says where it lands, Clone folds it away and the clone settles onto the map, then joins. */
 function Live(args: Parameters<typeof ProjectRepositories>[0]) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -173,15 +170,7 @@ function Live(args: Parameters<typeof ProjectRepositories>[0]) {
       setReading([])
       setRepositories((now) => [
         ...now,
-        {
-          id: one.id,
-          name: one.name,
-          where: at,
-          branch: 'main',
-          toward: { branch: 'main', defaultBranch: 'main', branches: ['main'] },
-          tasks: 0,
-          remote: { host: 'github', path: `${one.owner}/${one.name}` },
-        },
+        { id: one.id, name: one.name, where: at, remote: { host: 'github', path: `${one.owner}/${one.name}` } },
       ])
     }, 2200)
   }
@@ -227,7 +216,7 @@ export const ClonedJoining: Story = {
 
 export const StartingAClone: Story = {
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Clone a repository' }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Clone' }))
     await expect(args.onClone).toHaveBeenCalledOnce()
   },
 }
@@ -251,7 +240,7 @@ export const DroppingAFolder: Story = {
     await fireEvent.dragOver(root, { dataTransfer })
     await fireEvent.drop(root, { dataTransfer })
     await expect(args.onDrop).toHaveBeenCalledWith([folder])
-    await expect(page.getByText('or drop a folder here')).toBeVisible()
+    await expect(page.queryByText('Let go to add it')).toBeNull()
   },
 }
 
@@ -261,10 +250,10 @@ export const DraggingSomethingElse: Story = {
     const page = within(canvasElement)
     const root = regionOf(canvasElement)
     await fireEvent.dragEnter(root, { dataTransfer: { types: ['text/plain'], files: [] } })
-    await expect(page.getByText('or drop a folder here')).toBeVisible()
+    await expect(page.queryByText('Let go to add it')).toBeNull()
     await fireEvent.dragEnter(root, { dataTransfer: { types: ['Files'], files: [] } })
     await fireEvent.dragLeave(root, { dataTransfer: { types: ['Files'], files: [] } })
-    await expect(page.getByText('or drop a folder here')).toBeVisible()
+    await expect(page.queryByText('Let go to add it')).toBeNull()
     await fireEvent.drop(root, { dataTransfer: { types: ['Files'], files: [] } })
     await expect(args.onDrop).not.toHaveBeenCalled()
   },
@@ -278,13 +267,13 @@ export const NoAdding: Story = {
   },
 }
 
-/** None: what will be here and how one gets here, in the map's place, under Add a folder. */
+/** None: one line in the map's place on how one gets here, under Add a folder. */
 export const NoneYet: Story = {
-  args: { repositories: [], worktrees: undefined },
+  args: { repositories: [] },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
-    await expect(page.getByRole('heading', { level: 3, name: 'No repositories yet' })).toBeVisible()
-    await expect(page.queryByRole('heading', { name: `On ${device.this}` })).toBeNull()
+    await expect(page.getByText('None yet: clone its repository, or add the folder its code is in')).toBeVisible()
+    await expect(page.queryByRole('list')).toBeNull()
     await expect(page.getByRole('button', { name: 'Add a folder' })).toBeVisible()
   },
 }
@@ -307,6 +296,7 @@ export const AllStates: Story = {
       size="thread"
       cells={[
         { state: 'three repositories', node: <ProjectRepositories {...args} /> },
+        { state: 'cloning', node: <ProjectRepositories {...args} {...CloningShort.args} /> },
         { state: 'one, a fork', node: <ProjectRepositories {...args} {...OneFork.args} /> },
         { state: 'adding', node: <ProjectRepositories {...args} {...Adding.args} /> },
         { state: 'failed', node: <ProjectRepositories {...args} {...Failed.args} /> },

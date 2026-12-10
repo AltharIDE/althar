@@ -37,11 +37,11 @@ export function SettingInfo({ children, text }: SettingInfoProps) {
  * A note cut for a row: its first sentence, where that is short, as the line under the name, and the rest for the ⓘ;
  * a long first sentence goes whole under the ⓘ. What isn't plain text is kept as the line.
  */
-export const cutNote = (note: ReactNode, short = 64): { readonly line: ReactNode; readonly more: ReactNode } => {
+export const cutNote = (note: ReactNode, short = 80): { readonly line: ReactNode; readonly more: ReactNode } => {
   if (typeof note !== 'string') return { line: note, more: null }
   const found = /^(.+?[.!?])\s+(\S.*)$/su.exec(note)
   const first = found?.[1] ?? note
   const rest = found?.[2] ?? null
   if (first.length > short) return { line: null, more: note }
-  return { line: first.replace(/\.$/u, ''), more: rest }
+  return { line: first, more: rest }
 }

@@ -31,6 +31,8 @@ export const keys = {
   rules: (projectId: string) => ['rules', projectId] as const,
   /** A project's notes, as its coordinator keeps them. */
   notes: (projectId: string) => ['notes', projectId] as const,
+  /** A project's merged work by day, for the head of its settings: read again as a card changes, while it shows. */
+  pulse: (projectId: string) => ['pulse', projectId] as const,
   /** The person's instructions: every project's, then the project's where one is named. */
   instructions: (projectId: string | null) => ['instructions', projectId] as const,
   vocabulary: (projectId: string) => ['vocabulary', projectId] as const,
@@ -177,6 +179,7 @@ export const reads = (client: Client) => ({
     queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
   rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
   notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
+  pulse: (projectId: string) => queryOptions({ queryKey: keys.pulse(projectId), queryFn: () => client.getProjectPulse({ projectId }) }),
   instructions: (projectId: string | null) =>
     queryOptions({
       queryKey: keys.instructions(projectId),
