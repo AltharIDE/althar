@@ -2426,8 +2426,9 @@ export class Runs extends Context.Service<
             (Option.isSome(yield* limits.outAccount(running.value.accountId)) ||
               (yield* limits.pausedAccount(running.value.accountId)) ||
               (yield* isAgentOff(running.value.agentId)))
+          const picked = yield* stillOpen(accountId)
           const elsewhere = (session: { readonly agentId: string; readonly accountId: string }) =>
-            session.agentId !== step.agentId || (accountId !== undefined && session.accountId !== accountId)
+            session.agentId !== step.agentId || (picked !== undefined && session.accountId !== picked)
           if (Option.isSome(running) && (spent || elsewhere(running.value))) yield* Effect.ignore(sessions.stop(threadId))
           const onIt = Option.filter(running, (session) => !spent && !elsewhere(session))
           // A new round, as any new step: its account nearly out for the model, it starts afresh on another of the agent's with room.
@@ -2442,7 +2443,7 @@ export class Runs extends Context.Service<
           const kept = Option.isSome(onIt) && Option.isNone(roomier) && (yield* onModel(threadId, onIt.value.sessionId, step.model))
           if (Option.isSome(onIt) && Option.isNone(roomier) && !kept) yield* Effect.ignore(sessions.stop(threadId))
           const live = kept ? onIt : Option.none()
-          const on = accountId ?? Option.getOrUndefined(Option.map(roomier, (moved) => moved.accountId))
+          const on = picked ?? Option.getOrUndefined(Option.map(roomier, (moved) => moved.accountId))
           const sessionId = Option.isSome(live)
             ? live.value.sessionId
             : yield* sessions.start({
@@ -2628,6 +2629,12 @@ export class Runs extends Context.Service<
           return now?.model === model
         })
 
+      /** An account picked for a step, unless it was paused since: then none is picked, and `pick` says where it goes. */
+      const stillOpen = (accountId: string | undefined) =>
+        accountId === undefined
+          ? Effect.succeed(undefined)
+          : Effect.map(limits.pausedAccount(accountId), (paused) => (paused ? undefined : accountId))
+
       /** The lead's session: the one running, or the plan's lead (or another the person picked, on the account they picked) started. */
       const leadOn = (
         run: RunRow,
@@ -2659,7 +2666,8 @@ export class Runs extends Context.Service<
             planModel !== null && Option.isSome(live) && !spent && (yield* modelOf(live.value.sessionId)) === planModel
               ? yield* lighterModel(run, live.value.agentId, planModel)
               : undefined
-          const nextAccountId = accountId ?? moved?.accountId
+          const picked = yield* stillOpen(accountId)
+          const nextAccountId = picked ?? moved?.accountId
           const nextModel = moved?.model ?? model
           if (
             Option.isSome(live) &&
@@ -2702,7 +2710,7 @@ export class Runs extends Context.Service<
           const planned = agentId === undefined && instead === undefined
           const chosen = instead !== undefined ? instead.model : planned ? (implement?.model ?? null) : (model ?? null)
           const thinks = planned ? (implement?.effort ?? null) : (effort ?? null)
-          const chosenAccount = accountId ?? instead?.accountId
+          const chosenAccount = picked ?? instead?.accountId
           // Nearly out, the lead's next step moves to a lighter model of its agent, and the thread says why (README 7).
           const auto = planned ? yield* lighterModel(run, wanted, chosen) : undefined
           const startingAccountId = chosenAccount ?? auto?.accountId

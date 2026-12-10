@@ -320,6 +320,8 @@ export class Limits extends Context.Service<
     out(agentId: string, projectId?: string): Effect.Effect<Option.Option<Out>, Failure>
     /** Whether the project moves work on to the agent's next account when one runs out: the person's to turn on (ADR-012). */
     rotates(projectId: string): Effect.Effect<boolean, Failure>
+    /** The account a project that stays on the agent's first account would stay on, paused or not. */
+    first(agentId: string, projectId: string): Effect.Effect<Option.Option<Account>, Failure>
     /** Whether the person paused the account: no new work goes to it, and a lead on it moves on once its turn is over. */
     pausedAccount(accountId: string): Effect.Effect<boolean, SqlError.SqlError>
     /** Whether an account is out now, and until when. */
@@ -473,20 +475,29 @@ export class Limits extends Context.Service<
       const facts = yield* ModelFacts
       const installs = yield* Installs
 
-      /**
-       * The agent's accounts the project allows, in the person's order: every one, unless its rules name some, and never one the
-       * person paused (DEV-327), in any project. The one place a paused account is left out, for every strategy: where the
-       * project stays on the first account, the next one allowed counts as the first.
-       */
-      const allowed = (agentId: string, projectId?: string) =>
+      /** Of these accounts of the agent's, those the project allows: every one, unless its rules name some of them. */
+      const narrowed = (agentId: string, list: ReadonlyArray<Account>, projectId?: string) =>
         Effect.gen(function* () {
-          const list = (yield* accounts.of(agentId)).filter((account) => !account.paused)
           if (projectId === undefined) return list
           const only = accountsOf((yield* policies.current(projectId as ProjectId)).rules).only?.[agentId]
           const kept = only === undefined ? list : list.filter((account) => only.includes(account.id))
           // A project left with none of an agent's accounts, as when the one it named was removed, has all of them back.
           return kept.length === 0 ? list : kept
         })
+
+      /**
+       * The agent's accounts the project allows, in the person's order, and never one the person paused (DEV-327), in any
+       * project. The one place a paused account is left out, for every strategy: where the project stays on the first account,
+       * the next one allowed counts as the first.
+       */
+      const allowed = (agentId: string, projectId?: string) =>
+        Effect.flatMap(accounts.of(agentId), (list) =>
+          narrowed(
+            agentId,
+            list.filter((account) => !account.paused),
+            projectId,
+          ),
+        )
 
       const outOf = (account: Account) =>
         Effect.gen(function* () {
@@ -1033,6 +1044,10 @@ export class Limits extends Context.Service<
             Effect.catchTag('NotFound', () => Effect.succeed(Option.none<Room>())),
           ),
         rotates: (projectId) => Effect.map(policies.current(projectId as ProjectId), ({ rules }) => accountsOf(rules).rotate),
+        first: (agentId, projectId) =>
+          Effect.flatMap(accounts.of(agentId), (list) =>
+            Effect.map(narrowed(agentId, list, projectId), (all) => Option.fromNullishOr(all[0])),
+          ),
         pausedAccount: (accountId) =>
           accounts.get(accountId).pipe(
             Effect.map((account) => account.paused),

@@ -47,7 +47,7 @@ import { Models } from '../../agents/models/models'
 import { type Account, Accounts } from '../../agents/accounts/accounts'
 import type { PlanUsage } from '../../agents/accounts/planUsage'
 import type { Sessions } from '../../sessions/sessions'
-import { turnAgentOff } from '../../sessions/turningOff'
+import { pauseAccount, turnAgentOff } from '../../sessions/turningOff'
 import { notesOf } from '../../store/threads/notes'
 import { instructionsOf } from '../../policy/instructions'
 import type { Permissions } from '../../policy/permissions/permissions'
@@ -853,12 +853,22 @@ export class SettingsTools extends Context.Service<
               if (paused !== undefined) {
                 const accounts = yield* Accounts
                 const every = (yield* Effect.forEach(catalog, (agent) => accounts.of(agent.agentId))).flat()
-                for (const key of paused)
-                  if (!every.some((one) => keyOfAccount(one) === key))
+                // Only the names added or taken off the list change anything, so a name two accounts share is left as it is
+                // until a change is asked of it, which is refused rather than made of both.
+                const was = new Set(every.filter((one) => one.paused).map(keyOfAccount))
+                const changed = [...paused.filter((key) => !was.has(key)), ...[...was].filter((key) => !paused.includes(key))]
+                const named = changed.map((key) => ({ key, matches: every.filter((one) => keyOfAccount(one) === key) }))
+                for (const { key, matches } of named) {
+                  if (matches.length === 0)
                     return yield* new ToolRefused({
                       message: `Althar has no account ${key}. Name each as "agent id/account name": ${every.map(keyOfAccount).join(', ')}.`,
                     })
-                for (const one of every) if (one.paused !== paused.includes(keyOfAccount(one))) yield* accounts.pause(one.id, !one.paused)
+                  if (matches.length > 1)
+                    return yield* new ToolRefused({
+                      message: `${matches.length} accounts are called ${key}. The person renames one, or pauses it from its menu, in Settings › Agents.`,
+                    })
+                }
+                for (const { key, matches } of named) for (const one of matches) yield* pauseAccount(one.id, paused.includes(key))
               }
               for (const [agentId, off] of Object.entries(
                 (change['turnedOff'] as Record<string, ReadonlyArray<string>> | undefined) ?? {},

@@ -172,8 +172,10 @@ describe('an account paused', () => {
     const { client } = fakeClient({ status: vi.fn(async () => withTwo) })
     const answer = later()
     vi.mocked(client.pauseAccount).mockReturnValue(answer.promise)
-    const { result } = render(() => useStart(), client)
+    const { result } = render(() => ({ ...useStart(), models: useModels() }), client)
     await waitFor(() => expect(result.current.status).not.toBeNull())
+    await waitFor(() => expect(result.current.models).not.toBeNull())
+    const read = vi.mocked(client.getModels).mock.calls.length
     act(() => void result.current.pauseAccount('acc_work', true))
     expect(pausedOf(result.current.status)).toEqual([
       ['acc_claude', false],
@@ -181,6 +183,8 @@ describe('an account paused', () => {
     ])
     expect(client.pauseAccount).toHaveBeenCalledWith({ accountId: 'acc_work', paused: true })
     await act(async () => answer.resolve())
+    // Kept, the models are read again: they say which agents have every account paused.
+    await waitFor(() => expect(vi.mocked(client.getModels).mock.calls.length).toBeGreaterThan(read))
   })
 
   it('comes back as the runtime has it, saying why, where it wasn’t paused', async () => {

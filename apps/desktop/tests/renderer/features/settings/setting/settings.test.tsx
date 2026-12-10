@@ -37,6 +37,7 @@ import {
   project,
   models,
   skillCard,
+  status,
   withoutOpenCode,
 } from '../../../../fixtures'
 import { servicesFor, withServices } from '../../../../render'
@@ -477,6 +478,21 @@ describe('the Settings tab', () => {
     // Beside its name, who makes it and its version.
     expect(screen.getByRole('heading', { name: 'Codex', level: 2 })).toBeTruthy()
     expect(screen.getByText('OpenAI · 0.159.3')).toBeTruthy()
+  })
+
+  it('asks for no sign-in to an account the person paused, its tab with no dot', async () => {
+    const { client } = fakeClient({
+      status: vi.fn(async () => ({
+        ...status,
+        agents: status.agents.map((agent) => ({
+          ...agent,
+          accounts: agent.accounts.map((account) => (account.signIn === 'signed_out' ? { ...account, paused: true } : account)),
+        })),
+      })),
+    })
+    withServices(<Settings />, client)
+    expect(await screen.findByRole('tab', { name: 'OpenCode' })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: /needs you/ })).toBeNull()
   })
 
   it('switches each agent’s models on and off beside its accounts, named as people know them', async () => {

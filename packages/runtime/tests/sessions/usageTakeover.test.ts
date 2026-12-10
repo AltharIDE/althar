@@ -28,7 +28,7 @@ import { applyRules } from '../../src/workflow/changes/rulesChange'
 import { SignIns } from '../../src/agents/accounts/signIns'
 import { Coordinator } from '../../src/coordinator/coordinator'
 import { suggestedCoordinator } from '../../src/agents/models/coordinatorChoice'
-import { turnAgentOff } from '../../src/sessions/turningOff'
+import { pauseAccount, turnAgentOff } from '../../src/sessions/turningOff'
 import { isBack, type StandIn, standInOf } from '../../src/sessions/standIn'
 import { atReset, fakeAgents, items, later, onTestClock, repository, runtime, turns, until, withWork } from '../support/support'
 
@@ -1168,6 +1168,169 @@ describe('an account the person paused', () => {
         said.find((line) => line.includes('is paused')) ?? '',
         /\(main\) is paused, so .*\(Work\) takes the work as the first account\.$/,
       )
+    }).pipe(Effect.provide(withAgents({}))),
+  )
+
+  const delivered = (threadId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ accountId: string | null; state: string }>`
+        SELECT s.account_id, d.state FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id
+        WHERE d.thread_id = ${threadId} ORDER BY d.requested_at, d.rowid`,
+    )
+  const say = (threadId: string, body: string) =>
+    Effect.gen(function* () {
+      yield* (yield* Sessions).send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId, body })
+    })
+  const paused = (all: ReadonlyArray<string>) => all.filter((line) => line.includes('is paused'))
+
+  const turnUnderWay = holds()
+  it.live('lets the turn under way finish on it when paused during it, and gives what waits to the next account', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask('Take a while [lead:slowly] [lead:finish]')
+      yield* task.start
+      yield* until(delivered(task.threadId), (rows) => rows.some((row) => row.state === 'delivered'))
+      yield* pauseAccount(main!.id, true)
+      yield* say(task.threadId, 'And then this.')
+      // The turn under way goes on where it is.
+      assert.deepStrictEqual(
+        (yield* sessionsOn(task.threadId)).map((one) => one.accountId),
+        [main!.id],
+      )
+      turnUnderWay.open('[lead:slowly]')
+      const turns = yield* until(delivered(task.threadId), (rows) => rows.some((row) => row.accountId === work.id))
+      assert.deepStrictEqual(turns[0], { accountId: main!.id, state: 'completed' })
+      assert.isTrue(turns.slice(1).every((turn) => turn.accountId === work.id))
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { holds: turnUnderWay } }))),
+  )
+
+  it.live('sends a message held for its reset on the next account once it is paused', () => {
+    const back = Date.now() + 3_600_000
+    // The agent is out only while the test says so, so the account it moves to answers.
+    const limit = { out: false }
+    return Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask()
+      const person = (yield* Instance).personId
+      yield* applyRules(task.projectId as ProjectId, { accountStrategy: 'first' }, person)
+      yield* (yield* Policies).setUsageLimit(task.projectId as ProjectId, 'wait', person)
+      yield* task.start
+      yield* ready(task.projectId)
+      limit.out = true
+      yield* say(task.threadId, 'Go on.')
+      yield* until(delivered(task.threadId), (rows) => rows.some((row) => row.state === 'failed'))
+      yield* say(task.threadId, 'And this too.')
+      assert.deepStrictEqual(
+        (yield* sessionsOn(task.threadId)).map((one) => one.accountId),
+        [main!.id],
+      )
+      limit.out = false
+      yield* pauseAccount(main!.id, true)
+      const turns = yield* until(delivered(task.threadId), (rows) =>
+        rows.some((row) => row.accountId === work.id && row.state === 'completed'),
+      )
+      assert.isTrue(turns.some((turn) => turn.accountId === work.id))
+      const [waiting] = yield* (yield* SqlClient.SqlClient)<{ count: number }>`
+        SELECT count(*) AS count FROM user_inputs WHERE thread_id = ${task.threadId} AND state = 'queued'`
+      assert.strictEqual(waiting?.count, 0)
+    }).pipe(
+      Effect.provide(
+        withAgents({
+          // Past its reset by the agent's own clock while the test says it isn't out.
+          'claude-code': { outOfUsage: { until: back }, now: () => (limit.out ? Date.now() : back + 1) },
+        }),
+      ),
+    )
+  })
+
+  it.live('moves a review held for its reset to the next account once its account is paused', () => {
+    const back = Date.now() + 3_600_000
+    const limit = { out: true }
+    return Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('codex')
+      const work = yield* another('codex', 'Work')
+      const task = yield* startTask('Review independently [lead:finish] [review:pass]', 'codex')
+      const person = (yield* Instance).personId
+      yield* applyRules(task.projectId as ProjectId, { accountStrategy: 'first' }, person)
+      yield* (yield* Policies).setUsageLimit(task.projectId as ProjectId, 'wait', person)
+      yield* task.start
+      const sql = yield* SqlClient.SqlClient
+      const held = sql<{ id: string }>`SELECT id FROM node_attempts WHERE state = 'held' AND hold_reason = 'usage_limit'`
+      yield* until(held, (rows) => rows.length > 0)
+      limit.out = false
+      yield* pauseAccount(main!.id, true)
+      yield* ready(task.projectId)
+      const reviews = yield* sql<{ accountId: string | null }>`
+        SELECT s.account_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND t.kind = 'step' ORDER BY s.started_at, s.rowid`
+      assert.deepStrictEqual(
+        reviews.map((one) => one.accountId),
+        [main!.id, work.id],
+      )
+    }).pipe(
+      Effect.provide(
+        withAgents({
+          codex: { outOfUsage: { until: back, message: 'Half read.' }, now: () => (limit.out ? Date.now() : back + 1) },
+        }),
+      ),
+    )
+  })
+
+  it.live('keeps one reviewer across rounds while the agent has an account paused', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('codex')
+      const work = yield* another('codex', 'Work')
+      yield* accounts.pause(main!.id, true)
+      const task = yield* startTask('Review twice [lead:finish] [review:findings]', 'codex')
+      yield* task.start
+      yield* ready(task.projectId)
+      const sql = yield* SqlClient.SqlClient
+      const reviews = yield* sql<{ accountId: string | null }>`
+        SELECT s.account_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND t.kind = 'step'`
+      const rounds = yield* sql<{ id: string }>`
+        SELECT n.id FROM nodes n JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${task.taskId} AND n.node_key = 'review'`
+      assert.isAbove(rounds.length, 1)
+      assert.deepStrictEqual(
+        reviews.map((one) => one.accountId),
+        [work.id],
+      )
+    }).pipe(Effect.provide(withAgents({}))),
+  )
+
+  it.live('says a paused first account was skipped once a thread, and not at all where the project never used it', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const instance = yield* Instance
+      const sessions = yield* Sessions
+      const startAgain = (threadId: string) =>
+        sessions.stop(threadId).pipe(Effect.andThen(sessions.start({ threadId, agentId: 'claude-code' })))
+      const using = (projectId: string, rules: Parameters<typeof applyRules>[1]) =>
+        applyRules(projectId as ProjectId, rules, instance.personId)
+
+      // A project narrowed to Work never used main: main paused changes nothing there, and its thread says nothing.
+      const other = yield* startTask()
+      yield* using(other.projectId, { accountStrategy: 'first', onlyAccounts: { 'claude-code': [work.id] } })
+      const task = yield* startTask()
+      yield* using(task.projectId, { accountStrategy: 'first' })
+      yield* accounts.pause(main!.id, true)
+      yield* sessions.start({ threadId: other.threadId, agentId: 'claude-code' })
+      assert.deepStrictEqual(paused(yield* lines(other.threadId)), [])
+
+      yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
+      yield* until(lines(task.threadId), (all) => paused(all).length > 0)
+      yield* startAgain(task.threadId)
+      assert.lengthOf(paused(yield* lines(task.threadId)), 1)
     }).pipe(Effect.provide(withAgents({}))),
   )
 

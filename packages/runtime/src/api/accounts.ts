@@ -49,7 +49,7 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
           }),
         ),
       // Paused, it takes no new work; a conversation on it finishes its turn and moves on (`Limits`), so nothing is stopped here.
-      PauseAccount: ({ accountId, paused }) => api(accounts.pause(accountId, paused)),
+      PauseAccount: ({ accountId, paused }) => api(accounts.pause(accountId, paused).pipe(Effect.andThen(planUsage.retell))),
       OrderAccounts: ({ agentId, accountIds }) => api(accounts.order(agentId, accountIds)),
       FindAccounts: ({ agentId }) =>
         api(

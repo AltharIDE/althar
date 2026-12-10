@@ -444,14 +444,14 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }
       // Its folder moved: a fresh session there takes up what is said now, handed the work so far. Or its account paused, the
       // turn that was under way ended: what waits goes on another account of the agent's.
-      let leaving: Effect.Effect<void, never, Store> | undefined
+      let handing: Effect.Effect<void, never, Store> | undefined
       if (running.moved && running.handover === 'none' && (yield* hasWork())) {
         running.moved = false
-        leaving = dependencies.handOver(running, 'moved')
-      } else if (running.handover === 'none' && (yield* hasWork())) leaving = yield* dependencies.leavePaused(running)
-      if (leaving !== undefined) {
+        handing = dependencies.handOver(running, 'moved')
+      } else if (running.handover === 'none' && (yield* hasWork())) handing = yield* dependencies.leavePaused(running)
+      if (handing !== undefined) {
         running.handover = 'under_way'
-        yield* Effect.forkIn(run(leaving), sessionsScope)
+        yield* Effect.forkIn(run(handing), sessionsScope)
         return false
       }
       const waiting = yield* sql<{
@@ -1374,7 +1374,15 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const compactWhileIdle = (running: Running) =>
     Effect.gen(function* () {
       if (!(yield* idleDue(running)) || Option.isSome(yield* limits.outAccount(running.account.id))) return false
+      // A paused account takes no new work, a compaction included.
+      if (yield* limits.pausedAccount(running.account.id)) return false
       return yield* deliver(running, true)
+    })
+
+  /** Whether work goes elsewhere from here: its agent turned off, or its account paused. */
+  const leaving = (running: Running) =>
+    Effect.gen(function* () {
+      return (yield* isAgentOff(running.entry.definition.id)) || (yield* limits.pausedAccount(running.account.id))
     })
 
   /** Delivers queued input, one turn at a time, until the session stops. */
@@ -1418,9 +1426,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'usage_limit') {
-          // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work goes.
-          const off = yield* run(isAgentOff(running.entry.definition.id))
-          const out = off ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
+          // Its agent turned off since, or its account paused, it waits for no reset of its: delivery goes on, to the handover to
+          // where its work goes.
+          const out = (yield* run(leaving(running))) ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
           if (Option.isSome(out)) {
             yield* heldForUsage(running, out.value)
             yield* Effect.sleep(
@@ -1487,10 +1495,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             )
           }),
         )
-        const out =
-          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
-            ? Option.none()
-            : yield* run(limits.outAccount(running.account.id))
+        const out = inWorkflow || (yield* run(leaving(running))) ? Option.none() : yield* run(limits.outAccount(running.account.id))
         if (Option.isSome(out)) {
           running.deliveryHeld = 'usage_limit'
           yield* heldForUsage(running, out.value)

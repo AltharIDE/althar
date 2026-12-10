@@ -43,8 +43,11 @@ export const agentsOff = Effect.gen(function* () {
  */
 export const agentsPaused = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
+  // This device's accounts, as `Accounts.of` reads them.
   const rows = yield* sql<{ agentId: string }>`
-    SELECT agent_id FROM agent_accounts WHERE removed_at IS NULL GROUP BY agent_id HAVING min(paused) = 1 ORDER BY agent_id`
+    SELECT agent_id FROM agent_accounts
+    WHERE removed_at IS NULL AND device_id = (SELECT device_id FROM runtime_homes WHERE singleton = 1)
+    GROUP BY agent_id HAVING min(paused) = 1 ORDER BY agent_id`
   return rows.map((row) => row.agentId)
 })
 
@@ -68,7 +71,9 @@ export const isAgentPaused = (agentId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ one: number }>`
-      SELECT 1 AS one FROM agent_accounts WHERE agent_id = ${agentId} AND removed_at IS NULL GROUP BY agent_id HAVING min(paused) = 1`
+      SELECT 1 AS one FROM agent_accounts
+      WHERE agent_id = ${agentId} AND removed_at IS NULL AND device_id = (SELECT device_id FROM runtime_homes WHERE singleton = 1)
+      GROUP BY agent_id HAVING min(paused) = 1`
     return row !== undefined
   })
 

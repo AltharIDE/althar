@@ -195,7 +195,7 @@ export function SettingsPage({
       // The account signed out, else one a provider within it refused (OpenCode Go), else its first.
       const account =
         wanted.accounts.find((one) => one.id === meant) ??
-        wanted.accounts.find((one) => one.signIn === 'signed_out') ??
+        wanted.accounts.find(wantsSignIn) ??
         wanted.accounts.find((one) => one.providers?.some((provider) => provider.refusedAt !== null) === true) ??
         wanted.accounts[0]
       if (account === undefined) accounts.add(wanted.id)
@@ -205,7 +205,7 @@ export function SettingsPage({
   }, [wanted?.id, meant])
   // A section where something waits on the person has a dot: an account to sign in again.
   const yours: Partial<Record<Section, boolean>> = {
-    agents: agents.some((agent) => !off.has(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')),
+    agents: agents.some((agent) => !off.has(agent.id) && agent.accounts.some(wantsSignIn)),
     'code-hosts': connections.list?.connections.some((connection) => connection.state === 'reauth_required') === true,
   }
   const open = sectionText[section]
@@ -416,6 +416,9 @@ function CodeHostsSection({ model }: { model: ConnectionsModel }) {
 
 /* ---- the agents ------------------------------------------------------------------- */
 
+/** An account the person is asked to sign in to: signed out, and not one they paused. */
+const wantsSignIn = (account: AgentStatus['accounts'][number]) => account.signIn === 'signed_out' && account.paused !== true
+
 /** An agent as a tab: a dot on one with an account signed out, unless the person turned it off, which its tab says. */
 const tabOf = (agent: AgentStatus, off: boolean): AgentTab => {
   const brand = brandOf(agent.id)
@@ -426,7 +429,7 @@ const tabOf = (agent: AgentStatus, off: boolean): AgentTab => {
     ...(brand === undefined ? {} : { brand }),
     ...(line === undefined ? {} : { line }),
     ...(off ? { off: true } : {}),
-    ...(!off && agent.accounts.some((account) => account.signIn === 'signed_out') ? { yours: true } : {}),
+    ...(!off && agent.accounts.some(wantsSignIn) ? { yours: true } : {}),
     // Not on this computer: its tab quieter, after those that are.
     ...(agent.installed || agent.id === 'copilot-direct' ? {} : { away: true }),
   }
@@ -465,7 +468,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
     agents.find((agent) => agent.id === agentId) ??
     agents.find((agent) => agent.id === accounts.signingIn?.agentId) ??
     agents.find((agent) => agent.id === asked) ??
-    agents.find((agent) => !isOff(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')) ??
+    agents.find((agent) => !isOff(agent.id) && agent.accounts.some(wantsSignIn)) ??
     agents[0]
   if (chosen === undefined)
     return (

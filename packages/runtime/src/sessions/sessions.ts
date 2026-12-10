@@ -1706,25 +1706,37 @@ export class Sessions extends Context.Service<
         )
 
       /**
-       * A project that stays on its agent's first account starts on the next one allowed where the first is paused (DEV-327):
-       * that one counts as the first, and the thread says why. Said once, as the session starts.
+       * Where a session starts on another account because one is paused (DEV-327), the thread says so, once: the one its last
+       * session was on, or, where the project stays on the agent's first account, that one, as the next one allowed counts as
+       * the first. A thread already on the account it starts on says nothing.
        */
       const saySkipped = (
         thread: { readonly projectId: ProjectId; readonly threadId: string },
         sessionId: string,
         agentId: string,
-        account: { readonly id: string; readonly position: number },
+        account: { readonly id: string },
         model: string | undefined,
       ) =>
         Effect.gen(function* () {
-          const paused = (yield* accounts.of(agentId)).filter((one) => one.paused && one.position < account.position)
-          if (paused[0] === undefined || (yield* limits.rotates(thread.projectId))) return
-          const from = yield* limits.named(agentId, model ?? null, paused[0].id)
+          const sql = yield* SqlClient.SqlClient
+          const [before] = yield* sql<{ accountId: string | null }>`
+            SELECT account_id FROM provider_sessions
+            WHERE thread_id = ${thread.threadId} AND agent_id = ${agentId} AND id != ${sessionId}
+            ORDER BY started_at DESC, rowid DESC LIMIT 1`
+          if (before?.accountId === account.id) return
+          const left = before?.accountId != null && (yield* limits.pausedAccount(before.accountId)) ? before.accountId : undefined
+          const first =
+            left !== undefined || (yield* limits.rotates(thread.projectId))
+              ? undefined
+              : Option.getOrUndefined(yield* limits.first(agentId, thread.projectId))
+          const paused = left ?? (first?.paused === true ? first.id : undefined)
+          if (paused === undefined) return
+          const from = yield* limits.named(agentId, model ?? null, paused)
           const to = yield* limits.named(agentId, model ?? null, account.id)
           yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
             source: 'runtime',
             severity: 'info',
-            title: `${from.agent} is paused, so ${to.agent} takes the work as the first account.`,
+            title: `${from.agent} is paused, so ${to.agent} takes ${left === undefined ? 'the work as the first account' : 'over'}.`,
           })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say a paused account was skipped', cause)))
 
@@ -3375,7 +3387,9 @@ export class Sessions extends Context.Service<
                   if (canCompactWhileIdle(one)) {
                     // A full coordinator stays awake through the cache window so it can compact before retiring.
                     if (!idleCompactionDue(one, now, compactionIdle)) return
-                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                    // One out of usage, or on a paused account, compacts nothing: it retires instead.
+                    const resting = Option.isSome(yield* limits.outAccount(one.account.id)) || (yield* limits.pausedAccount(one.account.id))
+                    if (one.thread.role !== 'coordinator' || !resting) {
                       yield* Queue.offer(one.wake, undefined)
                       return
                     }

@@ -185,7 +185,8 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
       }),
     moveAccount,
     pauseAccount: (accountId, paused) =>
-      changing(() => client.pauseAccount({ accountId, paused }), {
+      // The models say which agents have every account paused, so they are read again once it is kept.
+      changing(() => client.pauseAccount({ accountId, paused }).then(() => readModelsAgain(client)), {
         of: `paused ${accountId}`,
         show: (agent) => ({
           ...agent,

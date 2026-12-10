@@ -12,6 +12,7 @@ import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Instance } from '../../../src/store/instance/instance'
 import { Limits } from '../../../src/agents/accounts/limits'
 import { Models } from '../../../src/agents/models/models'
+import { agentsPaused, isAgentPaused } from '../../../src/agents/models/preferences'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { applyRules } from '../../../src/workflow/changes/rulesChange'
 import * as Runtime from '../../../src/runtime'
@@ -169,5 +170,32 @@ it.live('keeps a paused account signed in and reads its usage, and a lead on it 
     assert.strictEqual((yield* limits.spent(lead, projectId))._tag, 'Some')
     yield* accounts.pause(main!.id, false)
     assert.strictEqual((yield* limits.spent(lead, projectId))._tag, 'None')
+  }).pipe(Effect.provide(runtime())),
+)
+
+it.live('reads only this computer’s accounts where it asks whether every one is paused', () =>
+  Effect.gen(function* () {
+    const accounts = yield* Accounts
+    const limits = yield* Limits
+    const projectId = yield* opened
+    const sql = yield* SqlClient.SqlClient
+    const [main] = yield* accounts.of('codex')
+    const deviceId = yield* newId(Ids.device)
+    const createdAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+    yield* sql`INSERT INTO devices ${sql.insert({ id: deviceId, name: 'Another', createdAt })}`
+    yield* sql`INSERT INTO agent_accounts ${sql.insert({
+      id: yield* newId(Ids.agentAccount),
+      agentId: 'codex',
+      deviceId,
+      name: 'Elsewhere',
+      home: folder(),
+      position: 1,
+      createdAt,
+    })}`
+    yield* accounts.pause(main!.id, true)
+    assert.isTrue(yield* isAgentPaused('codex'))
+    assert.include(yield* agentsPaused, 'codex')
+    const route = yield* limits.route({ agentId: 'codex', model: null, projectId })
+    assert.strictEqual(route.kind === 'elsewhere' ? route.off : route.kind, 'paused')
   }).pipe(Effect.provide(runtime())),
 )

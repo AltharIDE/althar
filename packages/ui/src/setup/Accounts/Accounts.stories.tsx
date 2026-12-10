@@ -356,6 +356,26 @@ export const Paused: Story = {
   },
 }
 
+const PAUSED_PERSONAL = ACCOUNTS.map((account) => (account.id === 'acc_usual' ? { ...account, paused: true } : account))
+
+/** The menu of an account that runs work offers Pause, saying what it does. */
+export const PauseMenu: Story = {
+  args: { accounts: PAUSED_PERSONAL, onPause: fn(), onRename: fn(), onMove: fn(), onRemove: fn() },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for Northwind' }))
+    await expect(within(document.body).getByRole('menuitem', { name: /Pause/ })).toBeInTheDocument()
+  },
+}
+
+/** The menu of a paused one offers Resume in its place. */
+export const ResumeMenu: Story = {
+  args: PauseMenu.args,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for Personal' }))
+    await expect(within(document.body).getByRole('menuitem', { name: /Resume/ })).toBeInTheDocument()
+  },
+}
+
 /* Renaming, reordering and removing, as the list follows. */
 function Editable(args: AccountsProps) {
   const [accounts, setAccounts] = useState<readonly AccountEntry[]>(args.accounts)
