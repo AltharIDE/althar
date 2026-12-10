@@ -170,6 +170,38 @@ describe('a task’s work pushed from its worker', () => {
     },
   )
 
+  it.live('keeps the home’s branch on the squash-merge its next pull request is built on, taking only what the worker adds', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const worker = pushing()
+    return Effect.gen(function* () {
+      const { taskId, path } = yield* onWorker(working)
+      const branch = git(path, 'branch', '--show-current')
+      const there = worker.checkoutOf(path)
+      // The lead's last commit on the worker, taken home; then its pull request squash-merged, as #1380 did.
+      const honest = commitThere(there, 'load.txt', 'honest\n', 'A worker’s load reads honestly')
+      assert.isNull(yield* fromWorker(taskId))
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), honest)
+      // The task carries on: its branch starts again from the squash's commit, its last commit made again on it, as #1500's.
+      const squash = git(path, 'commit-tree', `${honest}~1^{tree}`, '-p', git(working, 'rev-parse', 'HEAD'), '-m', 'Its load (#1380)')
+      const next = git(path, 'commit-tree', `${honest}^{tree}`, '-p', squash, '-m', 'A worker’s load reads honestly')
+      git(path, 'checkout', '-q', '-B', branch, next)
+      // The worker, still on the history before, sends what the home has already: nothing moves, nothing is set aside.
+      assert.isNull(yield* fromWorker(taskId))
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), next)
+      assert.isNull(has(path, `refs/althar/left/${branch}/commits`))
+      // Its lead commits there again: only that comes, made again on the new history, with its words and files.
+      const waiting = commitThere(there, 'update.txt', 'waiting\n', 'A worker with an update waiting says so')
+      assert.isNull(yield* fromWorker(taskId))
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD~1'), next)
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD^{tree}'), git(there, 'rev-parse', `${waiting}^{tree}`))
+      assert.strictEqual(git(path, 'log', '-1', '--format=%s'), 'A worker with an update waiting says so')
+      assert.strictEqual(readFileSync(join(path, 'update.txt'), 'utf8'), 'waiting\n')
+      assert.strictEqual(git(path, 'status', '--porcelain'), '')
+      assert.isNull(has(path, `refs/althar/left/${branch}/commits`))
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
   it.live('moves nothing of the home’s copy where what it has that isn’t committed can’t be kept, and says so', () => {
     const { working, bare } = hosted()
     const github = hostOf(bare, () => PASSED)
