@@ -794,8 +794,10 @@ describe('a branch that parted from its pull request', () => {
         at(here, 'commit', '-q', '-m', message)
         return at(here, 'rev-parse', 'HEAD')
       }
-      const honest = commit('load.txt', 'honest\n', 'A worker’s load reads honestly')
-      const [first] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
+      // The pull request that merged wrote load.txt; the next one changes it again.
+      commit('load.txt', 'its load\n', 'A worker’s row shows its load')
+      const honest = commit('load.txt', 'its load\nread honestly\n', 'A worker’s load reads honestly')
+      const [first] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 2)
       yield* changes.push(taskId, first?.change?.localHead ?? '')
       const main = at(working, 'rev-parse', 'HEAD')
       // #1500: the pull request built on the squash of what merged before it, with the last commit made again there,
@@ -813,6 +815,12 @@ describe('a branch that parted from its pull request', () => {
       assert.deepStrictEqual(
         thread.task.files.map((file) => file.path),
         ['load.txt', 'update.txt'],
+      )
+      // The file both sides of the squash touched opens as the pull request has it: only what came after the squash.
+      const opened = yield* (yield* Queries).fileDiff(taskId, 'load.txt')
+      assert.deepStrictEqual(
+        opened.lines.flatMap((line) => (line.kind === 'added' || line.kind === 'removed' ? [`${line.kind} ${line.text}`] : [])),
+        ['added read honestly'],
       )
       // A plain push takes it: the branch moves onto the pull request's head first, its files as they were.
       yield* changes.push(taskId, waiting)

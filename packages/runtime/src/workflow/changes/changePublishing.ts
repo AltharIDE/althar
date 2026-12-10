@@ -92,7 +92,7 @@ import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { removeWorktree } from '../../workspace/worktrees/removal'
-import { pushTaskTo } from '../../workspace/workers/workerPush'
+import { carriedTo, pushTaskTo } from '../../workspace/workers/workerPush'
 
 export interface ChangePublishingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -541,6 +541,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         yield* restore
         return yield* new NoChangeToOpen({ taskId, why: 'working' })
       }
+      // What the home took of a worker for the old branch is where the worker's later work goes on from on this one.
+      yield* carriedTo(task.path, task.branch, fresh)
       yield* sql.withTransaction(
         Effect.gen(function* () {
           const revision = yield* change('workspaces', task.workspaceId, { branch: fresh, baseCommit: base })

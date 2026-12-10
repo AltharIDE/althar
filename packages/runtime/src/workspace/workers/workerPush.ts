@@ -146,17 +146,63 @@ const keptFiles = (worktree: string) =>
   })
 
 /**
+ * A task's branch made again as another, as the branch of its next pull request after one merged is (`rebranch`): what
+ * the home last took of its worker for the one is where the worker's later work goes on from on the other, as the home's
+ * new branch holds it, made again (`takenIn`). Nothing where it took nothing.
+ */
+export const carriedTo = (worktree: string, from: string, to: string) =>
+  Effect.gen(function* () {
+    const [took = null] = yield* commitsOf(worktree, [`${FROM_WORKER}${from}`])
+    if (took !== null && from !== to) yield* git(worktree, 'update-ref', `${FROM_WORKER}${to}`, took)
+  }).pipe(Effect.ignore)
+
+/**
+ * The worker's commits since what the home last took of it (`took`), made again on the home's branch, where that branch
+ * holds what it took on a history of its own, as a branch made again after a squash-merge (`carriedTo`) or credited does:
+ * the commit they make, `unchanged` where there are none, `refused` where one doesn't go on cleanly. Where nothing says
+ * what it took, only where the branch's files were the worker's at some commit, and its commits since make the worker's
+ * files exactly. Null where neither holds: the home's own work isn't the worker's.
+ */
+const madeAgainHere = (
+  worktree: string,
+  took: string | null,
+  at: string,
+  here: string,
+  tips: ReadonlyArray<string>,
+): Effect.Effect<string | null, GitFailed> =>
+  Effect.gen(function* () {
+    const on = (commit: string, tip: string) =>
+      Effect.map(gitOutcome(worktree, 'merge-base', '--is-ancestor', commit, tip), ({ code }) => code === 0)
+    if (took !== null && (yield* on(took, at)) && !(yield* on(took, here))) {
+      // Along its first parents: a merge it made there, of the default branch say, goes as what it brought.
+      const since = (yield* git(worktree, 'rev-list', '--reverse', '--first-parent', `${took}..${at}`))
+        .split('\n')
+        .filter((commit) => commit !== '')
+      const made = yield* madeAgainOn(worktree, here, since)
+      return made === null ? 'refused' : made === here ? 'unchanged' : made
+    }
+    const same = yield* sameWorkOn(worktree, here, at, tips)
+    if (same === null) return null
+    const made = yield* madeAgainOn(worktree, here, same.after)
+    if (made === null || !(yield* sameTree(worktree, made, at))) return null
+    return made === here ? 'unchanged' : made
+  })
+
+/**
  * The home's worktree moved to what its worker sent: its commits fetched from the bundle it sent (or there already), then
  * its branch and files set there. What the home's copy had of its own that the worker's didn't (commits only here, what is
  * staged here, and what its files have, tracked or not) is kept under `refs/althar/left/` first, never lost; where it can't
  * be kept, nothing moves. Where the home's branch holds the worker's work already on a history of its own, as the branch
  * for a pull request after a squash-merge holds it (`rebranch`), the branch stays on it and takes only the worker's commits
- * since, made again there: never back onto the history it left. Nothing is published by it: the branch goes up from the
- * home's copy, as a task's that works here does.
+ * since, made again there (`madeAgainHere`): never back onto the history it left. Where those don't go on cleanly, nothing
+ * moves, and it says so. Nothing is published by it: the branch goes up from the home's copy, as a task's that works here
+ * does.
  */
 const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly bundle: string | null }) =>
   Effect.gen(function* () {
     const into = `${FROM_WORKER}${folder.branch}`
+    // What the home last took of the worker for this branch, before this send moves it.
+    const [took = null] = yield* commitsOf(folder.worktree, [into])
     if (sent.bundle === null) yield* git(folder.worktree, 'update-ref', into, sent.commit)
     else
       yield* git(folder.worktree, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', sent.bundle, `+HEAD:${into}`).pipe(
@@ -172,21 +218,27 @@ const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly b
     if (here === at) return
     let to = at
     let behind = here === null ? true : (yield* gitOutcome(folder.worktree, 'merge-base', '--is-ancestor', here, at)).code === 0
-    // The home's copy holds the worker's work already on another history, as its next pull request's branch after a
-    // squash-merge does: it stays there, taking only what the worker committed since, made again on it.
-    const same =
-      behind || here === null
-        ? null
-        : yield* sameWorkOn(
-            folder.worktree,
-            here,
-            at,
-            tips.filter((tip) => tip !== null),
-          )
-    if (same !== null && here !== null) {
-      const made = yield* madeAgainOn(folder.worktree, here, same.after)
-      if (made !== null && (yield* sameTree(folder.worktree, made, at))) {
-        if (made === here) return
+    if (!behind && here !== null) {
+      const made = yield* madeAgainHere(
+        folder.worktree,
+        took,
+        at,
+        here,
+        tips.filter((tip) => tip !== null),
+      )
+      if (made === 'unchanged') return
+      if (made === 'refused') {
+        // Taken in next time from where it was: the branch stays where it is, and what the worker sent is kept by its ref.
+        yield* git(folder.worktree, 'update-ref', ...(took === null ? ['-d', into] : [into, took]))
+        yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/sent`, at)
+        return yield* new GitFailed({
+          args: ['merge-tree'],
+          cwd: folder.worktree,
+          stderr: 'conflict',
+          reason: 'its newer commits don’t go cleanly onto the branch here, so the branch stayed where it was.',
+        })
+      }
+      if (made !== null) {
         to = made
         behind = true
       }

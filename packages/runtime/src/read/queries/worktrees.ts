@@ -11,7 +11,7 @@ import { evidencePaths } from '../../store/artifacts/evidence'
 import { GitFailed, NotFound } from '../../kit/errors/errors'
 import { KEPT } from '../../workspace/worktrees/bringBack'
 import { commitsAhead, commitsOf, git, gitOutcome, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
-import { sameWorkOn } from '../../kit/git/sameContent'
+import { madeOnto, sameWorkOn } from '../../kit/git/sameContent'
 import { reachedRemote } from '../../kit/git/sshHosts'
 import { toolCallMoves } from '../../store/tools/toolMoves'
 import type { InstanceInfo } from '../../store/instance/instance'
@@ -521,9 +521,9 @@ export const worktreeFacts = (instance: InstanceInfo) => {
                 return { localHead, unpushed: yield* commitsAhead(owner.path, counted, localHead), diverged: null }
             const others = [tip].filter((commit): commit is string => commit !== null)
             // The same work on another history, as a branch left on what a squash-merge replaced holds it: only what it
-            // adds is the person's to push, and a push moves it onto the pull request's (`Changes.push`).
-            const same = yield* sameWorkOn(owner.path, from, localHead, others)
-            if (same !== null) return { localHead, unpushed: same.after.length, diverged: null }
+            // adds is the person's to push, as a push makes it again on the pull request's head (`Changes.push`).
+            const onto = yield* madeOnto(owner.path, from, localHead, others)
+            if (onto !== null) return { localHead, unpushed: onto.after.length, diverged: null }
             return {
               localHead,
               unpushed: 0,

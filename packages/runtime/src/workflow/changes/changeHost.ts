@@ -80,7 +80,7 @@ import {
   uncommittedFiles,
 } from '../../kit/git/git'
 import { redacted } from '../../kit/git/gitSaid'
-import { madeAgainOn, sameTree, sameWorkOn } from '../../kit/git/sameContent'
+import { madeOnto, sameTree } from '../../kit/git/sameContent'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { applyMerges, planMerge } from './localMerge'
 import { findBasesAgain } from '../../workspace/worktrees/baseAgain'
@@ -657,8 +657,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    * A branch that holds all its pull request has on another history, as
    * one left on what a squash-merge replaced holds it, moved onto the pull
    * request's head before it is pushed: its own commits since made again
-   * there, its files as they were. What the person saw, its head, becomes
-   * what it was made as; anything else is pushed as it is.
+   * there, each going on cleanly, as the card counted them. What the person
+   * saw, its head, becomes what it was made as; anything else is pushed as
+   * it is.
    */
   const ontoPullRequest = (path: string, branch: string, base: string, seen: string, known: ReadonlyArray<string | null>) =>
     Effect.gen(function* () {
@@ -668,12 +669,16 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         known.filter((commit) => commit !== null),
       )).filter((commit) => commit !== null)
       if (head === null || head !== on || theirs === undefined || (yield* commitsOf(path, [seen]))[0] !== head) return seen
-      const same = yield* sameWorkOn(path, theirs, head, tip === null ? [] : [tip])
-      if (same === null) return seen
-      const made = yield* madeAgainOn(path, theirs, same.after)
-      if (made === null || !(yield* sameTree(path, made, head))) return seen
-      yield* git(path, 'update-ref', '-m', 'Althar: onto its pull request', `refs/heads/${branch}`, made, head)
-      return made
+      // Credited copies of what the branch has: crediting moves it on, as it pushes (connections/codeHosts/credit.ts).
+      for (const commit of yield* madeFrom(theirs)) if (yield* isUnder(path, commit, head)) return seen
+      const onto = yield* madeOnto(path, theirs, head, tip === null ? [] : [tip])
+      if (onto === null) return seen
+      // What the pull request has besides, such as its target's newer commits, comes into its files; where what isn't
+      // committed is in the way, nothing moves.
+      if (!(yield* sameTree(path, onto.made, head)) && (yield* gitOutcome(path, 'read-tree', '-m', '-u', head, onto.made)).code !== 0)
+        return seen
+      yield* git(path, 'update-ref', '-m', 'Althar: onto its pull request', `refs/heads/${branch}`, onto.made, head)
+      return onto.made
     })
 
   /**

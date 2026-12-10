@@ -133,6 +133,7 @@ export const text = {
   connectFor: (host: string) => `Connect ${host}…`,
   /** A branch parted from its pull request: what puts it right, the lead merging what each has. */
   askLead: 'Ask the lead to merge',
+  askingLead: 'Asking the lead…',
   diffKey: modKey('D'),
 }
 
@@ -358,10 +359,11 @@ export function Outputs({
     (one) => one.state === 'open' && one.unpushed > 0 && one.localHead !== null && !parted.some((p) => p.change.url === one.url),
   )
   // Parted, its one line on its card says so, with the one press that puts it right: the lead merging what each has.
+  // Asking, it says so from the press, and takes no second one.
   const partedFrom = (one: ChangeSummary) =>
     parted.some((p) => p.change.url === one.url) ? (
-      <LinkButton disabled={pending && acting !== doing.bringIn(one.url)} onClick={() => onBringIn(one.url)}>
-        {text.askLead}
+      <LinkButton aria-busy={acting === doing.bringIn(one.url)} disabled={pending} onClick={() => onBringIn(one.url)}>
+        {acting === doing.bringIn(one.url) ? text.askingLead : text.askLead}
       </LinkButton>
     ) : undefined
   const drafts = open.filter((one) => one.state === 'open' && one.draft)

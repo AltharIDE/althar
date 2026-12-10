@@ -340,7 +340,8 @@ function Line({ stop, before, target, w }: { stop: TrackStop; before: TrackStop 
     case 'waiting':
       return said(s.quiet, <Dash />, before === undefined ? w.merging(target) : w.after(before.name))
     case 'refused':
-      return said(s.bad, <Icon name="close" size={12} />, w.refused(stop.refused))
+      // Parted too, what puts that right stays on its line.
+      return said(s.bad, <Icon name="close" size={12} />, w.refused(stop.refused), stop.parted)
     default:
       if (stop.parted !== undefined) return said(s.bad, <Icon name="close" size={12} />, w.parted, stop.parted)
       if (stop.conflicts === true) return said(s.bad, <Icon name="close" size={12} />, w.conflicts(target))
