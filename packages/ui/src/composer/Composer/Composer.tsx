@@ -469,8 +469,13 @@ export function Composer({
    * of Althar's shares its name (the agent's `/compact`, a skill named `ship`), and lapses once they don't.
    */
   const [pickedFirst, setPickedFirst] = useState<string | null>(null)
-  const leadsWithPick = pickedFirst !== null && value.startsWith(pickedFirst) && !/^\S/.test(value.slice(pickedFirst.length))
-  if (pickedFirst !== null && !leadsWithPick) setPickedFirst(null)
+  const keptPick = pickedFirst !== null && value.startsWith(pickedFirst) && !/^\S/.test(value.slice(pickedFirst.length))
+  if (pickedFirst !== null && !keptPick) setPickedFirst(null)
+  /*
+   * And words given back, or kept in a draft, that start with a pick and go on: a command of Althar's that takes nothing
+   * by that name would throw the words away, so they are the pick's, to send.
+   */
+  const leadsWithPick = keptPick || pickWithWords(value, picks ?? [], commands ?? [])
   /* A slash at the start: the commands it could be, or the one picked. Not while words arrive or are written down. */
   const commanding = dictating || interim !== '' || leadsWithPick ? ({ kind: 'none' } as const) : commandState(value, commands ?? [])
   /* Where the caret is, with nothing selected: the word it is in may be a pick being typed. Null away from the field. */
@@ -1134,6 +1139,14 @@ function micLabel(d: Dictation, t: ComposerText): string {
   if (d.busy) return t.dictateBusy
   if (d.progress !== undefined) return t.dictateProgress(Math.round(Math.max(0, Math.min(1, d.progress)) * 100))
   return t.dictate
+}
+
+/* Whether the words start with a pick and go on, where a command of Althar's that takes nothing has its name. */
+function pickWithWords(value: string, picks: readonly PickSource[], commands: readonly ComposerCommand[]): boolean {
+  const first = pickedIn(value, picks)[0]
+  if (first === undefined || first.start !== 0 || !/\S/.test(value.slice(first.end))) return false
+  const name = value.slice(1, first.end).toLowerCase()
+  return value.startsWith('/') && commands.some((one) => one.name === name && doneAsPicked(one))
 }
 
 /* The words written, drawn over the field letter for letter while a command is picked: its name (and what it takes, where the

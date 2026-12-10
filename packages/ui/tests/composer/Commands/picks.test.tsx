@@ -148,6 +148,20 @@ describe('the composer, picking', () => {
     expect(onSubmit).toHaveBeenCalledWith('/compact now')
   })
 
+  it('sends words given back that start with such a pick to the agent, rather than run Althar’s command and lose them', () => {
+    const run = vi.fn()
+    const ship: ComposerCommand = { name: 'ship', does: 'Ship the change', icon: 'tool', run }
+    const onSubmit = vi.fn()
+    const theirs: PickSource = { sign: '/', picks: [pick('ship')] }
+    render(<Host initial="/ship it to staging" onSubmit={onSubmit} commands={[ship]} sources={[theirs]} />)
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(run).not.toHaveBeenCalled()
+    expect(onSubmit).toHaveBeenCalledWith('/ship it to staging')
+    // Alone, the name is Althar's command, as the list offers it first.
+    type('/ship')
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Ship the change')
+  })
+
   it('sends a word only a word of a pick’s name starts with, as a route, on Enter, unless the keys moved onto one', () => {
     const onSubmit = vi.fn()
     const routes: PickSource = { sign: '/', picks: [pick('rapid-api')] }
