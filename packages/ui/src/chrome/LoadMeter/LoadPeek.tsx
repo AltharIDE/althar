@@ -23,8 +23,8 @@ import s from './LoadPeek.module.css'
 /*
  * What the load meter opens to: how hard this computer works, at more
  * length. Up to the last two minutes of CPU as a line, with Althar's work's
- * part under it, beginning where the readings do; CPU and memory as figures, each with Althar's part; what macOS
- * says of memory; its agents beside them, how many are at work of the number
+ * part under it, beginning where the readings do; CPU and memory as figures, each with Althar's part, and swap under
+ * memory where the computer has any; what macOS says of memory; its agents beside them, how many are at work of the number
  * it runs at once, fewer for now and why while it is under load, and what
  * waits; the home's workers, where it has any, each where it stands; each
  * piece of Althar's work here, most first, across every project, and what the
@@ -39,6 +39,7 @@ export interface LoadPeekText {
   machine: string
   cpu: string
   memory: string
+  swap: string
   percent: (percent: number) => string
   memoryFigure: (used: string, total: string) => string
   /** Althar's work's part, under a bar. */
@@ -79,6 +80,7 @@ export const loadPeekText: LoadPeekText = {
   machine: device.This,
   cpu: 'CPU',
   memory: 'Memory',
+  swap: 'Swap',
   percent: (p) => `${p}%`,
   memoryFigure: (used, total) => `${used} of ${total}`,
   work: (p) => `Althar’s work ${p}%`,
@@ -144,7 +146,7 @@ function Trace({ points, slots, width, height }: { points: readonly LoadPoint[];
   )
 }
 
-function Figure({ name, figure, total, ours, work }: { name: string; figure: string; total: number; ours: number | null; work: string }) {
+function Figure({ name, figure, total, ours, work }: { name: string; figure: string; total: number; ours: number | null; work?: string }) {
   return (
     <div className={s.row}>
       <span className={s.name}>{name}</span>
@@ -231,13 +233,19 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
           ours={load.work}
           work={t.work(percent(load.work ?? 0))}
         />
-        <Figure
-          name={t.memory}
-          figure={t.memoryFigure(load.memoryUsed, load.memoryTotal)}
-          total={load.memory}
-          ours={load.workMemory}
-          work={t.work(percent(load.workMemory ?? 0))}
-        />
+        {/* Swap goes with memory, under it, so laid along they share a column. */}
+        <div className={s.memory}>
+          <Figure
+            name={t.memory}
+            figure={t.memoryFigure(load.memoryUsed, load.memoryTotal)}
+            total={load.memory}
+            ours={load.workMemory}
+            work={t.work(percent(load.workMemory ?? 0))}
+          />
+          {load.swap !== undefined && (
+            <Figure name={t.swap} figure={t.memoryFigure(load.swap.used, load.swap.total)} total={load.swap.share} ours={null} />
+          )}
+        </div>
         {agents != null && <Agents agents={agents} t={t} />}
       </div>
     </div>

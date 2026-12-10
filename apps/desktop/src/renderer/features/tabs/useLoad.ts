@@ -48,9 +48,11 @@ export const text = {
 const GB = 1024 ** 3
 const MB = 1024 ** 2
 
-/** Memory as macOS shows it, in units of 1024: 19.5 GB, 32 GB, 640 MB. */
-export const memoryOf = (bytes: number): string =>
-  bytes >= GB ? `${Number((bytes / GB).toFixed(1))} GB` : `${Math.max(1, Math.round(bytes / MB))} MB`
+/** Memory as macOS shows it, in units of 1024: 19.5 GB, 32 GB, 640 MB; anything at all reads as 1 MB, and none as 0 MB. */
+export const memoryOf = (bytes: number): string => {
+  if (bytes >= GB) return `${Number((bytes / GB).toFixed(1))} GB`
+  return bytes > 0 ? `${Math.max(1, Math.round(bytes / MB))} MB` : '0 MB'
+}
 
 const pressureOf = (pressure: Load['pressure']): MemoryPressure | null => {
   switch (pressure) {
@@ -105,6 +107,15 @@ export const glanceOf = (load: Load): LoadGlance => {
     workMemory: held === null || load.memoryTotal <= 0 ? null : Math.min(memory, held / load.memoryTotal),
     memoryUsed: memoryOf(load.memoryUsed),
     memoryTotal: memoryOf(load.memoryTotal),
+    ...(load.swap === undefined || load.swap.total <= 0
+      ? {}
+      : {
+          swap: {
+            share: Math.min(1, load.swap.used / load.swap.total),
+            used: memoryOf(load.swap.used),
+            total: memoryOf(load.swap.total),
+          },
+        }),
     pressure: pressureOf(load.pressure),
     rows: own === null || rows === null ? rows : at < 0 ? [...rows, own] : [...rows.slice(0, at), own, ...rows.slice(at)],
     history: load.history,

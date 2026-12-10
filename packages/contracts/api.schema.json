@@ -17619,6 +17619,35 @@
               "type": "null"
             }
           ]
+        },
+        "swap": {
+          "additionalProperties": true,
+          "properties": {
+            "total": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "used": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["used", "total"],
+          "type": "object"
         }
       },
       "required": ["cpu", "memoryUsed", "memoryTotal", "pressure", "shares", "althar", "history"],
