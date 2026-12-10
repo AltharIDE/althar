@@ -1,41 +1,34 @@
 import { type ReactNode, useEffect, useState } from 'react'
 
-import { HeroA } from './HeroA'
+import { FEET, type FootId } from './Foot'
 import { HeroB } from './HeroB'
-import { HeroC } from './HeroC'
 import s from './HeroLab.module.css'
 
 /*
- * PROTOTYPE (heroLab): three directions for the first screen, on the real
- * page, the rest of it as it was. A bar along the foot of the window swaps
- * them in place: press its letters, or A, B and C (or 1, 2, 3, or the
- * arrows) on the keyboard. The address keeps which (`?hero=b`), so a reload
- * or a shared link opens on it. Delete this folder once a direction is
- * picked to build.
+ * PROTOTYPE (heroLab): the first screen on the real page, the rest of it as
+ * it was. Round three: B ("Roles") is the hero, and a bar along the foot of
+ * the window swaps the directions for its foot in place: press its numbers,
+ * or 1 to 4 (or the arrows) on the keyboard. The address keeps which
+ * (`?foot=2`), so a reload or a shared link opens on it. Rounds one and two
+ * (A and C too) are in the branch's history. Delete this folder once a
+ * direction is picked to build.
  */
 
-/* Round two: one layout (round one's C, with B's facts and A's live app, calmer), three ways to choose what it shows and to say who it is for and what it runs. */
-const DIRECTIONS = [
-  { id: 'a', name: 'Chapters', note: 'Build and Design turn by themselves; agents as marks in the facts' },
-  { id: 'b', name: 'Roles', note: 'Built for designers, engineers and design engineers: press one' },
-  { id: 'c', name: 'Agents', note: 'Pick the agent that builds it; the task starts over with it' },
-] as const
-type Id = (typeof DIRECTIONS)[number]['id']
+const isId = (v: string | null): v is FootId => FEET.some((d) => d.id === v)
 
-const isId = (v: string | null): v is Id => DIRECTIONS.some((d) => d.id === v)
-
-function fromAddress(): Id {
-  if (typeof window === 'undefined') return 'a'
-  const v = new URLSearchParams(window.location.search).get('hero')
-  return isId(v) ? v : 'a'
+function fromAddress(): FootId {
+  if (typeof window === 'undefined') return '1'
+  const v = new URLSearchParams(window.location.search).get('foot')
+  return isId(v) ? v : '1'
 }
 
 export function HeroLab({ nav }: { nav?: ReactNode }) {
-  const [on, setOn] = useState<Id>(fromAddress)
+  const [on, setOn] = useState<FootId>(fromAddress)
 
   useEffect(() => {
     const url = new URL(window.location.href)
-    url.searchParams.set('hero', on)
+    url.searchParams.delete('hero')
+    url.searchParams.set('foot', on)
     window.history.replaceState(null, '', url)
   }, [on])
 
@@ -45,13 +38,11 @@ export function HeroLab({ nav }: { nav?: ReactNode }) {
       const at = e.target as HTMLElement | null
       // Typing, or moving through a control of the page's own (the desk's screens), keeps its keys.
       if (at?.closest('input, textarea, [contenteditable], [role="radiogroup"], [role="tablist"]')) return
-      const i = DIRECTIONS.findIndex((d) => d.id === on)
-      const key = e.key.toLowerCase()
-      let next: Id | undefined
-      if (isId(key)) next = key
-      else if (key >= '1' && key <= String(DIRECTIONS.length)) next = DIRECTIONS[Number(key) - 1]!.id
-      else if (e.key === 'ArrowRight') next = DIRECTIONS[(i + 1) % DIRECTIONS.length]!.id
-      else if (e.key === 'ArrowLeft') next = DIRECTIONS[(i - 1 + DIRECTIONS.length) % DIRECTIONS.length]!.id
+      const i = FEET.findIndex((d) => d.id === on)
+      let next: FootId | undefined
+      if (isId(e.key)) next = e.key
+      else if (e.key === 'ArrowRight') next = FEET[(i + 1) % FEET.length]!.id
+      else if (e.key === 'ArrowLeft') next = FEET[(i - 1 + FEET.length) % FEET.length]!.id
       if (!next) return
       e.preventDefault()
       setOn(next)
@@ -62,18 +53,16 @@ export function HeroLab({ nav }: { nav?: ReactNode }) {
 
   return (
     <>
-      {on === 'a' && <HeroA nav={nav} />}
-      {on === 'b' && <HeroB nav={nav} />}
-      {on === 'c' && <HeroC nav={nav} />}
-      <div className={s.bar} role="group" aria-label="Hero directions (prototype)">
-        <span className={s.name}>Hero</span>
-        {DIRECTIONS.map((d) => (
+      <HeroB nav={nav} foot={on} />
+      <div className={s.bar} role="group" aria-label="Directions for the hero's foot (prototype)">
+        <span className={s.name}>B · Foot</span>
+        {FEET.map((d) => (
           <button key={d.id} type="button" className={s.option} aria-pressed={d.id === on} title={d.note} onClick={() => setOn(d.id)}>
-            <kbd>{d.id.toUpperCase()}</kbd>
+            <kbd>{d.id}</kbd>
             <span>{d.name}</span>
           </button>
         ))}
-        <span className={s.keys}>A · B · C or ← →</span>
+        <span className={s.keys}>1 – 4 or ← →</span>
       </div>
     </>
   )

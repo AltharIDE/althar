@@ -1,8 +1,5 @@
-import { CopyButton } from '@althar/ui/primitives'
 import type { ReactNode } from 'react'
 
-import { INSTALL } from '../../content/facts'
-import { OsMark } from '../../shared/OsMark'
 import { KM } from '../story/Altitude'
 import { Actions } from './Actions'
 import light from './light.webp'
@@ -10,92 +7,48 @@ import s from './Stage.module.css'
 import { Title } from './Title'
 
 /*
- * PROTOTYPE (heroLab): the first screen the three variants share, as picked
- * from the first round. C's layout: the headline on the left, the line and
- * the buttons on the right, their feet on one line, and nothing else there.
- * Then A's live app, the window standing in Aurora, the light the app opens
- * in. At the foot, B's facts over a hairline, where it runs and how to
- * install it. Each variant gives
- * what differs: what is over the headline, the line, what shows in the
- * window, and how you choose it (under the window, or on its light).
+ * PROTOTYPE (heroLab): the first screen, as picked: the headline on the left,
+ * the line and the buttons on the right, their feet on one line, and nothing
+ * else there. Then the live app, the window standing in Aurora, the light the
+ * app opens in. Under it, how you choose what it shows (B's roles), and at
+ * the foot where it runs, the agents it runs and how to install it, in one
+ * of the directions the lab compares (Foot.tsx).
  */
-
-const SYSTEMS = [
-  { id: 'mac', name: 'macOS' },
-  { id: 'linux', name: 'Linux' },
-  { id: 'windows', name: 'Windows' },
-] as const
 
 export function Stage({
   nav,
-  kicker,
   line,
   view,
-  onLight,
   under,
-  facts,
+  foot,
 }: {
   nav?: ReactNode
-  /** A quiet line over the headline. */
-  kicker?: ReactNode
   line: ReactNode
   /** What the window shows: one of the app's screens, live. */
   view: ReactNode
-  /** On the light, under the window. */
-  onLight?: ReactNode
-  /** Under the light. */
+  /** Under the light: how you choose what the window shows. */
   under?: ReactNode
-  /** More facts, at the end of the facts' row. */
-  facts?: ReactNode
+  /** The hero's last word: where it runs, the agents, how to install it. */
+  foot?: ReactNode
 }) {
   return (
     <header className={s.hero} data-km={KM.hero}>
       {nav}
       <div className={s.inner}>
         <div className={s.top}>
-          <div className={s.head}>
-            {kicker && <p className={s.kicker}>{kicker}</p>}
-            <Title className={s.title} />
-          </div>
+          <Title className={s.title} />
           <div className={s.side}>
             <p className={s.line}>{line}</p>
             <Actions />
           </div>
         </div>
-        <div className={s.desk} style={{ backgroundImage: `url(${light})` }} data-on-light={onLight ? '' : undefined}>
+        <div className={s.desk} style={{ backgroundImage: `url(${light})` }}>
           <div className={s.screen} data-fit-box="">
             {view}
           </div>
-          {onLight}
         </div>
         {under}
-        {/* B's facts, at the hero's foot on one row, out of the way of the words and the buttons: where it runs, more where a variant has it, how to install. */}
-        <div className={s.facts}>
-          <p className={s.fact}>
-            <span className={s.label}>Runs on</span>
-            <span className={s.value}>
-              {SYSTEMS.map((x) => (
-                <span key={x.id} className={s.system}>
-                  <OsMark id={x.id} size={14} />
-                  {x.name}
-                </span>
-              ))}
-            </span>
-          </p>
-          {facts}
-          <div className={s.fact}>
-            <span className={s.label}>Install</span>
-            <span className={s.value}>
-              <code>
-                <span aria-hidden="true">$ </span>
-                {INSTALL.brew}
-              </code>
-              <span className="ch-root">
-                <CopyButton value={INSTALL.brew} ghost />
-              </span>
-            </span>
-          </div>
-        </div>
+        {foot}
       </div>
     </header>
   )

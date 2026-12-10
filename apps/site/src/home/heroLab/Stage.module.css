@@ -1,9 +1,9 @@
-/* PROTOTYPE (heroLab): the shared first screen: the words on one row, the live window standing in Aurora's light, the facts at the foot over a hairline. */
+/* PROTOTYPE (heroLab): the first screen: the words on one row, the live window standing in Aurora's light, then what is under it (Foot.module.css has the foot). */
 
 .hero {
   position: relative;
   overflow: hidden;
-  padding-bottom: 80px;
+  padding-bottom: 88px;
   background: var(--n-2);
   color: var(--t-1);
 }
@@ -22,7 +22,6 @@
   gap: 64px;
   padding: 48px 0 36px;
 }
-.kicker { margin-bottom: 18px; font-size: 15px; letter-spacing: -0.005em; color: var(--t-3); }
 .title {
   font-family: var(--head);
   font-size: clamp(40px, 4.7vw, 66px);
@@ -40,30 +39,6 @@
 .side { display: flex; flex-direction: column; gap: 26px; }
 .line { max-width: 430px; font-size: 17px; line-height: 1.55; letter-spacing: -0.01em; color: var(--t-2); }
 
-/* The hero's foot: where it runs and how to install it, on one row over a hairline, as the plate's foot had them; each a label, its value after it. */
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px 40px;
-  margin-top: 48px;
-  padding-top: 18px;
-  border-top: 1px solid rgba(20, 20, 23, 0.1);
-}
-.fact { display: flex; align-items: center; gap: 18px; min-height: 28px; font-size: 14px; color: var(--t-2); }
-.value { display: flex; align-items: center; gap: 16px; min-width: 0; }
-.label { font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
-.system { display: flex; align-items: center; gap: 6px; }
-.system svg { color: var(--t-1); }
-.fact code { overflow: hidden; font: 13px var(--mono); color: var(--t-1); white-space: nowrap; text-overflow: ellipsis; }
-.fact :global(.ch-root) { margin-left: -10px; }
-/* The agents it runs, as their marks, their names on hover. */
-.agents { display: flex; align-items: center; gap: 12px; color: var(--t-1); }
-.agents > span { display: grid; place-items: center; }
-/* An agent named in the line, its mark before its name, kept together. */
-.named { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--t-1); }
-.named svg { position: relative; top: 0.5px; }
-
 /* The desk: Aurora's light from its foot, on the page's paper, the window standing in it. */
 .desk {
   position: relative;
@@ -77,8 +52,6 @@
   background-size: cover;
   box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05);
 }
-/* Something on the light under the window (C's dock): room for it, clear of the window's foot. */
-.desk[data-on-light] { padding-bottom: 128px; }
 /* The window: the app laid out at its own size and scaled to this (Shot), the screens' shape. */
 .screen {
   position: relative;
@@ -95,21 +68,14 @@
 @media (max-width: 1000px) {
   .top { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 44px 0 32px; }
   .desk { padding: 36px 5% 72px; }
-  .desk[data-on-light] { padding-bottom: 116px; }
   .screen { aspect-ratio: auto; height: min(560px, 62vw); }
 }
 @media (max-width: 699px) {
   .hero { padding-bottom: 56px; }
   .top { padding: 32px 0 26px; gap: 18px; }
-  .kicker { margin-bottom: 12px; font-size: 14px; }
   .title { font-size: clamp(36px, 10.6vw, 46px); }
   .line { font-size: 16px; }
-  /* On a phone the facts stand one under another, their values lined up after a label column. */
-  .facts { flex-direction: column; gap: 8px; margin-top: 32px; padding-top: 16px; }
-  .fact { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 0; font-size: 13px; }
-  .value { flex-wrap: wrap; gap: 6px 12px; }
-  .fact code { font-size: min(12.5px, calc((100vw - 150px) / 25)); }
-  .desk, .desk[data-on-light] { margin: 0 calc(-1 * var(--gut)); padding: 24px 14px 48px; border-radius: 0; }
+  .desk { margin: 0 calc(-1 * var(--gut)); padding: 24px 14px 48px; border-radius: 0; }
   /* On a phone, Shot draws the whole window as a desktop lays it out (its PHONE_WINDOW), scaled to the screen. */
   .screen { height: auto; aspect-ratio: 1120 / 840; border-radius: 8px; }
 }
