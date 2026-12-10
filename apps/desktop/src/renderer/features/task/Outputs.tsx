@@ -7,6 +7,8 @@ import {
   ChangeSet,
   ChangeTrack,
   type ChangeReview,
+  ChecksWait,
+  type ChecksWaitCheck,
   type PullRequest,
   type TrackStanding,
   type TrackStop,
@@ -179,6 +181,39 @@ const filesIn = (files: ReadonlyArray<ChangedFile>, name: string, several: boole
   }))
 
 /** The model a reviewer ran on, as the plan named it. */
+type CheckRun = NonNullable<ChangeSummary['checks']>['list'][number]
+
+const failedRun = (run: CheckRun) => run.state === 'failed' || run.state === 'cancelled'
+const runningRun = (run: CheckRun) => run.state === 'queued' || run.state === 'running'
+
+/** A tick for runs counted as one, as the requirement counts them: failed if one did, to come while one runs or none has started, else done. */
+const tickOf = (name: string, runs: ReadonlyArray<CheckRun>): ChecksWaitCheck => ({
+  name,
+  state: runs.some(failedRun) ? 'failed' : runs.length === 0 ? 'queued' : runs.some(runningRun) ? 'running' : 'passed',
+})
+
+/**
+ * What Merge when checks pass waits on, counted as the host's checks requirement counts it (`MergeNeed`, the one that gates
+ * merging, `checksNeedOf` in the runtime): where it names the required checks, even none, a tick for each name, done once
+ * every run of it is; where it doesn't name them, a tick for each run. Its `have` and `need` say how many, the ticks
+ * agreeing with them; nothing counted where the host doesn't say.
+ */
+const checksWaitOf = (change: ChangeSummary): { checks: ReadonlyArray<ChecksWaitCheck>; have?: number; need?: number } => {
+  const need = change.needs?.find((one) => one.kind === 'checks')
+  if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [] }
+  const runs = change.checks?.list ?? []
+  const checks =
+    need.required === undefined
+      ? runs.map((run) => tickOf(run.name, [run]))
+      : need.required.map((name) =>
+          tickOf(
+            name,
+            runs.filter((run) => run.name === name),
+          ),
+        )
+  return { checks, have: need.have ?? 0, need: need.need }
+}
+
 const reviewModelOf = (snapshot: ThreadSnapshot, agentId: string) =>
   snapshot.task.steps.find((step) => step.key === 'review' && step.agentId === agentId)?.model ?? null
 
@@ -372,11 +407,13 @@ export function Outputs({
       {text.openNewChange}
     </Button>
   )
+  // Merge when checks pass pressed and its checks still running: Ship, at its merge stop, sinks into the card while it waits.
+  const waitsOnChecks = (one: ChangeSummary) => one.state === 'open' && one.queued !== true && whenGreen?.waiting(one) === true
   // Ship under way, as the runtime says it or as pressed here: the same button, greyed at its stop, and nothing beside it.
   const shipUnder = ship === undefined ? null : (task.shipping ?? ship.shipPressed)
   const shipAction =
     ship !== undefined && shipUnder !== null ? (
-      <ShipControl key="ship" snapshot={snapshot} model={ship} />
+      <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks)} />
     ) : !waitsForShip ||
       !(ready || task.phase === 'stopped') ||
       snapshot.session?.turnRunning === true ||
@@ -455,7 +492,7 @@ export function Outputs({
                       {mergeButtonText.leave}
                     </Button>
                   ) : (
-                    <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(first.url)} />
+                    <ChecksWait key="green" {...checksWaitOf(first)} onLeave={() => whenGreen.onLeave(first.url)} />
                   ),
                 ]
               : offersGreen
@@ -601,7 +638,7 @@ export function Outputs({
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(next.url)} />
+          <ChecksWait key="green" {...checksWaitOf(next)} onLeave={() => whenGreen.onLeave(next.url)} />
         )
       ) : standing &&
         offersMergeWhenGreen(next, {

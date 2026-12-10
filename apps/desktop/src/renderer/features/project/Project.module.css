@@ -41,6 +41,12 @@
 }
 
 .talk {
+  /*
+   * the asides pill floats over the thread's top edge, 8px down and 30px high: the thread starts 16px clear of it, and
+   * what scrolls under it is gone by its middle
+   */
+  --thread-under: 24px;
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;

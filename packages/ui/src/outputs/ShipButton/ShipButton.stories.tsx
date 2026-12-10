@@ -4,6 +4,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { ShipFar, ShipStop } from '../../foundations/vocabulary'
 import { States, statesParameters } from '../../storybook/States'
+import { ChecksWait } from '../ChecksWait/ChecksWait'
 import { type ShipAbout, ShipButton, type ShipButtonProps, ShipGuide, type ShipRoute } from './ShipButton'
 
 const ABOUT: ShipAbout = { commits: '2 commits', to: 'PR #820', reviewer: 'GPT-6.1 Sol', theirs: false }
@@ -77,6 +78,39 @@ export const WaitingToMerge: Story = {
     route: { review: true, far: ShipFar.Merge },
   },
 }
+/** Merge when checks pass pressed, its checks still running: Ship sunk into the card, and under it what it waits on. */
+export const WaitingOnChecks: Story = {
+  args: {
+    onShip: undefined,
+    underWay: { label: 'Merges once checks pass', at: ShipStop.Merge },
+    route: { review: true, far: ShipFar.Merge },
+    readyAlready: true,
+    waiting: true,
+  },
+  render: (args) => (
+    <div style={{ display: 'grid', gap: 8, width: 300 }}>
+      <Held {...args} />
+      <ChecksWait
+        checks={[
+          { name: 'lint', state: 'passed' },
+          { name: 'types', state: 'passed' },
+          { name: 'unit', state: 'running' },
+          { name: 'e2e', state: 'queued' },
+        ]}
+        have={2}
+        need={4}
+        onLeave={fn()}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByText('2 checks to go')).toBeTruthy()
+    await expect(canvas.getByRole('img', { name: '2 of 4 passed' })).toBeTruthy()
+    await expect(canvas.getByRole('button', { name: 'Don’t merge' })).toBeTruthy()
+  },
+}
+
 export const LongLabel: Story = {
   args: {
     onShip: undefined,

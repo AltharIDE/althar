@@ -42,17 +42,25 @@
 [data-scrolled] > .edge {
   opacity: 1;
 }
-/* under a bar: the thread fades out over its first 24px, where it passes beneath, rather than ending in a cut */
+/*
+ * under a bar: the thread fades out over its first 24px, where it passes beneath, rather than ending in a cut. Where
+ * something floats over its top edge, as the coordinator's pill, --thread-under is how far down it reaches past the 30px
+ * the thread starts at: the thread starts clear of it, and has faded out under it by the time it starts.
+ */
 .fades {
-  mask-image: linear-gradient(to bottom, transparent, #000 24px);
+  mask-image: linear-gradient(
+    to bottom,
+    transparent calc(var(--thread-under, 0px) * 1.25),
+    #000 calc(var(--thread-under, 0px) * 1.25 + 24px)
+  );
 }
 .scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-  padding: 30px 0 0;
-  scroll-padding-top: 30px;
+  padding: calc(30px + var(--thread-under, 0px)) 0 0;
+  scroll-padding-top: calc(30px + var(--thread-under, 0px));
 }
 /* The end of the thread: with the composer's 12px, the 30px a turn is from the next, above the composer; and clear of whatever floats on its edge, as tall as it is (the composer says: --composer-floats). What the last turn offers on hover sits in this room, as below. */
 .clear {
