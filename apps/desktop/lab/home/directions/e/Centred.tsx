@@ -10,7 +10,7 @@ import { chatStore, KEEP_DAYS, useChats } from '../chats/engine'
 import { ChatComposer, ChatList, ChatMoves, ChatPane, Frame, movedWords, Needs } from '../Frame'
 import { Above, type AboveKind } from './Above'
 import s from './Centred.module.css'
-import { IN_A_PROJECT, Ideas, ON_THIS_MAC, useIdea } from './Ideas'
+import { IN_A_PROJECT, Ideas, ON_THIS_MAC } from './Ideas'
 
 /*
  * E · Centred: A, with the composer in the middle of the home and what needs you under it, Althar's light standing
@@ -21,7 +21,7 @@ import { IN_A_PROJECT, Ideas, ON_THIS_MAC, useIdea } from './Ideas'
 /** No project: a chat on This Mac. */
 const NONE = 'none'
 
-/** The idea as the composer offers it: a sentence of its own. */
+/** The idea as it's put in the composer: a sentence of its own. */
 const asAsked = (idea: string) => idea.charAt(0).toUpperCase() + idea.slice(1)
 
 export function Centred({ props, above = 'none' }: { props: HomeProps; above?: AboveKind | 'ideas' }) {
@@ -36,9 +36,7 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
   const picked = props.projects.find((one) => one.project.seed === where)
   const [draft, setDraft] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
-  const { idea, another } = useIdea(picked === undefined ? ON_THIS_MAC : IN_A_PROJECT, above === 'ideas' && draft === '')
-  const suggestion =
-    above === 'ideas' ? asAsked(idea) : picked === undefined ? 'Look around this Mac and see what space we can free up' : undefined
+  const suggestion = above !== 'ideas' && picked === undefined ? 'Look around this Mac and see what space we can free up' : undefined
 
   /** Asks: on This Mac, a chat that opens; in a project, a task there, said so at the side. */
   const ask = (text: string) => {
@@ -95,12 +93,12 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
           <div className={s.middle}>
             {above === 'ideas' ? (
               <Ideas
-                idea={idea}
-                onTake={() => {
+                pool={picked === undefined ? ON_THIS_MAC : IN_A_PROJECT}
+                resting={draft === ''}
+                onTake={(idea) => {
                   setDraft(asAsked(idea))
                   field.current?.focus()
                 }}
-                onAnother={another}
               />
             ) : (
               <Above kind={above} />

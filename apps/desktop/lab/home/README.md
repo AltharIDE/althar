@@ -44,9 +44,10 @@ with nothing said in it; Make it a task moves it into a project, and Clear throw
   of day.
 - **M · Ideas**, over E's composer: something to ask, as the end of "Ask Althar to …", from a pool of about 175 (some
   120 for This Mac: the Mac, files, a bit of code, something to learn, write or sort out; some 50 for a project: its
-  tests, build, code and issues), following where it goes. One is picked at random each time the home is shown and it
-  stays: another fades in only after a few minutes with nothing written and the composer not in use, or at once from
-  the button beside it. Pressing the idea puts it in the composer, as Tab takes the same words from its suggestion.
+  tests, build, code and issues), following where it goes. One is picked at random each time the home is shown; every
+  24 seconds or so, while nothing is written and the composer isn't in use, the next morphs in: the words both share
+  glide to where they stand in it, the rest dissolve where they stood, and its own come in out of a blur, one after
+  another. Pressing it puts it in the composer. `&every=3000` in the address swaps every 3 seconds, to watch it.
 
 ### The mark, large, over E's composer
 

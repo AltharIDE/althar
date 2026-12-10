@@ -64,18 +64,10 @@ const SHOTS = [
   { name: 'f-greeting', query: 'd=f', dark: true },
   { name: 'm-ideas', query: 'd=m', dark: true },
   {
-    name: 'm-another',
-    query: 'd=m',
-    steps: [
-      ['click', 'button[aria-label="Another idea"]'],
-      ['wait', 1400],
-    ],
-  },
-  {
     name: 'm-taken',
     query: 'd=m',
     steps: [
-      ['click', 'span[role="button"]'],
+      ['click', 'button:has-text("Ask Althar to")'],
       ['wait', 300],
     ],
   },

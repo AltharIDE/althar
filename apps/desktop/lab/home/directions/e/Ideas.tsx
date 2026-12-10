@@ -1,14 +1,12 @@
-import { useEffect, useState } from 'react'
-
-import { Icon } from '@althar/ui/foundations'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import s from './Ideas.module.css'
 
 /*
- * M · Ideas, over E's composer: something to ask, at random from a large pool, as the end of "Ask Althar to …". One is
- * picked each time the home is shown, and it stays: another takes its place only after a few minutes with nothing
- * written, with a slow fade, or at once when asked for. Pressing it puts it in the composer, as Tab does; the pool
- * follows where it goes, This Mac or a project.
+ * M · Ideas, over E's composer: something to ask, at random from a large pool, as the end of "Ask Althar to …", the
+ * pool following where it goes (This Mac or a project). One is picked each time the home is shown; now and again,
+ * while nothing is written, the next morphs in: the words both share glide to where they stand in it, the rest
+ * dissolve, and its own come in out of a blur. Pressing it puts it in the composer.
  */
 
 /** On This Mac, with no project: the Mac itself, files, a one-off bit of code, something to learn, write or sort out. */
@@ -201,55 +199,157 @@ export const IN_A_PROJECT: readonly string[] = [
   'find dead links in the docs',
 ]
 
-/** How long an idea stands before another takes its place, while nothing is written. */
-const EVERY = 150_000
+/** How long an idea stands before the next morphs in, while nothing is written. The address can shorten it (`&every=3000`). */
+const EVERY = Number(new URLSearchParams(window.location.search).get('every')) || 24_000
 
 const draw = () => Math.random()
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** The idea standing now: one at random each time it's shown, another now and then while nothing is written, or when asked. */
-export function useIdea(pool: readonly string[], resting: boolean) {
-  const [seed, setSeed] = useState(draw)
-  const at = (value: number) => Math.floor(value * pool.length)
-  const idea = pool[at(seed)]!
-  const another = () => {
-    let next = Math.random()
-    while (at(next) === at(seed)) next = Math.random()
-    setSeed(next)
+/** Another idea's seed than `seed`'s, in a pool of `size`. */
+const nextAfter = (seed: number, size: number) => {
+  let next = Math.random()
+  while (Math.floor(next * size) === Math.floor(seed * size)) next = Math.random()
+  return next
+}
+
+/** A word's glide to where it stands now: long, settling as a spring does, once what goes has mostly gone. */
+const GLIDE = { duration: 1000, delay: 110, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'backwards' as const }
+
+interface Word {
+  readonly key: string
+  readonly text: string
+  /** Of "Ask Althar to", which every idea shares. */
+  readonly asked: boolean
+}
+
+/** The sentence's words, each keyed by itself and how often it came before: a word two ideas share keeps its key, and glides. */
+const wordsOf = (idea: string): Word[] => {
+  const seen = new Map<string, number>()
+  const word = (text: string, asked: boolean): Word => {
+    const id = `${asked ? 'a' : 'i'}:${text}`
+    const n = seen.get(id) ?? 0
+    seen.set(id, n + 1)
+    return { key: `${id}#${n}`, text, asked }
   }
+  return [...['Ask', 'Althar', 'to'].map((one) => word(one, true)), ...idea.split(' ').map((one) => word(one, false))]
+}
+
+interface Laid {
+  readonly x: number
+  readonly y: number
+  readonly text: string
+  readonly asked: boolean
+}
+
+interface Layout {
+  /** Where the line itself stands in the page, which moves as it grows or shrinks a line. */
+  readonly x: number
+  readonly y: number
+  readonly words: ReadonlyMap<string, Laid>
+}
+
+/** Where each word stands in the line as laid out, not as drawn mid-glide, and the line in the page, whatever its scroll. */
+const layOut = (line: HTMLElement): Layout => {
+  const words = new Map<string, Laid>()
+  for (const node of line.querySelectorAll<HTMLElement>('[data-word]')) {
+    words.set(node.dataset.word ?? '', {
+      x: node.offsetLeft,
+      y: node.offsetTop,
+      text: node.textContent ?? '',
+      asked: node.dataset.asked === '',
+    })
+  }
+  return { x: line.offsetLeft, y: line.offsetTop, words }
+}
+
+/** "Ask Althar to …", the idea morphing into the next now and again; pressed, it's put in the composer. */
+export function Ideas({ pool, resting, onTake }: { pool: readonly string[]; resting: boolean; onTake: (idea: string) => void }) {
+  const [seed, setSeed] = useState(draw)
+  const idea = pool[Math.floor(seed * pool.length)]!
+  const line = useRef<HTMLButtonElement>(null)
+  const gone = useRef<HTMLSpanElement>(null)
+  const laid = useRef<Layout | null>(null)
+
+  // The next, while nothing is written, the window is in front and the composer isn't in use.
   useEffect(() => {
     if (!resting) return
     const every = window.setInterval(() => {
-      // Not while the window is away or the composer has the person's attention.
       if (document.hidden || document.activeElement instanceof HTMLTextAreaElement) return
-      setSeed(Math.random())
+      setSeed(nextAfter(seed, pool.length))
     }, EVERY)
     return () => window.clearInterval(every)
-  }, [resting])
-  return { idea, another }
-}
+  }, [resting, seed, pool])
 
-/** "Ask Althar to …", the idea pressable into the composer, and another at once. */
-export function Ideas({ idea, onTake, onAnother }: { idea: string; onTake: () => void; onAnother: () => void }) {
+  // The morph, from where the words stood to where they stand now.
+  useLayoutEffect(() => {
+    const box = line.current
+    const layer = gone.current
+    if (!box || !layer) return
+    const before = laid.current
+    const after = layOut(box)
+    laid.current = after
+    if (before === null || still()) return
+    // Where the words stood, from where the line stands now.
+    const by = { x: before.x - after.x, y: before.y - after.y }
+    let entering = 0
+    for (const node of box.querySelectorAll<HTMLElement>('[data-word]')) {
+      const was = before.words.get(node.dataset.word ?? '')
+      if (was === undefined) {
+        node.animate(
+          [
+            { opacity: 0, filter: 'blur(10px)', transform: 'translateY(0.2em) scale(0.94)' },
+            { opacity: 1, filter: 'blur(0)', transform: 'none' },
+          ],
+          { duration: 820, delay: 280 + entering * 45, easing: GLIDE.easing, fill: 'backwards' },
+        )
+        entering += 1
+        continue
+      }
+      const dx = was.x + by.x - node.offsetLeft
+      const dy = was.y + by.y - node.offsetTop
+      if (dx !== 0 || dy !== 0) node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], GLIDE)
+    }
+    // What the next doesn't share dissolves where it stood.
+    for (const [key, was] of before.words) {
+      if (after.words.has(key)) continue
+      const ghost = document.createElement('span')
+      ghost.className = was.asked ? `${s.ghost} ${s.ask}` : (s.ghost ?? '')
+      ghost.textContent = was.text
+      ghost.style.left = `${was.x + by.x}px`
+      ghost.style.top = `${was.y + by.y}px`
+      layer.append(ghost)
+      const leaving = ghost.animate(
+        [
+          { opacity: 1, filter: 'blur(0)', transform: 'none' },
+          { opacity: 0, filter: 'blur(10px)', transform: 'translateY(-0.16em) scale(0.96)' },
+        ],
+        { duration: 340, easing: 'cubic-bezier(0.4, 0, 0.8, 0.4)', fill: 'forwards' },
+      )
+      leaving.onfinish = () => ghost.remove()
+      leaving.oncancel = () => ghost.remove()
+    }
+  }, [idea])
+
+  // Laid out again when the window's width moves the words.
+  useEffect(() => {
+    const box = line.current
+    if (!box) return
+    const watch = new ResizeObserver(() => void (laid.current = layOut(box)))
+    watch.observe(box)
+    return () => watch.disconnect()
+  }, [])
+
   return (
-    <p className={s.line}>
-      <span className={s.ask}>Ask Althar to</span> {/* A span, not a button, so the sentence wraps as one line of words. */}
-      <span
-        key={idea}
-        role="button"
-        tabIndex={0}
-        className={s.idea}
-        onClick={onTake}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return
-          event.preventDefault()
-          onTake()
-        }}
-      >
-        {idea}
-      </span>
-      <button type="button" className={s.another} aria-label="Another idea" title="Another idea" onClick={onAnother}>
-        <Icon name="reload" size={15} />
-      </button>
-    </p>
+    <button ref={line} type="button" className={s.line} onClick={() => onTake(idea)}>
+      {wordsOf(idea).map((word, i) => (
+        <span key={word.key}>
+          {i > 0 && ' '}
+          <span data-word={word.key} data-asked={word.asked ? '' : undefined} className={word.asked ? `${s.word} ${s.ask}` : s.word}>
+            {word.text}
+          </span>
+        </span>
+      ))}
+      <span ref={gone} className={s.gone} aria-hidden="true" />
+    </button>
   )
 }

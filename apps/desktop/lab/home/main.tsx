@@ -20,8 +20,9 @@ import s from './lab.module.css'
 
 /*
  * The home lab (README.md): the desktop app's window, whole, in the browser, on made-up data, with the lab's bar under
- * it. 0 is today's home; A the baseline, a chat bound to no project; B–D three takes on A. Q empties what needs you (the
- * home at rest), N narrows the window to the app's narrowest, T turns it dark.
+ * it. 0 is today's home; A the baseline, a chat bound to no project; E the next step from A and what could stand over
+ * its composer (state.ts). Q empties what needs you (the home at rest), N narrows the window to the app's narrowest, T
+ * turns it dark.
  */
 
 // For a screenshot (?shot=1), nothing arrives moving: what enters is there at once, as with reduced motion.
