@@ -1,7 +1,7 @@
 import { Icon } from '@althar/ui/foundations'
 
 import x from './Checklist.module.css'
-import { FEATURES, type FeatureId } from './features'
+import { FEATURES, GROUPS } from './features'
 import { Head } from './Head'
 
 /*
@@ -9,13 +9,6 @@ import { Head } from './Head'
  * alone, ticked, in four groups side by side, as a spec sheet's list is: the
  * quickest of the three to run an eye down.
  */
-
-const GROUPS: readonly { name: string; items: readonly FeatureId[] }[] = [
-  { name: 'Agents', items: ['any', 'together', 'plans', 'workers'] },
-  { name: 'Review', items: ['plan', 'review', 'findings', 'conflicts'] },
-  { name: 'See it', items: ['canvas', 'browser', 'voice', 'home'] },
-  { name: 'Ship it', items: ['queue', 'automations', 'setup'] },
-]
 
 export function Checklist() {
   return (

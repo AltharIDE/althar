@@ -1,0 +1,22 @@
+/* PROTOTYPE (heroLab): features, F: three large, then the rest small, an icon and a name each. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+.first { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; margin: 64px 0 0; padding: 0; list-style: none; }
+.first li { display: grid; justify-items: start; gap: 10px; }
+.tile { display: grid; place-items: center; width: 56px; height: 56px; margin-bottom: 10px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.07), 0 14px 28px -18px rgba(64, 44, 20, 0.45); color: var(--t-1); }
+.big { font-family: var(--head); font-size: clamp(24px, 2.2vw, 30px); font-weight: 600; letter-spacing: -0.03em; color: var(--t-1); }
+.line { font-size: 16px; color: var(--t-3); }
+.rest { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 32px; margin: 56px 0 0; padding: 32px 0 0; border-top: 1px solid rgba(20, 20, 23, 0.1); list-style: none; }
+.rest li { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 500; color: var(--t-1); }
+.small { color: var(--t-3); }
+
+@media (max-width: 1000px) {
+  .first { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+  .rest { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .first { margin-top: 40px; }
+  .rest { gap: 16px 16px; margin-top: 40px; }
+  .rest li { font-size: 14px; }
+}

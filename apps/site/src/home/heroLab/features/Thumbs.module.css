@@ -1,0 +1,21 @@
+/* PROTOTYPE (heroLab): features, H: two to a row, each beside a small cut of its real screen. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+.list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; margin: 64px 0 0; padding: 0; list-style: none; }
+.item { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: center; gap: 24px; padding: 20px 0; border-top: 1px solid rgba(20, 20, 23, 0.1); }
+.thumb { border-radius: 10px; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1), 0 12px 24px -18px rgba(64, 44, 20, 0.5); }
+.words { display: grid; gap: 4px; }
+.name { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; color: var(--t-1); }
+.line { font-size: 14.5px; color: var(--t-3); }
+
+@media (max-width: 1000px) {
+  .list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .list { margin-top: 40px; }
+  .item { grid-template-columns: 128px minmax(0, 1fr); gap: 16px; padding: 16px 0; }
+  .thumb { border-radius: 7px; }
+  .name { font-size: 15.5px; }
+  .line { font-size: 13.5px; }
+}

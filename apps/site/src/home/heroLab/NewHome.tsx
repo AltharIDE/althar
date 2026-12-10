@@ -9,6 +9,11 @@ import { Story } from '../story/Story'
 import { Cards } from './features/Cards'
 import { Checklist } from './features/Checklist'
 import { Grid } from './features/Grid'
+import { Rows } from './features/Rows'
+import { Swaps } from './features/Swaps'
+import { Tabs } from './features/Tabs'
+import { Thumbs } from './features/Thumbs'
+import { Tiers } from './features/Tiers'
 import { HeroB } from './HeroB'
 import { LabBar, useLab } from './LabBar'
 
@@ -20,7 +25,7 @@ import { LabBar, useLab } from './LabBar'
  * the story as it was, and the footer.
  */
 
-const TAKE = { a: Grid, b: Cards, c: Checklist } as const
+const TAKE = { a: Grid, b: Cards, c: Checklist, d: Tabs, e: Rows, f: Tiers, g: Swaps, h: Thumbs } as const
 
 export function NewHome() {
   const lab = useLab()

@@ -1,0 +1,32 @@
+/* PROTOTYPE (heroLab): features, D: an area at a time, its features down the left, a real screen of it on the right. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+
+.tabs { display: flex; justify-content: center; gap: 4px; width: fit-content; margin: 48px auto 0; padding: 4px; border-radius: 12px; background: rgba(20, 20, 23, 0.05); }
+.tab { height: 36px; padding: 0 18px; border: 0; border-radius: 9px; background: none; font-family: inherit; font-size: 14.5px; font-weight: 500; color: var(--t-2); cursor: pointer; transition: background 160ms ease, color 160ms ease; }
+.tab:hover { color: var(--t-1); }
+.tab[aria-selected='true'] { background: #fff; color: var(--t-1); box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.06), 0 2px 6px -2px rgba(20, 20, 23, 0.15); }
+.tab:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+
+.panel { display: grid; grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr); gap: 56px; align-items: center; margin-top: 40px; padding: 40px; border-radius: 24px; background: #f8f6f1; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); }
+.items { display: grid; gap: 26px; margin: 0; padding: 0; list-style: none; }
+.items li { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 2px 14px; align-items: center; }
+.icon { grid-row: span 2; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08); color: var(--t-1); }
+.items b { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--t-1); }
+.line { font-size: 14.5px; color: var(--t-3); }
+.picture { overflow: hidden; border-radius: 12px; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1), 0 30px 60px -36px rgba(64, 44, 20, 0.45); }
+.picture > * { animation: in 300ms ease both; }
+@keyframes in { from { opacity: 0; } }
+
+@media (max-width: 1000px) {
+  .panel { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .tabs { width: 100%; margin-top: 32px; }
+  .tab { flex: 1; padding: 0 8px; font-size: 13.5px; }
+  .panel { margin: 20px calc(-1 * var(--gut)) 0; padding: 24px var(--gut); border-radius: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .picture > * { animation: none; }
+}

@@ -49,12 +49,14 @@
 .option[aria-pressed='true'] kbd { background: var(--n-4); }
 .rule { width: 1px; height: 20px; margin: 0 10px 0 8px; background: rgba(255, 255, 255, 0.16); }
 
+/* Short of room for every name, only the pressed option in each group is named; the rest by their keys, named as you point at them. */
+@media (max-width: 1499px) {
+  .option { padding: 0 6px; }
+  .option[aria-pressed='true'] { padding-right: 10px; }
+  .option:not([aria-pressed='true']) span { display: none; }
+}
 @media (max-width: 699px) {
   .bar { bottom: 10px; padding-left: 6px; }
   .name { display: none; }
   .rule { margin: 0 4px; }
-  /* Narrow, only the pressed option in each group is named. */
-  .option { padding: 0 6px; }
-  .option[aria-pressed='true'] { padding-right: 10px; }
-  .option:not([aria-pressed='true']) span { display: none; }
 }

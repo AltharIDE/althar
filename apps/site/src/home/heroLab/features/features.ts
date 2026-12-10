@@ -45,7 +45,12 @@ export const FEATURES = {
   conflicts: { name: 'Conflicts, settled', line: 'Each lead resolves its own.', icon: 'conflict' },
   queue: { name: 'Merge queues', line: 'Stacked changes land in order.', icon: 'pr' },
   plans: { name: 'Every plan you pay for', line: 'When one runs out, the next.', icon: 'key' },
-  canvas: { name: 'Canvases', line: 'Draw the page before it’s built.', icon: 'canvas' },
+  canvas: {
+    name: 'Canvases',
+    line: 'Draw the page before it’s built.',
+    icon: 'canvas',
+    shows: { shot: 'canvas', region: { x: 0, y: 0, w: 100, h: 100 } },
+  },
   browser: {
     name: 'A browser, built in',
     line: 'Point at the page to change it.',
@@ -70,3 +75,11 @@ export const FEATURES = {
 } as const satisfies Record<string, Feature>
 
 export type FeatureId = keyof typeof FEATURES
+
+/** The features in four groups, as the checklist, the tabs and the rows put them. */
+export const GROUPS: readonly { name: string; items: readonly FeatureId[]; shows: NonNullable<Feature['shows']> }[] = [
+  { name: 'Agents', items: ['any', 'together', 'plans', 'workers'], shows: FEATURES.together.shows },
+  { name: 'Review', items: ['plan', 'review', 'findings', 'conflicts'], shows: FEATURES.review.shows },
+  { name: 'See it', items: ['canvas', 'browser', 'voice', 'home'], shows: FEATURES.browser.shows },
+  { name: 'Ship it', items: ['queue', 'automations', 'setup'], shows: FEATURES.automations.shows },
+]
