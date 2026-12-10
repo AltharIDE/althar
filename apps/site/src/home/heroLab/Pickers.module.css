@@ -19,6 +19,7 @@
 }
 .role:hover { color: var(--t-2); text-decoration-color: rgba(20, 20, 23, 0.45); }
 .role[aria-pressed='true'] { color: var(--t-1); text-decoration-color: currentColor; text-decoration-thickness: 2px; }
+.role:focus-visible { border-radius: 4px; outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .roleLine { min-height: 1.5em; font-size: 15px; line-height: 1.5; color: var(--t-3); }
 
 @media (max-width: 699px) {

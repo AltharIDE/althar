@@ -21,6 +21,7 @@
 .star { color: var(--t-1); box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.16); }
 .star:hover { box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.4); }
 .get:active, .star:active { transform: scale(0.98); }
+.get:focus-visible, .star:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
 
 /* Squarer keys, for the editorial direction. */
 .key .get, .key .star { border-radius: 10px; }

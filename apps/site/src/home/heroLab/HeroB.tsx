@@ -1,18 +1,18 @@
 import { type ReactNode, type RefObject, useRef, useState } from 'react'
 
-import { Foot, type FootId } from './Foot'
+import { Foot } from './Foot'
 import { Roles } from './Roles'
 import { ROUND, Screen, useChapters, type View } from './Screen'
 import { Stage } from './Stage'
 import { COPY } from './Title'
 
 /*
- * PROTOTYPE (heroLab), B, "Roles", the direction picked: the plain line at
- * the top right; under the window a sentence, "Built for designers,
- * engineers and design engineers.", each a word you press. Designers see a
- * canvas drawn, engineers a task planned, built, reviewed and merged, and
- * design engineers both, one after the other. Then the foot, in the
- * direction the lab's bar has chosen.
+ * PROTOTYPE (heroLab): the redesign's first screen, as picked (round two's B,
+ * "Roles"): the plain line at the top right; under the window a sentence,
+ * "Built for designers, engineers and design engineers.", each a word you
+ * press. Designers see a canvas drawn, engineers a task planned, built,
+ * reviewed and merged, and design engineers both, one after the other. At its
+ * foot the spec sheet (Foot).
  */
 
 type Who = 'designers' | 'engineers' | 'both'
@@ -33,7 +33,7 @@ function Shown({ views, box }: { views: readonly View[]; box: RefObject<HTMLDivE
   return <Screen key={turn} view={on} />
 }
 
-export function HeroB({ nav, foot }: { nav?: ReactNode; foot: FootId }) {
+export function HeroB({ nav }: { nav?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [who, setWho] = useState<Who>('engineers')
   return (
@@ -43,7 +43,7 @@ export function HeroB({ nav, foot }: { nav?: ReactNode; foot: FootId }) {
         line={COPY.line}
         view={<Shown key={who} views={SHOWS[who]} box={box} />}
         under={<Roles items={ROLES} on={who} onPick={setWho} />}
-        foot={<Foot kind={foot} />}
+        foot={<Foot />}
       />
     </div>
   )

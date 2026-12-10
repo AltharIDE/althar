@@ -1,4 +1,4 @@
-/* PROTOTYPE (heroLab): the bar that swaps the directions, along the window's foot, over everything. */
+/* PROTOTYPE (heroLab): the bar that swaps the features section's concepts, along the window's foot, over everything. */
 
 .bar {
   position: fixed;
@@ -36,6 +36,7 @@
 }
 .option:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
 .option[aria-pressed='true'] { color: var(--t-1); background: #fff; }
+.option:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .option kbd {
   display: inline-grid;
   place-items: center;
@@ -52,7 +53,4 @@
   .bar { bottom: 10px; padding-left: 6px; }
   .name, .keys { display: none; }
   .option { padding: 0 10px 0 6px; }
-  /* Eight don't fit a phone's width with their names: only the one chosen is named. */
-  .option:not([aria-pressed='true']) > span { display: none; }
-  .option:not([aria-pressed='true']) { padding: 0 6px; }
 }

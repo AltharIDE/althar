@@ -1,0 +1,69 @@
+/* PROTOTYPE (heroLab): features, C: the section in two halves, the designers' by day and the engineers' by night. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 120px var(--gut) 40px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+
+.day, .night {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 40px 40px 36px;
+  border-radius: 24px;
+}
+/* By day: the paper, and Aurora's light in a band behind the window alone, so the words stay on the paper. */
+.day { background: #f1efe8; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); color: var(--t-1); }
+/* By night: the changelog's warm dark, its grain, a cobalt haze from below. */
+.night {
+  --ink: #efebe4;
+  --ink-2: #a8a197;
+  --ink-3: #8a8379;
+  background: #090706;
+  box-shadow: inset 0 0 0 1px rgba(255, 244, 232, 0.08);
+  color: var(--ink);
+}
+.sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.haze { position: absolute; inset: auto -20% -30% -20%; height: 70%; background: radial-gradient(ellipse 60% 55% at 50% 100%, rgba(60, 76, 255, 0.42), rgba(60, 76, 255, 0.1) 55%, transparent 75%); }
+.grain { position: absolute; inset: 0; background-size: 128px 128px; opacity: 0.5; mix-blend-mode: overlay; }
+
+.over { display: flex; gap: 10px; font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
+.over span { color: var(--t-1); }
+.night .over { color: var(--ink-3); }
+.night .over span { color: #aeb6ff; text-shadow: 0 0 18px rgba(60, 76, 255, 0.7); }
+.title { max-width: 520px; font-family: var(--head); font-size: clamp(26px, 2.5vw, 36px); font-weight: 600; line-height: 1.1; letter-spacing: -0.035em; text-wrap: balance; }
+.title em { font-family: var(--beat); font-size: 1.08em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; }
+.day .title em { color: var(--t-2); }
+.night .title { color: #fff; }
+.night .title em { color: var(--ink-2); }
+
+/* Each half's window on a small desk, as the hero's (Aurora's light by day, the dark by night): the app at its own size, scaled into it. */
+.desk { margin-top: 8px; padding: 24px 24px 56px; border-radius: 16px; background-position: center 72%; background-size: cover; }
+.screen { position: relative; aspect-ratio: 1440 / 780; overflow: hidden; border-radius: 10px; }
+.day .screen { box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1), 0 30px 60px -30px rgba(10, 20, 90, 0.35); }
+.night .screen { box-shadow: inset 0 0 0 1px rgba(255, 244, 232, 0.12), 0 30px 70px -30px rgba(0, 0, 0, 0.9), 0 0 100px -40px rgba(60, 76, 255, 0.6); }
+.screen > * { max-width: none; margin: 0; padding: 0; }
+
+.features { display: grid; gap: 14px; margin: 10px 0 0; padding: 0; list-style: none; }
+.features li { display: grid; gap: 3px; padding-top: 14px; border-top: 1px solid rgba(20, 20, 23, 0.1); }
+.features b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.features span { font-size: 14px; line-height: 1.5; color: var(--t-3); }
+.night .features li { border-top-color: rgba(255, 244, 232, 0.1); }
+.night .features b { color: #fff; }
+.night .features span { color: var(--ink-2); }
+
+.both { margin-top: 28px; font-family: var(--head); font-size: 20px; font-weight: 500; letter-spacing: -0.02em; color: var(--t-3); text-align: center; }
+.both span { color: var(--t-1); }
+
+@media (max-width: 1000px) {
+  .halves { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 699px) {
+  .section { padding: 72px var(--gut) 24px; }
+  .day, .night { padding: 28px 20px 24px; border-radius: 18px; }
+  .desk { padding: 16px 12px 40px; border-radius: 12px; }
+  .screen { aspect-ratio: 1120 / 840; }
+  .both { font-size: 17px; }
+}

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, type ComponentType } from 'react'
 
 import { pageMeta, pathOf } from '../content/pages'
 import { Docs } from '../docs/Docs'
+import { NewHome } from '../home/heroLab/NewHome'
 import { Home } from '../home/Home'
 import { Pathname } from '../lib/pathname'
 import { NotFound } from '../notfound/NotFound'
@@ -19,7 +20,9 @@ const Post = lazy(() => import('../posts/Post').then((m) => ({ default: m.Post }
 const EnterpriseHome = lazy(() => import('../enterprise/Home').then((m) => ({ default: m.EnterpriseHome })))
 
 const PAGES: Record<string, ComponentType> = {
-  '/': Home,
+  /** PROTOTYPE: the redesign (heroLab/) at the root, and the home page as it was at /next, kept out of search. */
+  '/': NewHome,
+  '/next': Home,
   '/shifts': Shifts,
   '/thesis': Thesis,
   '/wallpaper': Wallpaper,

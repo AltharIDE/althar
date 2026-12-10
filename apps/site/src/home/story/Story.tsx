@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
 import { LINKS } from '../../content/facts'
 import { useMedia } from '../../lib/browser'
@@ -272,9 +272,11 @@ function End() {
   )
 }
 
-export function Story() {
+/** `before`: what a page shows first, ahead of the race, inside the page's main content (the redesign's features, heroLab/). */
+export function Story({ before }: { before?: ReactNode } = {}) {
   return (
     <main id="main" tabIndex={-1} className={s.story}>
+      {before}
       <Race />
       <Board />
       <Community />
