@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * What the lab's bar picks, kept across reloads; the address picks it on load, for a screenshot
- * (`?d=b&quiet=1&dark=1`). 0 is today's home; A–C a chat not bound to a project; D–F a home with more use to it;
- * G–J the calm round, made to be looked at; K–N drawn as the site draws Althar.
+ * (`?d=b&quiet=1&dark=1`). 0 is today's home; A the baseline, a chat on no project; B–D three takes on A, each
+ * changing one thing about it.
  */
 
 export interface Direction {
@@ -12,25 +12,15 @@ export interface Direction {
   readonly key: string
   readonly name: string
   /** Which round it is in. */
-  readonly round: 'today' | 'chat' | 'home' | 'bold' | 'drawn'
+  readonly round: 'today' | 'base' | 'takes'
 }
 
 export const DIRECTIONS = [
   { id: 'today', key: '0', name: 'Today', round: 'today' },
-  { id: 'a', key: 'A', name: 'Ask', round: 'chat' },
-  { id: 'b', key: 'B', name: 'Scratch', round: 'chat' },
-  { id: 'c', key: 'C', name: 'Drop-down', round: 'chat' },
-  { id: 'd', key: 'D', name: 'The day', round: 'home' },
-  { id: 'e', key: 'E', name: 'Start', round: 'home' },
-  { id: 'f', key: 'F', name: 'This Mac', round: 'home' },
-  { id: 'g', key: 'G', name: 'Greeting', round: 'bold' },
-  { id: 'h', key: 'H', name: 'One by one', round: 'bold' },
-  { id: 'i', key: 'I', name: 'Page', round: 'bold' },
-  { id: 'j', key: 'J', name: 'Spread', round: 'bold' },
-  { id: 'k', key: 'K', name: 'Tree', round: 'drawn' },
-  { id: 'l', key: 'L', name: 'Ruler', round: 'drawn' },
-  { id: 'm', key: 'M', name: 'Ask', round: 'drawn' },
-  { id: 'n', key: 'N', name: 'Bento', round: 'drawn' },
+  { id: 'a', key: 'A', name: 'Ask', round: 'base' },
+  { id: 'b', key: 'B', name: 'At the foot', round: 'takes' },
+  { id: 'c', key: 'C', name: 'Chats in the middle', round: 'takes' },
+  { id: 'd', key: 'D', name: 'Sheet', round: 'takes' },
 ] as const satisfies ReadonlyArray<Omit<Direction, 'id'> & { id: string }>
 
 export type DirectionId = (typeof DIRECTIONS)[number]['id']
@@ -57,7 +47,7 @@ const pickOf = (value: string | null | undefined): DirectionId | undefined => DI
 const flag = (name: string, was: boolean | undefined) => (params.has(name) ? params.get(name) === '1' : (was ?? false))
 
 let state: LabState = {
-  pick: pickOf(params.get('d')) ?? pickOf(kept.pick) ?? 'today',
+  pick: pickOf(params.get('d')) ?? pickOf(kept.pick) ?? 'a',
   quiet: flag('quiet', kept.quiet),
   narrow: flag('narrow', kept.narrow),
   dark: flag('dark', kept.dark),

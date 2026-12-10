@@ -24,7 +24,7 @@ const SEAMS: ReadonlyArray<{
     prepend: "import { LabHome } from '@lab/LabHome'\n",
     swaps: [['          <Home\n', '          <LabHome Real={Home} onTask={onTask}\n']],
   },
-  // A–C · a chat on This Mac has no coordinator: its agent signs its turns as itself, as a task's lead does.
+  // A chat on This Mac has no coordinator: its agent signs its turns as itself, as a task's lead does.
   {
     file: join(renderer, 'features/task/TaskView.tsx'),
     swaps: [
@@ -33,12 +33,6 @@ const SEAMS: ReadonlyArray<{
         "{...(embedded && artifact === undefined && model.snapshot?.project.id !== 'p_this_mac' ? { signed: coordinatorSigned } : {})}",
       ],
     ],
-  },
-  // C · the window's bar: Ask beside the home, on every screen.
-  {
-    file: join(renderer, 'features/tabs/TabsFrame.tsx'),
-    prepend: "import { LabBarAsk } from '@lab/c/Drop'\n",
-    swaps: [['      start={<HomeButton place="start" />}', '      start={<><HomeButton place="start" /><LabBarAsk /></>}']],
   },
 ]
 

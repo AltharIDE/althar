@@ -141,10 +141,3 @@
 .lights i:nth-child(3) {
   background: #28c840;
 }
-/* A round not in view shows its keys only; its names come back when one of it is picked */
-.choice[data-folded] .choiceLabel {
-  display: none;
-}
-.choice[data-folded] button {
-  padding: 0 6px;
-}

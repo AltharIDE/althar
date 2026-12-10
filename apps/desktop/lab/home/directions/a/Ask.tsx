@@ -1,11 +1,10 @@
 import { useState } from 'react'
 
-import { Heading, IconButton } from '@althar/ui/primitives'
 import type { HomeProps } from '@althar/ui/screens'
 
 import { useNow, MINUTE } from '../../../../src/renderer/shared/words/time'
-import { chatStore, KEEP_DAYS, useChats } from '../chats/engine'
-import { ChatComposer, ChatMoves, ChatPane, ChatRow, Frame, movedWords, Needs } from '../Frame'
+import { chatStore, useChats } from '../chats/engine'
+import { ChatComposer, ChatList, ChatMoves, ChatPane, Frame, movedWords, Needs } from '../Frame'
 import s from './Ask.module.css'
 
 /*
@@ -24,23 +23,7 @@ export function Ask({ props }: { props: HomeProps }) {
   const chat = open === null ? undefined : chatStore.get(open)
   const projects = props.projects.map((one) => one.project)
 
-  const side = (
-    <section className={s.chats} aria-labelledby="lab-chats">
-      <div className={s.chatsHead}>
-        <Heading level={2} id="lab-chats" className={s.chatsTitle}>
-          Chats
-        </Heading>
-        <IconButton icon="plus" size="small" label="New chat" onClick={() => setOpen(null)} />
-      </div>
-      <div className={s.rows}>
-        {chats.map((one) => (
-          <ChatRow key={one.threadId} chat={one} now={now} current={one.threadId === open} onOpen={() => setOpen(one.threadId)} />
-        ))}
-      </div>
-      {moved !== null && <p className={s.moved}>{moved}</p>}
-      <p className={s.foot}>A chat clears itself after {KEEP_DAYS} days of quiet.</p>
-    </section>
-  )
+  const side = <ChatList chats={chats} open={open} now={now} onOpen={setOpen} onNew={() => setOpen(null)} moved={moved} />
 
   return (
     <Frame props={props} side={side}>

@@ -14,144 +14,27 @@ const wanted = (name) => only.length === 0 || only.some((one) => name.startsWith
 
 const DISK = 'look around my computer and see what space we can free up'
 
+/** Ask on the page's first composer, and wait for the answer. */
+const ask = (words) => [
+  ['fill', 'textarea', words],
+  ['press', 'Enter'],
+  ['wait', 9500],
+]
+
 /** Each shot: its name, the address's choices, what's done first, its height, and whether it's taken dark too. */
 const SHOTS = [
-  { name: '0-today', query: 'd=today', dark: true },
-  { name: '0-today-quiet', query: 'd=today&quiet=1' },
-  { name: 'a-home', query: 'd=a' },
-  {
-    name: 'a-chat',
-    query: 'd=a',
-    steps: [
-      ['fill', 'textarea', DISK],
-      ['press', 'Enter'],
-      ['wait', 9500],
-    ],
-    dark: true,
-  },
-  { name: 'a-quiet', query: 'd=a&quiet=1' },
+  { name: '0-today', query: 'd=today' },
+  { name: 'a-home', query: 'd=a', dark: true },
+  { name: 'a-chat', query: 'd=a', steps: ask(DISK) },
   { name: 'b-home', query: 'd=b', dark: true },
-  {
-    name: 'b-chat',
-    query: 'd=b',
-    steps: [
-      ['click', "button[aria-label='New chat']"],
-      ['wait', 400],
-      ['fill', 'textarea', 'why is my mac so slow today?'],
-      ['press', 'Enter'],
-      ['wait', 6500],
-    ],
-  },
-  {
-    name: 'c-sheet',
-    query: 'd=c&to=/projects/p_althar',
-    steps: [
-      ['click', '[data-lab-ask]'],
-      ['wait', 500],
-      ['fill', "[role='dialog'] textarea", DISK],
-      ['press', 'Enter'],
-      ['wait', 9500],
-    ],
-    dark: true,
-  },
-  {
-    name: 'c-ask',
-    query: 'd=c',
-    steps: [
-      ['click', '[data-lab-ask]'],
-      ['wait', 600],
-    ],
-  },
-  { name: 'd-day', query: 'd=d', height: 1180, dark: true },
-  { name: 'e-start', query: 'd=e', height: 860, dark: true },
-  {
-    name: 'e-sent',
-    query: 'd=e',
-    steps: [
-      ['fill', 'textarea', 'The sidebar flickers as the window resizes: find out why and fix it'],
-      ['press', 'Enter'],
-      ['wait', 2600],
-    ],
-  },
-  {
-    name: 'e-started',
-    query: 'd=e',
-    steps: [
-      ['click', "li:has-text('DEV-512') button:has-text('Start')"],
-      ['wait', 300],
-    ],
-    height: 860,
-  },
-  { name: 'f-mac', query: 'd=f', height: 1240, dark: true },
-  {
-    name: 'f-cleared',
-    query: 'd=f',
-    steps: [
-      ['click', "li:has-text('Worktrees of 31') button:has-text('Clear')"],
-      ['click', "li:has-text('Agents’ caches') button:has-text('Clear')"],
-      ['wait', 500],
-    ],
-    height: 1240,
-  },
-  { name: 'g-greeting', query: 'd=g', dark: true },
-  { name: 'g-quiet', query: 'd=g&quiet=1' },
-  { name: 'h-one', query: 'd=h', dark: true },
-  {
-    name: 'h-next',
-    query: 'd=h',
-    steps: [
-      ['click', "button:has-text('Allow once')"],
-      ['wait', 900],
-    ],
-  },
-  { name: 'h-rest', query: 'd=h&quiet=1', dark: true },
-  { name: 'i-page', query: 'd=i', dark: true },
-  {
-    name: 'i-chat',
-    query: 'd=i',
-    steps: [
-      ['fill', 'textarea', DISK],
-      ['press', 'Enter'],
-      ['wait', 9500],
-    ],
-  },
-  { name: 'j-spread', query: 'd=j', height: 940, dark: true },
-  { name: 'j-narrow', query: 'd=j&narrow=1', height: 1240 },
-  { name: 'k-tree', query: 'd=k', height: 1000, dark: true },
-  {
-    name: 'k-answered',
-    query: 'd=k',
-    height: 1000,
-    steps: [
-      ['click', "button:has-text('Allow once')"],
-      ['wait', 600],
-    ],
-  },
-  { name: 'k-narrow', query: 'd=k&narrow=1', height: 1100 },
-  { name: 'l-ruler', query: 'd=l', height: 860, dark: true },
-  { name: 'l-narrow', query: 'd=l&narrow=1', height: 860 },
-  { name: 'm-ask', query: 'd=m', dark: true },
-  {
-    name: 'm-chat',
-    query: 'd=m',
-    height: 860,
-    steps: [
-      ['fill', 'textarea', DISK],
-      ['press', 'Enter'],
-      ['wait', 4200],
-    ],
-  },
-  { name: 'n-bento', query: 'd=n', height: 860, dark: true },
-  { name: 'n-quiet', query: 'd=n&quiet=1', height: 860 },
-  {
-    name: 'a-narrow',
-    query: 'd=a&narrow=1',
-    steps: [
-      ['fill', 'textarea', DISK],
-      ['press', 'Enter'],
-      ['wait', 9500],
-    ],
-  },
+  { name: 'b-quiet', query: 'd=b&quiet=1' },
+  { name: 'b-chat', query: 'd=b', steps: ask(DISK), dark: true },
+  { name: 'c-home', query: 'd=c', height: 900, dark: true },
+  { name: 'c-chat', query: 'd=c', steps: ask(DISK) },
+  { name: 'c-narrow', query: 'd=c&narrow=1', height: 900 },
+  { name: 'd-home', query: 'd=d' },
+  { name: 'd-sheet', query: 'd=d', steps: ask(DISK), dark: true },
+  { name: 'd-narrow', query: 'd=d&narrow=1', steps: ask(DISK) },
 ]
 
 const browser = await chromium.launch()

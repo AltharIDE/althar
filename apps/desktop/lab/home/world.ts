@@ -13,7 +13,7 @@ import {
   items,
   snapshot,
 } from '../../tests/fixtures'
-import { chatClient, coordinatorItems } from './directions/chats/engine'
+import { chatClient } from './directions/chats/engine'
 import { lab } from './state'
 
 /*
@@ -263,14 +263,14 @@ export const makeClient = (): Client => {
         threadId: `thc_${projectId}`,
         project: { id: projectId, name: PROJECTS.find((one) => one.id === projectId)?.name ?? 'althar' },
         host: { product: 'github', name: 'GitHub', webUrl: 'https://github.com', connected: true },
-        items: [...coordinatorItems(projectId)],
+        items: [],
       })
     },
     getThread: async (input) => threadOf((input as { threadId: string }).threadId),
     listConnections: async () => ({ ...connectionList, connections: [githubConnection] }),
     getModels: async () => MODELS as never,
   }).client
-  // A–C's chats answer for their own threads; everything else is the fixtures'.
+  // A's chats answer for their own threads; everything else is the fixtures'.
   return chatClient(base)
 }
 

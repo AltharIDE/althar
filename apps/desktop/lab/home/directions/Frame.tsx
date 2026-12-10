@@ -3,13 +3,13 @@ import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 're
 import { ModelPick, Composer } from '@althar/ui/composer'
 import { Brand, Icon, ProjectMark } from '@althar/ui/foundations'
 import { NeedList, ProjectList, type ProjectListItem, type ProjectRef } from '@althar/ui/home'
-import { Button, Heading, LiveDot, Menu, MenuItem, type ModelInfo } from '@althar/ui/primitives'
+import { Button, Heading, IconButton, LiveDot, Menu, MenuItem, type ModelInfo } from '@althar/ui/primitives'
 import type { HomeNeed, HomeProps } from '@althar/ui/screens'
 
 import { TaskView } from '../../../src/renderer/features/task/TaskView'
 import { useTask } from '../../../src/renderer/features/task/useTask'
 import { ago } from '../../../src/renderer/shared/words/time'
-import type { Chat } from './chats/engine'
+import { type Chat, KEEP_DAYS } from './chats/engine'
 import s from './Frame.module.css'
 
 /*
@@ -199,12 +199,15 @@ export function ChatMoves({
   onTask,
   onClear,
   note,
+  placement = 'above',
 }: {
   projects: readonly ProjectRef[]
   onTask: (project: ProjectRef) => void
   /** Without it, no Clear: where the chat's own New chat throws it away. */
   onClear?: () => void
   note?: string
+  /** Where its menu of projects opens: above, over a composer; below, under a header. */
+  placement?: 'above' | 'below'
 }) {
   return (
     <div className={s.moves}>
@@ -215,7 +218,7 @@ export function ChatMoves({
             Make it a task
           </Button>
         }
-        placement="above"
+        placement={placement}
       >
         {projects.map((project) => (
           <MenuItem
@@ -250,3 +253,78 @@ export function ChatRow({ chat, current, onOpen, now }: { chat: Chat; current?: 
 
 /** Where a chat that became a task went, said once. */
 export const movedWords = (title: string, project: string) => `“${title}” is a task in ${project} now.`
+
+const DAY_MS = 86_400_000
+
+/** The day a chat clears itself: a week after its last word. */
+export const clearsOn = (chat: Chat) =>
+  new Date(new Date(chat.latestAt).getTime() + KEEP_DAYS * DAY_MS).toLocaleDateString('en-GB', { weekday: 'long' })
+
+/** What its agent last said, as one plain line: no marks, no table. */
+export const previewOf = (chat: Chat): string | undefined => {
+  for (let i = chat.items.length - 1; i >= 0; i -= 1) {
+    const item = chat.items[i]!
+    if (item.kind !== 'agent_message') continue
+    const lines = item.content.text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.startsWith('|'))
+    const line = lines.at(-1)
+    if (line !== undefined) return line.replace(/\*\*|`|\*/g, '')
+  }
+  return undefined
+}
+
+/** Over an open chat: the way back home, its title, and the day it clears. */
+export function ChatHead({ chat, onBack, end }: { chat: Chat; onBack: () => void; end?: ReactNode }) {
+  return (
+    <header className={s.head}>
+      <button type="button" className={s.back} onClick={onBack}>
+        <Icon name="chevronL" size={14} />
+        Home
+      </button>
+      <span className={s.headRule} aria-hidden="true" />
+      <Heading level={1} className={s.headTitle}>
+        {chat.title}
+      </Heading>
+      <span className={s.headClears}>Clears {clearsOn(chat)}</span>
+      {end !== undefined && <span className={s.headEnd}>{end}</span>}
+    </header>
+  )
+}
+
+/** This Mac's chats, under the projects: the latest first, New chat, and where one made a task went. */
+export function ChatList({
+  chats,
+  open,
+  now,
+  onOpen,
+  onNew,
+  moved,
+}: {
+  chats: readonly Chat[]
+  open: string | null
+  now: string
+  onOpen: (threadId: string) => void
+  onNew: () => void
+  moved: string | null
+}) {
+  const id = useId()
+  return (
+    <section className={s.chats} aria-labelledby={id}>
+      <div className={s.chatsHead}>
+        <Heading level={2} id={id} className={s.chatsTitle}>
+          Chats
+        </Heading>
+        <IconButton icon="plus" size="small" label="New chat" onClick={onNew} />
+      </div>
+      <div className={s.rows}>
+        {chats.map((one) => (
+          <ChatRow key={one.threadId} chat={one} now={now} current={one.threadId === open} onOpen={() => onOpen(one.threadId)} />
+        ))}
+      </div>
+      {moved !== null && <p className={s.moved}>{moved}</p>}
+      <p className={s.foot}>A chat clears itself after {KEEP_DAYS} days of quiet.</p>
+    </section>
+  )
+}

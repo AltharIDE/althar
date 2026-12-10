@@ -371,29 +371,3 @@ export const chatClient = (base: Client): Client =>
       return Reflect.get(target, name, receiver)
     },
   })
-
-/*
- * E's other way: what the person writes on the home to a project goes to its coordinator's conversation, which answers
- * that it's planning it, as a coordinator does.
- */
-const told = new Map<string, ReadonlyArray<ThreadItem>>()
-
-export const coordinatorItems = (projectId: string): ReadonlyArray<ThreadItem> => told.get(projectId) ?? []
-
-export const tellCoordinator = (projectId: string, said: string) => {
-  const now = new Date().toISOString()
-  told.set(projectId, [...coordinatorItems(projectId), stamp(items.you(said), now)])
-  void cache?.invalidateQueries({ queryKey: keys.coordinator(projectId) })
-  window.setTimeout(() => {
-    const title = said.trim().replace(/[.?!]+$/, '')
-    const plain = title.charAt(0).toUpperCase() + title.slice(1)
-    told.set(projectId, [
-      ...coordinatorItems(projectId),
-      stamp(
-        items.says(`Planning it as a task: **${plain}**. Its plan shows here in a moment, for you to hold or let start.`),
-        new Date().toISOString(),
-      ),
-    ])
-    void cache?.invalidateQueries({ queryKey: keys.coordinator(projectId) })
-  }, 1400)
-}
