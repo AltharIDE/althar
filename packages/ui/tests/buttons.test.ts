@@ -63,8 +63,11 @@ const PLAIN: Readonly<Record<string, string>> = {
   'setup/ToolTiles/ToolParts.tsx':
     'a dashed tile, the whole of which adds one; a role’s round switch with its name under it; a project’s mark and name, pressed in or out',
   'setup/ToolTiles/AddServerDialog.tsx': 'an agent’s mark and name, pressed in or out, as a project’s are',
+  'setup/SettingParts/SettingItem.tsx': 'a kept thing’s module on a settings page, the whole of which opens it',
+  'setup/SettingParts/SettingInfo.tsx': 'the ⓘ beside a name, which says the rest on hover or focus',
   /* opens and closes what is below it */
   'thread/Reasoning/Reasoning.tsx': 'the row that folds the reasoning',
+  'setup/SettingParts/SettingMore.tsx': 'the quiet line at a section’s foot that folds what few people change',
   'screens/WhatsNew/Releases.tsx': 'a release’s row, which folds its notes under it',
   'outputs/Usage/Usage.tsx': 'the card’s head, which folds its lines',
   'thread/WorkedFor/WorkedFor.tsx': 'the row that folds the work',

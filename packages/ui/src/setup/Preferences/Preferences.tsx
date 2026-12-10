@@ -24,6 +24,9 @@ import { Select } from '../../primitives/Select/Select'
 import { Switch } from '../../primitives/Switch/Switch'
 import { type AgentsWhy, fewerWords } from '../../chrome/LoadMeter/load'
 import { EmptyState } from '../EmptyState/EmptyState'
+import { useInSettingsPage } from '../SettingParts/inSettingsPage'
+import { cutNote, SettingInfo } from '../SettingParts/SettingInfo'
+import p from '../SettingParts/SettingParts.module.css'
 import s from './Preferences.module.css'
 
 /*
@@ -39,10 +42,11 @@ import s from './Preferences.module.css'
 
 export type SettingListProps = RootProps<'div', { children: ReactNode }>
 
-/** Rows of settings, ruled between. */
+/** Rows of settings: on a settings page, on a white panel ruled between; elsewhere, ruled between in the frame it is given. */
 export function SettingList({ children, className, ...rest }: SettingListProps) {
+  const page = useInSettingsPage()
   return (
-    <div className={cx(s.list, className)} {...rest}>
+    <div className={cx(page ? p.rows : s.list, className)} {...rest}>
       {children}
     </div>
   )
@@ -52,7 +56,7 @@ export type SettingGroupProps = RootProps<
   'section',
   {
     title: string
-    /** A line on what the group is, under its name. */
+    /** What the group is, beyond its name: on a settings page under its ⓘ, elsewhere a line under it. */
     note?: ReactNode
     /** What is done for the group as a whole, at the end of its heading: Add a folder. */
     action?: ReactNode
@@ -62,9 +66,23 @@ export type SettingGroupProps = RootProps<
   }
 >
 
-/** A part of a section of settings, by its name: its rows, or whatever it holds, under a heading with a line on it. */
+/** A part of a page of settings, by its name: its rows, or whatever it holds, under its heading. */
 export function SettingGroup({ title, note, action, headingLevel = 2, children, className, ...rest }: SettingGroupProps) {
   const id = useId()
+  const page = useInSettingsPage()
+  if (page)
+    return (
+      <section aria-labelledby={id} className={cx(p.section, className)} {...rest}>
+        <header className={p.sectionHead}>
+          <Heading level={headingLevel} id={id} className={p.sectionTitle}>
+            {title}
+            {note !== undefined && <SettingInfo text={{ label: `About ${title.toLowerCase()}` }}>{note}</SettingInfo>}
+          </Heading>
+          {action !== undefined && <div className={p.sectionAction}>{action}</div>}
+        </header>
+        <div className={p.sectionBody}>{children}</div>
+      </section>
+    )
   return (
     <section aria-labelledby={id} className={cx(s.group, className)} {...rest}>
       <div className={s.groupHead}>
@@ -83,13 +101,18 @@ export function SettingGroup({ title, note, action, headingLevel = 2, children, 
 
 export interface SettingRowProps {
   title: string
-  /** A line on what it does, under the name. */
+  /**
+   * What it does, under the name. On a settings page, one short line at most: a first sentence that is short stays
+   * under the name and the rest goes under its ⓘ (`cutNote`); a long one goes whole under the ⓘ.
+   */
   note?: ReactNode
-  /** A picture before the name, such as the round glyph of the switch it opened from. */
+  /** What it does beyond its line, under its ⓘ, on a settings page. */
+  more?: ReactNode
+  /** A picture before the name, such as the round glyph of the switch it opened from. A settings page draws none. */
   glyph?: ReactNode
   /** A picture that has its own colours, such as a product's mark: before the name as it is, with no round glyph behind it. */
   mark?: ReactNode
-  /** Set in under the row above, which it depends on, in a well. */
+  /** Set in under the row above, which it depends on. */
   indent?: boolean | undefined
   /** The control, at the end. It is named by `title` through the ids it is given. */
   children: (ids: { labelledBy: string; describedBy?: string }) => ReactNode
@@ -100,8 +123,37 @@ export interface SettingRowProps {
 }
 
 /** One setting: its name and line, and the control at the end. */
-export function SettingRow({ title, note, glyph, mark, indent = false, children, under, className, ref }: SettingRowProps) {
+export function SettingRow({ title, note, more, glyph, mark, indent = false, children, under, className, ref }: SettingRowProps) {
   const id = useId()
+  const page = useInSettingsPage()
+  if (page) {
+    const { line, more: rest } = cutNote(note)
+    const tip = more ?? rest
+    const shown = line !== null && line !== undefined && line !== ''
+    const ids = { labelledBy: `${id}-t`, ...(shown ? { describedBy: `${id}-n` } : {}) }
+    return (
+      <div ref={ref} className={cx(p.row, className)} data-indent={indent || undefined}>
+        <div className={p.rowWords}>
+          <span className={p.rowName}>
+            {mark !== undefined && (
+              <span className={p.rowMark} aria-hidden="true">
+                {mark}
+              </span>
+            )}
+            <span id={ids.labelledBy}>{title}</span>
+            {tip !== null && tip !== undefined && <SettingInfo text={{ label: `More about ${title.toLowerCase()}` }}>{tip}</SettingInfo>}
+          </span>
+          {shown && (
+            <span id={ids.describedBy} className={p.rowLine}>
+              {line}
+            </span>
+          )}
+        </div>
+        <div className={p.rowControl}>{children(ids)}</div>
+        {under !== undefined && <div className={p.rowUnder}>{under}</div>}
+      </div>
+    )
+  }
   const ids = { labelledBy: `${id}-t`, ...(note === undefined ? {} : { describedBy: `${id}-n` }) }
   const picture = glyph ?? mark
   return (
@@ -130,6 +182,8 @@ export function SettingRow({ title, note, glyph, mark, indent = false, children,
 export interface SettingSwitchProps {
   title: string
   note?: ReactNode
+  /** What it does beyond its line, under its ⓘ, on a settings page. */
+  more?: ReactNode
   glyph?: ReactNode
   /** A picture with its own colours before the name, in place of a glyph, as SettingRow takes one. */
   mark?: ReactNode
@@ -141,9 +195,9 @@ export interface SettingSwitchProps {
 }
 
 /** A setting that is on or off, taking effect at once. */
-export function SettingSwitch({ title, note, glyph, mark, checked, onChange, disabled, indent, under }: SettingSwitchProps) {
+export function SettingSwitch({ title, note, more, glyph, mark, checked, onChange, disabled, indent, under }: SettingSwitchProps) {
   return (
-    <SettingRow title={title} note={note} glyph={glyph} mark={mark} indent={indent} under={under}>
+    <SettingRow title={title} note={note} more={more} glyph={glyph} mark={mark} indent={indent} under={under}>
       {(ids) => <Switch checked={checked} onChange={onChange} {...(disabled === undefined ? {} : { disabled })} {...ids} />}
     </SettingRow>
   )
