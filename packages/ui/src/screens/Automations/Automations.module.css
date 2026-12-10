@@ -260,6 +260,113 @@
   }
 }
 
+/*
+ * While the cards don't fill a row, the starters fill out the rest of it: dashed and quiet, so they read as room
+ * rather than as automations, lit only as they're pointed at. Only as many as the row has room for: two to a row
+ * leaves room for one beside one card, three to a row for one or two, and a column, which has no row to fill, none.
+ */
+.idea {
+  all: unset;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 16px 18px 14px;
+  border-radius: var(--r-lg);
+  border: 1px dashed var(--line-3);
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.idea:nth-child(n + 3) {
+  display: none;
+}
+
+@container (min-width: 1080px) {
+  .idea:nth-child(n + 3) {
+    display: grid;
+  }
+}
+
+@container (max-width: 560px) {
+  .idea,
+  .idea:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+.idea:hover {
+  background: var(--n-1);
+  border-color: var(--t-4);
+}
+
+.idea:focus-visible {
+  outline: 2px solid var(--live);
+  outline-offset: 2px;
+}
+
+.ideaTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ideaPlus {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t-3);
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.idea:hover .ideaPlus {
+  background: var(--t-1);
+  box-shadow: none;
+  color: var(--n-1);
+}
+
+.ideaName {
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--t-2);
+}
+
+.idea:hover .ideaName {
+  color: var(--t-1);
+}
+
+.ideaWhen {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 36px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+.ideaPrompt {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--t-3);
+}
+
 /* A card is one button, its name, stretched over the whole of it; its marks sit above, to be pointed at on their own. */
 .card {
   position: relative;
@@ -524,7 +631,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .card,
-  .starter {
+  .starter,
+  .idea,
+  .ideaPlus {
     transition: none;
   }
 }

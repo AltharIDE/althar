@@ -125,6 +125,12 @@ const layout = async () => {
   return state
 }
 
+/** Opens an aside from the pill over the conversation: its menu lists them all. */
+const openAside = async (name: string | RegExp) => {
+  await userEvent.click(await screen.findByRole('tab', { name: 'Coordinator', selected: true }))
+  await userEvent.click(await screen.findByRole('option', { name: typeof name === 'string' ? new RegExp(`^${name}`) : name }))
+}
+
 describe('running the project, with no agent', () => {
   it('offers a task’s worktree to run in, never an artifact chat’s', async () => {
     const { client } = fakeClient({
@@ -424,7 +430,7 @@ describe('the project’s bar', () => {
       getBoard: vi.fn(async () => ({ cursor: 1, tasks: [aside], calls: [], settledTotal: 0 })),
     })
     withServices(<Project />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: /A quick question/ }))
+    await openAside(/A quick question/)
     await waitFor(() => expect(screen.queryByRole('textbox', { name: /Tell the coordinator/ })).toBeNull())
     ;(document.activeElement as HTMLElement | null)?.blur()
     await userEvent.keyboard('c')
