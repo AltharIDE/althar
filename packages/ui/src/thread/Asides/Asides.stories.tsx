@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { TaskFace } from '../TaskFace/TaskFace'
 import { Thread } from '../Thread/Thread'
-import { type Aside, AsideMoves, AsideTabs } from './Asides'
+import { type Aside, AsideMoves, AsidePill } from './Asides'
 
 const ASIDES: readonly Aside[] = [
   { id: 'a1', title: 'Retry back-off', said: 'It backs off in the client and in the queue.', ago: '4m ago', running: true },
@@ -25,7 +25,7 @@ const OLDER: readonly Aside[] = [
 
 const meta = {
   title: 'Thread/Asides',
-  component: AsideTabs,
+  component: AsidePill,
   args: {
     mark: <HalftoneMark size={15} rise={false} />,
     asides: ASIDES,
@@ -40,21 +40,23 @@ const meta = {
     searchKbd: '⌘J',
   },
   parameters: { layout: 'fullscreen' },
-} satisfies Meta<typeof AsideTabs>
+} satisfies Meta<typeof AsidePill>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** On the coordinator's conversation: its name as the heading, then the latest few asides as quiet words, one press each. */
+/** On the coordinator's conversation: its name on the pill, how many asides there are, a dot where one is at work; they are in its menu. */
 export const OnTheCoordinator: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByRole('tab', { name: /Coordinator/ })).toHaveAttribute('aria-selected', 'true')
-    await userEvent.click(canvas.getByRole('tab', { name: 'Stripe API version' }))
+    await expect(canvas.getAllByRole('tab')).toHaveLength(1)
+    await userEvent.click(canvas.getByRole('tab', { name: 'Coordinator', selected: true }))
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(await body.findByRole('option', { name: /Stripe API version/ }))
     await expect(args.onPick).toHaveBeenCalledWith('a2')
   },
 }
 
-/** An aside open: its name the heading, the coordinator first among the others, and its ×. */
+/** An aside open: its name on the pill, the way back to the coordinator beside it, and its ×. */
 export const AsideOpen: Story = {
   args: { current: 'a1' },
   play: async ({ canvasElement, args }) => {
@@ -65,10 +67,10 @@ export const AsideOpen: Story = {
   },
 }
 
-/** A long name keeps the heading, up to its share; the latest others give way first. */
+/** A long name keeps the pill, up to its share, cut short. */
 export const LongName: Story = { args: { current: 'a6' } }
 
-/** A new aside, just started: the heading says it is new, leaning, until its first words name it. */
+/** A new aside, just started: the pill says it is new, leaning, until its first words name it. */
 export const Starting: Story = {
   args: { asides: [{ id: 'a0', title: '' }, ...ASIDES], current: 'a0' },
   play: async ({ canvasElement }) => {
@@ -78,20 +80,20 @@ export const Starting: Story = {
   },
 }
 
-/** The open aside's × clears it, as Delete does on its name. */
+/** The open aside's × clears it, as Delete does on its pill. */
 export const Clearing: Story = {
   args: { current: 'a2' },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: 'Clear Stripe API version' }))
     await expect(args.onClear).toHaveBeenCalledWith('a2')
-    canvas.getByRole('tab', { name: 'Refunds export name' }).focus()
+    canvas.getByRole('tab', { name: 'Stripe API version' }).focus()
     await userEvent.keyboard('{Delete}')
-    await expect(args.onClear).toHaveBeenCalledWith('a3')
+    await expect(args.onClear).toHaveBeenCalledTimes(2)
   },
 }
 
-/** The heading opens a search over every conversation: by name, or by what was said last, the line it matched under. */
+/** The pill opens a search over every conversation: by name, or by what was said last, the line it matched under. */
 export const Searching: Story = {
   play: async ({ canvasElement, args }) => {
     await userEvent.click(within(canvasElement).getByRole('tab', { name: /Coordinator/ }))
@@ -202,11 +204,19 @@ const WORDS = Array.from(
   (_, n) => `Message ${n + 1}: the retry back-off waits twice as long after each failed call, up to a minute, then gives up.`,
 )
 
-/** The bar over a conversation: a column the height of the pane, the thread scrolling under it. */
+/** The pill over a conversation: a column the height of the pane, the thread scrolling under it. */
 function OverThread() {
   return (
-    <div style={{ height: 420, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
-      <AsideTabs mark={<HalftoneMark size={15} rise={false} />} asides={ASIDES} older={OLDER} current={null} onPick={fn()} onNew={fn()} />
+    <div style={{ position: 'relative', height: 420, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
+      <AsidePill
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 }}
+        mark={<HalftoneMark size={15} rise={false} />}
+        asides={ASIDES}
+        older={OLDER}
+        current={null}
+        onPick={fn()}
+        onNew={fn()}
+      />
       <div style={{ flex: 1, minHeight: 0 }}>
         <TaskFace under composer={<p style={{ margin: 0, padding: 12, color: 'var(--t-3)' }}>Message…</p>}>
           <Thread label="Conversation">
@@ -222,10 +232,10 @@ function OverThread() {
   )
 }
 
-/** At the top of the thread, nothing has scrolled under the bar: no shadow. */
+/** At the top of the thread, nothing has scrolled under the pill. */
 export const OverTheThread: Story = { render: () => <OverThread /> }
 
-/** Scrolled, the thread passes under the bar, which takes a light shadow along its lower edge. */
+/** Scrolled, the thread passes under the pill. */
 export const OverTheThreadScrolled: Story = {
   render: () => <OverThread />,
   play: async ({ canvasElement }) => {

@@ -95,7 +95,7 @@ import {
   AsideConversation,
   AsideMoveFailed,
   AsideQuote,
-  AsidesBar,
+  AsidesPill,
   passagesOf,
   asidesText,
   COORDINATOR,
@@ -1112,7 +1112,7 @@ export function ProjectView({
                     {lanes !== null && (
                       <Now ticking every={ticking ? SECOND : MINUTE}>
                         {(now) => (
-                          <AsidesBar
+                          <AsidesPill
                             scratch={withOpenAside(lanes.scratch, aside, seen?.tasks ?? NO_TASKS)}
                             open={aside}
                             first={asides.first}

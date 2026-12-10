@@ -1,7 +1,8 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
+import { keys, modKey, primaryDown } from '../../foundations/keys'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -9,20 +10,24 @@ import { Dialog } from '../../primitives/Dialog/Dialog'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
+import { Kbd } from '../../primitives/Kbd/Kbd'
 import { Menu, MenuCheckboxItem, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type CanvasKind, canvasKindWords } from '../../thread/Canvas/canvas'
 import s from './Artifacts.module.css'
+import { fuzzy, hitsIn } from './fuzzy'
 
 /*
  * A project's Artifacts view (ADR-104): what its agents made to keep, every
  * lead's and the coordinator's together, as cards with a picture of each, or
- * as one table. Canvases are its first kind; more join later. A filter by
- * kind, where there is more than one, a search, and Filter (saved to a
- * repository, with open comments) narrow it; Sort orders the cards, and the
+ * as one table. Canvases are its first kind; more join later. Its header is
+ * one row: the title, then a field that finds fuzzily as you type, dropping
+ * the best matches under it to open by key, the cards behind narrowing too;
+ * the kind, where there is more than one; View, the cards' order and Filter
+ * (saved to a repository, with open comments); and cards or the table. The
  * table's columns sort it, by when each was last updated unless the person
- * says. One pressed opens where its host opens it; ⋯, on a card pointed at
+ * says, and while something is typed the cards put the best match first. One pressed opens where its host opens it; ⋯, on a card pointed at
  * or pressed with the other button, offers what else it can be asked: open,
  * save to a repository, download, mark as seen. Every card is the same size:
  * its picture, its title and one row of facts, comments and git quiet at its
@@ -35,11 +40,22 @@ import s from './Artifacts.module.css'
 
 export interface ArtifactsText {
   title: string
-  line: string
   table: string
   kind: string
+  /** The kind menu's choice of every kind. */
   all: string
+  /** Each kind, as the kind menu names those of it. */
+  kindsOf: Readonly<Record<CanvasKind, string>>
   search: string
+  /** The field's ×. */
+  clear: string
+  /** The best matches dropped under the field as you type. */
+  found: string
+  /** The order while something is typed: the best match first. */
+  best: string
+  /** The menu of the order and Filter, and how many filters are on. */
+  view: string
+  filters: (n: number) => string
   columns: Readonly<Record<SortKey, string>>
   none: string
   noMatch: (words: string) => string
@@ -83,11 +99,16 @@ export interface ArtifactsText {
 
 export const artifactsText: ArtifactsText = {
   title: 'Artifacts',
-  line: 'What the project’s agents made to keep, every lead’s and the coordinator’s.',
   table: 'The project’s artifacts',
   kind: 'Kind',
-  all: 'All',
+  all: 'All kinds',
+  kindsOf: { boards: 'Boards', html: 'Pages', markdown: 'Documents', mermaid: 'Diagrams', svg: 'Drawings', picture: 'Pictures' },
   search: 'Find an artifact',
+  clear: 'Clear',
+  found: 'Best matches',
+  best: 'Best match',
+  view: 'View',
+  filters: (n) => (n === 1 ? '1 filter' : `${n} filters`),
   columns: { title: 'Name', kind: 'Kind', versions: 'Versions', comments: 'Comments', by: 'Made by', updated: 'Updated' },
   none: 'none',
   noMatch: (words) => `Nothing matches “${words}”.`,
@@ -244,15 +265,18 @@ const KINDS: ReadonlyArray<CanvasKind> = ['boards', 'html', 'markdown', 'mermaid
 /** Numbers and times start newest or largest first; words start at A. */
 const FIRST_DESCENDING: ReadonlySet<SortKey> = new Set(['versions', 'comments', 'updated'])
 
-/** The rows the table shows: of the kind chosen, matching the words, in the order asked. */
+/**
+ * The rows shown: of the kind chosen, matching the words fuzzily, in the order asked; or, with `best`, while something
+ * is typed, the best match first (the cards, and the matches under the field; the table keeps its columns' order).
+ */
 export const shownRows = (
   rows: ReadonlyArray<ArtifactRow>,
   kind: CanvasKind | 'all',
   words: string,
   sort: Sort,
   kinds: Readonly<Record<CanvasKind, string>> = canvasKindWords,
+  best = false,
 ): ReadonlyArray<ArtifactRow> => {
-  const asked = words.trim().toLowerCase()
   const value = (row: ArtifactRow): string | number => {
     switch (sort.key) {
       case 'title':
@@ -269,17 +293,47 @@ export const shownRows = (
         return row.at
     }
   }
+  const asked = words.trim() !== ''
   return rows
     .filter((row) => kind === 'all' || row.kind === kind)
-    .filter(
-      (row) => asked === '' || row.title.toLowerCase().includes(asked) || row.name.includes(asked) || row.by.toLowerCase().includes(asked),
-    )
+    .flatMap((row) => {
+      const found = asked ? fuzzy(words, row) : null
+      return asked && found === null ? [] : [{ row, score: found?.score ?? 0 }]
+    })
     .toSorted((a, b) => {
-      const x = value(a)
-      const y = value(b)
+      if (best && asked && a.score !== b.score) return b.score - a.score
+      const x = value(a.row)
+      const y = value(b.row)
       const order = x < y ? -1 : x > y ? 1 : 0
       return sort.descending ? -order : order
     })
+    .map((one) => one.row)
+}
+
+/** A title, the letters typed in it marked: runs of them, cut where they are, so a letter of two code units stays whole. */
+function Marked({ title, words }: { title: string; words: string }) {
+  const hits = hitsIn(words, title)
+  if (hits.size === 0) return <>{title}</>
+  const runs: Array<{ at: number; text: string; hit: boolean }> = []
+  for (let at = 0; at < title.length; at++) {
+    const hit = hits.has(at)
+    const last = runs.at(-1)
+    if (last !== undefined && last.hit === hit) last.text += title[at]
+    else runs.push({ at, text: title[at] ?? '', hit })
+  }
+  return (
+    <>
+      {runs.map((run) =>
+        run.hit ? (
+          <mark key={run.at} className={s.hit}>
+            {run.text}
+          </mark>
+        ) : (
+          <Fragment key={run.at}>{run.text}</Fragment>
+        ),
+      )}
+    </>
+  )
 }
 
 /** How the artifacts show: as cards, each with its picture, or as the table. */
@@ -351,10 +405,16 @@ export function Artifacts({
   const present = useMemo(() => KINDS.filter((one) => canvases.some((row) => row.kind === one)), [canvases])
   // A kind no artifact has any longer shows nothing: back to all of them.
   const chosen = kind === 'all' || present.includes(kind) ? kind : 'all'
-  const rows = useMemo(
+  // The best match first, for the cards and the matches under the field; the table keeps its columns' order.
+  const ranked = useMemo(
+    () => filtered(shownRows(canvases, chosen, words, sort, t.kinds, true), filter),
+    [canvases, chosen, words, sort, t.kinds, filter],
+  )
+  const ordered = useMemo(
     () => filtered(shownRows(canvases, chosen, words, sort, t.kinds), filter),
     [canvases, chosen, words, sort, t.kinds, filter],
   )
+  const rows = layout === 'cards' ? ranked : ordered
   const lay = (next: ArtifactsLayout) => {
     setLayout(next)
     onLayout?.(next)
@@ -363,7 +423,6 @@ export function Artifacts({
     setFilter(next)
     onFilter?.(next)
   }
-  const filters = Number(filter.saved) + Number(filter.commented)
   // One new to you, opened: back here, its card shows what was new a beat longer, then morphs back to its versions.
   const [settling, setSettling] = useState<ReadonlySet<string>>(new Set())
   const openRow = (row: ArtifactRow) => {
@@ -433,19 +492,46 @@ export function Artifacts({
       )}
       <div className={s.column}>
         <header className={s.head}>
-          <div className={s.headWords}>
-            <Heading level={headingLevel} className={s.title}>
-              {t.title}
-            </Heading>
-            <p className={s.line}>{t.line}</p>
-          </div>
-          {present.length > 1 && (
-            <Segmented
-              label={t.kind}
-              value={chosen}
-              onChange={setKind}
-              options={[{ value: 'all' as const, label: t.all }, ...present.map((one) => ({ value: one, label: t.kinds[one] }))]}
-            />
+          <Heading level={headingLevel} className={s.title}>
+            {t.title}
+          </Heading>
+          {!none && (
+            <span className={s.headEnd}>
+              <Spotlight t={t} words={words} onWords={setWords} found={ranked.slice(0, 6)} onOpen={openRow} />
+              {present.length > 1 && (
+                <Menu
+                  label={t.kind}
+                  align="end"
+                  trigger={
+                    <Button variant="quiet" size="small" trailingIcon="chevronD">
+                      {chosen === 'all' ? t.all : t.kindsOf[chosen]}
+                    </Button>
+                  }
+                >
+                  <MenuRadioGroup label={t.kind} value={chosen} onChange={(one) => setKind(one as CanvasKind | 'all')}>
+                    {(['all', ...present] as const).map((one) => (
+                      <MenuRadioItem
+                        key={one}
+                        value={one}
+                        hint={one === 'all' ? canvases.length : canvases.filter((row) => row.kind === one).length}
+                      >
+                        {one === 'all' ? t.all : t.kindsOf[one]}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </Menu>
+              )}
+              <ViewMenu t={t} layout={layout} typing={words.trim() !== ''} sort={sort} onSort={setSort} filter={filter} onFilter={narrow} />
+              <Segmented
+                label={t.layout}
+                value={layout}
+                onChange={lay}
+                options={[
+                  { value: 'cards', label: t.cards, icon: 'boards', tooltip: { label: t.cards } },
+                  { value: 'list', label: t.list, icon: 'list', tooltip: { label: t.list } },
+                ]}
+              />
+            </span>
           )}
         </header>
         {error !== undefined && <p className={s.error}>{error}</p>}
@@ -465,68 +551,6 @@ export function Artifacts({
           </div>
         ) : (
           <>
-            <div className={s.tools}>
-              <label className={s.search}>
-                <Icon name="search" size={13} />
-                <input
-                  type="search"
-                  value={words}
-                  onChange={(e) => setWords(e.target.value)}
-                  placeholder={t.search}
-                  aria-label={t.search}
-                />
-              </label>
-              <span className={s.toolsEnd}>
-                <Menu
-                  label={t.filter}
-                  align="end"
-                  trigger={
-                    <Button variant="quiet" size="small" trailingIcon="chevronD" aria-pressed={filters > 0}>
-                      {filters === 0 ? t.filter : `${t.filter} · ${filters}`}
-                    </Button>
-                  }
-                >
-                  <MenuCheckboxItem checked={filter.saved} onCheckedChange={(saved) => narrow({ ...filter, saved })} keepOpen>
-                    {t.saved}
-                  </MenuCheckboxItem>
-                  <MenuCheckboxItem checked={filter.commented} onCheckedChange={(commented) => narrow({ ...filter, commented })} keepOpen>
-                    {t.commented}
-                  </MenuCheckboxItem>
-                </Menu>
-                {layout === 'cards' && (
-                  <Menu
-                    label={t.sort}
-                    align="end"
-                    trigger={
-                      <Button variant="quiet" size="small" trailingIcon="chevronD">
-                        {t.sorts[sort.key === 'title' || sort.key === 'comments' ? sort.key : 'updated']}
-                      </Button>
-                    }
-                  >
-                    <MenuRadioGroup
-                      label={t.sort}
-                      value={sort.key === 'title' || sort.key === 'comments' ? sort.key : 'updated'}
-                      onChange={(key) => setSort({ key: key as SortKey, descending: FIRST_DESCENDING.has(key as SortKey) })}
-                    >
-                      {(['updated', 'title', 'comments'] as const).map((key) => (
-                        <MenuRadioItem key={key} value={key}>
-                          {t.sorts[key]}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </Menu>
-                )}
-                <Segmented
-                  label={t.layout}
-                  value={layout}
-                  onChange={lay}
-                  options={[
-                    { value: 'cards', label: t.cards, icon: 'boards', tooltip: { label: t.cards } },
-                    { value: 'list', label: t.list, icon: 'list', tooltip: { label: t.list } },
-                  ]}
-                />
-              </span>
-            </div>
             {layout === 'cards' ? (
               rows.length === 0 ? (
                 <p className={s.noMatchLine}>{t.noMatch(words.trim())}</p>
@@ -534,7 +558,7 @@ export function Artifacts({
                 <ul className={s.cards} aria-label={t.table}>
                   {rows.map((row) => (
                     <li key={row.id} className={s.cardPlace}>
-                      <Card row={row} t={t} asks={asks} settling={settling.has(row.id)} onSettled={() => settled(row.id)} />
+                      <Card row={row} t={t} words={words} asks={asks} settling={settling.has(row.id)} onSettled={() => settled(row.id)} />
                     </li>
                   ))}
                 </ul>
@@ -570,7 +594,7 @@ export function Artifacts({
                             <span className={s.words}>
                               {/* The row opens it; this is its way in from the keyboard, and its name to assistive technology. */}
                               <button type="button" className={s.open} onClick={(e) => (e.stopPropagation(), openRow(row))}>
-                                {row.title}
+                                <Marked title={row.title} words={words} />
                                 {row.fresh === true && <VisuallyHidden>, {t.fresh(row.version)}</VisuallyHidden>}
                               </button>
                               <span className={s.slug}>{row.name}</span>
@@ -605,6 +629,201 @@ export function Artifacts({
   )
 }
 
+/**
+ * The field, and as you type, the best matches dropped under it: ↑ and ↓ move through them, Return opens the one lit,
+ * Escape puts them away (and, with them away, clears the words). The cards behind narrow as it is typed in too. ⌘F,
+ * Ctrl+F elsewhere, comes to it from anywhere on the view.
+ */
+function Spotlight({
+  t,
+  words,
+  onWords,
+  found,
+  onOpen,
+}: {
+  t: ArtifactsText
+  words: string
+  onWords: (words: string) => void
+  /** The best matches, the best first. */
+  found: ReadonlyArray<ArtifactRow>
+  onOpen: (row: ArtifactRow) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const list = useId()
+  const [focused, setFocused] = useState(false)
+  const [away, setAway] = useState(false)
+  const [at, setAt] = useState(0)
+  const typing = words.trim() !== ''
+  // Nothing found drops nothing: the cards say so, once.
+  const open = focused && typing && !away && found.length > 0
+  const lit = Math.min(at, Math.max(found.length - 1, 0))
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const field = input.current
+      // Only while the view shows: a view kept behind another has no box.
+      if (event.defaultPrevented || field === null || field.offsetParent === null) return
+      if (!primaryDown(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return
+      event.preventDefault()
+      field.focus()
+      field.select()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const type = (next: string) => {
+    onWords(next)
+    setAway(false)
+    setAt(0)
+  }
+  return (
+    <span
+      className={s.spot}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
+      }}
+    >
+      <label className={s.search}>
+        <Icon name="search" size={13} />
+        <input
+          ref={input}
+          type="search"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={list}
+          aria-autocomplete="list"
+          {...(open && found[lit] !== undefined ? { 'aria-activedescendant': `${list}-${lit}` } : {})}
+          value={words}
+          onChange={(event) => type(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              if (open) setAway(true)
+              else if (words !== '') type('')
+              else return
+              event.preventDefault()
+              event.stopPropagation()
+            } else if (!open) {
+              if (event.key === 'ArrowDown' && typing) {
+                event.preventDefault()
+                setAway(false)
+              }
+            } else if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              setAt(Math.min(lit + 1, found.length - 1))
+            } else if (event.key === 'ArrowUp') {
+              event.preventDefault()
+              setAt(Math.max(lit - 1, 0))
+            } else if (event.key === 'Enter' && found[lit] !== undefined) {
+              event.preventDefault()
+              onOpen(found[lit])
+            }
+          }}
+          placeholder={t.search}
+          aria-label={t.search}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        {words !== '' ? (
+          <button type="button" className={s.clear} aria-label={t.clear} onClick={() => (type(''), input.current?.focus())}>
+            <Icon name="close" size={11} />
+          </button>
+        ) : (
+          !focused && <Kbd className={s.searchKey}>{modKey('F')}</Kbd>
+        )}
+      </label>
+      {open && (
+        <div className={s.found} id={list} role="listbox" aria-label={t.found}>
+          {found.map((row, i) => (
+            // A press opens; focus stays in the field, which owns the keys.
+            <div
+              key={row.id}
+              id={`${list}-${i}`}
+              role="option"
+              aria-selected={i === lit}
+              className={s.foundRow}
+              onMouseMove={() => setAt(i)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onOpen(row)}
+            >
+              <span className={s.foundGlyph} aria-hidden="true">
+                <Icon name={GLYPHS[row.kind]} size={13} />
+              </span>
+              <span className={s.foundTitle}>
+                <Marked title={row.title} words={words} />
+              </span>
+              <span className={s.foundFacts}>
+                {row.by !== '' && <span className={s.foundBy}>{row.by}</span>}
+                <span className={s.foundWhen}>{row.when}</span>
+              </span>
+              <Kbd className={s.foundKey} aria-hidden="true">
+                {keys.enter}
+              </Kbd>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  )
+}
+
+/** The order the cards are in, and Filter, in one menu; the table orders itself by its columns, so it holds only Filter there. */
+function ViewMenu({
+  t,
+  layout,
+  typing,
+  sort,
+  onSort,
+  filter,
+  onFilter,
+}: {
+  t: ArtifactsText
+  layout: ArtifactsLayout
+  typing: boolean
+  sort: Sort
+  onSort: (sort: Sort) => void
+  filter: ArtifactsFilter
+  onFilter: (filter: ArtifactsFilter) => void
+}) {
+  const filters = Number(filter.saved) + Number(filter.commented)
+  const order = sort.key === 'title' || sort.key === 'comments' ? sort.key : 'updated'
+  const cards = layout === 'cards'
+  const says = cards ? (typing ? t.best : t.sorts[order]) : t.filter
+  return (
+    <Menu
+      label={cards ? t.view : t.filter}
+      align="end"
+      trigger={
+        <Button variant="quiet" size="small" trailingIcon="chevronD" aria-pressed={filters > 0}>
+          {filters === 0 ? says : `${says} · ${cards ? t.filters(filters) : filters}`}
+        </Button>
+      }
+    >
+      {cards && (
+        <>
+          <MenuRadioGroup
+            label={t.sort}
+            value={order}
+            onChange={(key) => onSort({ key: key as SortKey, descending: FIRST_DESCENDING.has(key as SortKey) })}
+          >
+            {(['updated', 'title', 'comments'] as const).map((key) => (
+              <MenuRadioItem key={key} value={key}>
+                {t.sorts[key]}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+          <MenuSeparator />
+        </>
+      )}
+      <MenuCheckboxItem checked={filter.saved} onCheckedChange={(saved) => onFilter({ ...filter, saved })} keepOpen>
+        {t.saved}
+      </MenuCheckboxItem>
+      <MenuCheckboxItem checked={filter.commented} onCheckedChange={(commented) => onFilter({ ...filter, commented })} keepOpen>
+        {t.commented}
+      </MenuCheckboxItem>
+    </Menu>
+  )
+}
+
 /** What a card's ⋯ offers, each where the host takes it. */
 interface CardAsks {
   readonly onOpen: (row: ArtifactRow) => void
@@ -625,12 +844,15 @@ interface CardAsks {
 function Card({
   row,
   t,
+  words,
   asks,
   settling,
   onSettled,
 }: {
   row: ArtifactRow
   t: ArtifactsText
+  /** What is typed in the field, its letters marked in the title. */
+  words: string
   asks: CardAsks
   /** Opened while new: shows what was new a beat longer, then morphs back to its versions. */
   settling: boolean
@@ -671,7 +893,9 @@ function Card({
           )}
         </span>
         <span className={s.cardWords}>
-          <span className={s.cardTitle}>{row.title}</span>
+          <span className={s.cardTitle}>
+            <Marked title={row.title} words={words} />
+          </span>
           <span className={s.cardFacts}>
             {row.drawing === true ? (
               row.stalled === true ? (

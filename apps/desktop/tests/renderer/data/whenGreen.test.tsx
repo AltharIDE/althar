@@ -100,7 +100,9 @@ describe('Merge when checks pass on a task’s Change card', () => {
   it('waits, with Don’t merge beside it; once in its queue, the card’s own word says so and Don’t merge stays', async () => {
     const one = pr('api', 12)
     const { onLeave } = show(task([one]), { waiting: [one.url] })
-    expect(screen.getByText('Merges after checks')).toBeTruthy()
+    // A quiet line in the pill's place: its checks as ticks, how many to go.
+    expect(screen.getByText('1 check to go')).toBeTruthy()
+    expect(screen.getByRole('img', { name: '1 of 2 passed' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(onLeave).toHaveBeenCalledWith(one.url)
   })
@@ -108,7 +110,7 @@ describe('Merge when checks pass on a task’s Change card', () => {
   it('in its queue, offers only Don’t merge', async () => {
     const one = pr('api', 12, { queued: true })
     const { onLeave } = show(task([one]), { waiting: [one.url] })
-    expect(screen.queryByText('Merges after checks')).toBeNull()
+    expect(screen.queryByText('1 check to go')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(onLeave).toHaveBeenCalledWith(one.url)
   })
@@ -132,7 +134,7 @@ describe('Merge when checks pass on a change of several pull requests', () => {
   it('waits there with Don’t merge, or only Don’t merge once queued', async () => {
     const first = pr('api', 12)
     const { onLeave } = show(task([first, pr('web', 7)]), { waiting: [first.url] })
-    expect(screen.getByText('Merges after checks')).toBeTruthy()
+    expect(screen.getByText('1 check to go')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(onLeave).toHaveBeenCalledWith(first.url)
   })
@@ -141,7 +143,7 @@ describe('Merge when checks pass on a change of several pull requests', () => {
     const first = pr('api', 12, { queued: true })
     show(task([first, pr('web', 7)]), { waiting: [first.url] })
     expect(screen.getByRole('button', { name: 'Don’t merge' })).toBeTruthy()
-    expect(screen.queryByText('Merges after checks')).toBeNull()
+    expect(screen.queryByText('1 check to go')).toBeNull()
   })
 
   it('says why one came back on its own stop', () => {

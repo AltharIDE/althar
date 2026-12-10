@@ -1,42 +1,58 @@
 /*
- * The heading over the conversation, set as the board heads its lanes (13px, 600, on their line), with no hairline under
- * it, as a lane has none. Its padding is the spacing scale's: 8px above and below the 30px heading, 12px at the sides.
- * What scrolls under it fades out at its edge (TaskFace's .fades) rather than being cut off there.
+ * The pill over the conversation's top edge: it floats, so what scrolls passes under it, and only what it draws takes a
+ * press. The open conversation's name on paper, as the board heads its lanes (13px, 600), 30px high and round; the way
+ * back to the coordinator beside it, quiet; × and + at the far end, on paper as the pill is. 8px above, 12px at the sides.
  */
 .strip {
   position: relative;
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 8px 12px;
+  pointer-events: none;
+}
+.strip > * {
+  pointer-events: auto;
 }
 .tabs {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
+  gap: 6px;
+  pointer-events: none;
 }
-/* The open conversation's name: it keeps its room, and opens the search. */
+.tabs > * {
+  pointer-events: auto;
+}
+/* The open conversation's name: it opens the search. */
 .heading {
   flex: none;
-  max-width: 60%;
+  max-width: 70%;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
   height: 30px;
-  padding: 0 8px;
-  border-radius: 7px;
+  padding: 0 6px 0 10px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
   color: var(--t-1);
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
   white-space: nowrap;
-  transition: background var(--fast) var(--ease);
+  transition: box-shadow var(--fast) var(--ease);
 }
-.heading:hover {
-  background: var(--line);
+.heading:hover,
+.heading[aria-expanded='true'] {
+  box-shadow:
+    0 0 0 1px var(--line-3),
+    var(--lift);
 }
 .heading > svg {
   flex: none;
@@ -62,42 +78,47 @@
 .heading[aria-expanded='true'] > .chev {
   transform: rotate(180deg);
 }
-/* the latest few after the heading: quiet words, one press each, giving way first */
-.recents {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 8px;
-  overflow: hidden;
-}
-.recent {
-  flex-shrink: 0;
+/* how many asides there are, a dot where one is at work */
+.count {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  max-width: 170px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 7px;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--n-2);
+  font: 500 11px/1 var(--mono);
+  color: var(--t-2);
+}
+/* back to the coordinator, while an aside is open */
+.back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px 0 6px;
+  border-radius: 99px;
   color: var(--t-3);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   transition:
     color var(--fast) var(--ease),
     background var(--fast) var(--ease);
 }
-.recent:hover {
-  color: var(--t-1);
+.back:hover {
   background: var(--line);
+  color: var(--t-1);
 }
-.title {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+/* × and +, on paper as the pill is */
+.float {
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
 }
 
 /* ---------- The search: the finder's field and rows at a menu's size, the words that matched darker ---------- */

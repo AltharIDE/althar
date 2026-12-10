@@ -355,6 +355,7 @@ describe('the Artifacts view as cards', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Updated' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Name' }))
+    await userEvent.keyboard('{Escape}')
     expect(titles().map((one) => one.split(/(?=Boards|Diagram|Picture|Page)/)[0])).toEqual([
       'A calmer checkout',
       'Booking flow',
@@ -362,17 +363,19 @@ describe('the Artifacts view as cards', () => {
       'Receipt',
     ])
 
-    await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Name' }))
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'With open comments' }))
     await userEvent.keyboard('{Escape}')
     expect(titles()).toHaveLength(1)
     // No bare count beside the search: the rows say how many there are.
     expect(screen.queryByText('1 of 4')).toBeNull()
 
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Find an artifact' }), 'nothing like it')
+    await userEvent.type(screen.getByRole('combobox', { name: 'Find an artifact' }), 'nothing like it')
+    // Said once, where the cards are: no matches drop under the field.
     expect(screen.getByText('Nothing matches “nothing like it”.')).toBeInTheDocument()
-    await userEvent.clear(screen.getByRole('searchbox', { name: 'Find an artifact' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Filter · 1' }))
+    expect(screen.queryByRole('listbox')).toBeNull()
+    await userEvent.clear(screen.getByRole('combobox', { name: 'Find an artifact' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Name · 1 filter' }))
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'With open comments' }))
     await userEvent.keyboard('{Escape}')
 
@@ -402,6 +405,64 @@ describe('the Artifacts view as cards', () => {
     expect(madeBy('Drawn in its chat')).toBe('')
     expect(madeBy('Drawn by a lead')).toBe('Lead of Gift a class')
     expect(madeBy('Drawn by the coordinator')).toBe('Coordinator')
+  })
+
+  it('finds fuzzily as you type: the best matches under the field, the cards narrowed and marked, opened by key', async () => {
+    const onOpen = vi.fn()
+    const rows = [
+      row({ id: 'pop', title: 'Load popover', at: '2026-11-21T09:00:00.000Z' }),
+      row({ id: 'lobby', title: 'Usage lobby', by: 'Lead of Plan usage', at: '2026-11-21T12:00:00.000Z' }),
+      row({ id: 'list', title: 'Long list of options', at: '2026-11-21T11:00:00.000Z' }),
+    ]
+    render(<Artifacts canvases={rows} onOpen={onOpen} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const field = screen.getByRole('combobox', { name: 'Find an artifact' })
+    await userEvent.type(field, 'lpop')
+    expect(field).toHaveAttribute('aria-expanded', 'true')
+    const found = screen.getByRole('listbox', { name: 'Best matches' })
+    expect(
+      within(found)
+        .getAllByRole('option')
+        .map((one) => one.textContent),
+    ).toEqual([expect.stringContaining('Load popover')])
+    // The cards behind narrow, the best first, the letters typed marked; and while typed, the order says so.
+    const cards = screen.getByRole('list', { name: 'The project’s artifacts' })
+    expect(within(cards).getAllByRole('listitem')).toHaveLength(1)
+    expect([...cards.querySelectorAll('mark')].map((one) => one.textContent).join('')).toBe('Lpop')
+    expect(screen.getByRole('button', { name: 'Best match' })).toBeInTheDocument()
+
+    // Who made it finds it too, by a word that begins with what was typed.
+    await userEvent.clear(field)
+    await userEvent.type(field, 'plan')
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(1)
+
+    // ↓ and ↑ move through the matches; Return opens the one lit.
+    await userEvent.clear(field)
+    await userEvent.type(field, 'lo')
+    const options = () => within(screen.getByRole('listbox')).getAllByRole('option')
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true')
+    expect(field).toHaveAttribute('aria-activedescendant', options()[1]!.id)
+    await userEvent.keyboard('{Enter}')
+    expect(onOpen).toHaveBeenCalledTimes(1)
+
+    // Escape puts the matches away, keeping the words; again, it clears them.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(field).toHaveValue('lo')
+    await userEvent.keyboard('{Escape}')
+    expect(field).toHaveValue('')
+    expect(within(cards).getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('narrows by kind from its menu, each kind with how many it has', async () => {
+    const rows = [row({ id: 'a', title: 'Gift a class' }), row({ id: 'b', title: 'Booking flow', kind: 'mermaid' })]
+    render(<Artifacts canvases={rows} onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'All kinds' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Diagrams/ }))
+    expect(screen.getByRole('button', { name: 'Diagrams' })).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')).toHaveLength(1)
   })
 
   it('keeps those saved, those commented on, or both', () => {

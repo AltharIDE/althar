@@ -7,6 +7,7 @@ import {
   ChangeSet,
   ChangeTrack,
   type ChangeReview,
+  ChecksWait,
   Diverged,
   type PullRequest,
   type TrackStanding,
@@ -363,11 +364,13 @@ export function Outputs({
       {text.openNewChange}
     </Button>
   )
+  // Merge when checks pass pressed and its checks still running: Ship, at its merge stop, sinks into the card while it waits.
+  const waitsOnChecks = (one: ChangeSummary) => one.state === 'open' && one.queued !== true && whenGreen?.waiting(one) === true
   // Ship under way, as the runtime says it or as pressed here: the same button, greyed at its stop, and nothing beside it.
   const shipUnder = ship === undefined ? null : (task.shipping ?? ship.shipPressed)
   const shipAction =
     ship !== undefined && shipUnder !== null ? (
-      <ShipControl key="ship" snapshot={snapshot} model={ship} />
+      <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks)} />
     ) : !waitsForShip ||
       !(ready || task.phase === 'stopped') ||
       snapshot.session?.turnRunning === true ||
@@ -446,7 +449,7 @@ export function Outputs({
                       {mergeButtonText.leave}
                     </Button>
                   ) : (
-                    <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(first.url)} />
+                    <ChecksWait key="green" checks={first.checks?.list ?? []} onLeave={() => whenGreen.onLeave(first.url)} />
                   ),
                 ]
               : offersGreen
@@ -585,7 +588,7 @@ export function Outputs({
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(next.url)} />
+          <ChecksWait key="green" checks={next.checks?.list ?? []} onLeave={() => whenGreen.onLeave(next.url)} />
         )
       ) : standing &&
         offersMergeWhenGreen(next, {
