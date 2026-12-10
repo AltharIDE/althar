@@ -1440,7 +1440,8 @@ describe('a normal task assigned to a worker', () => {
           workerId: 'auto',
           title: 'Work on the worker',
           description: '[lead:permission] [lead:edit] [lead:finish]',
-          end: 'ready',
+          // With no connected code host, finish without publishing. PrepareWorkerSnapshot asks for the work below.
+          end: null,
           steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
         })
         const permission = (thread: ThreadSnapshot) =>
@@ -1528,9 +1529,11 @@ describe('a normal task assigned to a worker', () => {
         const refused = yield* Effect.flip(socket.Answer({ ...decision, commandId: commandId() }))
         assert.strictEqual(refused.reason, 'PersonRequired')
         yield* client.Answer({ ...decision, commandId: commandId() })
-        const snapshot = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (view) =>
-          view.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        yield* until(client.GetBoard({ projectId: project.id }), (board) =>
+          board.tasks.some((one) => one.taskId === task.id && one.phase === 'ready'),
         )
+        const snapshot = yield* client.GetThread({ threadId: task.threadId, fresh: true })
+        assert.isTrue(snapshot.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'))
         assert.lengthOf(placed, 1)
         assert.strictEqual(homeSandboxProbes, 0)
         assert.strictEqual(snapshot.task.worktree, placed[0]?.site)
