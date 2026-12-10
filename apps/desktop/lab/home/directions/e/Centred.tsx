@@ -8,7 +8,7 @@ import type { HomeProps } from '@althar/ui/screens'
 import { MINUTE, useNow } from '../../../../src/renderer/shared/words/time'
 import { chatStore, KEEP_DAYS, useChats } from '../chats/engine'
 import { ChatComposer, ChatList, ChatMoves, ChatPane, Frame, movedWords, Needs } from '../Frame'
-import { Above, type AboveKind, useExample } from './Above'
+import { Above, type AboveKind, NONE, useExample } from './Above'
 import s from './Centred.module.css'
 
 /*
@@ -16,8 +16,6 @@ import s from './Centred.module.css'
  * at the foot. Its lower row says where what's asked goes: no project, a chat on This Mac that clears itself after a
  * week, or a project, where it starts there instead. The chats stay beside the projects, as A's.
  */
-
-const NONE = 'none'
 
 export function Centred({ props, above = 'none' }: { props: HomeProps; above?: AboveKind }) {
   useChats()
@@ -30,6 +28,22 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
   const chat = open === null ? undefined : chatStore.get(open)
   const projects = props.projects.map((one) => one.project)
   const picked = props.projects.find((one) => one.project.seed === where)
+  const places = projects.map((project) => ({
+    project,
+    working: props.running.filter((run) => run.project.seed === project.seed).length,
+  }))
+
+  /** Asks: on This Mac, a chat that opens; in a project, a task there, said so at the side. */
+  const ask = (text: string) => {
+    if (picked === undefined) {
+      setMoved(null)
+      setOpen(chatStore.start(text).threadId)
+      return
+    }
+    const started = chatStore.start(text, { project: { id: picked.id, name: picked.project.name } })
+    setMoved(movedWords(started.title, picked.project.name))
+    setOpen(started.threadId)
+  }
 
   const side = <ChatList chats={chats} open={open} now={now} onOpen={setOpen} onNew={() => setOpen(null)} moved={moved} />
 
@@ -64,12 +78,22 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
   return (
     <Frame props={props} side={side}>
       <div className={s.fill}>
-        <div className={s.lights} aria-hidden="true">
-          <Light height={0.7} />
-        </div>
+        {above !== 'horizon' && (
+          <div className={s.lights} aria-hidden="true">
+            <Light height={0.7} />
+          </div>
+        )}
         <div className={s.page}>
           <div className={s.middle}>
-            <Above kind={above} example={example} working={props.running.length} />
+            <Above
+              kind={above}
+              example={example}
+              working={props.running.length}
+              places={places}
+              where={where}
+              onWhere={setWhere}
+              onAsk={ask}
+            />
             <div className={s.box}>
               <ChatComposer
                 className={s.composer}
@@ -78,16 +102,7 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
                   ? { suggestion: above === 'examples' ? example.ask : 'Look around this Mac and see what space we can free up' }
                   : {})}
                 where={<WherePick projects={projects} value={where} onChange={setWhere} />}
-                onSend={(text) => {
-                  if (picked === undefined) {
-                    setMoved(null)
-                    setOpen(chatStore.start(text).threadId)
-                    return
-                  }
-                  const started = chatStore.start(text, { project: { id: picked.id, name: picked.project.name } })
-                  setMoved(movedWords(started.title, picked.project.name))
-                  setOpen(started.threadId)
-                }}
+                onSend={ask}
               />
             </div>
           </div>

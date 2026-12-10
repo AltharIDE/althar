@@ -106,3 +106,188 @@
   font-size: 13px;
   color: var(--t-2);
 }
+
+/* Where it goes, as places to press: This Mac and the projects */
+.places {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.place {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  width: 118px;
+  padding: 14px 8px 11px;
+  border-radius: 14px;
+  color: var(--t-2);
+  transition:
+    background var(--fast) var(--ease-out),
+    box-shadow var(--fast) var(--ease-out);
+}
+.place:hover {
+  background: var(--hover-faint);
+}
+.place[aria-checked='true'] {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+.place:focus-visible {
+  outline: 1.5px solid var(--signal);
+  outline-offset: 2px;
+}
+.placeMac {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--on-ink);
+  background: var(--ink-fill);
+}
+.placeName {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.placeNote {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+
+/* Asks to begin from */
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  max-width: 680px;
+}
+.starter {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  height: 32px;
+  padding: 0 13px 0 11px;
+  border-radius: 16px;
+  font-size: 13px;
+  color: var(--t-1);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  transition: transform var(--fast) var(--ease-out);
+}
+.starter:hover {
+  box-shadow:
+    0 0 0 1px var(--line-3),
+    var(--lift-2);
+}
+.starter:active {
+  transform: scale(var(--scale-press));
+}
+.starterIcon {
+  color: var(--t-3);
+}
+
+/* Where work stands, in a sentence, the projects' marks in it */
+.sentence {
+  max-width: 640px;
+  margin: 0;
+  font: 500 22px/1.5 var(--font-display);
+  letter-spacing: -0.018em;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--t-3);
+}
+.named {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  vertical-align: -3px;
+  color: var(--t-1);
+}
+.point {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+/* The greeting printed in dots */
+.words {
+  display: block;
+}
+
+/* The mark sending out rings of dots, slowly */
+@property --r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+.ripple {
+  position: relative;
+  display: grid;
+  width: 360px;
+  height: 150px;
+  margin-bottom: -6px;
+  place-items: center;
+}
+.ring {
+  position: absolute;
+  inset: -50px -60px;
+  background-image: radial-gradient(circle, var(--t-1) 0.8px, transparent 1.3px);
+  background-size: 8px 8px;
+  mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--r) - 16px), #000 var(--r), transparent calc(var(--r) + 16px));
+  pointer-events: none;
+  animation: ping 5.6s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+}
+.ring + .ring {
+  animation-delay: 2.8s;
+}
+@keyframes ping {
+  from {
+    --r: 22px;
+    opacity: 0.5;
+  }
+  to {
+    --r: 190px;
+    opacity: 0;
+  }
+}
+/* still, for a screenshot: two rings caught on their way out */
+:global(html[data-shot]) .ring {
+  --r: 66px;
+  opacity: 0.32;
+  animation: none;
+}
+:global(html[data-shot]) .ring + .ring {
+  --r: 132px;
+  opacity: 0.14;
+}
+.ripple .mark {
+  position: relative;
+}
+
+/* Althar's light rising from behind the composer, as from a horizon */
+.horizon {
+  position: relative;
+  width: calc(100% + 160px);
+  max-width: 900px;
+  height: 250px;
+  margin-top: -80px;
+  margin-bottom: -27px;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse 50% 100% at 50% 100%, #000 35%, transparent 100%);
+}

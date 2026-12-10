@@ -69,6 +69,21 @@ const SHOTS = [
   { name: 'j-ask', query: 'd=j', dark: true },
   { name: 'j-next', query: 'd=j', steps: [['wait', 3700]] },
   { name: 'k-pulse', query: 'd=k', dark: true },
+  { name: 'l-where', query: 'd=l', dark: true },
+  {
+    name: 'l-picked',
+    query: 'd=l',
+    steps: [
+      ['click', '[role="radio"]:has-text("meridian")'],
+      ['wait', 300],
+    ],
+  },
+  { name: 'm-starters', query: 'd=m', dark: true },
+  { name: 'o-sentence', query: 'd=o', dark: true },
+  { name: 'p-words', query: 'd=p', dark: true },
+  { name: 'r-ripple', query: 'd=r', dark: true },
+  { name: 's-horizon', query: 'd=s', dark: true },
+  { name: 's-quiet', query: 'd=s&quiet=1', dark: true },
   { name: 'b-home', query: 'd=b', dark: true },
   {
     name: 'b-chat',

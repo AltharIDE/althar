@@ -15,8 +15,8 @@ In Althar it's kept as the run **Home lab**.
 
 ## The bar along the bottom
 
-- **0** is today's home, **A** the baseline, **E** the next step from it with **F–K** what could stand over its
-  composer, **B–D** the takes on A.
+- **0** is today's home, **A** the baseline, **E** the next step from it with **F–S** what could stand over its
+  composer (each shows its name once picked, and on hover), **B–D** the takes on A.
 - **Q** empties what needs you (the home at rest), **N** narrows the window to the app's narrowest, **T** turns it dark.
 - The address picks too, for a screenshot: `?d=c&quiet=1&dark=1`, `&to=/projects/p_althar` for any place in the window,
   `&shot=1` to stop motion.
@@ -44,6 +44,12 @@ task moves it into a project, and Clear throws it away now.
   **I** the mark and the greeting on one line; **J** "Ask Althar to …", its end changing every few seconds and
   offered to the composer as its suggestion, for Tab to take; **K** the mark, its cobalt point breathing while agents
   are at work, and how many.
+- **L–S**, more over E's composer: **L** where it goes, as places to press, This Mac and each project with what's at
+  work there (the composer's picker follows); **M** starters, the familiar row of asks that start a chat at once;
+  **O** a sentence saying where work stands, the projects' marks in it, ending on the mark's cobalt point; **P** the
+  greeting printed in dots as the launch prints the mark, coming up letter by letter, its full stop the cobalt point;
+  **R** the mark sending out rings of dots, slowly; **S** Althar's light rising from behind the composer, as from a
+  horizon, in place of the light at the foot. (Q, N and T stay the bar's switches.)
 - **B · Noticed**: This Mac speaks first. Before you ask, Althar has looked around and says what it found, each with
   the one figure that matters: the disk 95% full and the 75 GB of it that can go (drawn as the disk), a lab still
   holding port 6196 and which task started it, Spotlight at 212% on the worktrees. Your replies wait under each as

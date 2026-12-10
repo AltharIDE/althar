@@ -39,6 +39,18 @@ export function LabHome({
       return <Centred props={props} above="examples" />
     case 'k':
       return <Centred props={props} above="pulse" />
+    case 'l':
+      return <Centred props={props} above="where" />
+    case 'm':
+      return <Centred props={props} above="starters" />
+    case 'o':
+      return <Centred props={props} above="sentence" />
+    case 'p':
+      return <Centred props={props} above="words" />
+    case 'r':
+      return <Centred props={props} above="ripple" />
+    case 's':
+      return <Centred props={props} above="horizon" />
     default:
       return <Real {...props} />
   }

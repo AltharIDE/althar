@@ -96,12 +96,15 @@ function Bar() {
           key={one.id}
           type="button"
           aria-pressed={pick === one.id}
+          title={one.name}
           onClick={() => {
             lab.set({ pick: one.id })
             goHome()
           }}
         >
-          <kbd>{one.key}</kbd> {one.name}
+          <kbd>{one.key}</kbd>
+          {/* E's variants are many: each says its name once picked, and on hover. */}
+          {which !== 'next' || one.id === 'e' || pick === one.id ? ` ${one.name}` : null}
         </button>
       ))}
     </span>
