@@ -14,10 +14,11 @@ import s from './HeroLab.module.css'
  * picked to build.
  */
 
+/* Round two: one layout (round one's C, with B's facts and A's live app, calmer), three ways to choose what it shows and to say who it is for and what it runs. */
 const DIRECTIONS = [
-  { id: 'a', name: 'Window', note: 'Centred, the app live under it' },
-  { id: 'b', name: 'Plate', note: 'Editorial, a still beside the words' },
-  { id: 'c', name: 'Desk', note: 'The app in Aurora, choose a screen' },
+  { id: 'a', name: 'Chapters', note: 'Build and Design turn by themselves; agents as marks in the facts' },
+  { id: 'b', name: 'Roles', note: 'Built for designers, engineers and design engineers: press one' },
+  { id: 'c', name: 'Agents', note: 'Pick the agent that builds it; the task starts over with it' },
 ] as const
 type Id = (typeof DIRECTIONS)[number]['id']
 

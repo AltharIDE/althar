@@ -1,71 +1,41 @@
-import { Segmented } from '@althar/ui/primitives'
+import { Lab, labBrand } from '@althar/ui/foundations'
+import type { ModelInfo } from '@althar/ui/primitives'
 import { type ReactNode, useState } from 'react'
 
-import { SCREENS } from '../bodies/desktop/screens/list'
-import { Actions } from './Actions'
-import { COPY, Title } from './Title'
-import light from './light.webp'
-import { KM } from '../story/Altitude'
-import s from './HeroC.module.css'
+import { Agent } from '../../content/agents'
+import { CODEX, GEMINI_PRO, OPUS, QWEN } from '../bodies/kit/world'
+import { Dock, type Lead } from './Dock'
+import { Screen } from './Screen'
+import { Stage } from './Stage'
 
 /*
- * PROTOTYPE (heroLab), direction C, "Desk": the headline on the left, the
- * line and the buttons on the right, on one row; under them the app's
- * window standing in Aurora, the light the app opens in (the brand pack's
- * wallpaper), as it would on your own desk. Under the window, the kit's own
- * segmented control picks which of the app's real screens it shows; nothing
- * turns by itself.
+ * PROTOTYPE (heroLab), round two, C, "Agents": the window shows one project at
+ * work, and on its light a dock of the agents Althar runs. Choose one and the
+ * task starts over with it leading: the coordinator says so and the plan
+ * seats its model, another lab reviewing. Who it is for is said in the line.
  */
 
-const FILES = import.meta.glob<string>('../bodies/desktop/screens/*-whole-{1,2}x.webp', { eager: true, query: '?url', import: 'default' })
-const file = (name: string, x: 1 | 2) => FILES[`../bodies/desktop/screens/${name}-whole-${x}x.webp`] ?? ''
+const model = (id: string, name: string, lab: Lab): ModelInfo => ({ id, name, short: name, mark: labBrand(lab), runtime: id, efforts: [] })
 
-/** The screens it can show, by their names in the app, each a real screenshot (the brand pack's). */
-const SHOWN = [
-  { value: 'project-home', label: 'Project' },
-  { value: 'review-code', label: 'Review' },
-  { value: 'browser', label: 'Browser' },
-  { value: 'canvas', label: 'Canvas' },
-  { value: 'home', label: 'Home' },
-] as const
-type Shown = (typeof SHOWN)[number]['value']
+const LEADS: readonly Lead[] = [
+  { agent: Agent.Claude, name: 'Claude Code', model: OPUS },
+  { agent: Agent.Codex, name: 'Codex', model: CODEX },
+  { agent: Agent.Antigravity, name: 'Google Antigravity', model: GEMINI_PRO },
+  { agent: Agent.Qwen, name: 'Qwen Code', model: QWEN },
+  { agent: Agent.Kimi, name: 'Kimi Code', model: model('kimi-k2', 'Kimi K2', Lab.Moonshot) },
+  { agent: Agent.Mistral, name: 'Mistral Vibe', model: model('devstral-2', 'Devstral 2', Lab.Mistral) },
+  { agent: Agent.Grok, name: 'Grok Build', model: model('grok-4', 'Grok 4', Lab.XAI) },
+]
 
 export function HeroC({ nav }: { nav?: ReactNode }) {
-  const [on, setOn] = useState<Shown>('project-home')
-  const screen = SCREENS.find((x) => x.file === on)!
+  const [on, setOn] = useState<Agent>(Agent.Claude)
+  const lead = LEADS.find((x) => x.agent === on)!.model
   return (
-    <header className={s.hero} data-km={KM.hero}>
-      {nav}
-      <div className={s.inner}>
-        <div className={s.top}>
-          <Title className={s.title} />
-          <div className={s.side}>
-            <p className={s.line}>{COPY.line}</p>
-            <Actions className={s.actions} />
-          </div>
-        </div>
-        <div className={s.desk} style={{ backgroundImage: `url(${light})` }}>
-          <div className={s.window}>
-            {SHOWN.map((x) => (
-              <img
-                key={x.value}
-                src={file(x.value, 1)}
-                srcSet={`${file(x.value, 1)} 1x, ${file(x.value, 2)} 2x`}
-                alt={x.value === on ? screen.alt : ''}
-                aria-hidden={x.value === on ? undefined : true}
-                data-on={x.value === on || undefined}
-                loading={x.value === 'project-home' ? 'eager' : 'lazy'}
-              />
-            ))}
-          </div>
-        </div>
-        <div className={s.pick}>
-          <div className="ch-root">
-            <Segmented label="Screen" options={SHOWN} value={on} onChange={setOn} />
-          </div>
-          <p className={s.caption}>{screen.line}</p>
-        </div>
-      </div>
-    </header>
+    <Stage
+      nav={nav}
+      line="A free, open-source desktop IDE for Claude Code, Codex and every other agent. For designers, engineers and design engineers."
+      view={<Screen view="project" lead={lead} />}
+      onLight={<Dock items={LEADS} on={on} onPick={setOn} />}
+    />
   )
 }
