@@ -1,0 +1,64 @@
+/* M · Ideas: "Ask Althar to …", the idea pressable, another a press away */
+.line {
+  max-width: 640px;
+  margin: 0;
+  font: 560 30px/1.25 var(--font-display);
+  letter-spacing: -0.025em;
+  text-align: center;
+  color: var(--t-1);
+  text-wrap: balance;
+}
+.ask {
+  color: var(--t-3);
+}
+.idea {
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 6px;
+  cursor: pointer;
+  transition: text-decoration-color var(--fast) var(--ease-out);
+  /* A new one comes in slowly, in place: it changes seldom, and never moves. */
+  animation: idea 1100ms var(--ease-out) both;
+}
+.idea:hover {
+  text-decoration-color: var(--t-3);
+}
+.idea:focus-visible {
+  outline: 2px solid var(--live);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+@keyframes idea {
+  from {
+    opacity: 0;
+  }
+}
+.another {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  margin-left: 6px;
+  place-items: center;
+  vertical-align: 3px;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  color: var(--t-4);
+  cursor: pointer;
+  transition:
+    color var(--fast) var(--ease-out),
+    background var(--fast) var(--ease-out);
+}
+.another:hover {
+  background: var(--hover-faint);
+  color: var(--t-2);
+}
+.another:active {
+  transform: scale(var(--scale-press));
+}
+@media (prefers-reduced-motion: reduce) {
+  .idea {
+    animation: none;
+  }
+}

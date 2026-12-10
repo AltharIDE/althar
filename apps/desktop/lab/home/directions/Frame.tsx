@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { ModelPick, Composer } from '@althar/ui/composer'
 import { Brand, Icon, ProjectMark } from '@althar/ui/foundations'
@@ -136,6 +136,9 @@ export function ChatComposer({
   autoFocus,
   hint,
   where,
+  value: given,
+  onChange,
+  fieldRef,
 }: {
   onSend: (text: string) => void
   placeholder?: string
@@ -145,12 +148,19 @@ export function ChatComposer({
   hint?: string
   /** Before the model: where what's asked goes (E's project picker). */
   where?: ReactNode
+  /** What's written, where the page puts words in too (M's ideas); otherwise the composer keeps its own. */
+  value?: string
+  onChange?: (value: string) => void
+  fieldRef?: RefObject<HTMLTextAreaElement | null>
 }) {
-  const [value, setValue] = useState('')
-  const field = useRef<HTMLTextAreaElement>(null)
+  const [own, setOwn] = useState('')
+  const value = given ?? own
+  const setValue = onChange ?? setOwn
+  const mine = useRef<HTMLTextAreaElement>(null)
+  const field = fieldRef ?? mine
   useEffect(() => {
     if (autoFocus === true) field.current?.focus()
-  }, [autoFocus])
+  }, [autoFocus, field])
   return (
     <Composer
       value={value}

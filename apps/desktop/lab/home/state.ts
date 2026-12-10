@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 /*
  * What the lab's bar picks, kept across reloads; the address picks it on load, for a screenshot
  * (`?d=u&quiet=1&dark=1`). 0 is today's home; A the baseline, a chat on no project; E the next step from A, F a
- * greeting over it; U and G–I the mark drawn over it, Y and J–L the mark as a window onto the light.
+ * greeting over it, M something to ask; U and G–I the mark drawn over it, Y and J–L the mark as a window onto the light.
  */
 
 export interface Direction {
@@ -20,6 +20,7 @@ export const DIRECTIONS = [
   { id: 'a', key: 'A', name: 'Ask', round: 'base' },
   { id: 'e', key: 'E', name: 'Centred', round: 'next' },
   { id: 'f', key: 'F', name: 'Greeting', round: 'next' },
+  { id: 'm', key: 'M', name: 'Ideas', round: 'next' },
   { id: 'u', key: 'U', name: 'Drafted', round: 'drawn' },
   { id: 'g', key: 'G', name: 'Sheet', round: 'drawn' },
   { id: 'h', key: 'H', name: 'Pencil', round: 'drawn' },

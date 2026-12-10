@@ -62,6 +62,33 @@ const SHOTS = [
   },
   { name: 'e-narrow', query: 'd=e&narrow=1' },
   { name: 'f-greeting', query: 'd=f', dark: true },
+  { name: 'm-ideas', query: 'd=m', dark: true },
+  {
+    name: 'm-another',
+    query: 'd=m',
+    steps: [
+      ['click', 'button[aria-label="Another idea"]'],
+      ['wait', 1400],
+    ],
+  },
+  {
+    name: 'm-taken',
+    query: 'd=m',
+    steps: [
+      ['click', 'span[role="button"]'],
+      ['wait', 300],
+    ],
+  },
+  {
+    name: 'm-project',
+    query: 'd=m',
+    steps: [
+      ['click', 'button:has-text("No project")'],
+      ['wait', 300],
+      ['click', '[role="menuitemradio"]:has-text("meridian")'],
+      ['wait', 1400],
+    ],
+  },
   { name: 'u-drafted', query: 'd=u', dark: true },
   { name: 'g-sheet', query: 'd=g', dark: true },
   { name: 'h-pencil', query: 'd=h', dark: true },

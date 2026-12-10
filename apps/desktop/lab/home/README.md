@@ -16,7 +16,8 @@ In Althar it's kept as the run **Home lab**.
 
 ## The bar along the bottom
 
-- **0** is today's home, **A** the baseline, **E** the next step from it and **F** a greeting over its composer;
+- **0** is today's home, **A** the baseline, **E** the next step from it, **F** a greeting over its composer and **M**
+  ideas of what to ask;
   **Drawn**, the mark drawn over it (**U**, **G–I**); **Window**, the mark as a window onto the light (**Y**, **J–L**).
 - **Q** empties what needs you (the home at rest), **N** narrows the window to the app's narrowest, **T** turns it dark.
 - The address picks too, for a screenshot: `?d=u&quiet=1&dark=1`, `&to=/projects/p_althar` for any place in the window,
@@ -41,6 +42,11 @@ with nothing said in it; Make it a task moves it into a project, and Clear throw
   Mac's chats). The chats stay beside the projects, as A's.
 - **F · Greeting**, over E's composer, which stays where it is so only what's over it changes: a greeting by the time
   of day.
+- **M · Ideas**, over E's composer: something to ask, as the end of "Ask Althar to …", from a pool of about 175 (some
+  120 for This Mac: the Mac, files, a bit of code, something to learn, write or sort out; some 50 for a project: its
+  tests, build, code and issues), following where it goes. One is picked at random each time the home is shown and it
+  stays: another fades in only after a few minutes with nothing written and the composer not in use, or at once from
+  the button beside it. Pressing the idea puts it in the composer, as Tab takes the same words from its suggestion.
 
 ### The mark, large, over E's composer
 

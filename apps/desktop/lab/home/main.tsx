@@ -108,7 +108,6 @@ function Bar() {
   )
   return (
     <div className={s.bar} role="toolbar" aria-label="Lab">
-      <span className={s.name}>Home</span>
       {round('', 'today')}
       <span className={s.rule} />
       {round('Baseline', 'base')}

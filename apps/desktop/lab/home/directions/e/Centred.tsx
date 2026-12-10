@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Icon, Light, ProjectMark } from '@althar/ui/foundations'
 import type { ProjectRef } from '@althar/ui/home'
@@ -10,6 +10,7 @@ import { chatStore, KEEP_DAYS, useChats } from '../chats/engine'
 import { ChatComposer, ChatList, ChatMoves, ChatPane, Frame, movedWords, Needs } from '../Frame'
 import { Above, type AboveKind } from './Above'
 import s from './Centred.module.css'
+import { IN_A_PROJECT, Ideas, ON_THIS_MAC, useIdea } from './Ideas'
 
 /*
  * E · Centred: A, with the composer in the middle of the home and what needs you under it, Althar's light standing
@@ -20,7 +21,10 @@ import s from './Centred.module.css'
 /** No project: a chat on This Mac. */
 const NONE = 'none'
 
-export function Centred({ props, above = 'none' }: { props: HomeProps; above?: AboveKind }) {
+/** The idea as the composer offers it: a sentence of its own. */
+const asAsked = (idea: string) => idea.charAt(0).toUpperCase() + idea.slice(1)
+
+export function Centred({ props, above = 'none' }: { props: HomeProps; above?: AboveKind | 'ideas' }) {
   useChats()
   const now = useNow(true, MINUTE)
   const [open, setOpen] = useState<string | null>(null)
@@ -30,6 +34,11 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
   const chat = open === null ? undefined : chatStore.get(open)
   const projects = props.projects.map((one) => one.project)
   const picked = props.projects.find((one) => one.project.seed === where)
+  const [draft, setDraft] = useState('')
+  const field = useRef<HTMLTextAreaElement>(null)
+  const { idea, another } = useIdea(picked === undefined ? ON_THIS_MAC : IN_A_PROJECT, above === 'ideas' && draft === '')
+  const suggestion =
+    above === 'ideas' ? asAsked(idea) : picked === undefined ? 'Look around this Mac and see what space we can free up' : undefined
 
   /** Asks: on This Mac, a chat that opens; in a project, a task there, said so at the side. */
   const ask = (text: string) => {
@@ -84,12 +93,26 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
         )}
         <div className={s.page}>
           <div className={s.middle}>
-            <Above kind={above} />
+            {above === 'ideas' ? (
+              <Ideas
+                idea={idea}
+                onTake={() => {
+                  setDraft(asAsked(idea))
+                  field.current?.focus()
+                }}
+                onAnother={another}
+              />
+            ) : (
+              <Above kind={above} />
+            )}
             <div className={s.box}>
               <ChatComposer
                 className={s.composer}
                 placeholder={picked === undefined ? 'Ask anything' : `Ask anything in ${picked.project.name}`}
-                {...(picked === undefined ? { suggestion: 'Look around this Mac and see what space we can free up' } : {})}
+                {...(suggestion === undefined ? {} : { suggestion })}
+                value={draft}
+                onChange={setDraft}
+                fieldRef={field}
                 where={<WherePick projects={projects} value={where} onChange={setWhere} />}
                 onSend={ask}
               />

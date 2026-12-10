@@ -45,12 +45,6 @@
   background: var(--n-1);
   font-size: 12px;
 }
-.name {
-  padding: 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--t-1);
-}
 .bar button {
   flex-shrink: 0;
   display: inline-flex;

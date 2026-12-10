@@ -20,6 +20,8 @@ export function LabHome({
       return <Centred props={props} />
     case 'f':
       return <Centred props={props} above="greeting" />
+    case 'm':
+      return <Centred props={props} above="ideas" />
     case 'u':
       return <Centred props={props} above="drafted" />
     case 'g':
