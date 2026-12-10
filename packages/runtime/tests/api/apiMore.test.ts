@@ -1299,6 +1299,9 @@ describe('a normal task assigned to a worker', () => {
         const terminals: Array<{ cols: number; rows: number }> = []
         let homeSandboxProbes = 0
         let workerAvailable = true
+        // The worker's sends home wait until the test has looked at the home's copy: the task's publish, which follows its
+        // step at once, has its worker push first and the home take what it sent, and its edit is in the home's copy then.
+        const sendsHome = yield* Deferred.make<void>()
         let previewMode: 'live' | 'refuse' | 'closed' = 'live'
         let announcesPort = true
         const homeAgents = Layer.effect(
@@ -1339,11 +1342,14 @@ describe('a normal task assigned to a worker', () => {
               }),
             // The task's branch pushed from its checkout there, where its lead worked, with the worker's own sign-in.
             pushFrom: (input) =>
-              Effect.suspend(() => {
-                assert.deepStrictEqual([input.workerId, input.projectId, input.worktree], [workerId, expectedProject, placed[0]?.site])
-                if (!workerAvailable) return Effect.fail(new WorkerPushFailed({ why: 'away', said: 'Worker disconnected.' }))
-                return pushedFrom(workerPath, input)
-              }),
+              Effect.andThen(
+                Deferred.await(sendsHome),
+                Effect.suspend(() => {
+                  assert.deepStrictEqual([input.workerId, input.projectId, input.worktree], [workerId, expectedProject, placed[0]?.site])
+                  if (!workerAvailable) return Effect.fail(new WorkerPushFailed({ why: 'away', said: 'Worker disconnected.' }))
+                  return pushedFrom(workerPath, input)
+                }),
+              ),
             openTerminal: (terminal) =>
               Effect.gen(function* () {
                 assert.strictEqual(terminal.workerId, workerId)
@@ -1540,6 +1546,7 @@ describe('a normal task assigned to a worker', () => {
         assert.isFalse(existsSync(join(placed[0]!.site, 'change.txt')))
         assert.isFalse(snapshot.task.files.some((file) => file.path === 'change.txt'))
         assert.isFalse(existsSync(join(placed[0]!.site, 'node_modules')))
+        yield* Deferred.succeed(sendsHome, undefined)
         const setup = snapshot.items.filter((item) => item.kind === 'setup')
         assert.lengthOf(setup, 1)
         assert.include(JSON.stringify(setup[0]?.content), 'Setup completed on the worker.')
