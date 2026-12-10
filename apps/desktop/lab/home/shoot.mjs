@@ -26,6 +26,41 @@ const SHOTS = [
   { name: '0-today', query: 'd=today' },
   { name: 'a-home', query: 'd=a', dark: true },
   { name: 'a-chat', query: 'd=a', steps: ask(DISK) },
+  { name: 'e-home', query: 'd=e', dark: true },
+  { name: 'e-quiet', query: 'd=e&quiet=1', dark: true },
+  {
+    name: 'e-where',
+    query: 'd=e',
+    steps: [
+      ['click', 'button:has-text("No project")'],
+      ['wait', 400],
+    ],
+  },
+  {
+    name: 'e-project',
+    query: 'd=e',
+    steps: [
+      ['click', 'button:has-text("No project")'],
+      ['wait', 300],
+      ['click', '[role="menuitemradio"]:has-text("althar")'],
+      ['wait', 400],
+    ],
+  },
+  { name: 'e-chat', query: 'd=e', steps: ask(DISK) },
+  {
+    name: 'e-sent',
+    query: 'd=e',
+    steps: [
+      ['click', 'button:has-text("No project")'],
+      ['wait', 300],
+      ['click', '[role="menuitemradio"]:has-text("meridian")'],
+      ['wait', 300],
+      ['fill', 'textarea', 'why does the checkout test flake on CI?'],
+      ['press', 'Enter'],
+      ['wait', 2500],
+    ],
+  },
+  { name: 'e-narrow', query: 'd=e&narrow=1' },
   { name: 'b-home', query: 'd=b', dark: true },
   {
     name: 'b-chat',

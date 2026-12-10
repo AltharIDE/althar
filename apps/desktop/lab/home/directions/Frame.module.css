@@ -94,6 +94,19 @@
   min-height: 0;
 }
 
+/* Where it goes, then who: the composer's lower row */
+.pickers {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.pickersRule {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--line-2);
+}
+
 /* A chat open over the whole middle, under its head */
 .fill {
   position: absolute;

@@ -151,6 +151,7 @@ export function ChatComposer({
   className,
   autoFocus,
   hint,
+  where,
 }: {
   onSend: (text: string) => void
   placeholder?: string
@@ -158,6 +159,8 @@ export function ChatComposer({
   className?: string
   autoFocus?: boolean
   hint?: string
+  /** Before the model: where what's asked goes (E's project picker). */
+  where?: ReactNode
 }) {
   const [value, setValue] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
@@ -174,7 +177,17 @@ export function ChatComposer({
         onSend(text.trim())
       }}
       placeholder={placeholder}
-      picker={<ChatPicker />}
+      picker={
+        where === undefined ? (
+          <ChatPicker />
+        ) : (
+          <span className={s.pickers}>
+            {where}
+            <span className={s.pickersRule} aria-hidden="true" />
+            <ChatPicker />
+          </span>
+        )
+      }
       {...(suggestion === undefined ? {} : { suggestion })}
       {...(hint === undefined ? {} : { hint })}
       inputRef={field}

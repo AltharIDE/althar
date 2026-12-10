@@ -15,7 +15,7 @@ In Althar it's kept as the run **Home lab**.
 
 ## The bar along the bottom
 
-- **0** is today's home, **A** the baseline, **B–D** the takes on it.
+- **0** is today's home, **A** the baseline, **E** the next step from it, **B–D** the takes on it.
 - **Q** empties what needs you (the home at rest), **N** narrows the window to the app's narrowest, **T** turns it dark.
 - The address picks too, for a screenshot: `?d=c&quiet=1&dark=1`, `&to=/projects/p_althar` for any place in the window,
   `&shot=1` to stop motion.
@@ -33,6 +33,11 @@ task moves it into a project, and Clear throws it away now.
 - **A · Ask**, the baseline: today's home, with a composer opening its middle and what needs you under it. The chats
   sit under the projects at the side, the latest first. One open takes the middle, with Make it a task and Clear over
   its composer.
+- **E · Centred**, the next step from A: the composer stands in the middle of the home with what needs you under it,
+  and Althar's light (the kit's `Light`, as the launch and the home at rest have it) stands at the foot of the middle.
+  The composer's lower row says where what's asked goes before who answers it: **No project**, a chat on This Mac that
+  clears itself after a week, or a project, where it starts as a task there (the side says so, and it leaves This
+  Mac's chats). The chats stay beside the projects, as A's.
 - **B · Noticed**: This Mac speaks first. Before you ask, Althar has looked around and says what it found, each with
   the one figure that matters: the disk 95% full and the 75 GB of it that can go (drawn as the disk), a lab still
   holding port 6196 and which task started it, Spotlight at 212% on the worktrees. Your replies wait under each as

@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * What the lab's bar picks, kept across reloads; the address picks it on load, for a screenshot
- * (`?d=b&quiet=1&dark=1`). 0 is today's home; A the baseline, a chat on no project; B–D three takes on A, each
- * changing one thing about it.
+ * (`?d=b&quiet=1&dark=1`). 0 is today's home; A the baseline, a chat on no project; E the next step from A;
+ * B–D three takes on A, each with an idea of its own.
  */
 
 export interface Direction {
@@ -12,12 +12,13 @@ export interface Direction {
   readonly key: string
   readonly name: string
   /** Which round it is in. */
-  readonly round: 'today' | 'base' | 'takes'
+  readonly round: 'today' | 'base' | 'takes' | 'next'
 }
 
 export const DIRECTIONS = [
   { id: 'today', key: '0', name: 'Today', round: 'today' },
   { id: 'a', key: 'A', name: 'Ask', round: 'base' },
+  { id: 'e', key: 'E', name: 'Centred', round: 'next' },
   { id: 'b', key: 'B', name: 'Noticed', round: 'takes' },
   { id: 'c', key: 'C', name: 'Say it', round: 'takes' },
   { id: 'd', key: 'D', name: 'Answers', round: 'takes' },

@@ -34,6 +34,8 @@ export interface Chat {
   readonly answer?: Answer
   /** What on the home started it (B's notices), by its key. */
   readonly from?: string
+  /** Asked in a project (E's picker) rather than on This Mac: a task on its board, not one of This Mac's chats. */
+  readonly project?: { readonly id: string; readonly name: string }
 }
 
 /** What a chat came to, as D shows it: one figure, a line saying what it is, and the next step offered. */
@@ -358,7 +360,10 @@ const play = (threadId: string, beats: ReadonlyArray<Beat>) => {
 export const chatStore = {
   list: () => chats,
   /** This Mac's chats: those not made a task, the latest exchange first. */
-  open: () => [...chats].filter((chat) => chat.movedTo === undefined).sort((a, b) => b.latestAt.localeCompare(a.latestAt)),
+  open: () =>
+    [...chats]
+      .filter((chat) => chat.movedTo === undefined && chat.project === undefined)
+      .sort((a, b) => b.latestAt.localeCompare(a.latestAt)),
   get: (threadId: string) => chats.find((chat) => chat.threadId === threadId),
   bind: (queries: QueryClient) => {
     cache = queries
@@ -367,7 +372,10 @@ export const chatStore = {
    * A new chat, with what the person first said, answered at once. Started from something the home said first (B's
    * notices), that is its first word, its title is given, and its script is what that reply asks for.
    */
-  start: (said: string, how: { agentId?: string; opening?: string; title?: string; from?: string } = {}): Chat => {
+  start: (
+    said: string,
+    how: { agentId?: string; opening?: string; title?: string; from?: string; project?: { id: string; name: string } } = {},
+  ): Chat => {
     made += 1
     const taskId = `chat_new${made}`
     const when = new Date().toISOString()
@@ -381,6 +389,7 @@ export const chatStore = {
       latestAt: when,
       agentId: how.agentId ?? 'claude-code',
       ...(how.from === undefined ? {} : { from: how.from }),
+      ...(how.project === undefined ? {} : { project: how.project }),
     }
     chats = [chat, ...chats]
     changed(chat.threadId)
@@ -418,7 +427,7 @@ export const chatThread = (chat: Chat): ThreadSnapshot => {
   return snapshot({
     threadId: chat.threadId,
     cursor: sequence,
-    project: { id: 'p_this_mac', name: 'This Mac' },
+    project: chat.project ?? { id: 'p_this_mac', name: 'This Mac' },
     task: {
       ...base.task,
       id: chat.taskId,
