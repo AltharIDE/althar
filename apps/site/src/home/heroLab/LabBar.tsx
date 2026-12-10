@@ -10,17 +10,17 @@ import s from './LabBar.module.css'
  */
 
 export const FEET = [
-  { id: '1', name: 'Columns', note: 'Where it runs, and the agents with any that speaks ACP, in two columns' },
-  { id: '2', name: 'Facts', note: 'Three facts in large type: free and open source, three systems, any ACP agent' },
-  { id: '3', name: 'Line-up', note: 'The agents in one row, any ACP agent at its end, one line under them' },
+  { id: '1', name: 'Marks', note: 'One row of marks, the agents then the systems, a word over each' },
+  { id: '2', name: 'Tiles', note: 'The agents as tiles, as their apps’ icons stand, the systems apart' },
+  { id: '3', name: 'Arc', note: 'The agents on an arc over Althar’s mark' },
   { id: '4', name: 'None', note: 'No foot: the hero ends at its window' },
 ] as const
 export type FootId = (typeof FEET)[number]['id']
 
 export const TAKES = [
-  { id: 'a', name: 'Look closer', note: 'Real screens, and a glass that shows them close, stop by stop' },
-  { id: 'b', name: 'In a sentence', note: 'What Althar does in one paragraph; each phrase shows its part of the app' },
-  { id: 'c', name: 'The desk', note: 'Every surface of the app as windows on a desk, one brought forward at a time' },
+  { id: 'a', name: 'Grid', note: 'Twelve features, four to a row: an icon, a name, a short line' },
+  { id: 'b', name: 'Cards', note: 'Six cards, each a part of a real screen, then the rest in chips' },
+  { id: 'c', name: 'Checklist', note: 'Every feature by name, ticked, in four groups' },
 ] as const
 export type TakeId = (typeof TAKES)[number]['id']
 

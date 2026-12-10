@@ -1,0 +1,18 @@
+/* PROTOTYPE (heroLab): features, C: every feature by name, ticked, four groups side by side. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+.groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; margin-top: 64px; }
+.group { display: grid; align-content: start; gap: 18px; padding-top: 20px; border-top: 1px solid rgba(20, 20, 23, 0.14); }
+.head { font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
+.items { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.items li { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 500; letter-spacing: -0.015em; color: var(--t-1); }
+.tick { color: var(--cobalt); }
+
+@media (max-width: 1000px) {
+  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 28px; }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .groups { gap: 28px 18px; margin-top: 40px; }
+  .items li { font-size: 15px; gap: 9px; }
+}

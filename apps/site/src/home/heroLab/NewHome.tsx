@@ -6,9 +6,9 @@ import { Footer } from '../../shared/footer/Footer'
 import { Nav, NavSpace } from '../../shared/Nav'
 import s from '../Home.module.css'
 import { Story } from '../story/Story'
-import { Desk } from './features/Desk'
-import { Loupe } from './features/Loupe'
-import { Sentence } from './features/Sentence'
+import { Cards } from './features/Cards'
+import { Checklist } from './features/Checklist'
+import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
 import { LabBar, useLab } from './LabBar'
 
@@ -20,7 +20,7 @@ import { LabBar, useLab } from './LabBar'
  * the story as it was, and the footer.
  */
 
-const TAKE = { a: Loupe, b: Sentence, c: Desk } as const
+const TAKE = { a: Grid, b: Cards, c: Checklist } as const
 
 export function NewHome() {
   const lab = useLab()
