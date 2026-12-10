@@ -1,17 +1,21 @@
+import { RuntimeState } from '@althar/ui/foundations'
 import { CopyButton } from '@althar/ui/primitives'
-import { Fragment, type ReactNode } from 'react'
+import { type RuntimeEntry, Runtimes } from '@althar/ui/setup'
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { Agent, AGENTS } from '../../content/agents'
 import { INSTALL, LINKS } from '../../content/facts'
+import { useStill } from '../../lib/browser'
 import { cx } from '../../lib/cx'
-import { AgentMark } from '../../shared/AgentMark'
+import { AgentMark, BRAND_OF } from '../../shared/AgentMark'
 import { type Os, OsMark } from '../../shared/OsMark'
+import { useSeen } from '../bodies/kit/seen'
 import f from './Foot.module.css'
 
 /*
- * PROTOTYPE (heroLab), round three: B is the hero, and these are four ways
- * for its foot, under the roles, to say where Althar runs, which agents it
- * runs and how to install it. The lab's bar swaps them (1 to 4).
+ * PROTOTYPE (heroLab), rounds three and four: B is the hero, and these are
+ * ways for its foot, under the roles, to say where Althar runs, which agents
+ * it runs and how to install it. The lab's bar swaps them (1 to 8).
  */
 
 export const FEET = [
@@ -19,6 +23,10 @@ export const FEET = [
   { id: '2', name: 'Sentence', note: "B's voice carried on: the agents named in a sentence, then where it runs and the command" },
   { id: '3', name: 'Sheet', note: 'A spec sheet in three columns: each system, each agent, and how to install it' },
   { id: '4', name: 'Roster', note: 'The agents first, each with the plan it signs in with; where it runs and the command in a line under' },
+  { id: '5', name: 'Steps', note: 'For someone new: install it, bring your agents, open a project' },
+  { id: '6', name: 'In the app', note: "The app's own Agents settings, from the kit: every agent, signed in on its own plan" },
+  { id: '7', name: 'Index', note: "The agents' names set large, an index that ends on the next one" },
+  { id: '8', name: 'Terminal', note: 'The install typed out on a quiet terminal as it comes into view; then the agents' },
 ] as const
 export type FootId = (typeof FEET)[number]['id']
 
@@ -98,13 +106,8 @@ function Row() {
       </p>
       <p className={f.fact}>
         <span className={f.label}>Agents</span>
-        <span className={cx(f.value, f.marks)}>
-          {RUNS.map((x) => (
-            <span key={x.id} title={x.name}>
-              <AgentMark agent={x.id} size={16} />
-              <span className={f.hidden}>{x.name}</span>
-            </span>
-          ))}
+        <span className={f.value}>
+          <Marks />
         </span>
       </p>
       <div className={f.fact}>
@@ -200,6 +203,210 @@ function Roster() {
   )
 }
 
+/** The agents' marks in a row, their names for a screen reader and on hover. */
+function Marks({ size = 16 }: { size?: number }) {
+  return (
+    <span className={f.marks}>
+      {RUNS.map((x) => (
+        <span key={x.id} title={x.name}>
+          <AgentMark agent={x.id} size={size} />
+          <span className={f.hidden}>{x.name}</span>
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** 5: for someone new, three steps in a row, each over a hairline: install it, bring your agents, open a project. */
+function Steps() {
+  return (
+    <ol className={f.steps}>
+      <li className={f.step}>
+        <span className={f.num}>01</span>
+        <b>Install it</b>
+        <Command className={f.block} />
+        <span className={f.stepNote}>
+          Or an installer for <a href={LINKS.releases}>macOS, Linux or Windows</a>.
+        </span>
+      </li>
+      <li className={f.step}>
+        <span className={f.num}>02</span>
+        <b>Bring your agents</b>
+        <Marks size={18} />
+        <span className={f.stepNote}>Claude Code, Codex and eight more, each signed in on the plan you already have.</span>
+      </li>
+      <li className={f.step}>
+        <span className={f.num}>03</span>
+        <b>Open a project</b>
+        <span className={f.stepNote}>
+          Point it at a folder or a repository, and ask for what you want. The coordinator plans it with you.
+        </span>
+      </li>
+    </ol>
+  )
+}
+
+/** What each agent is signed in on, as the app's Agents settings say it (setup/Runtimes): a plan, never a password. */
+const PLAN: Record<Agent, string> = {
+  [Agent.Claude]: 'Claude Max',
+  [Agent.Codex]: 'ChatGPT Pro',
+  [Agent.Copilot]: 'Copilot Pro',
+  [Agent.Antigravity]: 'Google account',
+  [Agent.Qwen]: 'Coding Plan',
+  [Agent.Kimi]: 'Kimi Code membership',
+  [Agent.Mistral]: 'Le Chat Pro',
+  [Agent.Grok]: 'SuperGrok',
+  [Agent.Junie]: 'JetBrains AI Pro',
+  [Agent.OpenCode]: 'Your API key',
+  [Agent.Gemini]: 'Google account',
+  [Agent.Cursor]: 'Cursor Pro',
+}
+const SIGNED_IN: readonly RuntimeEntry[] = RUNS.map((x) => ({
+  id: x.id,
+  name: x.name,
+  ...(BRAND_OF[x.id] ? { brand: BRAND_OF[x.id] } : {}),
+  state: RuntimeState.Ready,
+  account: PLAN[x.id],
+}))
+
+/** 6: the app's own Agents settings, drawn by the kit, every agent signed in; the words and the facts beside it. */
+function InApp() {
+  return (
+    <div className={f.inApp}>
+      <div className={f.inAppWords}>
+        <p className={f.inAppHead}>Every agent you use, signed in as you.</p>
+        <p className={f.inAppLine}>
+          Althar asks each agent who it is signed in as, and never sees a password or a token. The work runs on the plans you already pay
+          for.
+        </p>
+        <div className={f.inAppFacts}>
+          <span className={f.systems}>
+            <Systems />
+          </span>
+          <Command className={f.chip} />
+        </div>
+      </div>
+      <div className={cx('ch-root', f.panel)}>
+        <p className={f.panelHead}>Agents</p>
+        <Runtimes label="Agents on this Mac" runtimes={SIGNED_IN} />
+      </div>
+    </div>
+  )
+}
+
+/** 7: the agents' names set large, an index, ending on the next one; where it runs and the command on a row under. */
+function Index() {
+  return (
+    <div className={f.index}>
+      <p className={f.label}>Works with</p>
+      <p className={f.names}>
+        {RUNS.map((x) => (
+          <Fragment key={x.id}>
+            <span className={f.indexName}>{x.name}</span>
+            <span className={f.slash} aria-hidden="true">
+              {' / '}
+            </span>
+          </Fragment>
+        ))}
+        <em>and the next one.</em>
+      </p>
+      <div className={f.row}>
+        <p className={f.fact}>
+          <span className={f.label}>Runs on</span>
+          <span className={f.value}>
+            <Systems />
+          </span>
+        </p>
+        <div className={f.fact}>
+          <span className={f.label}>Install</span>
+          <Command />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** What Homebrew says as it installs Althar, as it says it (the version is the latest). */
+const BREW_SAYS = [
+  '==> Tapping altharide/tap',
+  '==> Downloading Althar-0.12.0-arm64.dmg',
+  '==> Installing Cask althar',
+  "==> Moving App 'Althar.app' to '/Applications/Althar.app'",
+  'althar was successfully installed!',
+]
+const KEY_MS = 34
+const LINE_MS = 420
+
+/** 8: the install typed out on a quiet terminal once it comes into view (at once, with motion reduced); then the agents. */
+function Terminal() {
+  const plate = useRef<HTMLDivElement>(null)
+  const seen = useSeen(plate, 0.6)
+  const still = useStill()
+  const total = INSTALL.brew.length + BREW_SAYS.length
+  const [step, setStep] = useState(0)
+  useEffect(() => {
+    if (!seen || still) return
+    let n = 0
+    let id = 0
+    const next = () => {
+      n += 1
+      setStep(n)
+      if (n < total) id = window.setTimeout(next, n < INSTALL.brew.length ? KEY_MS : LINE_MS)
+    }
+    id = window.setTimeout(next, 500)
+    return () => clearTimeout(id)
+  }, [seen, still, total])
+  const at = still ? total : step
+  const typed = Math.min(at, INSTALL.brew.length)
+  const said = Math.max(0, at - INSTALL.brew.length)
+  return (
+    <div className={f.terminal}>
+      <div ref={plate} className={f.plate}>
+        <div className={f.plateBar}>
+          <span className={f.lights} aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className={f.plateName}>Terminal</span>
+          <span className="ch-root">
+            <CopyButton value={INSTALL.brew} ghost />
+          </span>
+        </div>
+        <pre className={f.shell} aria-label={`$ ${INSTALL.brew}`}>
+          <span className={f.prompt}>$ </span>
+          {INSTALL.brew.slice(0, typed)}
+          {said === 0 && <span className={f.caret} />}
+          {BREW_SAYS.slice(0, said).map((line) => (
+            <span key={line} className={line.startsWith('==>') ? f.said : f.done}>
+              {'\n'}
+              {line}
+            </span>
+          ))}
+          {said === BREW_SAYS.length && (
+            <>
+              {'\n'}
+              <span className={f.prompt}>$ </span>
+              <span className={f.caret} />
+            </>
+          )}
+        </pre>
+      </div>
+      <div className={f.then}>
+        <p className={f.label}>Then</p>
+        <p className={f.thenHead}>Open it, and sign in to the agents you already use.</p>
+        <Marks size={18} />
+        <p className={f.thenNote}>
+          On <OsMark id="linux" size={13} /> Linux or <OsMark id="windows" size={13} /> Windows?{' '}
+          <a href={LINKS.releases}>
+            Installers on GitHub <span aria-hidden="true">→</span>
+          </a>
+        </p>
+      </div>
+    </div>
+  )
+}
+
 /** The hero's foot, in the direction chosen on the lab's bar. */
 export function Foot({ kind }: { kind: FootId }) {
   return (
@@ -208,6 +415,10 @@ export function Foot({ kind }: { kind: FootId }) {
       {kind === '2' && <Sentence />}
       {kind === '3' && <Sheet />}
       {kind === '4' && <Roster />}
+      {kind === '5' && <Steps />}
+      {kind === '6' && <InApp />}
+      {kind === '7' && <Index />}
+      {kind === '8' && <Terminal />}
     </div>
   )
 }

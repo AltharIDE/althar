@@ -52,4 +52,7 @@
   .bar { bottom: 10px; padding-left: 6px; }
   .name, .keys { display: none; }
   .option { padding: 0 10px 0 6px; }
+  /* Eight don't fit a phone's width with their names: only the one chosen is named. */
+  .option:not([aria-pressed='true']) > span { display: none; }
+  .option:not([aria-pressed='true']) { padding: 0 6px; }
 }

@@ -8,7 +8,7 @@ import s from './HeroLab.module.css'
  * PROTOTYPE (heroLab): the first screen on the real page, the rest of it as
  * it was. Round three: B ("Roles") is the hero, and a bar along the foot of
  * the window swaps the directions for its foot in place: press its numbers,
- * or 1 to 4 (or the arrows) on the keyboard. The address keeps which
+ * or 1 to 8 (or the arrows) on the keyboard. The address keeps which
  * (`?foot=2`), so a reload or a shared link opens on it. Rounds one and two
  * (A and C too) are in the branch's history. Delete this folder once a
  * direction is picked to build.
@@ -62,7 +62,7 @@ export function HeroLab({ nav }: { nav?: ReactNode }) {
             <span>{d.name}</span>
           </button>
         ))}
-        <span className={s.keys}>1 – 4 or ← →</span>
+        <span className={s.keys}>1 – {FEET.length} or ← →</span>
       </div>
     </>
   )

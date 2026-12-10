@@ -16,8 +16,8 @@
 .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 40px; padding-top: 18px; border-top: 1px solid rgba(20, 20, 23, 0.1); }
 .fact { display: flex; align-items: center; gap: 18px; min-height: 28px; font-size: 14px; color: var(--t-2); }
 .value { display: flex; align-items: center; gap: 16px; min-width: 0; }
-.marks { gap: 12px; color: var(--t-1); }
-.marks > span { display: grid; place-items: center; }
+.marks { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--t-1); }
+.marks > span { position: relative; display: grid; place-items: center; }
 
 /* ---- 2 Sentence: B's voice, quieter; every agent named, its mark before it ---- */
 .says { display: flex; flex-direction: column; align-items: center; gap: 24px; max-width: 920px; margin: 0 auto; text-align: center; }
@@ -72,7 +72,67 @@
 .fine { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 32px; margin-top: 24px; font-size: 14px; }
 .systems { display: inline-flex; gap: 16px; }
 
+/* ---- 5 Steps: three in a row, each over a hairline, numbered ---- */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin: 0; padding: 0; list-style: none; }
+.step { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 18px; border-top: 1px solid rgba(20, 20, 23, 0.14); }
+.step > b { font-size: 17px; font-weight: 600; letter-spacing: -0.012em; color: var(--t-1); }
+.num { font: 500 11.5px var(--mono); letter-spacing: 0.12em; color: var(--t-3); }
+.stepNote { max-width: 360px; font-size: 14px; line-height: 1.55; color: var(--t-3); }
+.stepNote a { color: var(--t-2); text-decoration: underline; text-decoration-color: rgba(20, 20, 23, 0.25); text-underline-offset: 3px; }
+.step .marks { min-height: 44px; gap: 14px; }
+
+/* ---- 6 In the app: the words on the left, the app's Agents settings on a raised pane on the right ---- */
+.inApp { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: center; gap: 64px; }
+.inAppWords { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.inAppHead { font-family: var(--head); font-size: 28px; font-weight: 500; line-height: 1.2; letter-spacing: -0.025em; color: var(--t-1); text-wrap: balance; }
+.inAppLine { max-width: 420px; font-size: 15px; line-height: 1.6; color: var(--t-3); }
+.inAppFacts { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; margin-top: 14px; font-size: 14px; }
+.panel { padding: 18px 20px 20px; border-radius: 16px; background: var(--n-1); box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.07), 0 18px 40px -24px rgba(20, 20, 23, 0.25); }
+.panelHead { margin-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--t-1); }
+/* The list in two columns, so all ten show: each column ruled from its own first row. */
+.panel ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+.panel ul > li:nth-child(2) { border-top: 0; }
+
+/* ---- 7 Index: the names set large, slashes between, ending in the headline's italic ---- */
+.index { display: flex; flex-direction: column; gap: 18px; }
+.names { font-family: var(--head); font-size: clamp(30px, 3.4vw, 46px); font-weight: 500; line-height: 1.18; letter-spacing: -0.032em; color: var(--t-1); text-wrap: pretty; }
+.indexName { white-space: nowrap; }
+.slash { font-weight: 300; color: rgba(20, 20, 23, 0.22); }
+.names em { font-family: var(--beat); font-size: 1.08em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; color: var(--t-3); white-space: nowrap; }
+.index .row { margin-top: 22px; }
+
+/* ---- 8 Terminal: a light terminal plate, the install typed out; what comes next beside it ---- */
+.terminal { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr); align-items: center; gap: 56px; }
+.plate { overflow: hidden; border-radius: 12px; background: var(--n-1); box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08), 0 24px 50px -30px rgba(10, 20, 90, 0.3); }
+.plateBar { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 6px 0 14px; border-bottom: 1px solid rgba(20, 20, 23, 0.07); }
+.lights { display: flex; gap: 7px; }
+.lights i { width: 10px; height: 10px; border-radius: 50%; background: rgba(20, 20, 23, 0.12); }
+.plateName { flex: 1; font-size: 12px; color: var(--t-3); text-align: center; }
+.shell {
+  min-height: calc(7 * 1.75em + 36px);
+  margin: 0;
+  padding: 18px 20px;
+  overflow: hidden;
+  font: 13px/1.75 var(--mono);
+  /* Homebrew's arrows as it prints them, not the font's ligature. */
+  font-variant-ligatures: none;
+  color: var(--t-1);
+  white-space: pre;
+}
+.prompt { color: var(--t-3); }
+.said { color: var(--t-3); }
+.done { color: var(--t-1); }
+.caret { display: inline-block; width: 7px; height: 1.15em; margin-left: 1px; vertical-align: -0.2em; background: var(--t-1); animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.then { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.thenHead { font-family: var(--head); font-size: 24px; font-weight: 500; line-height: 1.25; letter-spacing: -0.022em; color: var(--t-1); text-wrap: balance; }
+.thenNote { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; font-size: 14px; color: var(--t-3); }
+.thenNote svg { color: var(--t-1); }
+.thenNote a { color: var(--t-2); text-decoration: underline; text-decoration-color: rgba(20, 20, 23, 0.25); text-underline-offset: 3px; }
+
 @media (max-width: 1000px) {
+  .steps { gap: 28px; }
+  .inApp, .terminal { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .sheet { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
   .column:nth-child(2) { padding-right: 0; }
   .column:last-child { grid-column: 1 / -1; padding: 22px 0 28px; border-left: 0; border-top: 1px solid rgba(20, 20, 23, 0.1); }
@@ -93,4 +153,16 @@
   .rosterHead { margin-bottom: 20px; font-size: 20px; }
   .cell { padding: 16px; }
   .fine { flex-direction: column; gap: 12px; }
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .inAppHead { font-size: 23px; }
+  .panel { padding: 14px; }
+  .panel ul { grid-template-columns: minmax(0, 1fr); }
+  .panel ul > li:nth-child(2) { border-top: 1px solid var(--line); }
+  .names { font-size: 28px; }
+  /* On a phone the long lines wrap rather than shrink past reading. */
+  .shell { padding: 14px; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .thenHead { font-size: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .caret { animation: none; }
 }
