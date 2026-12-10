@@ -40,7 +40,7 @@ export type PickState =
       /** Where the word starts, at its sign, and ends, in what is written. */
       readonly start: number
       readonly end: number
-      /** The picks it could be, those whose names start with it first. */
+      /** The picks it could be, by name, those whose names start with it first. */
       readonly matches: readonly ComposerPick[]
     }
 
@@ -65,20 +65,29 @@ export const pickState = (value: string, caret: number | null, sources: readonly
   return matches.length === 0 ? { kind: 'none' } : { kind: 'picking', source, query, start, end, matches }
 }
 
-/** The picks a query could be: those whose names start with it first, then those that hold it or whose line does; each list as it came. */
+/**
+ * The picks a query could be, by their names alone, never what they do, so a word that is a path or a route seldom opens
+ * the list: those whose names start with it first, then those with a word in the name that does (`docs:search`,
+ * `release-notes`); each list as it came.
+ */
 const matching = (picks: readonly ComposerPick[], query: string): readonly ComposerPick[] => {
-  if (query === '') return picks
-  const starts = picks.filter((one) => one.name.toLowerCase().startsWith(query))
-  const within = picks.filter(
-    (one) =>
-      !one.name.toLowerCase().startsWith(query) &&
-      (one.name.toLowerCase().includes(query) || (one.does?.toLowerCase().includes(query) ?? false)),
-  )
+  const starts = picks.filter((one) => namedBy(one, query))
+  const within = picks.filter((one) => !namedBy(one, query) && wordsOf(one).some((word) => word.startsWith(query)))
   // Grouped as given, so each list stays under its one heading.
   const found = new Set([...starts, ...within])
   const groups = [...new Set(picks.map((one) => one.group))]
   return groups.flatMap((group) => [...starts, ...within].filter((one) => one.group === group && found.has(one)))
 }
+
+/** Whether a pick's name starts with what is typed: what Enter takes without the keys having moved onto it. */
+export const namedBy = (pick: ComposerPick, query: string) => pick.name.toLowerCase().startsWith(query.toLowerCase())
+
+/** The words of a pick's name, after its first: `search` of `docs:search`, `notes` of `release-notes`. */
+const wordsOf = (pick: ComposerPick) =>
+  pick.name
+    .toLowerCase()
+    .split(/[:\-_./]+/)
+    .slice(1)
 
 /** The words with a pick taken in place of the word being typed, and a space after it to go on from, with where the caret goes. */
 export const takePick = (

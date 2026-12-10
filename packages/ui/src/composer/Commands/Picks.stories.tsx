@@ -81,7 +81,7 @@ const focus = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
 /** A slash mid-sentence: the person's skills, then the agent's own commands, each with what it does. */
 export const Open: Story = { play: focus }
 
-/** Narrowed as the name is typed: names that start with it first, then those that hold it. */
+/** Narrowed as the name is typed, by name alone: names that start with it first, then those with a word that does. */
 export const Narrowed: Story = { args: { initial: 'Before you push, run /re' }, play: focus }
 
 /** At the message's start: Althar's own commands first, then the agent's. */
@@ -118,5 +118,41 @@ export const APath: Story = {
   play: async (context) => {
     await focus(context)
     await expect(within(context.canvasElement).queryByRole('listbox')).toBeNull()
+  },
+}
+
+/** A route that only a word of a skill's name starts with: the list shows it, and Enter sends the words as they are. */
+export const ARoute: Story = {
+  args: { initial: '', picks: [{ sign: '/', picks: [{ name: 'rapid-api', does: 'Scaffold an API route', group: 'Skills' }] }] },
+  play: async ({ canvasElement }) => {
+    const field = within(canvasElement).getByRole('textbox') as HTMLTextAreaElement
+    await userEvent.click(field)
+    await userEvent.keyboard('Fix the handler for /api')
+    await expect(within(canvasElement).getByRole('listbox')).toBeVisible()
+    await userEvent.keyboard('{Enter}')
+    await expect(field.value).toBe('Fix the handler for /api')
+  },
+}
+
+const MANY: ComposerPick[] = Array.from({ length: 40 }, (_, index) => ({
+  name: `skill-${String(index + 1).padStart(2, '0')}`,
+  does: `What skill ${index + 1} does, in a line`,
+  group: index < 30 ? 'Skills' : 'Claude Code’s commands',
+  icon: index < 30 ? 'knowledge' : 'terminal',
+}))
+
+/** A long list: the row the keys are on stays in sight as they move past its edge, and up from the first to the last. */
+export const ALongList: Story = {
+  args: { initial: 'Run /', picks: [{ sign: '/', picks: MANY }] },
+  play: async (context) => {
+    await focus(context)
+    await userEvent.keyboard('{ArrowUp}')
+    const options = within(context.canvasElement).getAllByRole('option')
+    const last = options.at(-1)
+    await expect(last).toHaveAttribute('aria-selected', 'true')
+    const list = within(context.canvasElement).getByRole('listbox')
+    const box = list.getBoundingClientRect()
+    const row = last?.getBoundingClientRect()
+    await expect(row !== undefined && row.bottom <= box.bottom + 1 && row.top >= box.top - 1).toBe(true)
   },
 }

@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { CommandDetail, CommandOption, CommandState, ComposerCommand } from './commands'
@@ -55,11 +57,16 @@ export function CommandPanel({ state, rows, note, active, id, label, onPick, onA
   const picked = state.kind === 'picked' ? state.command : null
   /* The rows in runs under one heading: Althar's commands and what they take under none, each list of picks under its own. */
   const runs = runsOf(rows)
+  /* The row the keys are on stays in sight as they move it past the list's edge, the first row's up to the last too. */
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    list.current?.querySelector(`[id="${id}-${active}"]`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [id, active, rows.length])
   return (
     <div className={s.panel} data-commands="">
       {picked !== null && (picked.detail !== undefined ? <Detail detail={picked.detail} icon={picked} /> : <Head command={picked} />)}
       {rows.length > 0 && (
-        <div id={id} role="listbox" aria-label={label} className={cx(s.list, picked !== null && s.under)}>
+        <div ref={list} id={id} role="listbox" aria-label={label} className={cx(s.list, picked !== null && s.under)}>
           {runs.map((run) => {
             const options = run.rows.map(({ row, index }) => (
               // A press picks it; the field keeps the focus and the keys.

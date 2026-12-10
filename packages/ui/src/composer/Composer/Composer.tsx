@@ -31,7 +31,7 @@ import { Problem } from '../../primitives/Problem/Problem'
 import { CommentChip, type ComposerComment } from '../Comments/Comments'
 import { type CommandRow, CommandPanel, commandRows } from '../Commands/CommandPanel'
 import { type ComposerCommand, commandState, doneAsPicked } from '../Commands/commands'
-import { type PickSource, pickedIn, pickState, takePick } from '../Commands/picks'
+import { namedBy, type PickSource, pickedIn, pickState, takePick } from '../Commands/picks'
 import { PickedWords } from '../PickedWords/PickedWords'
 import s from './Composer.module.css'
 import type { ComposerHistory, ComposerTyping } from './history'
@@ -464,8 +464,15 @@ export function Composer({
     return () => el.removeEventListener('beforeinput', listener)
   }, [ref, history])
 
+  /*
+   * A pick taken at the start of the words, as it was written: it stays a pick while they start with it, whatever command
+   * of Althar's shares its name (the agent's `/compact`, a skill named `ship`), and lapses once they don't.
+   */
+  const [pickedFirst, setPickedFirst] = useState<string | null>(null)
+  const leadsWithPick = pickedFirst !== null && value.startsWith(pickedFirst) && !/^\S/.test(value.slice(pickedFirst.length))
+  if (pickedFirst !== null && !leadsWithPick) setPickedFirst(null)
   /* A slash at the start: the commands it could be, or the one picked. Not while words arrive or are written down. */
-  const commanding = dictating || interim !== '' ? ({ kind: 'none' } as const) : commandState(value, commands ?? [])
+  const commanding = dictating || interim !== '' || leadsWithPick ? ({ kind: 'none' } as const) : commandState(value, commands ?? [])
   /* Where the caret is, with nothing selected: the word it is in may be a pick being typed. Null away from the field. */
   const [caretAt, setCaretAt] = useState<number | null>(null)
   /* A sign at the start of the word at the caret: the picks it could be. Not inside a command of Althar's, which takes the words. */
@@ -515,6 +522,7 @@ export function Composer({
   const pick = (row: Extract<CommandRow, { kind: 'pick' }>) => {
     if (picking.kind !== 'picking') return
     const put = takePick(value, picking, row.pick)
+    if (picking.start === 0) setPickedFirst(`${picking.source.sign}${row.pick.name}`)
     setDismissed(null)
     caret.current = { start: put.caret, end: put.caret }
     setCaretAt(put.caret)
@@ -547,9 +555,13 @@ export function Composer({
   }
   /** Enter, or the send button, on a command: it is done, never sent as words. False where what is written isn't one. */
   const commandEnter = () => {
-    // A pick being typed, its panel open: the one the keys are on goes in the words, and nothing is sent.
-    if (panelOpen && rows[onRow]?.kind === 'pick') {
-      take(rows[onRow])
+    // A pick being typed, its panel open: the one the keys are on goes in the words, and nothing is sent; but only one whose
+    // name starts with what was typed, or that the keys or the pointer moved onto, so a word like /api goes as it is.
+    const row = rows[onRow]
+    if (panelOpen && row?.kind === 'pick') {
+      const meant = picking.kind === 'picking' && (namedBy(row.pick, picking.query) || moved.list === rowsKey)
+      if (!meant && commanding.kind !== 'finding') return false
+      take(row)
       return true
     }
     if (commanding.kind === 'finding') {
@@ -606,6 +618,15 @@ export function Composer({
     if (el && lastScroll.current > 0) el.scrollTop = lastScroll.current
     lastScroll.current = 0
   }, [interim, ref])
+
+  /*
+   * What is drawn over the field's words (a command picked, the picks' chips) scrolls as they do, from the moment it shows:
+   * a long draft opened at its end, or a pick completed there, shows where the caret is, never its top.
+   */
+  const drawnOver = commanding.kind === 'picked' || picked.length > 0
+  useLayoutEffect(() => {
+    if (commandWords.current && ref.current) commandWords.current.scrollTop = ref.current.scrollTop
+  }, [ref, value, drawnOver])
 
   /* Sent while dictating: it ends the recording and waits for what was said to be written into the field, to go with the rest. */
   const [finishing, setFinishing] = useState<{ now: boolean; failed: unknown } | null>(null)
