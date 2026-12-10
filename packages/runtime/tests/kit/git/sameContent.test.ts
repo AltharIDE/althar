@@ -33,7 +33,7 @@ const parted = () => {
   const base = git(cwd, 'rev-parse', 'HEAD')
   git(cwd, 'checkout', '-q', '-b', 'theirs')
   const a = commit(cwd, 'a.txt', 'a\n', 'A')
-  const b = commit(cwd, 'b.txt', 'b\n', 'B')
+  const b = commit(cwd, 'b.txt', 'CPU load\n', 'B')
   git(cwd, 'checkout', '-q', '-B', 'main', base)
   const main = commit(cwd, 'main.txt', 'main\n', 'Someone else’s')
   return { cwd, a, b, main }
@@ -78,6 +78,25 @@ describe('the same work on another history', () => {
     Effect.gen(function* () {
       const { cwd, a, b, main } = parted()
       picked(cwd, main, [a, { own: 'x' }, b])
+      assert.isNull(yield* sameWorkOn(cwd, b, 'HEAD', [main]))
+      assert.isNull(yield* madeOnto(cwd, b, 'HEAD', [main]))
+    }),
+  )
+
+  it.effect('isn’t where a copy differs from the pull request’s commit in its whitespace alone, which git’s patch ids leave out', () =>
+    Effect.gen(function* () {
+      const { cwd, a, b, main } = parted()
+      picked(cwd, main, [a])
+      commit(cwd, 'b.txt', 'CPUload\n', 'B')
+      commit(cwd, 'c.txt', 'c\n', 'C')
+      // Git counts it a copy…
+      assert.deepStrictEqual(
+        git(cwd, 'rev-list', '--right-only', '--cherry-mark', '--no-merges', `${b}...HEAD`, `^${main}`)
+          .split('\n')
+          .map((row) => row[0]),
+        ['+', '=', '='],
+      )
+      // …but its files aren't the pull request's: parted, never made again over it.
       assert.isNull(yield* sameWorkOn(cwd, b, 'HEAD', [main]))
       assert.isNull(yield* madeOnto(cwd, b, 'HEAD', [main]))
     }),

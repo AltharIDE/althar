@@ -831,4 +831,52 @@ describe('a branch that parted from its pull request', () => {
       yield* until(cards(projectId), (all) => all[0]?.change?.diverged === null && all[0]?.change?.unpushed === 0)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
+  it.live('reads a branch moved onto main by hand, a copy changed in its whitespace alone, as parted: a push takes nothing of it', () => {
+    const { working, bare } = hosted()
+    const tip = tipOf(bare)
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tip })
+    github.addRepository(['meridian', 'api'])
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      yield* setCoAuthor(false)
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const taskId = ready?.taskId ?? ''
+      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
+      const here = workspace?.path ?? ''
+      const at = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
+      const commit = (file: string, text: string, message: string) => {
+        writeFileSync(join(here, file), text)
+        at(here, 'add', file)
+        at(here, 'commit', '-q', '-m', message)
+        return at(here, 'rev-parse', 'HEAD')
+      }
+      const started = at(working, 'rev-parse', 'HEAD')
+      commit('load.txt', 'CPU load\n', 'A worker’s row shows its load')
+      const [first] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
+      yield* changes.push(taskId, first?.change?.localHead ?? '')
+      const published = tip() ?? ''
+      // Main moves on, and the branch here is moved onto it by hand, its last copy changed in its whitespace alone.
+      writeFileSync(join(working, 'theirs.txt'), 'someone else’s\n')
+      at(working, 'add', 'theirs.txt')
+      at(working, 'commit', '-q', '-m', 'Someone else’s change')
+      at(working, 'push', '-q', bare, 'main')
+      at(here, 'fetch', '-q', bare, 'main')
+      at(here, 'rebase', '-q', '--onto', 'FETCH_HEAD', started)
+      writeFileSync(join(here, 'load.txt'), 'CPUload\n')
+      at(here, 'commit', '-q', '--amend', '-a', '--no-edit')
+      const waiting = commit('update.txt', 'waiting\n', 'A worker with an update waiting says so')
+      // Not the pull request's work: its copy differs, so the card says it parted rather than one commit to push.
+      const [card] = yield* until(cards(projectId), (all) => all[0]?.change?.localHead === waiting && all[0]?.change?.diverged != null)
+      assert.notStrictEqual(card?.change?.unpushed, 1)
+      // And a plain push neither moves the branch onto the pull request's head nor puts its string back.
+      yield* Effect.flip(changes.push(taskId, waiting))
+      assert.strictEqual(tip(), published)
+      assert.strictEqual(at(here, 'rev-parse', 'HEAD'), waiting)
+      assert.strictEqual(at(here, 'show', 'HEAD:load.txt'), 'CPUload')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
 })

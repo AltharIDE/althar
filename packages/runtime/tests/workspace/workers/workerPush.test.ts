@@ -199,6 +199,18 @@ describe('a task’s work pushed from its worker', () => {
       assert.isNull(has(path, `refs/althar/left/${branch}/commits`))
       // Its lead commits there again: only that comes, made again on the new history, with its words and files.
       const waiting = commitThere(there, 'update.txt', 'waiting\n', 'A worker with an update waiting says so')
+      // Git can't keep what the home's copy has first, its index for that taken by another: nothing moves, and the send
+      // is taken in again from where the home was once git is free, not counted as taken already.
+      const lock = `${git(path, 'rev-parse', '--path-format=absolute', '--git-path', 'althar-left-files')}.lock`
+      writeFileSync(lock, '')
+      try {
+        const refused = (yield* fromWorker(taskId)) as { readonly _tag?: string; readonly why?: string } | null
+        assert.deepStrictEqual([refused?._tag, refused?.why], ['NotHome', 'push'])
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), next)
+        assert.strictEqual(has(path, `refs/althar/left/${branch}/sent`), waiting)
+      } finally {
+        rmSync(lock)
+      }
       assert.isNull(yield* fromWorker(taskId))
       assert.strictEqual(git(path, 'rev-parse', 'HEAD~1'), next)
       assert.strictEqual(git(path, 'rev-parse', 'HEAD^{tree}'), git(there, 'rev-parse', `${waiting}^{tree}`))

@@ -23,9 +23,10 @@ export interface SameWork {
 /**
  * Where `head` holds all of `theirs` though `theirs` isn't in its history: the newest commit along its first parents
  * whose tree is `theirs`'s; else, where `head`'s own commits (past `tips`, the default branch as known here) start with a
- * copy of each commit `theirs` has of its own, patch for patch and nothing between, the last of those copies. Null where
- * `theirs` is in its history (nothing parted), or `head` doesn't hold it so: something on `theirs` isn't on `head`, or
- * something of `head`'s own sits among the copies, which no plain push could carry.
+ * copy of each commit `theirs` has of its own, patch for patch and nothing between, the last of those copies, where they
+ * make exactly the files theirs's commits make there, whitespace too. Null where `theirs` is in its history (nothing
+ * parted), or `head` doesn't hold it so: something on `theirs` isn't on `head`, its copies differ from it, or something
+ * of `head`'s own sits among the copies, which no plain push could carry.
  */
 export const sameWorkOn = (cwd: string, theirs: string, head: string, tips: ReadonlyArray<string> = []): Effect.Effect<SameWork | null> =>
   Effect.gen(function* () {
@@ -48,13 +49,18 @@ export const sameWorkOn = (cwd: string, theirs: string, head: string, tips: Read
       Effect.map(gitOutcome(cwd, 'rev-list', '--no-merges', ...args, `${theirs}...${head}`, ...not), ({ code, stdout }) =>
         code === 0 ? stdout.split('\n').filter((one) => one !== '') : null,
       )
-    const ofTheirs = yield* listed('--left-only')
+    const ofTheirs = yield* listed('--left-only', '--topo-order', '--reverse')
     const uncopied = yield* listed('--left-only', '--cherry-pick')
     const mine = yield* listed('--right-only', '--cherry-mark', '--topo-order', '--reverse')
     if (ofTheirs === null || uncopied === null || mine === null || ofTheirs.length === 0 || uncopied.length > 0) return null
     const copies = mine.findLastIndex((row) => row.startsWith('='))
     if (copies === -1 || mine.slice(0, copies).some((row) => !row.startsWith('='))) return null
-    return { from: mine[copies]?.slice(1) ?? '', after: mine.slice(copies + 1).map((row) => row.slice(1)) }
+    const from = mine[copies]?.slice(1) ?? ''
+    // Git's patch ids leave whitespace out: a copy is the same only where theirs's commits, made again where the copies
+    // start, make its files exactly, so all that differs from theirs is what the copies were made on.
+    const exact = yield* madeAgainOn(cwd, `${mine[0]?.slice(1) ?? ''}^`, ofTheirs)
+    if (exact === null || !(yield* sameTree(cwd, exact, from))) return null
+    return { from, after: mine.slice(copies + 1).map((row) => row.slice(1)) }
   }).pipe(Effect.orElseSucceed(() => null))
 
 /**
