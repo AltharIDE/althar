@@ -2545,6 +2545,13 @@ describe('a task', () => {
     answer()
   })
 
+  /**
+   * Since when a worker was away, a new outage each time: what the person put aside of one stays aside for the window's
+   * life, as the task view keeps it, so a test run again doesn't find its line put aside already.
+   */
+  let outages = 0
+  const outage = () => new Date(Date.UTC(2026, 11, 8, 9) + ++outages * 60_000 + Math.floor(Math.random() * 1e9)).toISOString()
+
   // #1380's card stacked "Couldn't check for a conflict… isn't connected… Try again once it's back." over the same line again,
   // with Look again, which did nothing while its worker was away, and Try again.
   it('says once that its worker is away, as the one thing in its way, with Dismiss rather than a press that can’t help', async () => {
@@ -2552,7 +2559,7 @@ describe('a task', () => {
     const unchecked = 'The lead’s work on its worker hasn’t come in yet. hermes-box isn’t connected.'
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
-        thread({ task: { ...thread().task, conflictUnchecked: unchecked, notHome: away, notHomeAwaySince: '2026-12-09T21:00:00.000Z' } }),
+        thread({ task: { ...thread().task, conflictUnchecked: unchecked, notHome: away, notHomeAwaySince: outage() } }),
       ),
     })
     withServices(<Task />, client)
@@ -2568,7 +2575,7 @@ describe('a task', () => {
   it('puts its worker away aside for that outage alone: once it was back, the next says itself again', async () => {
     const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
     const awayFrom = (since: string) => thread({ task: { ...thread().task, notHome: away, notHomeAwaySince: since } })
-    let now = awayFrom('2026-12-08T09:00:00.000Z')
+    let now = awayFrom(outage())
     const { client, emit } = fakeClient({ getThread: vi.fn(async () => now) })
     withServices(<Task />, client)
     expect(await screen.findByText(away, { exact: false })).toBeTruthy()
@@ -2582,7 +2589,7 @@ describe('a task', () => {
     now = thread()
     act(() => emit(changed('task', snapshot().task.id)))
     await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(3))
-    now = awayFrom('2026-12-08T11:30:00.000Z')
+    now = awayFrom(outage())
     act(() => emit(changed('task', snapshot().task.id)))
     await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(4))
     expect(await screen.findByText(away, { exact: false })).toBeTruthy()
