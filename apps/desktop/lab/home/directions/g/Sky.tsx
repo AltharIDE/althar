@@ -71,6 +71,19 @@ const FIGURES: Record<string, { readonly name: readonly [number, number]; readon
   },
 }
 
+/** Which of its project's places each of today's tasks has: the calls' the brightest, then what's at work. */
+const SLOT: Record<string, number> = {
+  't_load-popover': 0,
+  't_worker-fetches': 1,
+  't_compaction-tokens': 2,
+  't_window-chrome': 3,
+  't_worker-connects': 4,
+  't_host-bump': 5,
+  't_sdk-release': 0,
+  't_refund-limiter': 1,
+  't_webhook-secret': 2,
+}
+
 /** Where a call's card stands from its star, in the chart's units, and where on the card its line meets it. */
 const CALL_AT: Record<string, { readonly dx: number; readonly dy: number; readonly meet: readonly [number, number] }> = {
   [ALTHAR]: { dx: -236, dy: -232, meet: [200, 128] },
@@ -132,29 +145,30 @@ export function Sky({ props, onTask }: { props: HomeProps; onTask: (threadId: st
 
   const kindOf = (task: DayTask): Kind => {
     const said = answered[task.id]
-    if (task.state === 'merged' || said === 'merging') return 'today'
+    if (task.state === 'merged' || said === 'merging' || said === 'denied') return 'today'
     if (task.state === 'running' || said === 'allowed') return 'running'
-    if (quiet || said === 'denied') return 'today'
     return 'needs'
   }
-  const rank = { needs: 0, running: 1, today: 2, earlier: 3 }
   const skies = PROJECT_REFS.map((project) => {
     const figure = FIGURES[project.seed]!
-    const today = DAY.filter((task) => task.project === project.seed)
-      .map((task): Omit<Star, 'x' | 'y'> => ({ key: task.id, kind: kindOf(task), title: task.title, task }))
-      .sort((a, b) => rank[a.kind] - rank[b.kind])
-    const before = (EARLIER[project.seed] ?? []).map((one, i): Omit<Star, 'x' | 'y'> => ({
-      key: `${project.seed}-${i}`,
-      kind: 'earlier',
-      title: one.title,
-      days: one.days,
-    }))
-    const stars = [...today, ...before].slice(0, figure.slots.length).map((star, i): Star => {
-      const [x, y] = figure.slots[i]!
-      return { ...star, x, y }
+    // Each of today's tasks keeps its own star whatever it's at, so nothing moves as a call is answered; the earlier
+    // ones fill the rest. At rest a call's task isn't on the home, so its star isn't drawn.
+    const ours = DAY.filter((task) => task.project === project.seed)
+    const today = ours
+      .filter((task) => !(quiet && (task.state === 'waiting' || task.state === 'ready')))
+      .map((task): Star => {
+        const [x, y] = figure.slots[SLOT[task.id] ?? 0]!
+        return { key: task.id, kind: kindOf(task), title: task.title, task, x, y }
+      })
+    const taken = new Set(ours.map((task) => SLOT[task.id]))
+    const open = figure.slots.filter((_, i) => !taken.has(i))
+    const before = (EARLIER[project.seed] ?? []).slice(0, open.length).map((one, i): Star => {
+      const [x, y] = open[i]!
+      return { key: `${project.seed}-${i}`, kind: 'earlier', title: one.title, days: one.days, x, y }
     })
+    const stars = [...today, ...before]
     const working = stars.filter((star) => star.kind === 'running').length
-    return { project, figure, stars, edges: figureOf(stars), working, quietProject: today.length === 0 }
+    return { project, figure, stars, edges: figureOf(stars), working, quietProject: ours.length === 0 }
   })
   const all = skies.flatMap((sky) => sky.stars)
   const needs = all.filter((star) => star.kind === 'needs')
@@ -329,10 +343,10 @@ export function Sky({ props, onTask }: { props: HomeProps; onTask: (threadId: st
                     </>
                   ) : said === 'merging' ? (
                     `Merging #${task.number}`
-                  ) : task.number !== undefined ? (
-                    `Merged, #${task.number}`
+                  ) : said === 'denied' ? (
+                    'Stopped at your word'
                   ) : (
-                    'Waits for you'
+                    `Merged, #${task.number}`
                   )}
                 </span>
               </button>
