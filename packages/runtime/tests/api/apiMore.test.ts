@@ -13,7 +13,7 @@ import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Logger, Stream } from 'effect'
+import { Cause, Context, Deferred, Duration, Effect, Fiber, Layer, Logger, References, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
@@ -49,6 +49,8 @@ const connected = (
     readonly workers?: RuntimeOptions['workers']
     readonly countdown?: Duration.Duration
     readonly workerWait?: RuntimeOptions['workerWait']
+    /** Where the runtime logs, in place of the console: its tools and its loops log there too. */
+    readonly logged?: Layer.Layer<never>
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -70,7 +72,7 @@ const connected = (
         ...(options.workerWait === undefined ? {} : { workerWait: options.workerWait }),
         ...(options.editors === undefined ? {} : { editors: options.editors }),
       }),
-    )
+    ).pipe(options.logged === undefined ? (effect) => effect : Effect.provide(options.logged))
     const connect = (kind: 'window' | 'socket', identity?: ClientIdentity) =>
       Effect.gen(function* () {
         const channel = new MessageChannel()
@@ -1985,5 +1987,160 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           )
         }),
       ),
+  )
+
+  it.live('says why a worker can’t bring its work home, and to reconnect it only where it isn’t connected', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner2 = 'wrk_' + 'd'.repeat(32)
+        const capacity = { platform: 'linux', architecture: 'x64', cpuCores: 8, freeMemoryMib: 16_000, freeDiskMib: 80_000 } as const
+        // Connected or not, and the project's or not: a worker removed from the project stays connected.
+        let online = true
+        let assigned = true
+        // Why its push home fails, in git's words there (api/workerHome/execution.ts); none where it doesn't.
+        let failing: string | undefined
+        let pushes = 0
+        // Whether it drops as it is asked, as a worker whose connection fails under the push does.
+        let drops = false
+        // How its folder there closes as the task moves off it: as asked, failing with what it says, and dropping as it does.
+        const closes: Array<{ readonly fromLastCheckpoint: boolean }> = []
+        let closing: string | undefined
+        let closeDrops = false
+        // What the runtime logs, with its cause and what each line was annotated with.
+        const lines: Array<{
+          readonly message: unknown
+          readonly cause: string
+          readonly annotations: Readonly<Record<string, unknown>>
+        }> = []
+        const logger = Logger.make((options) =>
+          lines.push({
+            message: options.message,
+            cause: Cause.pretty(options.cause),
+            annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) },
+          }),
+        )
+        const { client, grant, context } = yield* connected({
+          logged: Logger.layer([logger]),
+          workers: {
+            list: () =>
+              online && assigned
+                ? [
+                    {
+                      workerId: runner2,
+                      name: 'runner-2',
+                      providers: ['codex'],
+                      signedIn: ['codex'],
+                      busy: false,
+                      capacity,
+                      readiness: READY,
+                    },
+                  ]
+                : [],
+            enrolled: () => [{ workerId: runner2, name: 'runner-2', connected: online, busy: false, providers: ['codex'], projectIds: [] }],
+            // Nothing of the task on it where its push doesn't fail: the home's copy is all of it.
+            pushFrom: () =>
+              Effect.suspend(() => {
+                pushes += 1
+                if (drops) online = false
+                return failing === undefined
+                  ? Effect.succeed('here' as const)
+                  : Effect.fail(new WorkerPushFailed({ why: 'refused', said: failing }))
+              }),
+            closeFolder: (input) =>
+              Effect.suspend(() => {
+                closes.push({ fromLastCheckpoint: input.fromLastCheckpoint === true })
+                if (closeDrops) online = false
+                return closing === undefined
+                  ? Effect.succeed({ stopped: 0 })
+                  : Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: closing }))
+              }),
+            open: () => Effect.die('Its lead doesn’t start in this test.'),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const task = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          title: 'Goes out and comes back',
+          description: '[lead:finish]',
+          end: 'ready',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        })
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        )
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
+        const move = (to: string, more: { readonly fromLastTurn?: boolean } = {}) =>
+          client.MoveTaskTo({ commandId: commandId(), taskId: task.id, to, ...more })
+        const workerOf = Effect.map(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.task.workerId ?? null)
+        const coordinator: ToolAccess = { role: 'coordinator', projectId: project.id, threadId: 'none', sessionId: 'none', taskId: null }
+        const runsOn = (where: string) =>
+          callTool(coordinator, 'change_part', { task: task.slug, part: 'workspace', runs_on: where, why: 'The person asked.' }).pipe(
+            Effect.provideContext(context),
+          )
+        assert.strictEqual((yield* move(runner2)).kind, 'placed')
+        // Its push fails with a reason: the person and the coordinator's tool hear it, the log has it with the task and the
+        // worker, and the task stays. What git said there quotes a credential, which nothing keeps.
+        const token = ['ghp', 'Z'.repeat(24)].join('_')
+        failing = `fatal: unable to access 'https://x-access-token:${token}@github.com/acme/app.git/': The requested URL returned error: 403`
+        const why = () => Effect.map(Effect.flip(move('home')), (error) => error.message)
+        const kept = yield* why()
+        assert.match(kept, /^runner-2 has work that hasn’t come home yet, so the task stays there with it: /u)
+        assert.include(kept, 'returned error: 403')
+        assert.notInclude(kept, token)
+        const before = lines.length
+        assert.strictEqual(yield* runsOn('home'), `Nothing changed for ${task.slug}: ${kept}`)
+        const logged = lines.slice(before).filter((line) => String(line.message).includes('A worker couldn’t bring a task’s work home'))
+        assert.deepStrictEqual(
+          logged.map(({ annotations }) => [annotations.task, annotations.worker, annotations.why]),
+          [[task.id, runner2, 'push']],
+        )
+        assert.include(String(logged[0]?.annotations.reason), 'returned error: 403')
+        assert.isFalse(lines.some((line) => JSON.stringify(line).includes(token)))
+        assert.strictEqual(yield* workerOf, runner2)
+        // Dropped while it was asked: told to reconnect it, as it is no longer connected when it is refused.
+        const offline =
+          'runner-2 couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.'
+        failing = 'Connection reset by peer.'
+        drops = true
+        assert.strictEqual(yield* why(), offline)
+        // Dropped while it was asked, and moved from its branch as it was last pushed as the person said: it goes, its folder
+        // there closed from its last push, as off a worker that isn't connected.
+        closes.length = 0
+        assert.strictEqual((yield* move('home', { fromLastTurn: true })).kind, 'placed')
+        assert.deepStrictEqual(closes, [{ fromLastCheckpoint: true }])
+        assert.strictEqual(yield* workerOf, null)
+        drops = false
+        online = true
+        failing = undefined
+        assert.strictEqual((yield* move(runner2)).kind, 'placed')
+        // Its work came home, but it dropped as its folder there closed: told to reconnect it, not to try again. The
+        // coordinator's tool hears the refusal as it is, never that nothing changed, as what ran there may have stopped.
+        closeDrops = true
+        closing = 'runner-2 hasn’t pushed everything done in the task’s folder there, so its folder stays there with it.'
+        const closeRefused = `${closing} Reconnect it and move it again, or move it from its branch as it was last pushed.`
+        assert.strictEqual(yield* why(), closeRefused)
+        online = true
+        assert.strictEqual(yield* runsOn('home'), closeRefused)
+        assert.strictEqual(yield* workerOf, runner2)
+        closeDrops = false
+        closing = undefined
+        // Not connected: reconnecting it puts it right.
+        online = false
+        failing = 'runner-2 isn’t connected.'
+        assert.strictEqual(yield* why(), offline)
+        // Connected, though no longer one of the project's: asked all the same, and not told to reconnect.
+        online = true
+        assigned = false
+        failing = 'Connection reset by peer.'
+        const asked = pushes
+        assert.match(yield* why(), /^runner-2 has work that hasn’t come home yet/u)
+        assert.strictEqual(pushes, asked + 1)
+        // Once it can, home it comes.
+        failing = undefined
+        assert.strictEqual((yield* move('home')).kind, 'placed')
+        assert.strictEqual(yield* workerOf, null)
+      }),
+    ),
   )
 })
