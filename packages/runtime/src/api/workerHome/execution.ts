@@ -1751,6 +1751,10 @@ export const workerExecution = (
           const found = workspaces.get(input.worktree)
           if (found === undefined || found.hold.workerId !== input.workerId || found.hold.closed) return { stopped: 0 }
           const { hold } = found
+          // From its last push only while it is away, judged as each confirmation fails: one back meanwhile closes with all of
+          // its work pushed, or not at all.
+          const waived = () =>
+            input.fromLastCheckpoint === true && !(active()?.connected() ?? []).some((one) => one.workerId === input.workerId)
           // Nothing writes there once it is brought home: what is starting in it starts, refused anything more, and then all
           // that runs in it stops, each confirmed stopped by the worker.
           for (let waited = 0; hold.starting > 0 && waited < Duration.toMillis(STARTS_FOR); waited += 50)
@@ -1760,13 +1764,13 @@ export const workerExecution = (
             concurrency: 'unbounded',
           })
           const unconfirmed = hold.starting > 0 || stops.some((one) => one._tag === 'Failure')
-          if (unconfirmed && input.fromLastCheckpoint !== true)
+          if (unconfirmed && !waived())
             return yield* new AgentRequestFailed({
               method: 'workspace/checkpoint',
               failure: 'transient',
               message: `${nameOf(input.workerId, true)} couldn’t confirm that what ran in the task’s folder stopped, so the folder stays there with it.`,
             })
-          if (hold.unpushed && input.fromLastCheckpoint !== true) {
+          if (hold.unpushed && !waived()) {
             // Its work there pushed while something ran there, which may have changed it since: nothing runs there now, so a
             // push takes all of it. The folder stays open for it, and closes as the move asks again.
             if (hold.stilled !== true) {
