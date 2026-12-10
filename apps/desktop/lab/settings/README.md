@@ -7,7 +7,7 @@ cd apps/desktop && ../../node_modules/.bin/vp dev --config lab/settings/vite.con
 # http://localhost:6236 (kept as the project's run "Settings lab")
 ```
 
-Keys, and the lab's bar along the foot: `0` today, `A` Panels, `B` Modules, `C` Studio; `P` a project's settings, `S` Althar's own; `[` and `]` the page before and after; `N` a narrow window. The address keeps them: `?look=b&section=rules`, `?look=c&to=/settings/notifications`.
+Keys, and the lab's bar along the foot: `0` today, `A` Panels, `B` Modules, `C` Studio; `P` a project's settings, `S` Althar's own; `[` and `]` the page before and after; `N` a narrow window. On a project's General in Modules, `1` to `5` pick an idea for its head. The address keeps them: `?look=b&section=rules`, `?look=c&to=/settings/notifications`, `?look=b&section=general&header=orbit`.
 
 ## The system
 
@@ -36,6 +36,14 @@ Today's kit parts reach the system through seams (`vite.config.ts`): `SettingsLa
 ## A project's pages
 
 - **General**: its name and colour first, without a heading, and playful each its own way. 24 colours: the 12 kept today and 12 brighter ones (lab only: `pages/project/inks.ts`; the contract keeps 12, so a bright one isn't saved). A: the project's own mark in every ink, as tiles to press, the bright row over the calm one. B: the mark on a stage lit by its colour, the inks a strip that spins under it, stepped or rolled with Surprise me. C: a hero washed in the colour, which a new ink floods from the drop pressed, the inks Calm or Bright. Each previews on hover; a dot under an ink says another project has it. Where it lives: the computer it's kept on, and where task folders go. The quick cards above the nav are gone from a project's settings; Althar's keep theirs.
+- **General's head in Modules** (`pages/project/Stage.tsx`), five ideas over the same colour strip:
+  1. **Poster**: the mark alone on a stage lit by its colour.
+  2. **Figures**: the mark and name, then four modules to press: at work (its agents' marks), needs you, merged in 30 days (twelve weeks in bars of its colour), repositories (to Code and issues).
+  3. **Pulse**: half a year of merged work, a square a day in the project's colour, the day pointed at said under it.
+  4. **Orbit**: the agents at work going round the mark on a slanted ring, its repositories further out; one passes behind the mark. Pointing stops them, and each says its task.
+  5. **Pass**: the project as a Wallet pass in its colour, its name editable on it, its figures in small capitals, a barcode drawn from what merged; it tilts and shines under the pointer.
+
+  What's at work, what needs the person and its repositories are the window's own reads; when the project began and what merged each day are made up (`pages/project/story.ts`).
 - **Code and issues**: each repository wired to where its work goes: in A and C a short wire at its end to its remote, the wires in one column; in B the map, opened into a repository's own page (where it is, where its work goes, the branch it works toward, and leaving it out). Trackers as one line when there are none; Artifacts as a section like the others.
 - **Tasks**: Start (where new tasks start, what they work toward: one row for every repository, and a repository set apart only when it differs), While they work, When they finish (the pull request preview and its seal kept, the finished sentence without its label and rule, then its switches). Review bots and repository files are folded under More.
 - **Rules**: every rule a row with the same control, Ask me, Go ahead or Never; commands with a rule of their own as a list; the sandbox named for what it means (Full access, Sites without asking), each a count that opens to its list, grouped (in B, over the page); the last 14 days as two figures and a line.
@@ -57,6 +65,9 @@ node lab/settings/shoot.mjs b-rules c-code      # only those
 node lab/settings/shoot.mjs a-rules --press=Show  # press a button first
 node lab/settings/shoot.mjs --check             # every page in every look, errors only
 node lab/settings/sheet.mjs sheet-b --start=b-  # a contact sheet of shots taken, to scan
+node lab/settings/shoot.mjs b-general-          # each idea for General's head in Modules
+node lab/settings/record.mjs b-orbit "look=b&section=general&header=orbit" --of="[data-header]" --for=8 --speed=3
+                                                # a GIF of what moves (ffmpeg); --sweep moves the pointer across it
 ```
 
 Chromium must run outside the sandbox.

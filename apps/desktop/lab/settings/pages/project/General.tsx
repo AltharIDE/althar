@@ -9,6 +9,7 @@ import { useLook } from '../../state.ts'
 import { Quiet, Row, Rows, Section } from '../../system/Page'
 import type { BodyProps } from './ProjectBody'
 import { BRIGHT, type Ink, inkById, MUTED, WHEEL } from './inks'
+import { Stage } from './Stage'
 import g from './general.module.css'
 
 /*
@@ -150,7 +151,19 @@ function useStrip(at: number) {
   return { place, snap, settle }
 }
 
-function Poster({ seed, identity }: { seed: string; identity: Identity }) {
+function Poster({
+  seed,
+  identity,
+  model,
+  repositories,
+  onSection,
+}: {
+  seed: string
+  identity: Identity
+  model: BodyProps['model']
+  repositories: BodyProps['repositories']
+  onSection: BodyProps['onSection']
+}) {
   const at = WHEEL.findIndex((one) => one.id === identity.shown.id)
   const strip = useStrip(at)
   const [rolling, setRolling] = useState(false)
@@ -182,11 +195,16 @@ function Poster({ seed, identity }: { seed: string; identity: Identity }) {
   }
   return (
     <div className={g.poster}>
-      <div className={g.stage} style={{ '--stage': identity.shown.hex } as CSSProperties}>
-        <ProjectMark seed={seed} ink={identity.kept} size={96} style={inkStyle(identity.shown)} className={g.posterMark} />
-        <NameField identity={identity} className={g.posterName} />
-        <span className={g.posterInk}>{identity.shown.name}</span>
-      </div>
+      <Stage
+        projectId={seed}
+        seed={seed}
+        ink={identity.shown}
+        kept={identity.kept}
+        name={(className) => <NameField identity={identity} className={className} />}
+        project={model.project}
+        repositories={repositories ?? []}
+        onSection={onSection}
+      />
       <div className={g.spin}>
         <button type="button" className={g.spinStep} aria-label="The ink before" onClick={() => step(-1)}>
           <Icon name="chevronL" size={12} />
@@ -323,7 +341,7 @@ function Flood({ seed, identity }: { seed: string; identity: Identity }) {
   )
 }
 
-export function General({ model, projectId }: BodyProps) {
+export function General({ model, projectId, repositories, onSection }: BodyProps) {
   const look = useLook()
   const identity = useIdentity(model)
   const navigate = useNavigate()
@@ -331,7 +349,7 @@ export function General({ model, projectId }: BodyProps) {
   return (
     <>
       {look === 'a' && <Tiles seed={projectId} identity={identity} />}
-      {look === 'b' && <Poster seed={projectId} identity={identity} />}
+      {look === 'b' && <Poster seed={projectId} identity={identity} model={model} repositories={repositories} onSection={onSection} />}
       {look === 'c' && <Flood seed={projectId} identity={identity} />}
       <Section title="Where it lives">
         <Rows>

@@ -24,9 +24,21 @@ export const LOOKS: ReadonlyArray<LookInfo> = [
   { id: 'c', key: 'C', name: 'Studio', what: 'Panels in the project’s own colour, with a nod to the Mac' },
 ]
 
+/** Ideas for the head of a project's General in Modules, each with the same name and colour under it. */
+export type Header = 'poster' | 'figures' | 'pulse' | 'orbit' | 'pass'
+
+export const HEADERS: ReadonlyArray<{ readonly id: Header; readonly key: string; readonly name: string; readonly what: string }> = [
+  { id: 'poster', key: '1', name: 'Poster', what: 'The mark on a stage lit by its colour' },
+  { id: 'figures', key: '2', name: 'Figures', what: 'What the project is doing, in a few figures to press' },
+  { id: 'pulse', key: '3', name: 'Pulse', what: 'Half a year of merged work, a square a day, in its colour' },
+  { id: 'orbit', key: '4', name: 'Orbit', what: 'The agents at work going round the mark' },
+  { id: 'pass', key: '5', name: 'Pass', what: 'The project as a Wallet pass, tilting under the pointer' },
+]
+
 export interface LabState {
   readonly look: Look
   readonly narrow: boolean
+  readonly header: Header
 }
 
 const KEPT = 'settings-lab'
@@ -39,10 +51,12 @@ const kept = ((): Partial<LabState> => {
 })()
 const params = new URLSearchParams(window.location.search)
 const lookOf = (value: string | null | undefined): Look | undefined => LOOKS.find((one) => one.id === value)?.id
+const headerOf = (value: string | null | undefined): Header | undefined => HEADERS.find((one) => one.id === value)?.id
 
 let state: LabState = {
   look: lookOf(params.get('look')) ?? lookOf(kept.look) ?? 'a',
   narrow: params.has('narrow') ? params.get('narrow') === '1' : (kept.narrow ?? false),
+  header: headerOf(params.get('header')) ?? headerOf(kept.header) ?? 'figures',
 }
 const listeners = new Set<() => void>()
 
@@ -70,3 +84,6 @@ export const useLab = () => useSyncExternalStore(lab.subscribe, lab.get)
 
 /** The look picked: the system's parts draw it, and today's parts draw themselves. */
 export const useLook = (): Look => useLab().look
+
+/** The idea picked for the head of General in Modules. */
+export const useHeader = (): Header => useLab().header

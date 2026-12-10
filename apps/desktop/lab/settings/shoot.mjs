@@ -37,10 +37,16 @@ const ALTHAR = [
 ]
 const LOOKS = ['today', 'a', 'b', 'c']
 
-const SHOTS = LOOKS.flatMap((look) => [
-  ...PROJECT.map((page) => ({ name: `${look}-${page}`, query: `look=${look}&section=${page}` })),
-  ...ALTHAR.map((page) => ({ name: `${look}-althar-${page}`, query: `look=${look}&to=/settings/${page}` })),
-])
+// The ideas for the head of General in Modules, each its own shot: b-general-pulse.
+const HEADERS = ['poster', 'figures', 'pulse', 'orbit', 'pass']
+
+const SHOTS = [
+  ...LOOKS.flatMap((look) => [
+    ...PROJECT.map((page) => ({ name: `${look}-${page}`, query: `look=${look}&section=${page}` })),
+    ...ALTHAR.map((page) => ({ name: `${look}-althar-${page}`, query: `look=${look}&to=/settings/${page}` })),
+  ]),
+  ...HEADERS.map((header) => ({ name: `b-general-${header}`, query: `look=b&section=general&header=${header}` })),
+]
 
 const browser = await chromium.launch()
 for (const shot of SHOTS.filter((one) => wanted(one.name))) {

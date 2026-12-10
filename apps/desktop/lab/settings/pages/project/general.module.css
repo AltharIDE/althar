@@ -131,47 +131,7 @@
     var(--lift-card);
 }
 
-/* the stage, as Appearance's dock is: sunk, warm, and lit by the colour behind the mark */
-.stage {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding: 30px 24px 22px;
-  background:
-    radial-gradient(60% 70% at 50% 34%, color-mix(in oklch, var(--stage) 22%, transparent), transparent 70%),
-    var(--n-2);
-  box-shadow: inset 0 -1px 0 var(--line);
-  transition: background var(--enter) var(--ease);
-}
-
-.posterMark {
-  margin-bottom: 8px;
-  filter: drop-shadow(0 6px 14px color-mix(in oklch, var(--stage) 30%, transparent));
-}
-
-.posterName {
-  max-width: 320px;
-  border-color: transparent;
-  background: transparent;
-  text-align: center;
-  font-size: 18px;
-  font-weight: 600;
-  box-shadow: none;
-}
-
-.posterName:hover {
-  background: rgba(255, 255, 255, 0.5);
-}
-
-.posterName:focus {
-  background: var(--paper);
-}
-
-.posterInk {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--t-3);
-}
+/* its stage, the head's idea, is Stage.tsx's */
 
 .spin {
   display: flex;
@@ -380,8 +340,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tileMark,
-  .spinTrack,
-  .stage {
+  .spinTrack {
     transition: none;
   }
 }

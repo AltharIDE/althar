@@ -1,0 +1,564 @@
+/* The head of a project's General in Modules: a stage lit by the project's colour, and an idea of its life on it. */
+
+.stage {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(60% 70% at 50% 34%, color-mix(in oklch, var(--stage) 22%, transparent), transparent 70%),
+    var(--n-2);
+  box-shadow: inset 0 -1px 0 var(--line);
+  transition: background var(--enter) var(--ease);
+}
+
+.stage[data-header='figures'],
+.stage[data-header='pulse'] {
+  background:
+    radial-gradient(50% 90% at 10% 0%, color-mix(in oklch, var(--stage) 20%, transparent), transparent 70%),
+    var(--n-2);
+}
+
+.quiet {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+
+.posterMark {
+  flex: none;
+  filter: drop-shadow(0 6px 14px color-mix(in oklch, var(--stage) 30%, transparent));
+}
+
+/* the name, borderless on the stage, a field once pointed at */
+.posterName.posterName,
+.leftName.leftName {
+  max-width: 320px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 18px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.posterName {
+  text-align: center;
+}
+
+.leftName {
+  margin-left: -11px;
+}
+
+.posterName:hover,
+.leftName:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.posterName:focus,
+.leftName:focus {
+  background: var(--paper);
+}
+
+/* ---- 1 · Poster -------------------------------------------------------------------------------------------------- */
+
+.poster {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 30px 24px 22px;
+}
+
+.poster .posterMark {
+  margin-bottom: 8px;
+}
+
+/* ---- 2 · Figures ------------------------------------------------------------------------------------------------- */
+
+.figures {
+  display: grid;
+  gap: 18px;
+  padding: 22px 20px 20px;
+}
+
+.figuresHead {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.figuresWords {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.figureRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* a figure, as Computers draws a module: a white card to press */
+.figure {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px 11px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: transform var(--fast) var(--ease-out);
+}
+
+.figure:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px var(--n-5),
+    var(--lift-card);
+}
+
+.figure:active {
+  transform: scale(0.98);
+}
+
+.figureTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.figureValue {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-1);
+}
+
+.figureWhat {
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-3);
+}
+
+.agents {
+  display: flex;
+}
+
+.agents > * + * {
+  margin-left: -6px;
+}
+
+.agent {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 1px 2px rgba(40, 30, 20, 0.08);
+}
+
+.yours {
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  border-radius: 99px;
+  background: var(--signal-yours, #7c4dff);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--signal-yours, #7c4dff) 18%, transparent);
+  animation: beat 2.4s var(--ease) infinite;
+}
+
+@keyframes beat {
+  50% {
+    transform: scale(0.82);
+    opacity: 0.7;
+  }
+}
+
+/* twelve weeks, merged, in the project's colour */
+.spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 24px;
+}
+
+.spark i {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--stage);
+  opacity: 0.85;
+}
+
+.folders {
+  display: flex;
+  gap: 3px;
+}
+
+.folder {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--t-1);
+  color: var(--paper);
+}
+
+/* ---- 3 · Pulse --------------------------------------------------------------------------------------------------- */
+
+.pulse {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 22px 20px;
+}
+
+.pulseWho {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pulseWho .posterMark {
+  margin-bottom: 10px;
+}
+
+.pulseChart {
+  display: grid;
+  gap: 6px;
+}
+
+.pulseMonths {
+  display: grid;
+  grid-template-columns: repeat(26, 10px);
+  gap: 3px;
+  font-size: 10px;
+  color: var(--t-4);
+}
+
+.pulseMonths span {
+  overflow: visible;
+  white-space: nowrap;
+}
+
+/* a square a day, a column a week, darker the more merged */
+.pulseGrid {
+  display: grid;
+  grid-template-rows: repeat(7, 10px);
+  grid-auto-columns: 10px;
+  grid-auto-flow: column;
+  gap: 3px;
+}
+
+.pulseGrid i {
+  border-radius: 3px;
+  background: var(--n-4);
+  animation: rise var(--slow) var(--ease-out) both;
+  animation-delay: calc(var(--week) * 14ms);
+  transition: transform var(--fast) var(--ease-out);
+}
+
+.pulseGrid i:hover {
+  transform: scale(1.3);
+}
+
+.pulseGrid i[data-level='1'] {
+  background: color-mix(in oklch, var(--stage) 32%, var(--n-3));
+}
+
+.pulseGrid i[data-level='2'] {
+  background: color-mix(in oklch, var(--stage) 56%, var(--n-3));
+}
+
+.pulseGrid i[data-level='3'] {
+  background: color-mix(in oklch, var(--stage) 80%, var(--n-3));
+}
+
+.pulseGrid i[data-level='4'] {
+  background: var(--stage);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+.pulseSays {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+
+/* ---- 4 · Orbit --------------------------------------------------------------------------------------------------- */
+
+.orbit {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 0 24px 22px;
+}
+
+/* a tilted plane, so the rings are seen at a slant and what goes behind the mark goes behind it */
+.orbitScene {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 232px;
+  perspective: 1000px;
+}
+
+.orbitWorld {
+  position: relative;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+}
+
+.orbitMark {
+  position: absolute;
+  top: -42px;
+  left: -42px;
+  filter: drop-shadow(0 10px 18px color-mix(in oklch, var(--stage) 34%, transparent));
+}
+
+.ring {
+  position: absolute;
+  top: calc(var(--r) * -1);
+  left: calc(var(--r) * -1);
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--stage) 22%, var(--line-2));
+  transform: rotateX(72deg);
+  transform-style: preserve-3d;
+}
+
+.ringTurn,
+.ringUpright {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.ringTurn {
+  animation: turn var(--turn) linear infinite;
+}
+
+.ring[data-reverse] .ringTurn {
+  animation-direction: reverse;
+}
+
+.ringAt {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform: rotateZ(var(--a)) translateX(var(--r)) rotateZ(calc(var(--a) * -1));
+  transform-style: preserve-3d;
+}
+
+.ringUpright {
+  inset: auto;
+  animation: turn var(--turn) linear infinite reverse;
+}
+
+.ring[data-reverse] .ringUpright {
+  animation-direction: normal;
+}
+
+.ringFace {
+  display: grid;
+  place-items: center;
+  width: 0;
+  height: 0;
+  transform: rotateX(-72deg);
+}
+
+.orbitScene:hover .ringTurn,
+.orbitScene:hover .ringUpright {
+  animation-play-state: paused;
+}
+
+@keyframes turn {
+  to {
+    transform: rotateZ(360deg);
+  }
+}
+
+.moon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  background: var(--t-1);
+  color: var(--paper);
+  box-shadow: 0 0 0 2px var(--n-2);
+}
+
+/* ---- 5 · Pass ---------------------------------------------------------------------------------------------------- */
+
+.passStage {
+  display: grid;
+  place-items: center;
+  padding: 28px 24px 26px;
+  perspective: 900px;
+}
+
+/* the project as a Wallet pass: its colour, its fields in small capitals, a barcode of what merged */
+.pass {
+  position: relative;
+  display: grid;
+  gap: 16px;
+  width: min(100%, 380px);
+  padding: 16px 18px 14px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: linear-gradient(160deg, color-mix(in oklch, var(--pass) 86%, white), var(--pass) 55%, color-mix(in oklch, var(--pass) 82%, black));
+  color: #fff;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.18),
+    0 18px 36px -12px color-mix(in oklch, var(--pass) 60%, transparent),
+    0 4px 10px rgba(40, 30, 20, 0.12);
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform var(--slow) var(--ease-slide);
+}
+
+.pass[data-tilting] {
+  transition: transform 80ms linear;
+}
+
+.passShine {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(40% 60% at var(--shine-x) var(--shine-y), rgba(255, 255, 255, 0.28), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--enter) var(--ease);
+}
+
+.pass[data-tilting] .passShine {
+  opacity: 1;
+}
+
+.passTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.passTile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.passName.passName {
+  flex: 1;
+  min-width: 0;
+  margin-left: -6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 17px;
+  font-weight: 600;
+  color: #fff;
+  box-shadow: none;
+}
+
+.passName:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.passName:focus {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.passMiddle {
+  display: flex;
+}
+
+.passRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.passField {
+  display: grid;
+  gap: 1px;
+  text-align: left;
+}
+
+.passTop .passField {
+  text-align: right;
+}
+
+.passLabel {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.passValue {
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.passField[data-wide] .passValue {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.passCode {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+  height: 30px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.passCode i {
+  flex: none;
+  background: #1b1916;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ringTurn,
+  .ringUpright,
+  .pulseGrid i,
+  .yours {
+    animation: none;
+  }
+
+  .pass {
+    transition: none;
+  }
+}
