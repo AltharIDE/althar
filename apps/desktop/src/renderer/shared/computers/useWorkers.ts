@@ -296,11 +296,9 @@ export const loadWorkerOf = (worker: HomeWorker, agentName: (id: string) => stri
     ...(capacity?.totalMemoryMib === undefined ? {} : { memory: Math.max(0, 1 - capacity.freeMemoryMib / capacity.totalMemoryMib) }),
     ...(away === '' ? {} : { away }),
     ...(why === '' ? {} : { why }),
-    // Asked or waiting on its tasks, an update holds it from new work though it is idle: Free would say otherwise.
-    ...(state === 'working' || state === 'free'
-      ? worker.update?.state === 'asked' || worker.update?.state === 'waiting'
-        ? { updateNext: true as const }
-        : {}
+    // Asked or waiting on its tasks, an update holds it from new work, whatever else it is: Free would say otherwise.
+    ...(state !== 'offline' && state !== 'updating' && (worker.update?.state === 'asked' || worker.update?.state === 'waiting')
+      ? { updateNext: true as const }
       : {}),
   }
 }

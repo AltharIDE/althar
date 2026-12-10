@@ -221,6 +221,12 @@ describe('a worker, as the window lists it', () => {
     expect(loadWorkerOf({ ...pending, update: { state: 'asked' }, activity: 'idle' })).toMatchObject({ updateNext: true })
     expect(loadWorkerOf({ ...worker, atOnce, activity: 'idle' })).not.toHaveProperty('updateNext')
     expect(loadWorkerOf({ ...pending, connected: false })).not.toHaveProperty('updateNext')
+    // Full or not ready, it still says an update waits; an older release at work, with no number, too.
+    expect(loadWorkerOf({ ...pending, capacity: { ...capacity, freeDiskMib: 0 } })).toMatchObject({ state: 'full', updateNext: true })
+    const older = { ...worker, update: { state: 'waiting' }, activity: 'working', busy: true, tasks: [task], task } as const
+    expect(loadWorkerOf(older)).toMatchObject({ state: 'working', updateNext: true })
+    expect(loadWorkerOf(older)).not.toHaveProperty('agents')
+    expect(loadWorkerOf({ ...pending, update: { state: 'started' } })).not.toHaveProperty('updateNext')
     // Offline: since when it left, where the home says.
     const now = new Date('2026-12-01T12:00:00Z')
     const left = { ...worker, connected: false, seen: { connectedAt: '2026-12-01T09:00:00Z', leftAt: '2026-12-01T11:48:00Z' } }
@@ -248,6 +254,7 @@ describe('a worker, as the window lists it', () => {
       // Idle, though a stopped task's folder is kept there: still not ready, and why.
       const kept = { ...failing, activity: 'idle', busy: true, tasks: [task], task } as const
       expect(loadWorkerOf(kept, names)).toMatchObject({ state: 'unready', why: 'Claude Code couldn’t start' })
+      expect(loadWorkerOf({ ...failing, update: { state: 'asked' } }, names)).toMatchObject({ state: 'unready', updateNext: true })
       // Each named, where several are signed in and none started.
       const both = {
         ...added,

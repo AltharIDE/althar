@@ -62,7 +62,7 @@ export interface LoadPeekText {
   workerAgents: (running: number, atOnce: number) => string
   /** Offline, and since when. */
   workerAway: (since: string) => string
-  /** An update waits to start: alone with none at work, after its agents of its number with some. */
+  /** An update waits to start: in place of Free, else after where it stands. */
   workerUpdateNext: string
   /** Its CPU and memory, as figures in its row. */
   workerCpu: (percent: number) => string
@@ -249,13 +249,16 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
 
 /** Where a worker stands, in a few words at its row's end: offline and since when, full, free, or its agents of its number. */
 function standingOf(worker: LoadWorker, t: LoadPeekText) {
+  const standing = standingNow(worker, t)
+  // An update waiting holds it from new work: in place of Free, else beside where it stands (At work, 2 of 3, Full, Not ready).
+  if (worker.updateNext !== true) return standing
+  return standing === t.workerState.free ? t.workerUpdateNext : `${standing} · ${t.workerUpdateNext}`
+}
+
+function standingNow(worker: LoadWorker, t: LoadPeekText) {
   if (worker.state === 'offline') return worker.away === undefined ? t.workerState.offline : t.workerAway(worker.away)
   if (worker.state === 'full' || worker.state === 'updating' || worker.state === 'unready') return t.workerState[worker.state]
   const agents = worker.agents
-  if (worker.updateNext === true)
-    return agents === undefined || agents.running === 0
-      ? t.workerUpdateNext
-      : `${t.workerAgents(agents.running, agents.atOnce)} · ${t.workerUpdateNext}`
   if (agents === undefined || (agents.running === 0 && worker.state === 'free')) return t.workerState[worker.state]
   return t.workerAgents(agents.running, agents.atOnce)
 }

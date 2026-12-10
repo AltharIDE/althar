@@ -46,7 +46,7 @@ describe('the load meter', () => {
 })
 
 describe('a worker in the load peek', () => {
-  it('says an update waits there, alone when idle and after its count while tasks run', () => {
+  it('says an update waits there, in place of Free and beside where else it stands', () => {
     const peek = render(
       <LoadPeek
         load={LOAD_IDLE}
@@ -55,11 +55,18 @@ describe('a worker in the load peek', () => {
           { id: 'w1', name: 'hermes-box', state: 'free', agents: { running: 0, atOnce: 3 }, updateNext: true },
           { id: 'w2', name: 'athena', state: 'working', agents: { running: 2, atOnce: 3 }, updateNext: true },
           { id: 'w3', name: 'build-box', state: 'free', agents: { running: 0, atOnce: 3 } },
+          // An older release says no number: at work all the same.
+          { id: 'w4', name: 'old-box', state: 'working', updateNext: true },
+          { id: 'w5', name: 'full-box', state: 'full', agents: { running: 0, atOnce: 3 }, updateNext: true },
+          { id: 'w6', name: 'odd-box', state: 'unready', why: 'Claude Code couldn’t start', updateNext: true },
         ]}
       />,
     )
     expect(peek.getByText('Update next')).toBeTruthy()
     expect(peek.getByText('2 of 3 · Update next')).toBeTruthy()
     expect(peek.getByText('Free')).toBeTruthy()
+    expect(peek.getByText('At work · Update next')).toBeTruthy()
+    expect(peek.getByText('Full · Update next')).toBeTruthy()
+    expect(peek.getByText('Not ready · Update next')).toBeTruthy()
   })
 })
