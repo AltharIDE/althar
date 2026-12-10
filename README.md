@@ -68,7 +68,7 @@ A model from another lab checks each task's work: Claude's by GPT, or GPT's by C
     <td width="64%" valign="middle">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/review-dark.gif" />
-        <img src="brand/export/reels/review.gif" width="100%" alt="A task as a graph: lanes for Opus 5, Codex and Althar across Implement, Review 1 with two findings, Settle, Review 2 passing, and Draft #1214, opening each step's report in place." />
+        <img src="brand/export/reels/review.gif" width="100%" alt="A task as a graph: lanes for Opus 5, Codex and Althar across Implement, Review and Pull request, opening the review and pull request reports in place." />
       </picture>
     </td>
   </tr>
@@ -158,7 +158,7 @@ Ask for pages, design boards or diagrams, and agents draw them side by side acro
     <td width="64%" valign="middle">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/canvas-dark.gif" />
-        <img src="brand/export/reels/canvas.gif" width="100%" alt="A canvas of boards for Gift a class: four design directions side by side with numbered comment pins, stepped through one board at a time, and saved to the kiln repository in a pull request of its own." />
+        <img src="brand/export/reels/canvas.gif" width="100%" alt="A canvas of boards for Gift a class: four design directions side by side, stepped through one board at a time, and saved to the kiln repository in a pull request of its own." />
       </picture>
     </td>
   </tr>

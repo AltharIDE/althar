@@ -9,7 +9,7 @@ import { ThreadShellProvider } from '../Shell/Shell'
 import { ArtifactHead } from './ArtifactHead'
 import { BoardsControls, type BoardsTool, type BoardsView } from './BoardsControls'
 import { CanvasLine } from './CanvasLine'
-import { CanvasPanel, type CanvasPanelComment } from './CanvasPanel'
+import { CanvasPanel } from './CanvasPanel'
 import { SaveToRepo } from './SaveToRepo'
 import s from './Canvas.module.css'
 
@@ -279,7 +279,6 @@ interface DemoBoard {
   readonly heading: string
   readonly sub: string
   readonly cta: string
-  readonly pin?: { readonly n: number; readonly answered: boolean; readonly x: string; readonly y: string }
   readonly cardFirst?: boolean
 }
 
@@ -294,7 +293,6 @@ const GIFT_BOARDS: readonly DemoBoard[] = [
     heading: 'Give someone a morning at the wheel.',
     sub: 'Six Saturdays of clay, glaze and firing, wrapped in a note they open today.',
     cta: 'Send Ana her class',
-    pin: { n: 1, answered: false, x: '58%', y: '83%' },
   },
   {
     name: 'The card leads',
@@ -307,7 +305,6 @@ const GIFT_BOARDS: readonly DemoBoard[] = [
     sub: 'Pick any Saturday cohort in spring. Tools, stoneware and firing included.',
     cta: 'Choose a cohort',
     cardFirst: true,
-    pin: { n: 2, answered: true, x: '66%', y: '31%' },
   },
   {
     name: 'Pick the class',
@@ -334,57 +331,18 @@ const GIFT_BOARDS: readonly DemoBoard[] = [
   },
 ]
 
-function PinBadge({ n, answered, active, x, y }: { n: number; answered: boolean; active: boolean; x: string; y: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      style={{
-        position: 'absolute',
-        left: x,
-        top: y,
-        transform: active ? 'translate(-50%, -50%) scale(1.16)' : 'translate(-50%, -50%)',
-        display: 'grid',
-        placeItems: 'center',
-        width: 22,
-        height: 22,
-        borderRadius: 11,
-        border: '2px solid #ffffff',
-        background: answered ? '#8b8478' : '#7a3ff0',
-        color: '#ffffff',
-        font: '600 11px/18px var(--font)',
-        fontVariantNumeric: 'tabular-nums',
-        boxShadow: active ? '0 0 0 4px rgba(122, 63, 240, 0.28), 0 2px 6px rgba(0, 0, 0, 0.35)' : '0 1px 4px rgba(0, 0, 0, 0.28)',
-        transition: 'transform 160ms ease, box-shadow 160ms ease',
-        zIndex: 3,
-      }}
-    >
-      {n}
-    </span>
-  )
-}
-
-function GiftBoardFrame({
-  board,
-  single,
-  chosen,
-  highlightedPin,
-}: {
-  board: DemoBoard
-  single: boolean
-  chosen: boolean
-  highlightedPin: number | null
-}) {
+function GiftBoardFrame({ board, single, chosen }: { board: DemoBoard; single: boolean; chosen: boolean }) {
   const ink = board.dark === true ? '#f4f1ea' : '#171614'
   const muted = board.dark === true ? 'rgba(244, 241, 234, 0.68)' : '#5c5850'
   const surface = board.dark === true ? '#252320' : '#ffffff'
   const border = board.dark === true ? 'rgba(255, 255, 255, 0.12)' : 'rgba(20, 20, 28, 0.09)'
-  const w = single ? (board.dark === true ? 230 : 340) : board.width
-  const h = single ? (board.dark === true ? 250 : 228) : 190
+  const w = single ? (board.dark === true ? 250 : 380) : board.width
+  const h = single ? (board.dark === true ? 290 : 254) : 214
 
   const voucherCard: ReactNode = (
     <div
       style={{
-        padding: single ? '10px 12px' : '6px 8px',
+        padding: single ? '11px 13px' : '7px 9px',
         borderRadius: 7,
         background: surface,
         border: `1px solid ${border}`,
@@ -395,10 +353,10 @@ function GiftBoardFrame({
       }}
     >
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: single ? 10 : 7.5, fontWeight: 600, color: board.accent, letterSpacing: '0.02em' }}>6-WEEK VOUCHER</div>
+        <div style={{ fontSize: single ? 10.5 : 7.8, fontWeight: 600, color: board.accent, letterSpacing: '0.02em' }}>6-WEEK VOUCHER</div>
         <div
           style={{
-            fontSize: single ? 11.5 : 8.5,
+            fontSize: single ? 12 : 8.8,
             fontWeight: 550,
             color: ink,
             whiteSpace: 'nowrap',
@@ -412,9 +370,9 @@ function GiftBoardFrame({
       <span
         style={{
           flex: 'none',
-          font: `600 ${single ? 11.5 : 9}px/1 var(--mono)`,
+          font: `600 ${single ? 12 : 9}px/1 var(--mono)`,
           color: ink,
-          padding: '3.5px 5.5px',
+          padding: '3.5px 6px',
           borderRadius: 5,
           background: board.dark === true ? 'rgba(255,255,255,0.08)' : 'rgba(20,20,28,0.05)',
         }}
@@ -448,7 +406,7 @@ function GiftBoardFrame({
           borderRadius: 8,
           background: board.bg,
           color: ink,
-          padding: single ? '16px 18px' : '11px 11px',
+          padding: single ? '18px 20px' : '12px 12px',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
@@ -456,17 +414,17 @@ function GiftBoardFrame({
           overflow: 'visible',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: single ? 10.5 : 8, color: muted }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: single ? 11 : 8, color: muted }}>
           <span style={{ fontWeight: 650, color: ink, letterSpacing: '-0.02em' }}>kiln</span>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{board.tag}</span>
         </div>
 
         {board.cardFirst === true && voucherCard}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: single ? 5 : 3 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: single ? 6 : 3.5 }}>
           <div
             style={{
-              fontSize: single ? 17 : board.dark === true ? 11.5 : 12,
+              fontSize: single ? 18 : board.dark === true ? 12 : 12.5,
               fontWeight: 700,
               lineHeight: 1.14,
               letterSpacing: '-0.025em',
@@ -477,8 +435,8 @@ function GiftBoardFrame({
           </div>
           <div
             style={{
-              fontSize: single ? 11.5 : 8.5,
-              lineHeight: 1.35,
+              fontSize: single ? 12 : 8.8,
+              lineHeight: 1.38,
               color: muted,
               display: '-webkit-box',
               WebkitLineClamp: 2,
@@ -497,14 +455,13 @@ function GiftBoardFrame({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              padding: single ? '6px 12px' : '4px 8px',
+              padding: single ? '6.5px 13px' : '4.5px 8.5px',
               borderRadius: 999,
               background: board.accent,
               color: board.dark === true ? '#181715' : '#ffffff',
-              fontSize: single ? 11.5 : 8.5,
+              fontSize: single ? 12 : 8.8,
               fontWeight: 600,
               whiteSpace: 'nowrap',
-              boxShadow: highlightedPin === 1 && board.pin?.n === 1 ? '0 0 0 2px #ffffff, 0 0 0 4px #7a3ff0' : undefined,
             }}
           >
             {board.cta}
@@ -513,10 +470,6 @@ function GiftBoardFrame({
             <span style={{ fontSize: single ? 10.5 : 8, color: muted, fontVariantNumeric: 'tabular-nums', flex: 'none' }}>Spring ’27</span>
           )}
         </div>
-
-        {board.pin !== undefined && (
-          <PinBadge n={board.pin.n} answered={board.pin.answered} active={highlightedPin === board.pin.n} x={board.pin.x} y={board.pin.y} />
-        )}
       </div>
     </div>
   )
@@ -529,29 +482,8 @@ function InteractiveBoardsRoom() {
   const [page, setPage] = useState(0)
   const [boardAt, setBoardAt] = useState({ page: 0, board: 0 })
   const [tool, setTool] = useState<BoardsTool>('point')
-  const [highlightedPin, setHighlightedPin] = useState<number | null>(null)
   const [saveOpen, setSaveOpen] = useState(false)
   const [inGit, setInGit] = useState(false)
-
-  const comments: readonly CanvasPanelComment[] = [
-    {
-      id: 'c1',
-      version: 3,
-      body: 'Name the recipient on the button: Send Ana her class.',
-      place: 'button.cta · A present first',
-      answered: false,
-      n: 1,
-    },
-    {
-      id: 'c2',
-      version: 2,
-      body: 'Lead with the voucher card so the price and Saturdays read first.',
-      place: 'div.voucher · The card leads',
-      answered: true,
-      answer: 'Moved the voucher above the headline in v3.',
-      n: 2,
-    },
-  ]
 
   const allBoards = BOARDS.flatMap((p, pi) => p.boards.map((_, bi) => ({ page: pi, board: bi })))
   const stepBoard = (delta: -1 | 1) => {
@@ -643,8 +575,6 @@ function InteractiveBoardsRoom() {
           actionsIn={actionsSlot}
           extra={saveControl}
           onComment={fn()}
-          onCommentPick={(id) => setHighlightedPin(id === 'c1' ? 1 : 2)}
-          comments={comments}
           onClose={fn()}
           fill
         >
@@ -654,7 +584,7 @@ function InteractiveBoardsRoom() {
               background: 'var(--n-2)',
               display: 'grid',
               placeItems: 'center',
-              padding: '62px 24px 66px',
+              padding: '64px 24px 68px',
               overflow: 'hidden',
             }}
           >
@@ -668,18 +598,12 @@ function InteractiveBoardsRoom() {
                   gap: 14,
                 }}
               >
-                {GIFT_BOARDS.map((board, index) => (
-                  <GiftBoardFrame
-                    key={board.name}
-                    board={board}
-                    single={false}
-                    chosen={index === boardAt.board && highlightedPin !== null}
-                    highlightedPin={highlightedPin}
-                  />
+                {GIFT_BOARDS.map((board) => (
+                  <GiftBoardFrame key={board.name} board={board} single={false} chosen={false} />
                 ))}
               </div>
             ) : (
-              <GiftBoardFrame board={shownSingle} single chosen highlightedPin={highlightedPin} />
+              <GiftBoardFrame board={shownSingle} single chosen />
             )}
             <BoardsControls
               pages={BOARDS}
@@ -688,10 +612,7 @@ function InteractiveBoardsRoom() {
               board={boardAt}
               zoom={view === 'every' ? 0.36 : 0.72}
               tool={tool}
-              onView={(nextView) => {
-                setHighlightedPin(null)
-                setView(nextView)
-              }}
+              onView={setView}
               onPage={setPage}
               onStep={stepBoard}
               onZoom={fn()}
@@ -704,6 +625,7 @@ function InteractiveBoardsRoom() {
   )
 }
 
+/** An artifact's room on a canvas of boards: side-by-side directions with pins, single-board stepping, and saving to git. */
 /** An artifact's room on a canvas of boards: side-by-side directions with pins, single-board stepping, and saving to git. */
 export const BoardsInRoom: Story = {
   render: () => <InteractiveBoardsRoom />,

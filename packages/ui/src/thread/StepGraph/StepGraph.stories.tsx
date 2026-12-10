@@ -169,6 +169,23 @@ export const RoundUntilClean: Story = {
   },
 }
 
+/** A clean three-step pass: implemented by the lead, reviewed by another lab, and its pull request open. */
+export const CleanPass: Story = {
+  args: {
+    rounds: [
+      { id: 'r1', by: 'You asked', said: 'EU customers are seeing the wrong VAT rate on their invoice PDFs since Monday. Can you fix it?' },
+    ],
+    steps: [
+      step('implement', 'lead', 'Implement', GraphNodeState.Done, { corner: '14m' }),
+      step('review-2', 'reviewer', 'Review', GraphNodeState.Done, { corner: '2m', outcome: 'Passed' }),
+      step('publish', 'althar', 'Pull request', GraphNodeState.Done, { corner: '9s', outcome: 'Draft #1214' }),
+    ],
+    detail: VAT_REPORT,
+  },
+  decorators: [(Story) => <div style={{ width: '100vw', height: '100vh', overflow: 'hidden' }}>{Story()}</div>],
+  parameters: { layout: 'fullscreen', grid: true },
+}
+
 /** A command waits for the person to allow it, mid-step: the step, and the line into it, in their colour. */
 export const AsksYou: Story = {
   args: {
