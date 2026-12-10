@@ -147,11 +147,15 @@
   cursor: help;
   transition: color var(--fast) var(--ease);
 }
-.info:hover,
 .info:focus-visible,
 .info[data-state='delayed-open'],
 .info[data-state='instant-open'] {
   color: var(--t-1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .info:hover {
+    color: var(--t-1);
+  }
 }
 
 /* ---- what a page keeps: modules, as Computers draws them ------------------------------------------------------- */
@@ -279,14 +283,30 @@ button.itemHead {
   pointer-events: none;
   transition: opacity var(--fast) var(--ease);
 }
-.item[data-actions]:hover .itemAside,
 .item[data-actions]:focus-within .itemAside {
   opacity: 0;
 }
-.item:hover .itemActions,
 .item:focus-within .itemActions {
   opacity: 1;
   pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .item[data-actions]:hover .itemAside {
+    opacity: 0;
+  }
+  .item:hover .itemActions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* with no pointer to hover, the actions stay, after the word at the end */
+@media (hover: none) {
+  .itemActions {
+    position: static;
+    translate: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .item[data-opened] {
   background-color: var(--n-3);
@@ -397,8 +417,13 @@ button.itemHead {
   cursor: pointer;
   transition: color var(--fast) var(--ease);
 }
-.moreButton:hover {
+.moreButton:active {
   color: var(--t-1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .moreButton:hover {
+    color: var(--t-1);
+  }
 }
 .moreChevron {
   transition: transform var(--enter) var(--ease-out);
@@ -414,5 +439,9 @@ button.itemHead {
 @media (prefers-reduced-motion: reduce) {
   .item[data-fresh]::after {
     animation-duration: 1ms;
+  }
+  .itemChevron,
+  .moreChevron {
+    transition: none;
   }
 }

@@ -14,7 +14,7 @@ import { launch, openFirstProject, projectSettings } from './support'
  */
 
 /** The row in a project's Tasks, and in what Althar's Settings › Tasks start new projects with. */
-const ROW = 'After a merge, a review set then'
+const ROW = 'A review after it merges'
 const DEFAULT_ROW = 'When a review is set after merge'
 
 const shoot = (page: Page, region: string, name: string) =>

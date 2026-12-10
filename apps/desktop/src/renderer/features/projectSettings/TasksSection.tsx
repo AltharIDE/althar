@@ -125,7 +125,7 @@ export const text = {
     count: (on: number, all: number) => `${on} of ${all}`,
   },
   afterMerge: {
-    title: 'After a merge, a review set then',
+    title: 'A review after it merges',
     more: 'A review someone asks for after a task merges. What it brings back to you; the rest stays in the task’s thread.',
   },
   conflicts: {

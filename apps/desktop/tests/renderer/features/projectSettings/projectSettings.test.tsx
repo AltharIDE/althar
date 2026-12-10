@@ -532,7 +532,7 @@ describe('a project’s settings', () => {
     const { client } = windowAt('/projects/p1')
     await openSettings('Tasks')
     const region = within(screen.getByRole('region', { name: 'While they work' }))
-    const select = region.getByRole('combobox', { name: 'After a merge, a review set then' })
+    const select = region.getByRole('combobox', { name: 'A review after it merges' })
     expect(select.textContent).toBe('Bring back major findings')
     expect(region.getByText('Minor findings and nits stay in the task’s thread.')).toBeTruthy()
     await userEvent.click(select)
