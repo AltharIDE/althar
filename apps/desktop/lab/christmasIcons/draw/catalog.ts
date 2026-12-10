@@ -35,7 +35,7 @@ export const CATALOG: ReadonlyArray<Drawing> = [
   { key: 'cocoa', name: 'Cocoa', idea: 'As shipped', shipped: cocoa },
   // Knitted.
   { key: 'knit-snow', name: 'First snow', idea: 'Snow falling on Jumper’s cobalt and lying along its hem', draw: snowKnit },
-  { key: 'knit-night', name: 'Silent night', idea: 'The same snow on midnight blue, with a lamp lit in the bore', draw: nightKnit },
+  { key: 'knit-night', name: 'Silent night', idea: 'The same snow on midnight blue, a gold star knitted over the tip', draw: nightKnit },
   { key: 'cranberry', name: 'Cranberry', idea: 'Jumper in red: green rules and snowflakes for the trees', draw: cranberry },
   { key: 'spruce', name: 'Spruce', idea: 'Jumper in green: red rules and a row of trees', draw: spruce },
   // Handmade.
@@ -49,13 +49,13 @@ export const CATALOG: ReadonlyArray<Drawing> = [
   {
     key: 'sampler',
     name: 'Sampler',
-    idea: 'Cross-stitched on linen: the mark in red, holly and a border in green, a gold knot for the point',
+    idea: 'Cross-stitched on linen: the mark in red, a border and two small trees in green, a gold knot for the point',
     draw: sampler,
   },
   {
     key: 'felt',
     name: 'Evergreen',
-    idea: 'A felt ornament: the mark cut from cream felt, sewn on green with red thread, a red button for the point',
+    idea: 'A felt ornament hung from a ribbon: the mark cut from cream felt, sewn on green in red thread, a red button for the point',
     draw: felt,
   },
   // Glass and light.

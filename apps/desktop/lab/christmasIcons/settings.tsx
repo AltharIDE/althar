@@ -64,7 +64,14 @@ const settle = () => {
     if (Date.now() < until) window.setTimeout(settle, 100)
     return
   }
-  row.scrollIntoView({ block: 'start' })
+  // Its own pane scrolled, not the lab's page round the frame, as scrollIntoView would.
+  for (let pane = row.parentElement; pane !== null; pane = pane.parentElement) {
+    const { overflowY } = getComputedStyle(pane)
+    if ((overflowY === 'auto' || overflowY === 'scroll') && pane.scrollHeight > pane.clientHeight) {
+      pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - 24
+      break
+    }
+  }
   window.setTimeout(() => {
     document.body.dataset.ready = ''
   }, 400)
