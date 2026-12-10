@@ -440,8 +440,8 @@ describe('the rounds a trusted review bot takes', () => {
         yield* run.look
         assert.lengthOf(yield* run.botTurns, 3)
         assert.strictEqual(yield* run.roundsTaken, 3)
-        // The card is drawn again on each push and is a beat without its line while it is: waited for, not read once.
-        yield* until(run.botsHeld, (held) => held !== null)
+        // The card keeps its line in every phase, while the lead's turn on the pushed branch runs too: read once.
+        assert.isNotNull(yield* run.botsHeld)
       }),
     )
     return run.pipe(Effect.provide(runtimeWith({ github })))
