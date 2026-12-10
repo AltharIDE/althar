@@ -13,7 +13,8 @@ import {
   type TurnTime,
   shipsToOpen,
 } from '@althar/contracts'
-import { skillsFoundIn } from '@althar/provider-adapters'
+import { type AgentCommand, skillsFoundIn } from '@althar/provider-adapters'
+import { heldSkillsFor } from '../../agents/tools/agentTools'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -1129,32 +1130,46 @@ export const threadReads = (
   /**
    * What the agent named has in a thread for its composer's `/` (DEV-276), from what Althar holds, never asking the agent:
    * what the thread's session of it last said, else the skills in the folders it reads, where it works or, before it has
-   * started, the person's own and the task's worktree's.
+   * started, in the task's worktree or the project's folder here. An agent that never says which are skills (OpenCode,
+   * `skillFolders`) has its folders read beside what it says. Never a skill turned off for the thread's role (ADR-097),
+   * and none of the agent's own commands where Althar passes a message's `/` on as words (`commands: 'althar'`).
    */
   const agentCommands = (threadId: string, agentId: string) =>
     Effect.gen(function* () {
       const held = Option.getOrUndefined(yield* (yield* Sessions).running(threadId))
       const running = held?.agentId === agentId ? held : undefined
-      if (running?.commands !== undefined) return { started: true, said: true, commands: running.commands } satisfies AgentCommands
-      const entry = Option.getOrUndefined(yield* Effect.option((yield* Agents).get(agentId)))
-      const definition = entry?.definition
-      const folders = definition?.skillFolders ?? definition?.skillsKeptIn
-      if (folders === undefined) return { started: running !== undefined, said: false, commands: [] } satisfies AgentCommands
+      const definition = Option.getOrUndefined(yield* Effect.option((yield* Agents).get(agentId)))?.definition
       const sql = yield* SqlClient.SqlClient
-      const [worktree] =
-        running === undefined
-          ? yield* sql<{ path: string }>`
-              SELECT w.path FROM threads t JOIN workspaces w ON w.task_id = t.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
-              WHERE t.id = ${threadId} ORDER BY w.rowid LIMIT 1`
-          : []
+      const [thread] = yield* sql<{ projectId: string; kind: string; worktree: string | null; folder: string | null }>`
+        SELECT t.project_id AS projectId, t.kind,
+          (SELECT w.path FROM workspaces w WHERE w.task_id = t.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+            ORDER BY w.rowid LIMIT 1) AS worktree,
+          (SELECT f.path FROM project_folders f WHERE f.project_id = t.project_id AND f.device_id = ${instance.deviceId}
+            ORDER BY f.rowid LIMIT 1) AS folder
+        FROM threads t WHERE t.id = ${threadId}`
+      const said = running?.commands
+      const folders = definition?.skillFolders ?? (said === undefined ? definition?.skillsKeptIn : undefined)
       const homeDir = homedir()
+      // Where it reads the repository's: where it works; before it starts, a task's worktree, else the project's folder; a
+      // coordinator's own folder holds none of them, nor does a review's lead load them.
+      const cwd =
+        running !== undefined
+          ? (running.cwd ?? homeDir)
+          : thread === undefined || thread.kind === 'coordinator'
+            ? homeDir
+            : (thread.worktree ?? thread.folder ?? homeDir)
+      const found =
+        folders === undefined ? [] : skillsFoundIn(folders({ env: process.env, homeDir, cwd }), definition?.strategy.skillsSaidBy)
+      const role = running?.role ?? (thread?.kind === 'coordinator' ? 'coordinator' : 'lead')
+      const turnedOff = thread === undefined ? new Set<string>() : (yield* heldSkillsFor(role, thread.projectId)).names
       return {
         started: running !== undefined,
-        said: false,
-        commands: skillsFoundIn(
-          folders({ env: process.env, homeDir, cwd: running?.cwd ?? worktree?.path ?? homeDir }),
-          definition?.strategy.skillsSaidBy,
-        ),
+        said: said !== undefined,
+        commands: listedCommands(said, found, {
+          readsFolders: definition?.skillFolders !== undefined,
+          passesOn: definition?.commands === 'althar',
+          turnedOff,
+        }),
       } satisfies AgentCommands
     })
 
@@ -1163,4 +1178,37 @@ export const threadReads = (
     thread: (threadId, page) => run(onReaders(thread(threadId, page))),
     coordinator: (projectId, page) => run(onReaders(coordinator(projectId, page))),
   } satisfies Partial<Queries['Service']>
+}
+
+/**
+ * What the composer's `/` lists of an agent: what it said, else the skills found in its folders; for one that never says
+ * which of its commands are skills (`readsFolders`), what it said beside its folders' skills, one it said that a folder
+ * holds a skill, and one only a folder holds listed too. Never a skill turned off for its role, nor its own commands where
+ * Althar passes a message's `/` on to it as words (`passesOn`).
+ */
+export const listedCommands = (
+  said: ReadonlyArray<AgentCommand> | undefined,
+  found: ReadonlyArray<AgentCommand>,
+  agent: { readonly readsFolders: boolean; readonly passesOn: boolean; readonly turnedOff: ReadonlySet<string> },
+): ReadonlyArray<AgentCommand> => {
+  const skills = new Map(found.map((one) => [one.name, one]))
+  const named = new Set(said?.map((one) => one.name))
+  const all =
+    said === undefined
+      ? found
+      : !agent.readsFolders
+        ? said
+        : [
+            ...said.map((one) => {
+              const skill = skills.get(one.name)
+              if (skill === undefined) return one
+              return {
+                ...one,
+                skill: true,
+                ...(one.description === undefined && skill.description !== undefined ? { description: skill.description } : {}),
+              }
+            }),
+            ...found.filter((one) => !named.has(one.name)),
+          ]
+  return all.filter((one) => (one.skill ? !agent.turnedOff.has(one.name) : !agent.passesOn))
 }

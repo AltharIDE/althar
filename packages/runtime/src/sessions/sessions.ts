@@ -90,6 +90,7 @@ import {
   PORTS_EVERY,
   type Running,
   cwdOf,
+  toolRoleOf,
   SERVING_EVERY,
   SERVING_TRIES,
   type Store,
@@ -375,8 +376,10 @@ export class Sessions extends Context.Service<
         readonly background: ReadonlyArray<ShownLeftRunning>
         /** The commands its agent last said it has, its skills among them; absent until it says. */
         readonly commands?: ReadonlyArray<AgentCommand>
-        /** Where its agent works. */
-        readonly cwd: string
+        /** Where its agent works and reads the repository's skills from; null for a review's, which loads none of them. */
+        readonly cwd: string | null
+        /** Its role, as its Althar tools and the skills turned on for it go by. */
+        readonly role: ReturnType<typeof toolRoleOf>
         /** Who leads from its next turn, where `changeLead` changed that. */
         readonly nextLead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
         /** Its queued turn waits for its account's usage limit to reset: which agent and account, and until when. */
@@ -3901,7 +3904,11 @@ export class Sessions extends Context.Service<
                   stopping: running.stopping,
                   background: [...running.background.values()].map(shownOf),
                   ...(running.commands === undefined ? {} : { commands: running.commands }),
-                  cwd: cwdOf(running.thread),
+                  cwd:
+                    running.thread.role === 'reviewer' || (running.thread.role === 'task' && running.thread.review !== null)
+                      ? null
+                      : cwdOf(running.thread),
+                  role: toolRoleOf(running.thread),
                   ...(running.nextLead === undefined ? {} : { nextLead: running.nextLead }),
                   ...(running.deliveryHeld === 'usage_limit' && running.usageOut !== undefined ? { usageOut: running.usageOut } : {}),
                 })

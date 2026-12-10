@@ -18,6 +18,7 @@ import { listSkills, runSkills } from '../../../src/agents/tools/skills'
 import { ownSkills } from '../../../src/read/host/hostReads'
 import { recorder, transcript } from '../../../src/store/threads/threads'
 import { Queries } from '../../../src/read/queries/queries'
+import { listedCommands } from '../../../src/read/queries/thread'
 import { watchedOf } from '../../../src/store/instance/live'
 import {
   definition,
@@ -440,6 +441,41 @@ describe('what the composer’s `/` lists (DEV-276)', () => {
       assert.strictEqual((yield* lines(where.threadId))[0]?.title, 'Codex could see a skill')
     }).pipe(Effect.provide(runtime())),
   )
+
+  it('lists an agent’s folder skills beside what it says where it never says which are skills, and none turned off or passed on as words', () => {
+    const found = [
+      { name: 'review', said: '/review', description: 'Review the change', skill: true },
+      { name: 'mine', said: '/mine', skill: true },
+      { name: 'off', said: '/off', skill: true },
+    ]
+    const said = [
+      { name: 'init', said: '/init', skill: false },
+      { name: 'review', said: '/review', skill: false },
+    ]
+    const turnedOff = new Set(['off'])
+    // OpenCode 2.x says its own commands and none of its skills, 1.x its skills as commands: its folders say which are.
+    assert.deepStrictEqual(listedCommands(said, found, { readsFolders: true, passesOn: false, turnedOff }), [
+      { name: 'init', said: '/init', skill: false },
+      { name: 'review', said: '/review', description: 'Review the change', skill: true },
+      { name: 'mine', said: '/mine', skill: true },
+    ])
+    assert.deepStrictEqual(listedCommands([], found, { readsFolders: true, passesOn: false, turnedOff }), [
+      { name: 'review', said: '/review', description: 'Review the change', skill: true },
+      { name: 'mine', said: '/mine', skill: true },
+    ])
+    // An agent that says which are is taken at its word, its folders unread.
+    assert.deepStrictEqual(listedCommands(said, found, { readsFolders: false, passesOn: false, turnedOff }), said)
+    // Before it says, its folders.
+    assert.deepStrictEqual(
+      listedCommands(undefined, found, { readsFolders: false, passesOn: false, turnedOff }).map((one) => one.name),
+      ['review', 'mine'],
+    )
+    // Where a message's `/` goes to it as words, its own commands would run nothing: only its skills are listed.
+    assert.deepStrictEqual(
+      listedCommands(said, found, { readsFolders: false, passesOn: true, turnedOff: new Set() }).map((one) => one.name),
+      [],
+    )
+  })
 
   it('tells a window watching that an agent said its commands again, and nothing of what they are', () => {
     assert.deepStrictEqual(
