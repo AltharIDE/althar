@@ -963,7 +963,10 @@ export class Sessions extends Context.Service<
           if (abandoned !== undefined) return yield* new TaskRefused({ taskId: abandoned.taskId, why: 'abandoned' })
         })
 
-      const loadThread = (threadId: string, { restoreFolders = true }: { restoreFolders?: boolean } = {}) =>
+      const loadThread = (
+        threadId: string,
+        { restoreFolders = true, reuseCoordinatorCopies = false }: { restoreFolders?: boolean; reuseCoordinatorCopies?: boolean } = {},
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [kind] = yield* sql<{ kind: string; projectId: ProjectId; projectName: string }>`
@@ -986,7 +989,7 @@ export class Sessions extends Context.Service<
               threadId,
               projectId: kind.projectId,
               projectName: kind.projectName,
-              folder: yield* freshCopies(kind.projectId),
+              folder: yield* freshCopies(kind.projectId, reuseCoordinatorCopies),
             } satisfies ThreadContext as ThreadContext
           // The task's repositories, each in its worktree here, the first first.
           const repositories = yield* sql<TaskRepository>`
@@ -2489,7 +2492,7 @@ export class Sessions extends Context.Service<
             const since = input.stopsSince ?? stopsOf(input.threadId)
             if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedFirst(input.agentId)
             yield* notAbandoned(input.threadId)
-            const thread = yield* loadThread(input.threadId)
+            const thread = yield* loadThread(input.threadId, { reuseCoordinatorCopies: input.about === 'limit' })
             const entry = yield* (yield* Agents).get(input.agentId)
             const previous = threads.get(input.threadId)
             const from = previous?.entry.definition.name
