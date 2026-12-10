@@ -64,8 +64,10 @@ for (const shot of SHOTS.filter((one) => wanted(one.name))) {
   if (press !== undefined) {
     // a name between slashes is a pattern: --press=/^althar /
     const name = press.startsWith('/') ? new RegExp(press.slice(1, -1)) : press
-    await page.getByRole('button', { name, exact: true }).first().click()
-    await page.waitForTimeout(400)
+    // a button, or else a choice of one (a colour)
+    const button = page.getByRole('button', { name, exact: true })
+    await ((await button.count()) > 0 ? button : page.getByRole('radio', { name, exact: true })).first().click()
+    await page.waitForTimeout(900)
   }
   // The page scrolls inside the window: as tall as what it holds, the bar's and the lab's bars beside.
   const tall = await page.evaluate(() => {

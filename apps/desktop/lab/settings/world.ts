@@ -70,13 +70,16 @@ const taskCard = (task: (typeof BOARD)[number]): BoardTask => ({
 
 const REPOS = ['althar', 'althar-mobile', 'althar-cloud', 'althar-brand'] as const
 
+// A project's name and colour as the person last set them, until the page reloads.
+const named = new Map<string, { name?: string; ink?: string }>()
+
 const projectOf = (projectId: string): ProjectSummary => {
   const name = projectId === ALTHAR ? 'althar' : 'meridian'
   return {
     id: projectId,
-    name,
+    name: named.get(projectId)?.name ?? name,
     slug: name,
-    ink: projectId === ALTHAR ? 'teal' : 'clay',
+    ink: named.get(projectId)?.ink ?? (projectId === ALTHAR ? 'teal' : 'clay'),
     lastWorkAt: ago(2),
     repository: `/Users/balazs/Projects/charrette-project/${name}`,
     repositories: projectId === ALTHAR ? [...REPOS] : [name],
@@ -92,7 +95,7 @@ const projectOf = (projectId: string): ProjectSummary => {
   } as ProjectSummary
 }
 
-const projects = [projectOf(ALTHAR), projectOf(MERIDIAN)]
+const projectsNow = () => [projectOf(ALTHAR), projectOf(MERIDIAN)]
 
 let cursor = 3
 const boardOf = (projectId: string): BoardSnapshot => {
@@ -479,9 +482,11 @@ const RULES = {
 
 export const makeClient = (): Client =>
   fakeClient({
-    listProjects: async () => ({ cursor: 3, projects }),
+    listProjects: async () => ({ cursor: 3, projects: projectsNow() }),
     openProject: async (input) => projectOf(idOf(input)),
-    getHome: async () => home({ looked: ago(180), since: ago(180), projects }),
+    renameProject: async ({ projectId, name }) => void named.set(projectId, { ...named.get(projectId), name }),
+    setProjectInk: async ({ projectId, ink }) => void named.set(projectId, { ...named.get(projectId), ink }),
+    getHome: async () => home({ looked: ago(180), since: ago(180), projects: projectsNow() }),
     getBoard: async (input) => boardOf(idOf(input)),
     getCoordinator: async (input) => {
       const projectId = idOf(input)

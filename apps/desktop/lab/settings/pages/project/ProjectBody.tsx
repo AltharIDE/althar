@@ -1,5 +1,5 @@
 import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contracts'
-import type { ComponentType } from 'react'
+import { type ComponentType, useEffect } from 'react'
 
 import type { Opening } from '../../../../src/renderer/features/connections/ConnectDialog'
 import type { Tracker } from '../../../../src/renderer/features/project/front'
@@ -8,7 +8,8 @@ import type { RulesModel } from '../../../../src/renderer/features/rules/useRule
 import type { InstructionsModel } from '../../../../src/renderer/shared/instructions/useInstructions'
 import type { Look } from '../../state.ts'
 import { Code } from './Code'
-import { General } from './General'
+import { General, setLabInk } from './General'
+import { inkById } from './inks'
 import { Rules } from './Rules'
 import { Running } from './Running'
 import { Tasks } from './Tasks'
@@ -48,6 +49,12 @@ export function LabProjectBody({
   readonly Today: ComponentType<BodyProps>
   readonly onConnectLab: (opening: Opening) => void
 }) {
+  // The project's colour, for what takes it up while its settings show (C's nav and switches); Althar's own have none.
+  const ink = props.model.ink === null ? null : (inkById(props.model.ink)?.hex ?? null)
+  useEffect(() => {
+    setLabInk(ink)
+    return () => setLabInk(null)
+  }, [ink])
   if (look === 'today') return <Today {...props} />
   switch (props.section) {
     case 'general':

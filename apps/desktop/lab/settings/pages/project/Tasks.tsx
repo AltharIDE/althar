@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 
 import type { AfterMergeRule, WorksIn } from '@althar/contracts'
 import { LimitPolicy, TaskEnd } from '@althar/ui/foundations'
-import { BranchSelect, IconButton, LinkButton, Problem, Segmented, Select, Switch } from '@althar/ui/primitives'
+import { BranchSelect, LinkButton, Problem, Segmented, Select, Switch } from '@althar/ui/primitives'
 import { projectRulesText } from '@althar/ui/screens'
 import { newProjectDefaultsText, PULL_REQUEST_PREVIEW_SAMPLE, PullRequestPreview, repositoryFilesWords } from '@althar/ui/setup'
 
@@ -10,8 +10,7 @@ import { finishOf } from '../../../../src/renderer/features/projectSettings/Task
 import { endOf, TaskRules } from '../../../../src/renderer/features/rules/RulesSection'
 import { useReviewSeal } from '../../../../src/renderer/features/settings/tasks/useReviewSeal'
 import { useWorkToward } from '../../../../src/renderer/shared/repositories/useWorkToward'
-import { useLook } from '../../state.ts'
-import { Block, More, Quiet, Row, Rows, Section } from '../../system/Page'
+import { Block, More, Row, Rows, Section } from '../../system/Page'
 import type { BodyProps } from './ProjectBody'
 import t from './tasks.module.css'
 
@@ -19,7 +18,7 @@ import t from './tasks.module.css'
  * Tasks: how they start, go and finish. Every setting a row, named plainly, with one short line at most; what each
  * means is under its ⓘ. The pull request a finished task opens is kept as it is (its preview and its sentence), as
  * the one place a sentence reads better than rows. Where a task's branch goes in a project of several repositories is
- * one setting, not a row each: each look says it its own way.
+ * one setting, not a row each: a repository is set apart only where it differs.
  */
 
 const filesText = repositoryFilesWords('this Mac')
@@ -86,7 +85,7 @@ export function OneSelect({ one }: { one: Toward['each'][number] }) {
   )
 }
 
-/** A · one row; opened, a row in under it for each repository. */
+/** One row for every repository; a row in under it for each, once one is set apart. */
 function TowardRows({ toward }: { toward: Toward }) {
   const [open, setOpen] = useState(!toward.same)
   const several = toward.each.length > 1
@@ -116,71 +115,7 @@ function TowardRows({ toward }: { toward: Toward }) {
   )
 }
 
-/** C · one branch for all; a repository set apart says so under it. */
-function TowardApart({ toward }: { toward: Toward }) {
-  const differs = toward.each.filter((one) => one.branch !== toward.first).map((one) => one.id)
-  const [apart, setApart] = useState<ReadonlyArray<string>>(differs)
-  const shown = toward.each.filter((one) => apart.includes(one.id) || differs.includes(one.id))
-  const left = toward.each.filter((one) => !shown.includes(one))
-  const firstOne = toward.each[0]
-  return (
-    <Row
-      name="Work toward"
-      tip={TOWARD_TIP}
-      line={toward.each.length > 1 ? (shown.length === 0 ? `In all ${toward.each.length} repositories` : 'In the rest') : undefined}
-      control={
-        firstOne === undefined ? undefined : (
-          <BranchSelect
-            label="Work toward"
-            variant="quiet"
-            value={toward.first}
-            branches={toward.branches}
-            defaultBranch={firstOne.fallback}
-            onChange={(next) => toward.each.filter((one) => !shown.includes(one)).forEach((one) => one.set(next))}
-            note={KEEPS}
-          />
-        )
-      }
-      under={
-        toward.each.length > 1 ? (
-          <div className={t.apart}>
-            {shown.map((one) => (
-              <span key={one.id} className={t.apartOne}>
-                <span className={t.apartName}>{one.name}</span>
-                <OneSelect one={one} />
-                <IconButton
-                  icon="close"
-                  size="small"
-                  label={`${one.name} the same as the rest`}
-                  onClick={() => {
-                    one.set(
-                      toward.first === one.branch ? one.fallback : (toward.each.find((x) => !shown.includes(x))?.branch ?? one.fallback),
-                    )
-                    setApart(apart.filter((id) => id !== one.id))
-                  }}
-                />
-              </span>
-            ))}
-            {left.length > 0 && (
-              <Select<string>
-                label="Set a repository apart"
-                variant="quiet"
-                placeholder={shown.length === 0 ? 'Different in one…' : 'Another…'}
-                value={null}
-                options={left.map((one) => ({ value: one.id, label: one.name }))}
-                onChange={(id) => setApart([...apart, id])}
-                width={170}
-              />
-            )}
-          </div>
-        ) : undefined
-      }
-    />
-  )
-}
-
-export function Tasks({ model, rules: rulesModel, projectId, repositories, onSection }: BodyProps) {
-  const look = useLook()
+export function Tasks({ model, rules: rulesModel, projectId, repositories }: BodyProps) {
   const rules = model.rules
   const toward = useToward(projectId, repositories ?? [])
   const seal = useReviewSeal()
@@ -263,16 +198,7 @@ export function Tasks({ model, rules: rulesModel, projectId, repositories, onSec
               />
             }
           />
-          {toward.each.length > 0 && look === 'a' && <TowardRows toward={toward} />}
-          {toward.each.length > 0 && look === 'c' && <TowardApart toward={toward} />}
-          {toward.each.length > 0 && look === 'b' && (
-            <Row
-              name="Work toward"
-              tip={TOWARD_TIP}
-              line={toward.same ? `${toward.first} in every repository` : 'Each repository its own'}
-              control={<Quiet onClick={() => onSection('code')}>With each repository</Quiet>}
-            />
-          )}
+          {toward.each.length > 0 && <TowardRows toward={toward} />}
         </Rows>
       </Section>
       <Section title="While they work">

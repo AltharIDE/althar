@@ -189,7 +189,7 @@ export function Item({ icon, mark, name, detail, mono = false, aside, actions, c
   const head = (
     <>
       {(icon !== undefined || mark != null) && (
-        <span className={s.itemPicture} aria-hidden="true">
+        <span className={s.itemPicture} aria-hidden="true" data-mark={mark != null || undefined}>
           {mark ?? <Icon name={icon!} size={15} />}
         </span>
       )}

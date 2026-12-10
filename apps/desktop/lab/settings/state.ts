@@ -20,8 +20,8 @@ export interface LookInfo {
 export const LOOKS: ReadonlyArray<LookInfo> = [
   { id: 'today', key: '0', name: 'Today', what: 'Settings as main has them' },
   { id: 'a', key: 'A', name: 'Panels', what: 'Each section a white panel on the canvas, ruled only inside' },
-  { id: 'b', key: 'B', name: 'Ledger', what: 'Section names in a column of their own, one rule between sections' },
-  { id: 'c', key: 'C', name: 'Open', what: 'No panels and no rules: type and space alone' },
+  { id: 'b', key: 'B', name: 'Modules', what: 'Panels in Computers’ language: what a page keeps opens in place, with a way back' },
+  { id: 'c', key: 'C', name: 'Studio', what: 'Panels in the project’s own colour, with a nod to the Mac' },
 ]
 
 export interface LabState {

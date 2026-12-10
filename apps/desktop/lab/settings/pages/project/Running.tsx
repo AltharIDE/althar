@@ -8,7 +8,8 @@ import { listedOf, RunDialogs, useRunDialogs } from '../../../../src/renderer/fe
 import { useSetups } from '../../../../src/renderer/features/projectSettings/useSetups'
 import { shortFolder } from '../../../../src/renderer/shared/words/folders'
 import { useLook } from '../../state'
-import { Code, Item, List, Quiet, Row, Rows, Section } from '../../system/Page'
+import { Drill, useDrill } from '../../system/Drill'
+import { Code, Item, List, Quiet, Section } from '../../system/Page'
 import type { BodyProps } from './ProjectBody'
 import r from './running.module.css'
 
@@ -81,10 +82,11 @@ export function SetupOpen({
   )
 }
 
-export function Running({ projectId, model, runnables, repositories, onSection }: BodyProps) {
+export function Running({ projectId, model, runnables, repositories }: BodyProps) {
   const look = useLook()
   const dialogs = useRunDialogs(projectId, runnables)
   const setups = useSetups(projectId)
+  const drill = useDrill()
   const [all, setAll] = useState(false)
   const [chosen, setChosen] = useState<string | null>(null)
   const { runs } = dialogs
@@ -93,6 +95,24 @@ export function Running({ projectId, model, runnables, repositories, onSection }
   const shown = all ? kept : kept.slice(0, SHOWN)
   const repos = repositories ?? []
   const several = new Set(kept.map((one) => one.repository)).size > 1
+  // B · a repository's setup opened in place, as a computer opens in Computers.
+  const drilled = look === 'b' ? repos.find((one) => one.id === drill.at) : undefined
+  if (drilled !== undefined) {
+    const setup = setups.shown(drilled.id, drilled.setup)
+    return (
+      <Drill title={drilled.name} back="Running" aside="Setup and teardown" onBack={drill.back}>
+        <div className={r.drilled}>
+          <SetupOpen
+            repository={drilled}
+            setup={setup}
+            onChange={setups.change as never}
+            onClear={(id) => setups.change(id, null)}
+            failed={setups.failed}
+          />
+        </div>
+      </Drill>
+    )
+  }
   return (
     <>
       <Section
@@ -139,57 +159,40 @@ export function Running({ projectId, model, runnables, repositories, onSection }
         </List>
         {kept.length > SHOWN && <Quiet onClick={() => setAll(!all)}>{all ? 'Fewer' : `All ${kept.length}`}</Quiet>}
       </Section>
-      {repos.length > 0 &&
-        (look === 'b' ? (
-          <Section title="Setup and teardown">
-            <Rows>
-              <Row
-                name="With each repository"
-                tip="How a task’s copy of each repository is made ready, and what is undone as its folder goes. New tasks use what’s there; folders already made keep theirs."
-                line={setupsLine(repos.map((one) => setups.shown(one.id, one.setup)))}
-                control={<Quiet onClick={() => onSection('code')}>Code and issues</Quiet>}
-              />
-            </Rows>
-          </Section>
-        ) : (
-          <Section
-            title="Setup and teardown"
-            tip="How a task’s copy of each repository is made ready before its lead starts, and what is undone as its folder goes. New tasks use what’s here; folders already made keep theirs. An agent may record a setup as it finds one, and asks before replacing yours."
-          >
-            <List>
-              {repos.map((one) => {
-                const setup = setups.shown(one.id, one.setup)
-                const opened = chosen === one.id
-                return (
-                  <Item
-                    key={one.id}
-                    icon="folder"
-                    name={one.name}
-                    detail={setupLine(setup)}
-                    {...(setup?.by === 'agent' ? { aside: 'By an agent' } : {})}
-                    opened={opened}
-                    onOpen={() => setChosen(opened ? null : one.id)}
-                    open={
-                      <SetupOpen
-                        repository={one}
-                        setup={setup}
-                        onChange={setups.change as never}
-                        onClear={(id) => setups.change(id, null)}
-                        failed={setups.failed}
-                      />
-                    }
-                  />
-                )
-              })}
-            </List>
-          </Section>
-        ))}
+      {repos.length > 0 && (
+        <Section
+          title="Setup and teardown"
+          tip="How a task’s copy of each repository is made ready before its lead starts, and what is undone as its folder goes. New tasks use what’s here; folders already made keep theirs. An agent may record a setup as it finds one, and asks before replacing yours."
+        >
+          <List>
+            {repos.map((one) => {
+              const setup = setups.shown(one.id, one.setup)
+              const opened = chosen === one.id
+              return (
+                <Item
+                  key={one.id}
+                  icon="folder"
+                  name={one.name}
+                  detail={setupLine(setup)}
+                  {...(setup?.by === 'agent' ? { aside: 'By an agent' } : {})}
+                  opened={opened}
+                  onOpen={() => (look === 'b' ? drill.open(one.id) : setChosen(opened ? null : one.id))}
+                  open={
+                    <SetupOpen
+                      repository={one}
+                      setup={setup}
+                      onChange={setups.change as never}
+                      onClear={(id) => setups.change(id, null)}
+                      failed={setups.failed}
+                    />
+                  }
+                />
+              )
+            })}
+          </List>
+        </Section>
+      )}
       <RunDialogs projectId={projectId} project={model.name ?? ''} runnables={kept} dialogs={dialogs} afterEdit={null} />
     </>
   )
-}
-
-const setupsLine = (setups: ReadonlyArray<KeptSetup | null>) => {
-  const set = setups.filter((one) => one !== null && one.commands.length > 0).length
-  return set === 0 ? 'None set up yet' : `${set} of ${setups.length} set up`
 }

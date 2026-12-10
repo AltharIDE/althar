@@ -1,27 +1,5 @@
-/* Tasks: the repositories set apart (C), and the pull request a finished task opens. */
+/* Tasks: the pull request a finished task opens, and its sentence as the first of its rows. */
 
-.apart {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-.apartOne {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 0 2px 0 10px;
-  border-radius: 8px;
-  background: var(--paper);
-  box-shadow: 0 0 0 1px var(--line-2);
-}
-.apartName {
-  margin-right: 2px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--t-1);
-}
 .pullRequest {
   display: grid;
   gap: 14px;
@@ -44,14 +22,8 @@
   font-size: 14px;
   line-height: 1.75;
 }
-:global(html[data-look='a']) .finished {
+.finished {
   padding: 12px 16px;
-}
-:global(html[data-look='b']) .finished {
-  padding: 0 0 4px;
-}
-:global(html[data-look='c']) .finished {
-  padding: 8px 12px 10px;
 }
 .quiet {
   margin: 0;

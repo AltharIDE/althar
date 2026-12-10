@@ -6,6 +6,8 @@ import { Field, IconButton, Problem, Select, Switch } from '@althar/ui/primitive
 import { projectRulesText } from '@althar/ui/screens'
 
 import { askPlaceOf, listsWith, listsWithAsk, sandboxEdited, withCommand } from '../../../../src/renderer/features/rules/RulesSection'
+import { useLook } from '../../state'
+import { Drill } from '../../system/Drill'
 import { Figures, Item, List, Quiet, Row, Rows, Section } from '../../system/Page'
 import type { BodyProps } from './ProjectBody'
 import r from './rules.module.css'
@@ -178,6 +180,7 @@ function Tokens({
 /* ---- the page ----------------------------------------------------------------------------------------------------- */
 
 export function Rules({ rules: model }: BodyProps) {
+  const look = useLook()
   const rules = model.rules
   const [open, setOpen] = useState<'commands' | 'hosts' | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
@@ -198,6 +201,25 @@ export function Rules({ rules: model }: BodyProps) {
   const tally = rules.tally
   const sum = (key: 'asked' | 'allowed' | 'refused' | 'workedAround') => tally.reduce((n, one) => n + one[key], 0)
   const most = [...tally].sort((a, b) => b.refused - a.refused)[0]
+  // B · a sandbox list opened in place, as a computer opens in Computers.
+  if (look === 'b' && open !== null)
+    return (
+      <Drill
+        title={open === 'commands' ? 'Full access' : 'Sites without asking'}
+        back="Rules"
+        aside={open === 'commands' ? `${rules.sandbox.commands.length} commands` : `${rules.sandbox.hosts.length} sites`}
+        onBack={() => setOpen(null)}
+      >
+        <div className={r.drilled}>
+          <Tokens
+            groups={open === 'commands' ? commandGroups(rules.sandbox.commands) : hostGroups(rules.sandbox.hosts)}
+            onRemove={(value) => sandboxRemove(open, value)}
+            onAdd={(typed) => sandboxAdd(open, typed)}
+            add={open === 'commands' ? 'Add a command, as it starts' : 'Add a site, such as registry.npmjs.org'}
+          />
+        </div>
+      </Drill>
+    )
   const kindName = (kind: string) =>
     (t.kinds as Record<string, { name: string } | undefined>)[kind]?.name ?? (t.tally.names as Record<string, string>)[kind] ?? kind
   return (
@@ -368,7 +390,7 @@ export function Rules({ rules: model }: BodyProps) {
             control={
               <Quiet onClick={() => setOpen(open === 'commands' ? null : 'commands')}>{open === 'commands' ? 'Hide' : 'Show'}</Quiet>
             }
-            {...(open === 'commands'
+            {...(open === 'commands' && look !== 'b'
               ? {
                   under: (
                     <Tokens
@@ -386,7 +408,7 @@ export function Rules({ rules: model }: BodyProps) {
             tip="Agents reach these from the sandbox without asking. Any other site asks first."
             line={`${rules.sandbox.hosts.length} sites`}
             control={<Quiet onClick={() => setOpen(open === 'hosts' ? null : 'hosts')}>{open === 'hosts' ? 'Hide' : 'Show'}</Quiet>}
-            {...(open === 'hosts'
+            {...(open === 'hosts' && look !== 'b'
               ? {
                   under: (
                     <Tokens

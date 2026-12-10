@@ -91,22 +91,11 @@
   padding: 8px 16px 10px;
 }
 
-html[data-look='b'] .newCommand,
-html[data-look='c'] .newCommand {
-  padding: 8px 12px;
-}
 
 .figures {
-  padding: 4px 0;
-}
-
-html[data-look='a'] .figures {
   padding: 14px 16px;
 }
 
-html[data-look='c'] .figures {
-  padding: 6px 12px;
-}
 
 .none {
   font-size: 12px;
@@ -128,4 +117,14 @@ html[data-look='c'] .figures {
   font-family: var(--mono);
   font-size: 12.5px;
   color: var(--t-1);
+}
+
+/* B · a sandbox list opened in place: on a panel */
+.drilled {
+  padding: 14px 18px 16px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
 }

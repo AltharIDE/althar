@@ -47,3 +47,13 @@
 .edit > :first-child {
   width: 100%;
 }
+
+/* B · a setup opened in place: on a panel, as its rows would be */
+.drilled {
+  padding: 16px 18px 12px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
