@@ -50,4 +50,11 @@ describe('finding an artifact fuzzily', () => {
     expect(fuzzy('a🚀', row('A🚀 launch'))).not.toBeNull()
     expect([...hitsIn('launch', '🚀 launch')]).toEqual([2, 3, 4, 5, 6, 7])
   })
+
+  it('folds what was typed and the title alike: a final sigma, and a letter that lowers to two, marked where it is', () => {
+    expect(fuzzy('ΟΣ', row('ΟΣ'))).not.toBeNull()
+    expect(fuzzy('ος', row('ΟΣ'))).not.toBeNull()
+    expect(fuzzy('İstanbul', row('İstanbul notes'))).not.toBeNull()
+    expect([...hitsIn('İs', 'İstanbul notes')]).toEqual([0, 1])
+  })
 })

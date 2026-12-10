@@ -2,8 +2,9 @@
  * Finding an artifact as you type. What was typed, as it is, anywhere in its title, its name or who made it, always
  * counts, as it did before the search was fuzzy ("rdinator" finds the Coordinator's). Past that, fuzzily: the letters
  * typed, in order, in its title, those that start a word or run on from the one before counting most ("lpop" finds Load
- * popover), where they're close enough to count. Each word typed must be found. Places are counted in code points, as
- * `[...title]` has them, so a title with an emoji is matched and marked alike.
+ * popover), where they're close enough to count. Each word typed must be found. What was typed and what it is found in
+ * are folded alike, a code point at a time (a final sigma as any sigma, İ as the two it lowers to), and the places found
+ * are mapped back to the title's own code points, as `[...title]` has them, so what is marked is what matched.
  */
 
 export interface Found {
@@ -13,16 +14,35 @@ export interface Found {
   readonly hits: ReadonlyArray<number>
 }
 
-/** The words of what was typed, each as its code points. */
+/** A code point folded for matching: lowered on its own, into the one or more it lowers to, a final sigma as any sigma. */
+const fold = (point: string): ReadonlyArray<string> => [...point.toLowerCase()].map((one) => (one === 'ς' ? 'σ' : one))
+
+/** The words of what was typed, each folded. */
 const tokensOf = (words: string): ReadonlyArray<ReadonlyArray<string>> =>
   words
-    .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
-    .map((token) => [...token])
+    .map((token) => [...token].flatMap(fold))
 
-/** A text's code points, each lowered on its own, so the places stay the text's own. */
-const pointsOf = (text: string): ReadonlyArray<string> => [...text].map((one) => one.toLowerCase())
+/** A text folded as what was typed is, with the code point of the text each folded one came from. */
+interface Folded {
+  readonly points: ReadonlyArray<string>
+  readonly from: ReadonlyArray<number>
+}
+const foldedOf = (text: string): Folded => {
+  const points: string[] = []
+  const from: number[] = []
+  ;[...text].forEach((point, at) => {
+    for (const one of fold(point)) {
+      points.push(one)
+      from.push(at)
+    }
+  })
+  return { points, from }
+}
+
+/** Places in the folded text as the text's own code points, each once. */
+const placesIn = (folded: Folded, hits: ReadonlyArray<number>) => [...new Set(hits.map((hit) => folded.from[hit] ?? hit))]
 
 const startsWord = (points: ReadonlyArray<string>, at: number) => at === 0 || /[\s\-:/’'(]/.test(points[at - 1] ?? '')
 
@@ -99,15 +119,15 @@ const inTitleOf = (token: ReadonlyArray<string>, points: ReadonlyArray<string>):
 
 /** How a row matches what was typed, or null where it doesn't. Nothing typed matches everything, at no score. */
 export const fuzzy = (words: string, row: { readonly title: string; readonly name: string; readonly by: string }): Found | null => {
-  const title = pointsOf(row.title)
-  const elsewhere = pointsOf(`${row.name} ${row.by}`)
+  const title = foldedOf(row.title)
+  const elsewhere = foldedOf(`${row.name} ${row.by}`).points
   let score = 0
   const hits: number[] = []
   for (const token of tokensOf(words)) {
-    const inTitle = inTitleOf(token, title)
+    const inTitle = inTitleOf(token, title.points)
     if (inTitle !== null) {
       score += inTitle.score
-      hits.push(...inTitle.hits)
+      hits.push(...placesIn(title, inTitle.hits))
       continue
     }
     // In its name or who made it, as it is: a word's start counts more than the middle of one.
@@ -120,6 +140,6 @@ export const fuzzy = (words: string, row: { readonly title: string; readonly nam
 
 /** Where in a title the letters typed are, to mark them, as indices of `[...title]`. */
 export const hitsIn = (words: string, title: string): ReadonlySet<number> => {
-  const points = pointsOf(title)
-  return new Set(tokensOf(words).flatMap((token) => inTitleOf(token, points)?.hits ?? []))
+  const folded = foldedOf(title)
+  return new Set(tokensOf(words).flatMap((token) => placesIn(folded, inTitleOf(token, folded.points)?.hits ?? [])))
 }

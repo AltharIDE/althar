@@ -128,6 +128,30 @@ describe('Merge when checks pass on a task’s Change card', () => {
     expect(screen.getByRole('img', { name: '1 of 3 passed' })).toBeTruthy()
   })
 
+  it('where every check counts, counts each run as the requirement does: two of one name are two', () => {
+    const one = pr('api', 12, {
+      checks: {
+        ...running,
+        list: [
+          { name: 'test', state: 'passed', summary: null },
+          { name: 'test', state: 'running', summary: null },
+        ],
+      },
+      needs: [{ kind: 'checks', state: 'waiting', have: 1, need: 2 }],
+    })
+    show(task([one]), { waiting: [one.url] })
+    expect(screen.getByText('1 check to go')).toBeTruthy()
+    const ticks = screen.getByRole('img', { name: '1 of 2 passed' })
+    expect(ticks.querySelectorAll('i')).toHaveLength(2)
+  })
+
+  it('where the host requires none of them, counts none, not the optional ones', () => {
+    const one = pr('api', 12, { needs: [{ kind: 'checks', state: 'met', have: 0, need: 0, required: [] }] })
+    show(task([one]), { waiting: [one.url] })
+    expect(screen.getByText('Merges once checks pass')).toBeTruthy()
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+
   it('in its queue, offers only Don’t merge', async () => {
     const one = pr('api', 12, { queued: true })
     const { onLeave } = show(task([one]), { waiting: [one.url] })

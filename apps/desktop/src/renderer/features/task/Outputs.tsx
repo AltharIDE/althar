@@ -179,28 +179,35 @@ const filesIn = (files: ReadonlyArray<ChangedFile>, name: string, several: boole
 /** The model a reviewer ran on, as the plan named it. */
 type CheckRun = NonNullable<ChangeSummary['checks']>['list'][number]
 
-/** A check's runs as one tick: still going while any run is, passed once one has, else as its last run stands. */
-const asOne = (name: string, runs: ReadonlyArray<CheckRun>): ChecksWaitCheck => {
-  const its = runs.filter((run) => run.name === name)
-  const state = its.some((run) => run.state === 'queued' || run.state === 'running')
-    ? 'running'
-    : its.some((run) => run.state === 'passed')
-      ? 'passed'
-      : (its.at(-1)?.state ?? 'queued')
-  return { name, state }
-}
+const failedRun = (run: CheckRun) => run.state === 'failed' || run.state === 'cancelled'
+const runningRun = (run: CheckRun) => run.state === 'queued' || run.state === 'running'
+
+/** A tick for runs counted as one, as the requirement counts them: failed if one did, to come while one runs or none has started, else done. */
+const tickOf = (name: string, runs: ReadonlyArray<CheckRun>): ChecksWaitCheck => ({
+  name,
+  state: runs.some(failedRun) ? 'failed' : runs.length === 0 ? 'queued' : runs.some(runningRun) ? 'running' : 'passed',
+})
 
 /**
- * What Merge when checks pass waits on, as the host's checks requirement says (`MergeNeed`), the one that gates merging:
- * each required check once, a required one not yet run included, and how many are left; every check where the host
- * requires them all; nothing counted where it doesn't say, so the line says it generally.
+ * What Merge when checks pass waits on, counted as the host's checks requirement counts it (`MergeNeed`, the one that gates
+ * merging, `checksNeedOf` in the runtime): where it names the required checks, even none, a tick for each name, done once
+ * every run of it is; where it doesn't name them, a tick for each run. Its `have` and `need` say how many, the ticks
+ * agreeing with them; nothing counted where the host doesn't say.
  */
-const checksWaitOf = (change: ChangeSummary): { checks: ReadonlyArray<ChecksWaitCheck>; left?: number } => {
+const checksWaitOf = (change: ChangeSummary): { checks: ReadonlyArray<ChecksWaitCheck>; have?: number; need?: number } => {
   const need = change.needs?.find((one) => one.kind === 'checks')
   if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [] }
   const runs = change.checks?.list ?? []
-  const names = need.required !== undefined && need.required.length > 0 ? need.required : [...new Set(runs.map((run) => run.name))]
-  return { checks: names.map((name) => asOne(name, runs)), left: Math.max(0, need.need - (need.have ?? 0)) }
+  const checks =
+    need.required === undefined
+      ? runs.map((run) => tickOf(run.name, [run]))
+      : need.required.map((name) =>
+          tickOf(
+            name,
+            runs.filter((run) => run.name === name),
+          ),
+        )
+  return { checks, have: need.have ?? 0, need: need.need }
 }
 
 const reviewModelOf = (snapshot: ThreadSnapshot, agentId: string) =>
