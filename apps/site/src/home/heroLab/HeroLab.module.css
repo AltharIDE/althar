@@ -1,0 +1,55 @@
+/* PROTOTYPE (heroLab): the bar that swaps the directions, along the window's foot, over everything. */
+
+.bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 14px;
+  border-radius: 14px;
+  background: rgba(20, 20, 23, 0.9);
+  color: #fff;
+  box-shadow: 0 12px 32px -12px rgba(20, 20, 23, 0.5);
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  font: 500 13px/1 var(--font);
+  white-space: nowrap;
+}
+.name { margin-right: 8px; font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); }
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.option:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+.option[aria-pressed='true'] { color: var(--t-1); background: #fff; }
+.option kbd {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  font: 600 11px var(--mono);
+}
+.option[aria-pressed='true'] kbd { background: var(--n-4); }
+.keys { margin: 0 6px 0 10px; font: 12px var(--mono); color: rgba(255, 255, 255, 0.45); }
+
+@media (max-width: 699px) {
+  .bar { bottom: 10px; padding-left: 6px; }
+  .name, .keys { display: none; }
+  .option { padding: 0 10px 0 6px; }
+}

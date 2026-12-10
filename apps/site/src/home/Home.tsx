@@ -5,7 +5,8 @@ import { Footer } from '../shared/footer/Footer'
 import { Bar } from '../shared/Bar'
 import { Nav, NavSpace } from '../shared/Nav'
 import s from './Home.module.css'
-import { Hero } from './Hero'
+// PROTOTYPE: three directions for the first screen in place of Hero, with a bar to swap them (heroLab/).
+import { HeroLab } from './heroLab/HeroLab'
 import { Story } from './story/Story'
 
 /*
@@ -22,7 +23,7 @@ export function Home() {
       <div className={s.narrow}>
         <Nav />
       </div>
-      <Hero
+      <HeroLab
         nav={
           <div className={s.narrow}>
             <NavSpace />
