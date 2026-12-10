@@ -1,0 +1,61 @@
+/* PROTOTYPE (heroLab): features, B: what it does in one paragraph, large; a phrase's part of the app in the margin, level with it. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+.box { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 64px; margin-top: 48px; }
+
+.said {
+  font-family: var(--head);
+  font-size: clamp(28px, 2.8vw, 40px);
+  font-weight: 500;
+  line-height: 1.28;
+  letter-spacing: -0.032em;
+  color: var(--t-3);
+  text-wrap: pretty;
+}
+.phrase {
+  border-radius: 6px;
+  color: var(--t-1);
+  text-decoration: underline;
+  text-decoration-color: rgba(20, 20, 23, 0.22);
+  text-decoration-style: dotted;
+  text-decoration-thickness: 0.07em;
+  text-underline-offset: 0.16em;
+  cursor: default;
+  transition: text-decoration-color 160ms ease, color 160ms ease;
+}
+.phrase:hover, .phrase:focus-visible { text-decoration-color: var(--cobalt); text-decoration-style: solid; }
+.phrase:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+.mark { display: inline-grid; place-items: center; width: 0.82em; height: 0.82em; margin-right: 0.22em; vertical-align: -0.06em; }
+.mark svg { width: 100%; height: 100%; }
+
+/* The margin, and the part standing in it, level with its phrase: a card of the real screen, its hairline and shadow. */
+.margin { position: relative; }
+.note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1), 0 30px 60px -24px rgba(20, 20, 23, 0.32);
+  transition: top 420ms cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+.note > * { animation: in 300ms ease both; }
+@keyframes in { from { opacity: 0; } }
+.phrase[aria-pressed='true'] { text-decoration-color: var(--cobalt); text-decoration-style: solid; }
+.slot { display: none; }
+
+/* Without a pointer, or narrow: the part under the paragraph. */
+@media (hover: none), (max-width: 899px) {
+  .box { grid-template-columns: minmax(0, 1fr); }
+  .margin { display: none; }
+  .slot { display: block; margin-top: 32px; overflow: hidden; border-radius: 12px; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1), 0 24px 50px -24px rgba(20, 20, 23, 0.3); }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .box { margin-top: 32px; }
+  .said { font-size: clamp(24px, 7vw, 30px); line-height: 1.32; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .note { transition: none; }
+  .note > * { animation: none; }
+}

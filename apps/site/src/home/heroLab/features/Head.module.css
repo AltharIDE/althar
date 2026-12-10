@@ -1,6 +1,5 @@
-/* PROTOTYPE (heroLab): a take's head, and a feature's name in its two halves. */
+/* PROTOTYPE (heroLab): a take's head. */
 
-.quiet { color: var(--t-3); }
 
 .head, .headStart { display: grid; gap: 14px; }
 .head { justify-items: center; max-width: 760px; margin: 0 auto; text-align: center; }

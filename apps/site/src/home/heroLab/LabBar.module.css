@@ -1,4 +1,4 @@
-/* PROTOTYPE (heroLab): the bar that swaps the features section's concepts, along the window's foot, over everything. */
+/* PROTOTYPE (heroLab): the bar that swaps the hero's foot and the features, along the window's foot, over everything. */
 
 .bar {
   position: fixed;
@@ -47,10 +47,14 @@
   font: 600 11px var(--mono);
 }
 .option[aria-pressed='true'] kbd { background: var(--n-4); }
-.keys { margin: 0 6px 0 10px; font: 12px var(--mono); color: rgba(255, 255, 255, 0.45); }
+.rule { width: 1px; height: 20px; margin: 0 10px 0 8px; background: rgba(255, 255, 255, 0.16); }
 
 @media (max-width: 699px) {
   .bar { bottom: 10px; padding-left: 6px; }
-  .name, .keys { display: none; }
-  .option { padding: 0 10px 0 6px; }
+  .name { display: none; }
+  .rule { margin: 0 4px; }
+  /* Narrow, only the pressed option in each group is named. */
+  .option { padding: 0 6px; }
+  .option[aria-pressed='true'] { padding-right: 10px; }
+  .option:not([aria-pressed='true']) span { display: none; }
 }

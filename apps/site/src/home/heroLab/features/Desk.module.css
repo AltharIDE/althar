@@ -1,0 +1,90 @@
+/* PROTOTYPE (heroLab): features, C: the app's screens stacked on a desk, the front one said under it. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+
+/* /* The desk: the paper a shade deeper, a hairline round it, the stack standing in its middle. */
+.desk {
+  --step: 34px;
+  position: relative;
+  aspect-ratio: 16 / 9;
+  margin-top: 56px;
+  overflow: hidden;
+  border-radius: 24px;
+  background: radial-gradient(ellipse 80% 70% at 50% 40%, #f9f8f4, #f1eee7);
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05);
+}
+/* Every window the same shape, the front one whole; each behind it a step up and a little smaller, its top edge and its name showing. */
+.window {
+  position: absolute;
+  left: 50%;
+  top: 24%;
+  width: 62%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #fbfaf7;
+  box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.12), 0 -6px 18px -14px rgba(20, 20, 23, 0.4);
+  transform: translateX(-50%) translateY(calc(var(--back) * var(--step) * -1)) scale(calc(1 - var(--back) * 0.05));
+  transform-origin: 50% 0;
+  cursor: pointer;
+  transition: transform 520ms cubic-bezier(0.22, 0.8, 0.24, 1), opacity 400ms ease, box-shadow 300ms ease;
+}
+.window[data-back='0'] { box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.14), 0 40px 80px -30px rgba(20, 20, 23, 0.5), 0 10px 24px -12px rgba(20, 20, 23, 0.25); cursor: default; }
+.window[data-back='5'] { opacity: 0; pointer-events: none; }
+.window img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+/* Behind, its name on its top edge, over a veil that keeps the front one first. */
+.window::after { content: ''; position: absolute; inset: 0; background: rgba(241, 238, 231, 0.5); opacity: 1; transition: opacity 300ms ease; pointer-events: none; }
+.window[data-back='0']::after { opacity: 0; }
+.tab {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  height: calc(var(--step) / (1 - var(--back) * 0.05));
+  align-items: center;
+  background: rgba(251, 250, 247, 0.94);
+  border-bottom: 1px solid rgba(20, 20, 23, 0.08);
+  font: 500 12px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t-2);
+  transition: opacity 300ms ease;
+}
+.window[data-back='0'] .tab { opacity: 0; }
+.window:not([data-back='0']):hover .tab { color: var(--t-1); }
+.window:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+
+/* The front one, said: its number, its name and line, and the way on. */
+.caption { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; align-items: start; gap: 24px; max-width: 980px; margin: 32px auto 0; }
+.count { padding-top: 5px; font: 500 12px var(--mono); letter-spacing: 0.08em; color: var(--t-1); }
+.count span { color: var(--t-3); }
+.words { display: grid; gap: 6px; min-height: 56px; }
+.name { font-family: var(--head); font-size: 22px; font-weight: 600; letter-spacing: -0.025em; color: var(--t-1); }
+.line { max-width: 620px; font-size: 16px; line-height: 1.55; color: var(--t-2); }
+.steps { display: flex; gap: 8px; }
+.step { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.12); font: 15px var(--mono); color: var(--t-1); cursor: pointer; }
+.step:hover { box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.3); }
+.step:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+
+@media (max-width: 1000px) {
+  .caption { grid-template-columns: minmax(0, 1fr) auto; }
+  .count { grid-column: 1 / -1; }
+}
+/* A phone: the same stack, wider, its steps shorter. */
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .desk { --step: 22px; aspect-ratio: 4 / 3.4; margin: 40px calc(-1 * var(--gut)) 0; border-radius: 0; }
+  .window { top: 30%; width: 88%; border-radius: 7px; }
+  .tab { font-size: 9.5px; }
+  .caption { gap: 16px; margin-top: 24px; }
+  .name { font-size: 19px; }
+  .line { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .window { transition: none; }
+}

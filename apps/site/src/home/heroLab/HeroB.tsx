@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useRef, useState } from 'react'
 
 import { Foot } from './Foot'
+import type { FootId } from './LabBar'
 import { Roles } from './Roles'
 import { ROUND, Screen, useChapters, type View } from './Screen'
 import { Stage } from './Stage'
@@ -12,7 +13,7 @@ import { COPY } from './Title'
  * "Built for designers, engineers and design engineers.", each a word you
  * press. Designers see a canvas drawn, engineers a task planned, built,
  * reviewed and merged, and design engineers both, one after the other. At its
- * foot the spec sheet (Foot).
+ * foot, the direction the lab's bar has on (Foot).
  */
 
 type Who = 'designers' | 'engineers' | 'both'
@@ -33,7 +34,7 @@ function Shown({ views, box }: { views: readonly View[]; box: RefObject<HTMLDivE
   return <Screen key={turn} view={on} />
 }
 
-export function HeroB({ nav }: { nav?: ReactNode }) {
+export function HeroB({ nav, foot }: { nav?: ReactNode; foot: FootId }) {
   const box = useRef<HTMLDivElement>(null)
   const [who, setWho] = useState<Who>('engineers')
   return (
@@ -43,7 +44,7 @@ export function HeroB({ nav }: { nav?: ReactNode }) {
         line={COPY.line}
         view={<Shown key={who} views={SHOWS[who]} box={box} />}
         under={<Roles items={ROLES} on={who} onPick={setWho} />}
-        foot={<Foot />}
+        foot={<Foot take={foot} />}
       />
     </div>
   )

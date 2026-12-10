@@ -6,18 +6,25 @@ import { Footer } from '../../shared/footer/Footer'
 import { Nav, NavSpace } from '../../shared/Nav'
 import s from '../Home.module.css'
 import { Story } from '../story/Story'
-import { FeaturesLab } from './features/FeaturesLab'
+import { Desk } from './features/Desk'
+import { Loupe } from './features/Loupe'
+import { Sentence } from './features/Sentence'
 import { HeroB } from './HeroB'
+import { LabBar, useLab } from './LabBar'
 
 /*
  * PROTOTYPE (heroLab): the redesigned home page, at the root while the home
  * page as it was stands at /next (app/App.tsx). Its first screen as picked
- * (HeroB, the spec sheet at its foot), then the features, in the concepts the
- * lab's bar swaps (features/), first in the page's main content; then the
- * story as it was, and the footer.
+ * (HeroB), its foot in the direction the lab's bar has on, then the features,
+ * in the take it has on (features/), first in the page's main content; then
+ * the story as it was, and the footer.
  */
 
+const TAKE = { a: Loupe, b: Sentence, c: Desk } as const
+
 export function NewHome() {
+  const lab = useLab()
+  const Take = TAKE[lab.take]
   return (
     <div className={s.page} id="top">
       <Bar />
@@ -25,14 +32,16 @@ export function NewHome() {
         <Nav />
       </div>
       <HeroB
+        foot={lab.foot}
         nav={
           <div className={s.narrow}>
             <NavSpace />
           </div>
         }
       />
-      <Story before={<FeaturesLab />} />
+      <Story before={<Take />} />
       <Footer />
+      <LabBar {...lab} />
     </div>
   )
 }
