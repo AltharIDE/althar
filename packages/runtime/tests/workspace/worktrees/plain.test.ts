@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { makeFakeService } from '@althar/connectors/testing'
+import { holds } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
@@ -1252,5 +1253,42 @@ describe('making a quick task a change', () => {
       )
       assert.lengthOf(github.changes, 0)
     }).pipe(Effect.provide(withGitHub(github)))
+  })
+})
+
+describe('a prototype pointed at another branch while its lead works', () => {
+  // As on 10 Dec: a prototype started from main, nothing of it committed, pointed at a release branch cut since.
+  it.live('answers at once, and moves its copy, which has no branch yet, there as its lead’s turn ends', () => {
+    const held = holds()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const place = yield* opened
+      gitIn(place.path, 'switch', '-q', '-c', 'release/0.12')
+      gitIn(place.path, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '--allow-empty', '-m', 'Cut 0.12')
+      const cut = gitIn(place.path, 'rev-parse', 'HEAD')
+      gitIn(place.path, 'switch', '-q', 'main')
+      const task = yield* started(place, 'Prototype: refine the Christmas app icons', 'Try a few directions. [lead:slowly]')
+      const sessions = yield* Sessions
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      const access: ToolAccess = { role: 'coordinator', ...place, sessionId: 'none', taskId: null }
+      assert.strictEqual(
+        yield* callTool(access, 'work_toward', { task: task.slug, toward: 'release/0.12' }),
+        'Moving to work toward release/0.12 once its lead’s turn ends: the task’s thread says how it went.',
+      )
+      held.open('[lead:slowly]')
+      yield* until(
+        sql<{ toward: string | null }>`SELECT toward FROM workspaces WHERE task_id = ${task.id}`,
+        (rows) => rows[0]?.toward === 'release/0.12',
+      )
+      const worktree = yield* worktreeOf(task.id)
+      // Still a copy with no branch, detached where the release branch is.
+      assert.isNull(worktree.branchedAt)
+      assert.strictEqual(worktree.baseCommit, cut)
+      assert.strictEqual(gitIn(worktree.path, 'rev-parse', 'HEAD'), cut)
+      assert.isNull(gitIn(worktree.path, 'symbolic-ref', '-q', 'HEAD'))
+      assert.isTrue(existsSync(join(scratchOf(worktree.path), '.gitignore')))
+      const said = (yield* notices(task.threadId)).map((notice) => notice.title)
+      assert.isTrue(said.some((title) => title?.endsWith(' works toward release/0.12 now: its copy starts from it.')))
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { holds: held })))))
   })
 })

@@ -299,10 +299,27 @@ export class Changes extends Context.Service<
       taskId: string,
       toward: string | null,
       change?: string | null,
+      /** What it hasn't committed committed first, as a work in progress, rather than refused: where its lead didn't ask. */
+      commitLeft?: boolean,
     ): Effect.Effect<
       { readonly said: ReadonlyArray<string>; readonly opens: ReadonlyArray<string>; readonly conflicts: ReadonlyArray<string> },
       unknown
     >
+    /**
+     * Asks a task's change to work toward another branch, or its default with null, and nothing more: its workspaces keep
+     * what was asked, for Runs to move them behind the call. Null where it works toward that already; else the branch, as
+     * each of its repositories names it.
+     */
+    askToward(
+      taskId: string,
+      toward: string | null,
+      change: string | null,
+      actorId: ActorId,
+    ): Effect.Effect<ReadonlyArray<string> | null, unknown>
+    /** Whether each branch a task's change was asked to work toward is on its remote, fetched now; `BranchNotFound` where it isn't. */
+    checkToward(taskId: string, change: string | null): Effect.Effect<void, unknown>
+    /** A change's ask to work toward a branch let go, done or given up, unless another came after it. */
+    towardSettled(taskId: string, change: string | null, asked: string): Effect.Effect<void, unknown>
     /**
      * Merges the task's branch into each of its repositories' default
      * branches on this Mac, up to the commit the person saw in each, where it
@@ -825,6 +842,9 @@ export class Changes extends Context.Service<
         lineIn,
         publish,
         retarget,
+        askToward,
+        checkToward,
+        towardSettled,
         saveClosed,
         saveSnapshot,
         stopListening,
@@ -1899,7 +1919,11 @@ export class Changes extends Context.Service<
               }),
             ),
           ),
-        retarget: (taskId, toward, change) => provide(locked(taskId)(retarget(taskId, toward, change ?? null))),
+        retarget: (taskId, toward, change, commitLeft) => provide(locked(taskId)(retarget(taskId, toward, change ?? null, commitLeft))),
+        // Only written down, no git: never behind a move under way, which goes on to what was asked last once it is done.
+        askToward: (taskId, toward, change, actorId) => provide(askToward(taskId, toward, change, actorId)),
+        checkToward: (taskId, change) => provide(checkToward(taskId, change)),
+        towardSettled: (taskId, change, asked) => provide(towardSettled(taskId, change, asked)),
         joinChanges: (taskId, change, into, actorId) => provide(locked(taskId)(joinChanges(taskId, change, into, actorId))),
         dropChange: (taskId, change, actorId) => provide(locked(taskId)(dropChange(taskId, change, actorId))),
         leaveWorktree: (taskId, actorId) => provide(locked(taskId)(leaveWorktree(taskId, actorId))),

@@ -1,7 +1,7 @@
 import type { CheckoutAnswer, CheckoutAsk, CheckoutWait, WorksIn } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Duration, Effect, Option, Queue, type Schema } from 'effect'
+import { Cause, Duration, Effect, Exit, Option, Queue, type Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { moveAttention, openAttention } from '../../store/records/attentionRequests'
@@ -35,9 +35,19 @@ import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo,
 import type { Sessions } from '../../sessions/sessions'
 import { Setups } from '../../workspace/launches/setups'
 import { localRefusal, makeTaskPlaces, placementRefused, placesWaiting } from '../../workspace/workers/taskPlaces'
-import { summarize } from '../../store/words/words'
+import { summarize, toolRefusalWords, words } from '../../store/words/words'
+import { ToolRefused } from '../../kit/errors/toolErrors'
 import { addItem } from '../../store/threads/threads'
 import { saidOf } from '../../kit/errors/errorCodes'
+
+/** Why a change didn't move to the branch it was asked to work toward, for the person: a refusal's own words, else git's or the host's. */
+const whyNot = (cause: Cause.Cause<unknown>, slug: string) => {
+  const error = Cause.findErrorOption(cause)
+  if (Option.isSome(error) && error.value instanceof ToolRefused) return error.value.message
+  // One the person can put right, in the window's words for it, without the tool's "Nothing changed for …" before them.
+  if (Option.isSome(error) && toolRefusalWords(error.value, slug) !== undefined) return words(error.value, (agentId) => agentId).message
+  return summarize(cause) || 'something went wrong in Althar.'
+}
 
 interface RunCheckoutsDependencies {
   readonly busy: Busy['Service']
@@ -287,22 +297,89 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
       return held.length > 0 || moves.length > 0 || placing.length > 0 || (yield* checkoutsHeld)
     })
 
-    const workToward = (input: {
-      readonly taskId: string
-      readonly toward: string | null
-      readonly change?: string | null
-      readonly byLead?: boolean
-    }): Effect.Effect<ReadonlyArray<string>, unknown, Store> =>
+    /* ---- Pointing a task at another branch to work toward ---- */
+
+    /** Wakes what moves a task asked to work toward another branch: as it is asked. */
+    const towardWakes = yield* Queue.sliding<void>(1)
+
+    /** The tasks here with a branch to work toward asked and not moved to yet, each change once, with what was asked. */
+    const towardsWaiting = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return yield* sql<{
+        taskId: string
+        change: string | null
+        towardAsked: string
+        threadId: string
+        projectId: ProjectId
+        slug: string
+      }>`
+          SELECT DISTINCT w.task_id, w.name AS change, w.toward_asked, t.id AS thread_id, k.project_id, k.slug
+          FROM workspaces w JOIN tasks k ON k.id = w.task_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
+          WHERE w.device_id = ${instance.deviceId} AND w.toward_asked IS NOT NULL`
+    })
+
+    /** Asks looked at already, by task, change and what was asked: each one's branch is fetched once, as it is asked. */
+    const towardChecked = new Set<string>()
+
+    /**
+     * A task's change asked to work toward another branch, looked at: the branch fetched first, at once, so one its host
+     * hasn't got is said while its lead still works; then, once its lead's turn has ended, the change moved there. However
+     * that goes, the task's thread says so, and the ask is let go. True while it waits for its lead.
+     */
+    const moveToward = (one: Effect.Success<typeof towardsWaiting>[number]) =>
+      Effect.gen(function* () {
+        const key = `${one.taskId}\n${one.change ?? ''}\n${one.towardAsked}`
+        const lead = yield* sessions.running(one.threadId)
+        const midTurn = Option.isSome(lead) && lead.value.turnRunning
+        const asked = one.towardAsked === '' ? null : one.towardAsked
+        const went = yield* Effect.exit(
+          Effect.gen(function* () {
+            if (!towardChecked.has(key)) {
+              yield* changes.checkToward(one.taskId, one.change)
+              towardChecked.add(key)
+            }
+            // Between turns only, so nothing moves under its lead.
+            if (midTurn) return undefined
+            const done = yield* changes.retarget(one.taskId, asked, one.change, true)
+            yield* followToward(one.taskId, one, done, false)
+            return done
+          }),
+        )
+        if (Exit.isSuccess(went) && went.value === undefined) return true
+        towardChecked.delete(key)
+        yield* changes.towardSettled(one.taskId, one.change, one.towardAsked)
+        const where = asked ?? 'its default branch'
+        const said = (severity: 'info' | 'warning', title: string) =>
+          addItem({ projectId: one.projectId, threadId: one.threadId }, 'notice', { source: 'runtime', severity, title })
+        if (Exit.isFailure(went)) yield* said('warning', `Didn’t move to work toward ${where}: ${whyNot(went.cause, one.slug)}`)
+        else if (went.value?.said.length === 0) yield* said('info', `Works toward ${where} already: nothing moved.`)
+        yield* touchCard(one.taskId)
+        return false
+      })
+
+    /** Each ask to work toward another branch, looked at: true while any waits for its lead's turn to end. */
+    const lookAtTowards = Effect.gen(function* () {
+      let waits = false
+      for (const one of yield* towardsWaiting)
+        waits =
+          (yield* moveToward(one).pipe(
+            Effect.catchCause((cause) =>
+              Effect.as(Effect.logWarning('Could not move a task toward the branch it was asked to', cause), true),
+            ),
+          )) || waits
+      return waits
+    })
+
+    /** What follows a change moved toward another branch: a conflict to its lead, where it didn't ask, and a new pull request opened. */
+    const followToward = (
+      taskId: string,
+      task: { readonly projectId: ProjectId; readonly threadId: string },
+      done: Effect.Success<ReturnType<Changes['Service']['retarget']>>,
+      byLead: boolean,
+    ) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const [task] = yield* sql<{ projectId: ProjectId; threadId: string; state: string }>`
-            SELECT k.project_id, t.id AS thread_id, k.state FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-            WHERE k.id = ${input.taskId}`
-        if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
-        // Between turns: one under way ends first, so nothing moves under it.
-        if (input.byLead !== true) yield* sessions.untilIdle(task.threadId, Duration.minutes(30))
-        const done = yield* changes.retarget(input.taskId, input.toward, input.change ?? null)
-        if (done.conflicts.length > 0 && input.byLead !== true) {
+        if (done.conflicts.length > 0 && !byLead) {
           const body = `The task works toward another branch now (${done.said.join(' ')}) Resolve the conflicts in ${done.conflicts.join(', ')}, then carry on: where a rebase stopped, \`git add\` them and \`git rebase --continue\`.`
           yield* sessions
             .send({
@@ -315,14 +392,49 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         }
         if (done.opens.length > 0) {
           const [run] = yield* sql<{ id: string }>`
-              SELECT id FROM runs WHERE task_id = ${input.taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
+              SELECT id FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
           if (run !== undefined)
             yield* changes
-              .publish({ projectId: task.projectId, taskId: input.taskId, runId: run.id, end: 'draft', only: done.opens })
+              .publish({ projectId: task.projectId, taskId, runId: run.id, end: 'draft', only: done.opens })
               .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not open the pull request into the new branch', cause)))
         }
+      })
+
+    /**
+     * Points a task's change at another branch to work toward, at whatever stage it is. Its lead's own word, in its turn,
+     * moves it at once, as the lead waits on it. Anyone else's is asked and answered at once: the branch is fetched behind
+     * the call, and the change moved once its lead's turn ends, never under it, with a line in the task's thread however it
+     * goes (`moveToward`). A call that waited for its lead's turn to end, or for git, could outlast its caller, who heard
+     * nothing.
+     */
+    const workToward = (input: {
+      readonly taskId: string
+      readonly toward: string | null
+      readonly change?: string | null
+      readonly byLead?: boolean
+      readonly actorId?: ActorId
+    }): Effect.Effect<ReadonlyArray<string>, unknown, Store> =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const [task] = yield* sql<{ projectId: ProjectId; threadId: string; state: string }>`
+            SELECT k.project_id, t.id AS thread_id, k.state FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+            WHERE k.id = ${input.taskId}`
+        if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
+        if (input.byLead === true) {
+          const done = yield* changes.retarget(input.taskId, input.toward, input.change ?? null)
+          yield* followToward(input.taskId, task, done, true)
+          yield* touchCard(input.taskId)
+          return done.said
+        }
+        const asked = yield* changes.askToward(input.taskId, input.toward, input.change ?? null, input.actorId ?? instance.personId)
+        if (asked === null) return []
+        const lead = yield* sessions.running(task.threadId)
+        const midTurn = Option.isSome(lead) && lead.value.turnRunning
+        const title = `Moving to work toward ${asked.join(' and ')}${midTurn ? ' once its lead’s turn ends' : ''}.`
+        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', { source: 'runtime', severity: 'info', title })
+        yield* Queue.offer(towardWakes, undefined)
         yield* touchCard(input.taskId)
-        return done.said
+        return [`${title.slice(0, -1)}: the task’s thread says how it went.`]
       })
 
     /**
@@ -461,9 +573,11 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
       checkoutWakes,
       checkoutsEvery,
       lookAtCheckouts,
+      lookAtTowards,
       moving,
       place: places.place,
       placeFirst,
+      towardWakes,
       workToward,
       worksInOf,
     }

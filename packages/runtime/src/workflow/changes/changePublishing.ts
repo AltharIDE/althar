@@ -76,7 +76,7 @@ import {
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { outward } from '../../store/records/outward'
 import { Policies, linksIssues } from '../../policy/policies'
-import { hasBranch, startCommitOf, towardIn } from '../../workspace/projects/projects'
+import { branchName, hasBranch, startCommitOf, towardIn } from '../../workspace/projects/projects'
 import { type PullRequestIssue, commitsWord, nameOf, sameDescription, withIssues } from '../../connections/codeHosts/pullRequestWords'
 import { pushDetailOf, pushFailureOf } from '../../store/words/pushFailure'
 import { refreshRemotes } from '../../connections/codeHosts/recordedRemotes'
@@ -1944,21 +1944,24 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* touchCard(taskId)
     })
 
-  /*
-   * A running task's change pointed at another branch to work toward (a task is a conversation plus parts). Its own
-   * commits are what it has past where it started; each it rewrites is kept beside its copy (`rewritten`), so the mark of
-   * what its last review read moves with it, and the next review reads only what came since.
+  /**
+   * A task's change here that a branch to work toward moves, in each repository it writes in: made and at work, a copy
+   * with no branch yet (a quick task's, a prototype's), or a worktree still to be made, as a drafted or planned task's.
+   * Its first with no name.
    */
-  const retarget = (taskId: string, asked: string | null, changeName: string | null) =>
+  const towardRows = (taskId: string, changeName: string | null) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const rows = yield* sql<{
+      return yield* sql<{
         id: string
         projectId: ProjectId
         threadId: string
         path: string
         branch: string
+        state: string
+        branched: number
         toward: string | null
+        towardAsked: string | null
         baseCommit: string | null
         heldAt: string | null
         repository: string
@@ -1967,27 +1970,173 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         name: string
       }>`
             SELECT w.id, w.project_id, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id,
-              w.path, w.branch, w.toward, w.base_commit, w.held_at, l.path AS repository, b.default_base_ref AS base, b.change_target,
-              b.display_name AS name
+              w.path, w.branch, w.state, w.branched_at IS NOT NULL AS branched, w.toward, w.toward_asked, w.base_commit, w.held_at,
+              l.path AS repository, b.default_base_ref AS base, b.change_target, b.display_name AS name
             FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = w.device_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.reviewing IS NULL
-              AND w.state = 'ready' AND w.branched_at IS NOT NULL AND w.name IS ${changeName}
+              AND w.state IN ('ready', 'preparing') AND w.name IS ${changeName}
             ORDER BY b.created_at, b.rowid`
+    })
+
+  /**
+   * A task's change pointed at another branch on the person's or the coordinator's word, asked and nothing more: its
+   * workspaces keep the branch asked for (`toward_asked`, empty for the default), which Runs moves them to behind the
+   * call, once its lead's turn ends (workflow/runs/runCheckouts.ts). Only what is quick is looked at here: that the task
+   * has the change, and that git takes the name. Where it works toward that already, with nothing else asked, null.
+   * Else the branch, as each of its repositories names it.
+   */
+  const askToward = (taskId: string, asked: string | null, changeName: string | null, actorId: ActorId) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* towardRows(taskId, changeName)
+      if (rows.length === 0)
+        return yield* new ToolRefused({
+          message:
+            changeName === null
+              ? 'The task has no repository here to work toward a branch in.'
+              : `The task has no change “${changeName}” here: list_tasks names its changes.`,
+        })
+      const named = branchName(asked ?? '')
+      const [first] = rows
+      if (named !== '' && first !== undefined && (yield* gitOutcome(first.repository, 'check-ref-format', '--branch', named)).code !== 0)
+        return yield* new ToolRefused({ message: `“${named}” isn’t a name git takes for a branch: nothing changed.` })
+      const moving: Array<{ readonly row: (typeof rows)[number]; readonly base: string }> = []
+      for (const row of rows) {
+        const toward = yield* towardIn({ ...row, workToward: null }, asked)
+        if (toward === row.toward && row.towardAsked === null) continue
+        moving.push({ row, base: (yield* startOf({ ...row, toward }).pipe(Effect.orElseSucceed(() => ({ base: named })))).base })
+      }
+      if (moving.length === 0) return null
+      yield* sql.withTransaction(
+        Effect.forEach(
+          moving,
+          ({ row }) =>
+            Effect.gen(function* () {
+              const revision = yield* change('workspaces', row.id, { towardAsked: named })
+              yield* fact({
+                projectId: row.projectId,
+                aggregateType: 'workspace',
+                aggregateId: row.id,
+                revision,
+                type: 'workspace.toward_asked',
+                payload: { toward: named === '' ? null : named },
+                actorId,
+              })
+            }),
+          { discard: true },
+        ),
+      )
+      return [...new Set(moving.map(({ base }) => base))]
+    })
+
+  /**
+   * Whether each branch a task's change was asked to work toward is there to work toward, fetched now: what Runs looks at
+   * as soon as it is asked, while its lead's turn may still run, so a branch the host hasn't got is said at once.
+   */
+  const checkToward = (taskId: string, changeName: string | null) =>
+    Effect.gen(function* () {
+      for (const row of yield* towardRows(taskId, changeName)) {
+        if (row.towardAsked === null) continue
+        const toward = yield* towardIn({ ...row, workToward: null }, row.towardAsked)
+        if (toward === row.toward) continue
+        const { remote, base } = yield* startOf({ ...row, toward })
+        if (!(yield* hasBranch(row.repository, base, remote))) return yield* new BranchNotFound({ branch: base, repository: row.name })
+      }
+    })
+
+  /** A change's ask to work toward a branch, done or given up: let go, unless another came after it. */
+  const towardSettled = (taskId: string, changeName: string | null, asked: string) =>
+    Effect.gen(function* () {
+      for (const row of yield* towardRows(taskId, changeName))
+        if (row.towardAsked === asked) yield* change('workspaces', row.id, { towardAsked: null })
+    })
+
+  /** Where a change works toward now, as its lines say it. */
+  const towardWords = (row: { readonly toward: string | null; readonly base: string | null }) =>
+    row.toward ?? row.base ?? 'its default branch'
+
+  /*
+   * A task's change pointed at another branch to work toward (a task is a conversation plus parts), at whatever stage:
+   * a worktree still to be made is made from it; a copy with no branch yet moves there; a branch is rebased, or, pushed,
+   * its own commits picked onto a fresh one. Its own commits are what it has past where it started; each it rewrites is
+   * kept beside its copy (`rewritten`), so the mark of what its last review read moves with it, and the next review reads
+   * only what came since.
+   */
+  const retarget = (taskId: string, asked: string | null, changeName: string | null, commitLeft = false) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* towardRows(taskId, changeName)
       const said: Array<string> = []
       const conflicts: Array<string> = []
       const opens: Array<string> = []
       let moved = 0
+      /** A line in the task's thread, said of what moved. */
+      const noticed = (row: (typeof rows)[number], title: string, severity: 'info' | 'warning' = 'info') =>
+        row.threadId === null
+          ? Effect.void
+          : addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', { source: 'runtime', severity, title })
+      /** Where a change works toward, and starts from, now: with the fact of it. */
+      const pointed = (row: (typeof rows)[number], toward: string | null, set: Readonly<Record<string, unknown>>) =>
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const revision = yield* change('workspaces', row.id, { toward, ...set })
+            yield* fact({
+              projectId: row.projectId,
+              aggregateType: 'workspace',
+              aggregateId: row.id,
+              revision,
+              type: 'workspace.toward_set',
+              payload: { toward },
+              actorId: instance.systemId,
+            })
+          }),
+        )
       for (const row of rows) {
         const toward = yield* towardIn({ ...row, workToward: null }, asked)
         if (toward === row.toward) continue
         const { remote, base } = yield* startOf({ ...row, toward })
         if (!(yield* hasBranch(row.repository, base, remote))) return yield* new BranchNotFound({ branch: base, repository: row.name })
-        const left = yield* leftIn(row.id, row.path)
-        if (left.length > 0)
+        // Its worktree not made yet, as a drafted or planned task's: it is made from the new branch, as its plan's would be.
+        if (row.state !== 'ready') {
+          yield* pointed(row, toward, {})
+          moved += 1
+          said.push(`${row.name} works toward ${base} now: its worktree starts from it.`)
+          yield* noticed(row, said.at(-1) ?? '')
+          continue
+        }
+        // A copy with no branch yet keeps what it hasn't committed as it moves, where git can carry it; a branch has it
+        // committed first, where whoever asked isn't its lead, which can commit it itself.
+        const left = row.branched === 0 ? [] : yield* leftIn(row.id, row.path)
+        if (left.length > 0 && !commitLeft)
           return yield* new ToolRefused({ message: `Commit what's changed in ${row.name} first (${filesWord(left)}): then it moves.` })
+        if (left.length > 0) {
+          yield* git(row.path, 'add', '-A', '--', ...left)
+          yield* gitWith(
+            yield* committerIn(row.path, row),
+            row.path,
+            'commit',
+            '-q',
+            '-m',
+            `Work in progress, as the task moved to work toward ${base}`,
+          )
+        }
         const { baseRef, baseCommit } = yield* startCommitOf(row.repository, base, remote)
         const head = yield* commitOf(row.path, 'HEAD')
+        // A copy with no branch yet (a quick task's, a prototype's), nothing of it committed: it moves to where the new
+        // branch is, what git ignores (its scratch folder, its setup's files) staying as it is.
+        if (row.branched === 0) {
+          if (row.baseCommit !== null && head !== row.baseCommit)
+            return yield* new ToolRefused({
+              message: `${row.name} has commits of its own and no branch for them yet: it takes one as its lead’s turn ends, and then it moves.`,
+            })
+          yield* git(row.path, 'switch', '--quiet', '--detach', baseCommit)
+          yield* pointed(row, toward, { baseRef, baseCommit })
+          moved += 1
+          said.push(`${row.name} works toward ${base} now: its copy starts from it.`)
+          yield* noticed(row, said.at(-1) ?? '')
+          continue
+        }
         const from = row.baseCommit ?? head
         const own = (yield* git(row.path, 'rev-list', '--reverse', '--no-merges', `${from}..${head}`))
           .split('\n')
@@ -2012,7 +2161,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             if (stopped.length === 0) {
               yield* gitOutcome(row.path, 'rebase', '--abort')
               return yield* new ToolRefused({
-                message: `${row.name} couldn’t be rebased onto ${base}, so it still works toward ${row.toward ?? row.base ?? 'its default branch'}, as it was.`,
+                message: `${row.name} couldn’t be rebased onto ${base}, so it still works toward ${towardWords(row)}, as it was.`,
               })
             }
             conflicts.push(...stopped)
@@ -2070,6 +2219,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               ? `${row.name} works toward ${base} now: its ${commitsWord(own.length)} rebased onto it.`
               : `${row.name} works toward ${base} now, but rebasing onto it stopped on conflicts in ${filesWord(stopped)}.`,
           )
+        if (left.length > 0) said.push(`${said.pop() ?? ''} What it hadn’t committed went in first, as a work in progress.`)
         if (row.threadId !== null)
           yield* addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', {
             source: 'runtime',
@@ -2095,6 +2245,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     lineIn,
     publish,
     retarget,
+    askToward,
+    checkToward,
+    towardSettled,
     saveClosed,
     saveSnapshot,
     stopListening,

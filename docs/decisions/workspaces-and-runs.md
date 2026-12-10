@@ -204,8 +204,23 @@ it is kept current with it. Null means the default branch.
 - **Local follows the same rules:** a Local task makes its branch from its
   target in the person's checkout, never over uncommitted changes.
 
-**A running task changes its target at any time,** from its folder's row
-or the lead's `work_toward`, between its lead's turns:
+**A task changes its target at any time, at any stage,** from its folder's
+row or `work_toward`, to any branch its repository's host has, whether this
+computer has fetched it or not: the branch is fetched by name into its
+remote-tracking ref, whatever the clone's own fetch takes. Its lead's own
+`work_toward` moves it at once, in its turn. Anyone else's (the person's,
+the coordinator's) is answered at once and kept on the workspace
+(`workspaces.toward_asked`): the branch is fetched behind the call, so one
+the host hasn't got is said straight away, and the task moves once its
+lead's turn ends, never under it, a restart taking the move up again. The
+task's thread says how it went, or why it stayed, in plain words. What its
+branch hasn't committed goes in a work-in-progress commit first, said in the
+same line.
+
+- **Not started yet,** drafted or planned, its worktree is made from the new
+  target.
+- **A copy with no branch yet,** a quick task's or a prototype's, moves to
+  the new target, detached there, what git ignores staying as it is.
 
 - **Nothing pushed yet,** its branch is rebased onto the new target. A
   conflict stops the rebase, names the files and hands it to the lead.
@@ -780,3 +795,4 @@ in its editor's storage.
 - 19 Nov 2026: the status line along the foot, and terminals: picked from a prototype of five places for runs and a terminal (beside the conversation, along the foot, in the thread, a tab of its own, and three spin-offs of the foot).
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a home's window opens terminals on the home and sees its runs; only this computer's own window could, so the status line never showed there.
+- 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.

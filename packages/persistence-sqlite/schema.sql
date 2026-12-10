@@ -2099,6 +2099,7 @@ CREATE TABLE "workspaces" (
   trust TEXT CHECK (trust IN ('safe', 'full')),
   waits_for TEXT,
   made_by TEXT REFERENCES vocab_other_tool (word),
+  toward_asked TEXT,
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
   FOREIGN KEY (binding_id, project_id) REFERENCES repository_bindings (id, project_id),
   UNIQUE (id, project_id)
