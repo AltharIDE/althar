@@ -8,6 +8,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Logger } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { fetchBranch, fetchRemote } from '../../../src/kit/git/git'
 import { freshCopy, readsOf } from '../../../src/workspace/worktrees/coordinatorFolder'
 
 /*
@@ -62,6 +63,22 @@ describe("the coordinator's copies", () => {
         assert.strictEqual(git(person, 'rev-parse', 'HEAD'), before)
         assert.strictEqual(readFileSync(join(copy, 'README.md'), 'utf8'), '# Meridian\n')
       }
+    }),
+  )
+
+  it.effect('leave the person’s FETCH_HEAD as their own last fetch left it', () =>
+    Effect.gen(function* () {
+      // The person fetches a branch to check it out: Althar's fetches in their repository meanwhile, the copy's refresh and the
+      // conflict sweep's, never put another commit there, or an empty file while they run (#1485).
+      const { person, copy } = place()
+      git(person, 'fetch', '-q', 'origin', 'feature/retry')
+      const theirs = git(person, 'rev-parse', 'FETCH_HEAD')
+      assert.notStrictEqual(theirs, git(person, 'rev-parse', 'HEAD'))
+      yield* freshCopy(person, copy, 'main')
+      assert.isTrue(yield* fetchBranch(person, 'main'))
+      assert.isTrue(yield* fetchRemote(person, 'origin'))
+      assert.strictEqual(git(person, 'rev-parse', 'FETCH_HEAD'), theirs)
+      assert.strictEqual(git(person, 'rev-parse', 'origin/feature/retry'), theirs)
     }),
   )
 
