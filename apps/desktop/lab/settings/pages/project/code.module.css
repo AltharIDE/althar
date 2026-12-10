@@ -1,0 +1,51 @@
+/* Code and issues: where a repository's work goes, at its row's end, and in B its setup opened under it. */
+
+.host {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t-3);
+}
+
+.hostPath {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.only {
+  color: var(--t-4);
+}
+
+.open {
+  display: grid;
+  gap: 12px;
+}
+
+.openEnds {
+  display: flex;
+  gap: 4px;
+  margin-left: -8px;
+}
+
+.both {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.folder {
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  color: var(--t-4);
+}
+
+.toward {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--t-3);
+}

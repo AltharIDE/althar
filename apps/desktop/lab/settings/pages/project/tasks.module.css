@@ -1,0 +1,59 @@
+/* Tasks: the repositories set apart (C), and the pull request a finished task opens. */
+
+.apart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.apartOne {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 2px 0 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.apartName {
+  margin-right: 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.pullRequest {
+  display: grid;
+  gap: 14px;
+}
+/* the Finished sentence, as it is, as the first of the rows: its label goes, the section says what it is */
+.finished :global([class*='Charter-module__charter']) {
+  border-top: 0;
+}
+.finished :global([class*='Charter-module__clause']) {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  border: 0;
+}
+.finished :global([class*='Charter-module__label']) {
+  display: none;
+}
+.finished :global([class*='Charter-module__text']) {
+  grid-column: 1;
+  font-size: 14px;
+  line-height: 1.75;
+}
+:global(html[data-look='a']) .finished {
+  padding: 12px 16px;
+}
+:global(html[data-look='b']) .finished {
+  padding: 0 0 4px;
+}
+:global(html[data-look='c']) .finished {
+  padding: 8px 12px 10px;
+}
+.quiet {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t-3);
+}

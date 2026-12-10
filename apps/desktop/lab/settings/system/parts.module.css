@@ -1,0 +1,650 @@
+/*
+ * The settings system's parts, as each look draws them. The markup is the same in every look; only this file differs.
+ *
+ *   A · Panels   the page on the canvas; each section's settings one white panel, ruled only inside it.
+ *   B · Ledger   the page on one sheet; a section's name in a column of its own beside its settings, one rule between
+ *                sections and none between rows.
+ *   C · Open     no panel and no rule: type and space alone, a row lit as it is pointed at.
+ *
+ * Four sizes of type in every look: the page's title (22), a section's name (14–15), a row's name (13) and the quiet
+ * line under it (12).
+ */
+
+/* ---- the page ---------------------------------------------------------------------------------------------------- */
+
+.page {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--n-2);
+}
+.columns {
+  display: grid;
+  grid-template-columns: clamp(196px, 18vw, 232px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(20px, 3.2vw, 56px);
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px var(--page-inline) 96px;
+}
+.side {
+  position: sticky;
+  top: 28px;
+  display: grid;
+  gap: 20px;
+}
+.main {
+  min-width: 0;
+}
+.sheet {
+  max-width: 760px;
+}
+.pageHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin: 0 0 22px;
+}
+.pageTitle {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--t-1);
+}
+.pageAction {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+.pageBody {
+  display: grid;
+  gap: 30px;
+  min-width: 0;
+}
+
+/* ---- a section --------------------------------------------------------------------------------------------------- */
+
+.section {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 26px;
+  padding: 0 2px;
+}
+.sectionTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--t-1);
+}
+.sectionAction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.sectionBody {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ---- rows -------------------------------------------------------------------------------------------------------- */
+
+.rows,
+.list {
+  display: grid;
+  min-width: 0;
+}
+.row {
+  display: grid;
+  /* the control never takes more than about half: a wide select gives way before the row's words do */
+  grid-template-columns: minmax(0, 1fr) fit-content(52%);
+  column-gap: 24px;
+  align-items: center;
+  min-height: 32px;
+}
+.rowWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rowName {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--t-1);
+}
+.rowMark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
+}
+.rowLine {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--t-3);
+}
+.rowControl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+.rowControl > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.rowUnder {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+/* ---- the ⓘ ------------------------------------------------------------------------------------------------------- */
+
+.info {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 -2px;
+  border-radius: 99px;
+  color: var(--t-4);
+  cursor: help;
+  transition: color var(--fast) var(--ease);
+}
+.info:hover,
+.info:focus-visible,
+.info[data-state='delayed-open'],
+.info[data-state='instant-open'] {
+  color: var(--t-1);
+}
+
+/* ---- a list, and its items --------------------------------------------------------------------------------------- */
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 0;
+}
+.itemHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+.item[data-picture] .itemHead {
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+}
+button.itemHead {
+  cursor: pointer;
+}
+.itemPicture {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--t-3);
+}
+.itemWords {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.itemName {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.itemDetail,
+.itemCode {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-3);
+}
+.itemCode {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.itemAside {
+  font-size: 12px;
+  color: var(--t-3);
+  white-space: nowrap;
+  transition: opacity var(--fast) var(--ease);
+}
+.itemChevron {
+  color: var(--t-4);
+  transition: transform var(--enter) var(--ease-out);
+}
+.item[data-opened] .itemChevron {
+  transform: rotate(180deg);
+}
+.itemEnd {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 1px;
+}
+/* on hover, over what the row says at its end, so the rows' ends stay in one column */
+.itemActions {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 2px);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  translate: 0 -50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast) var(--ease);
+}
+.item[data-actions]:hover .itemAside,
+.item[data-actions]:focus-within .itemAside {
+  opacity: 0;
+}
+.item:hover .itemActions,
+.item:focus-within .itemActions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.itemOpen {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 10px 0 4px;
+}
+.item[data-picture] .itemOpen {
+  padding-left: 32px;
+}
+
+/* ---- code, flat -------------------------------------------------------------------------------------------------- */
+
+.code {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.codeLabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.codeLines {
+  display: grid;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--t-1);
+}
+.codeLines > span::before {
+  content: '$ ';
+  color: var(--t-4);
+}
+.codeLines[data-files] > span::before {
+  content: none;
+}
+.codeEmpty {
+  font-size: 12px;
+  color: var(--t-4);
+}
+
+/* ---- figures, a note, more, a block, a quiet button ---------------------------------------------------------------- */
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 20px;
+  row-gap: 4px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.figure b {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-1);
+}
+.figuresFoot {
+  flex-basis: 100%;
+}
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2);
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+/* B and C draw no panels: a plain note is a line, and only one that's yours is tinted */
+:global(html[data-look='b']) .note[data-tone='plain'],
+:global(html[data-look='c']) .note[data-tone='plain'] {
+  padding: 4px 0;
+  background: none;
+  box-shadow: none;
+}
+.note[data-tone='yours'] {
+  background: var(--signal-paper);
+  box-shadow: 0 0 0 1px var(--signal-line);
+  color: var(--t-1);
+}
+.noteDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+.noteWords {
+  flex: 1;
+  min-width: 0;
+}
+.more {
+  display: grid;
+  gap: 10px;
+}
+.moreButton {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  height: 24px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t-3);
+  cursor: pointer;
+}
+.moreButton:hover {
+  color: var(--t-1);
+}
+.moreChevron {
+  transition: transform var(--enter) var(--ease-out);
+}
+.more[data-open] .moreChevron {
+  transform: rotate(90deg);
+}
+.moreBody {
+  display: grid;
+  gap: 24px;
+}
+.block {
+  min-width: 0;
+}
+.quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t-2);
+  cursor: pointer;
+}
+.quiet:hover {
+  background: var(--sunk);
+  color: var(--t-1);
+}
+
+/* ================================================================================================================== */
+/* A · Panels                                                                                                          */
+/* ================================================================================================================== */
+
+:global(html[data-look='a']) .rows,
+:global(html[data-look='a']) .list {
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+:global(html[data-look='a']) .row,
+:global(html[data-look='a']) .item {
+  padding: 11px 16px;
+}
+:global(html[data-look='a']) .row {
+  min-height: 50px;
+}
+:global(html[data-look='a']) .item {
+  min-height: 52px;
+}
+/* a hairline between them, inside the panel's padding */
+:global(html[data-look='a']) .rows > * + *,
+:global(html[data-look='a']) .list > * + * {
+  background: linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px;
+}
+/* a row in under the one it depends on: no hairline between them */
+:global(html[data-look='a']) .rows > .row + .row[data-indent] {
+  margin-top: -10px;
+  padding-left: 32px;
+  background: none;
+}
+/* a row on its own, out of a panel: a panel of its own */
+:global(html[data-look='a']) .sectionBody > .row,
+:global(html[data-look='a']) .pageBody > .row {
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+:global(html[data-look='a']) .item[data-opened] {
+  background-color: var(--n-3);
+}
+
+/* ================================================================================================================== */
+/* B · Ledger                                                                                                          */
+/* ================================================================================================================== */
+
+:global(html[data-look='b']) .sheet {
+  max-width: 920px;
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+:global(html[data-look='b']) .pageHead {
+  margin: 0;
+  padding: 26px 32px 4px;
+}
+:global(html[data-look='b']) .pageBody {
+  gap: 0;
+  padding-bottom: 10px;
+}
+:global(html[data-look='b']) .pageBody > :not(.section) {
+  max-width: calc(100% - 64px);
+  margin: 14px 32px;
+}
+:global(html[data-look='b']) .section {
+  grid-template-columns: 172px minmax(0, 1fr);
+  gap: 0 36px;
+  padding: 22px 32px 24px;
+}
+:global(html[data-look='b']) .section + .section {
+  border-top: 1px solid var(--line);
+}
+:global(html[data-look='b']) .sectionHead {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 4px 0 0;
+}
+:global(html[data-look='b']) .sectionAction {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-left: -8px;
+}
+:global(html[data-look='b']) .sectionTitle {
+  display: block;
+  font-size: 13.5px;
+}
+/* a name that wraps keeps its ⓘ after its last word */
+:global(html[data-look='b']) .sectionTitle .info {
+  margin-left: 4px;
+  vertical-align: -3px;
+}
+:global(html[data-look='b']) .sectionBody {
+  gap: 18px;
+}
+/* a section in a section: its name over its rows, not beside them */
+:global(html[data-look='b']) .section .section {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+:global(html[data-look='b']) .rows {
+  gap: 16px;
+}
+:global(html[data-look='b']) .list {
+  gap: 2px;
+  margin: -6px -10px;
+}
+:global(html[data-look='b']) .item {
+  padding: 7px 10px;
+  border-radius: 9px;
+}
+:global(html[data-look='b']) .item:hover,
+:global(html[data-look='b']) .item[data-opened] {
+  background: var(--n-3);
+}
+:global(html[data-look='b']) .row[data-indent] {
+  margin-top: -8px;
+  padding-left: 20px;
+}
+
+/* ================================================================================================================== */
+/* C · Open                                                                                                            */
+/* ================================================================================================================== */
+
+:global(html[data-look='c']) .sheet {
+  max-width: 680px;
+}
+:global(html[data-look='c']) .pageHead {
+  margin-bottom: 14px;
+}
+:global(html[data-look='c']) .pageBody {
+  gap: 38px;
+}
+:global(html[data-look='c']) .section {
+  gap: 4px;
+}
+:global(html[data-look='c']) .sectionHead {
+  padding: 0;
+}
+:global(html[data-look='c']) .sectionTitle {
+  font-size: 15px;
+}
+:global(html[data-look='c']) .rows,
+:global(html[data-look='c']) .list {
+  margin: 0 -12px;
+}
+:global(html[data-look='c']) .row,
+:global(html[data-look='c']) .item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  transition: background-color var(--fast) var(--ease);
+}
+:global(html[data-look='c']) .row {
+  min-height: 46px;
+}
+:global(html[data-look='c']) .row:hover,
+:global(html[data-look='c']) .item:hover,
+:global(html[data-look='c']) .item[data-opened] {
+  background-color: rgba(20, 20, 28, 0.035);
+}
+:global(html[data-look='c']) .row[data-indent] {
+  margin-top: -8px;
+  padding-left: 32px;
+}
+:global(html[data-look='c']) .sectionBody > .row,
+:global(html[data-look='c']) .pageBody > .row {
+  margin: 0 -12px;
+}
+
+/* ---- narrow: the side goes over the page --------------------------------------------------------------------------- */
+
+@media (width < 820px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 24px;
+  }
+  .side {
+    position: static;
+  }
+}
+@container (width < 600px) {
+  :global(html[data-look='b']) .section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (width < 1000px) {
+  :global(html[data-look='b']) .section {
+    grid-template-columns: 140px minmax(0, 1fr);
+    gap: 0 24px;
+    padding-inline: 24px;
+  }
+  :global(html[data-look='b']) .pageHead {
+    padding-inline: 24px;
+  }
+  :global(html[data-look='b']) .pageBody > :not(.section) {
+    max-width: calc(100% - 48px);
+    margin-inline: 24px;
+  }
+}
