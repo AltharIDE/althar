@@ -1,11 +1,16 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
+import { useState, type ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { Button } from '../../primitives/Button/Button'
+import { Popover } from '../../primitives/Popover/Popover'
 import { Markdown } from '../Markdown/Markdown'
 import { ThreadShellProvider } from '../Shell/Shell'
-import { BoardsControls } from './BoardsControls'
+import { ArtifactHead } from './ArtifactHead'
+import { BoardsControls, type BoardsTool, type BoardsView } from './BoardsControls'
 import { CanvasLine } from './CanvasLine'
-import { CanvasPanel } from './CanvasPanel'
+import { CanvasPanel, type CanvasPanelComment } from './CanvasPanel'
+import { SaveToRepo } from './SaveToRepo'
 import s from './Canvas.module.css'
 
 /*
@@ -261,4 +266,445 @@ export const OneBoardAtATime: Story = {
     ),
   },
   decorators: [beside],
+}
+
+interface DemoBoard {
+  readonly name: string
+  readonly size: string
+  readonly width: number
+  readonly accent: string
+  readonly bg: string
+  readonly dark?: boolean
+  readonly tag: string
+  readonly heading: string
+  readonly sub: string
+  readonly cta: string
+  readonly pin?: { readonly n: number; readonly answered: boolean; readonly x: string; readonly y: string }
+  readonly cardFirst?: boolean
+}
+
+const GIFT_BOARDS: readonly DemoBoard[] = [
+  {
+    name: 'A present first',
+    size: '1280 × 800',
+    width: 204,
+    accent: '#c25934',
+    bg: '#fbf8f2',
+    tag: 'Kiln Studio · Gift',
+    heading: 'Give someone a morning at the wheel.',
+    sub: 'Six Saturdays of clay, glaze and firing, wrapped in a note they open today.',
+    cta: 'Send Ana her class',
+    pin: { n: 1, answered: false, x: '58%', y: '83%' },
+  },
+  {
+    name: 'The card leads',
+    size: '1280 × 800',
+    width: 204,
+    accent: '#23594a',
+    bg: '#f5f7f4',
+    tag: 'For Ana · From Marco',
+    heading: 'One Beginner Wheel session, paid in full.',
+    sub: 'Pick any Saturday cohort in spring. Tools, stoneware and firing included.',
+    cta: 'Choose a cohort',
+    cardFirst: true,
+    pin: { n: 2, answered: true, x: '66%', y: '31%' },
+  },
+  {
+    name: 'Pick the class',
+    size: '1280 × 800',
+    width: 204,
+    accent: '#2b3bff',
+    bg: '#ffffff',
+    tag: 'Spring cohorts',
+    heading: 'Three classes to give as a gift.',
+    sub: 'Wheel throwing, handbuilding, or weekend raku, each with four open seats.',
+    cta: 'Continue to note',
+  },
+  {
+    name: 'Phone',
+    size: '402 × 874',
+    width: 118,
+    accent: '#f0efe9',
+    bg: '#191816',
+    dark: true,
+    tag: 'Voucher',
+    heading: 'Your Saturday at Kiln.',
+    sub: 'Tap to pick your start date.',
+    cta: 'Book wheel',
+  },
+]
+
+function PinBadge({ n, answered, active, x, y }: { n: number; answered: boolean; active: boolean; x: string; y: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        position: 'absolute',
+        left: x,
+        top: y,
+        transform: active ? 'translate(-50%, -50%) scale(1.16)' : 'translate(-50%, -50%)',
+        display: 'grid',
+        placeItems: 'center',
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        border: '2px solid #ffffff',
+        background: answered ? '#8b8478' : '#7a3ff0',
+        color: '#ffffff',
+        font: '600 11px/18px var(--font)',
+        fontVariantNumeric: 'tabular-nums',
+        boxShadow: active ? '0 0 0 4px rgba(122, 63, 240, 0.28), 0 2px 6px rgba(0, 0, 0, 0.35)' : '0 1px 4px rgba(0, 0, 0, 0.28)',
+        transition: 'transform 160ms ease, box-shadow 160ms ease',
+        zIndex: 3,
+      }}
+    >
+      {n}
+    </span>
+  )
+}
+
+function GiftBoardFrame({
+  board,
+  single,
+  chosen,
+  highlightedPin,
+}: {
+  board: DemoBoard
+  single: boolean
+  chosen: boolean
+  highlightedPin: number | null
+}) {
+  const ink = board.dark === true ? '#f4f1ea' : '#171614'
+  const muted = board.dark === true ? 'rgba(244, 241, 234, 0.68)' : '#5c5850'
+  const surface = board.dark === true ? '#252320' : '#ffffff'
+  const border = board.dark === true ? 'rgba(255, 255, 255, 0.12)' : 'rgba(20, 20, 28, 0.09)'
+  const w = single ? (board.dark === true ? 230 : 340) : board.width
+  const h = single ? (board.dark === true ? 250 : 228) : 190
+
+  const voucherCard: ReactNode = (
+    <div
+      style={{
+        padding: single ? '10px 12px' : '6px 8px',
+        borderRadius: 7,
+        background: surface,
+        border: `1px solid ${border}`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 6,
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: single ? 10 : 7.5, fontWeight: 600, color: board.accent, letterSpacing: '0.02em' }}>6-WEEK VOUCHER</div>
+        <div
+          style={{
+            fontSize: single ? 11.5 : 8.5,
+            fontWeight: 550,
+            color: ink,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          Saturdays · 10:00
+        </div>
+      </div>
+      <span
+        style={{
+          flex: 'none',
+          font: `600 ${single ? 11.5 : 9}px/1 var(--mono)`,
+          color: ink,
+          padding: '3.5px 5.5px',
+          borderRadius: 5,
+          background: board.dark === true ? 'rgba(255,255,255,0.08)' : 'rgba(20,20,28,0.05)',
+        }}
+      >
+        €240
+      </span>
+    </div>
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 'none' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: 6,
+          width: w,
+          fontSize: 11,
+          color: chosen ? 'var(--signal)' : 'var(--t-2)',
+        }}
+      >
+        <span style={{ fontWeight: 550, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{board.name}</span>
+        {(!board.dark || single) && <span style={{ font: '10px var(--mono)', color: 'var(--t-4)', flex: 'none' }}>{board.size}</span>}
+      </div>
+      <div
+        style={{
+          position: 'relative',
+          width: w,
+          height: h,
+          borderRadius: 8,
+          background: board.bg,
+          color: ink,
+          padding: single ? '16px 18px' : '11px 11px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          boxShadow: chosen ? '0 0 0 2px var(--signal), var(--lift-2)' : '0 0 0 1px var(--line-2), var(--lift-card)',
+          overflow: 'visible',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: single ? 10.5 : 8, color: muted }}>
+          <span style={{ fontWeight: 650, color: ink, letterSpacing: '-0.02em' }}>kiln</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{board.tag}</span>
+        </div>
+
+        {board.cardFirst === true && voucherCard}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: single ? 5 : 3 }}>
+          <div
+            style={{
+              fontSize: single ? 17 : board.dark === true ? 11.5 : 12,
+              fontWeight: 700,
+              lineHeight: 1.14,
+              letterSpacing: '-0.025em',
+              color: ink,
+            }}
+          >
+            {board.heading}
+          </div>
+          <div
+            style={{
+              fontSize: single ? 11.5 : 8.5,
+              lineHeight: 1.35,
+              color: muted,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
+            {board.sub}
+          </div>
+        </div>
+
+        {board.cardFirst !== true && !board.dark && voucherCard}
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: single ? '6px 12px' : '4px 8px',
+              borderRadius: 999,
+              background: board.accent,
+              color: board.dark === true ? '#181715' : '#ffffff',
+              fontSize: single ? 11.5 : 8.5,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              boxShadow: highlightedPin === 1 && board.pin?.n === 1 ? '0 0 0 2px #ffffff, 0 0 0 4px #7a3ff0' : undefined,
+            }}
+          >
+            {board.cta}
+          </span>
+          {!board.dark && (
+            <span style={{ fontSize: single ? 10.5 : 8, color: muted, fontVariantNumeric: 'tabular-nums', flex: 'none' }}>Spring ’27</span>
+          )}
+        </div>
+
+        {board.pin !== undefined && (
+          <PinBadge n={board.pin.n} answered={board.pin.answered} active={highlightedPin === board.pin.n} x={board.pin.x} y={board.pin.y} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function InteractiveBoardsRoom() {
+  const [actionsSlot, setActionsSlot] = useState<HTMLSpanElement | null>(null)
+  const [version, setVersion] = useState(3)
+  const [view, setView] = useState<BoardsView>('every')
+  const [page, setPage] = useState(0)
+  const [boardAt, setBoardAt] = useState({ page: 0, board: 0 })
+  const [tool, setTool] = useState<BoardsTool>('point')
+  const [highlightedPin, setHighlightedPin] = useState<number | null>(null)
+  const [saveOpen, setSaveOpen] = useState(false)
+  const [inGit, setInGit] = useState(false)
+
+  const comments: readonly CanvasPanelComment[] = [
+    {
+      id: 'c1',
+      version: 3,
+      body: 'Name the recipient on the button: Send Ana her class.',
+      place: 'button.cta · A present first',
+      answered: false,
+      n: 1,
+    },
+    {
+      id: 'c2',
+      version: 2,
+      body: 'Lead with the voucher card so the price and Saturdays read first.',
+      place: 'div.voucher · The card leads',
+      answered: true,
+      answer: 'Moved the voucher above the headline in v3.',
+      n: 2,
+    },
+  ]
+
+  const allBoards = BOARDS.flatMap((p, pi) => p.boards.map((_, bi) => ({ page: pi, board: bi })))
+  const stepBoard = (delta: -1 | 1) => {
+    const idx = allBoards.findIndex((b) => b.page === boardAt.page && b.board === boardAt.board)
+    const next = allBoards[Math.max(0, Math.min(allBoards.length - 1, idx + delta))]
+    if (next !== undefined) setBoardAt(next)
+  }
+
+  const shownSingle = GIFT_BOARDS[boardAt.board] ?? GIFT_BOARDS[0]!
+
+  const saveControl = (
+    <Popover
+      label="Save to repo"
+      open={saveOpen}
+      onOpenChange={setSaveOpen}
+      align="end"
+      padded={false}
+      trigger={
+        inGit ? (
+          <Button variant="quiet" size="small" icon="commit" title="kiln/design/gift-a-class/">
+            In git
+          </Button>
+        ) : (
+          <Button variant="quiet" size="small" icon="branch">
+            Save to repo
+          </Button>
+        )
+      }
+    >
+      <SaveToRepo
+        title="Gift a class"
+        name="gift-a-class"
+        version={version}
+        repositories={[
+          { id: 'repo_kiln', name: 'kiln' },
+          { id: 'repo_design', name: 'kiln-design' },
+        ]}
+        place={{ repositoryId: 'repo_kiln', repository: 'kiln', folder: 'design/', why: 'Where kiln keeps its designs' }}
+        first={!inGit}
+        rule="A pull request of its own, a commit each version"
+        saved={
+          inGit
+            ? {
+                repositoryId: 'repo_kiln',
+                repository: 'kiln',
+                path: 'design/gift-a-class/',
+                version,
+                commit: '8f3c12a',
+                pullRequest: { number: 48, url: 'https://github.com/kiln/kiln/pull/48' },
+                state: 'saved',
+                problem: null,
+              }
+            : null
+        }
+        folders={['apps/', 'design/', 'docs/']}
+        onRepository={fn()}
+        onSave={() => {
+          setInGit(true)
+          setSaveOpen(false)
+        }}
+        onStop={() => setInGit(false)}
+        onSettings={fn()}
+      />
+    </Popover>
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--paper)' }}>
+      <ArtifactHead
+        current="cnv_g"
+        title="Gift a class"
+        by="Lead of Gift a class"
+        artifacts={[
+          { id: 'cnv_g', title: 'Gift a class' },
+          { id: 'cnv_f', title: 'Booking flow' },
+          { id: 'cnv_s', title: 'Sign-in, three directions' },
+        ]}
+        onPick={fn()}
+        onBack={fn()}
+        end={<span ref={setActionsSlot} style={{ display: 'inline-flex', alignItems: 'center' }} />}
+      />
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <CanvasPanel
+          name="gift-a-class"
+          title="Gift a class"
+          version={version}
+          latest={3}
+          onVersion={setVersion}
+          actionsIn={actionsSlot}
+          extra={saveControl}
+          onComment={fn()}
+          onCommentPick={(id) => setHighlightedPin(id === 'c1' ? 1 : 2)}
+          comments={comments}
+          onClose={fn()}
+          fill
+        >
+          <div
+            className={s.page}
+            style={{
+              background: 'var(--n-2)',
+              display: 'grid',
+              placeItems: 'center',
+              padding: '62px 24px 66px',
+              overflow: 'hidden',
+            }}
+          >
+            {view === 'every' ? (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'nowrap',
+                  justifyContent: 'center',
+                  alignItems: 'flex-start',
+                  gap: 14,
+                }}
+              >
+                {GIFT_BOARDS.map((board, index) => (
+                  <GiftBoardFrame
+                    key={board.name}
+                    board={board}
+                    single={false}
+                    chosen={index === boardAt.board && highlightedPin !== null}
+                    highlightedPin={highlightedPin}
+                  />
+                ))}
+              </div>
+            ) : (
+              <GiftBoardFrame board={shownSingle} single chosen highlightedPin={highlightedPin} />
+            )}
+            <BoardsControls
+              pages={BOARDS}
+              view={view}
+              page={page}
+              board={boardAt}
+              zoom={view === 'every' ? 0.36 : 0.72}
+              tool={tool}
+              onView={(nextView) => {
+                setHighlightedPin(null)
+                setView(nextView)
+              }}
+              onPage={setPage}
+              onStep={stepBoard}
+              onZoom={fn()}
+              onTool={setTool}
+            />
+          </div>
+        </CanvasPanel>
+      </div>
+    </div>
+  )
+}
+
+/** An artifact's room on a canvas of boards: side-by-side directions with pins, single-board stepping, and saving to git. */
+export const BoardsInRoom: Story = {
+  render: () => <InteractiveBoardsRoom />,
 }

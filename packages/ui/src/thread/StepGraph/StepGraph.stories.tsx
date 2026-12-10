@@ -1,10 +1,16 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { Issue } from '../../coordinator/Issue/Issue'
 import { CODEX, OPUS } from '../../fixtures/world/models'
-import { GraphNodeState } from '../../foundations/vocabulary'
+import { Brand } from '../../foundations/brands/brands'
+import { GraphNodeState, Verdict } from '../../foundations/vocabulary'
+import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { States } from '../../storybook/States'
+import { AltharLine } from '../AltharLine/AltharLine'
+import { Markdown } from '../Markdown/Markdown'
+import { Reviewer } from '../Reviewer/Reviewer'
 import { StepGraph, type StepGraphLane, type StepGraphRound, type StepGraphStep } from './StepGraph'
 
 const LANES: StepGraphLane[] = [
@@ -70,6 +76,82 @@ export const Simple: Story = {}
 /** The review loop: the lead and the reviewer hand the work back and forth; the lead settles the second review. */
 export const ReviewLoop: Story = { args: { steps: LOOP } }
 
+const VAT_REPORT = (id: string) => {
+  const wrap = (body: ReactNode) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+      {body}
+      <ActionButton size="small" trailingIcon="arrow" style={{ alignSelf: 'flex-start' }} onClick={fn()}>
+        Show in the conversation
+      </ActionButton>
+    </div>
+  )
+  if (id === 'implement')
+    return wrap(
+      <Markdown source="Looked up the VAT rate at the invoice’s tax date instead of today’s, and covered intra-EU reverse charge in `invoices/pdf/vat.ts`." />,
+    )
+  if (id === 'review-1')
+    return wrap(
+      <>
+        <AltharLine>
+          Reviewed with <code>REVIEW.md</code> from <code>main</code>.
+        </AltharLine>
+        <Reviewer
+          verdict={Verdict.Changes}
+          onOpen={fn()}
+          findings={[
+            {
+              id: 'v1',
+              weight: 'major',
+              at: 'src/invoices/pdf/vat.ts:44',
+              title: 'Credit notes still read the current rate',
+              claim: 'Use the original invoice’s tax date when rendering a credit note PDF.',
+            },
+            {
+              id: 'v2',
+              weight: 'minor',
+              at: 'src/invoices/pdf/vat.test.ts:88',
+              title: 'Freeze the clock around midnight UTC',
+              claim: 'A run across midnight will cross the rate boundary.',
+            },
+          ]}
+        />
+      </>,
+    )
+  if (id === 'settle-1')
+    return wrap(
+      <Markdown
+        source={[
+          'Settled both findings before the second pass:',
+          '- `vat.ts`: credit notes now read `originalInvoice.taxDate`',
+          '- `vat.test.ts`: pinned the clock to `2026-11-02T23:59:50Z`',
+        ].join('\n')}
+      />,
+    )
+  if (id === 'review-2')
+    return wrap(
+      <>
+        <AltharLine>
+          Reviewed with <code>REVIEW.md</code> from <code>main</code>.
+        </AltharLine>
+        <Reviewer verdict={Verdict.Pass} findings={[]} />
+        <Markdown source="Credit notes and rate boundaries both hold. Ready for a pull request." />
+      </>,
+    )
+  return wrap(
+    <>
+      <AltharLine>Opened PR #1214.</AltharLine>
+      <Issue
+        mark={Brand.GitHub}
+        source="GitHub"
+        id="PR #1214"
+        title="Fix the VAT rate on EU invoice PDFs"
+        href="https://github.com/kestrel/api/pull/1214"
+        meta="kestrel/api · Draft"
+      />
+    </>,
+  )
+}
+
 /** A whole task as the README shows it: implemented, reviewed, settled, reviewed again until it passes, then its draft pull request. */
 export const RoundUntilClean: Story = {
   args: {
@@ -83,6 +165,7 @@ export const RoundUntilClean: Story = {
       step('review-2', 'reviewer', 'Review 2', GraphNodeState.Done, { corner: '2m', outcome: 'Passed' }),
       step('publish', 'althar', 'Pull request', GraphNodeState.Done, { corner: '9s', outcome: 'Draft #1214' }),
     ],
+    detail: VAT_REPORT,
   },
 }
 

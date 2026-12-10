@@ -62,13 +62,13 @@ Tell it what you want, as you would a teammate. It knows your repositories, rule
 
 ### Review by another lab
 
-A model from another lab checks each task's work: Claude's by GPT, or GPT's by Claude, guided by your repository's `REVIEW.md`. The lead fixes each finding or sets it aside with its reason, and you decide what merges. Review is optional.
+A model from another lab checks each task's work: Claude's by GPT, or GPT's by Claude, guided by your repository's `REVIEW.md`. Follow every step as a graph, from findings to fixes, until the review passes and you decide what merges. Review is optional.
 
 </td>
     <td width="64%" valign="middle">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/review-dark.gif" />
-        <img src="brand/export/reels/review.gif" width="100%" alt="A review settled: its findings, by severity and file, from two reviewers, each fixed by the lead in the second round or set aside with its reason, folding away and opening again." />
+        <img src="brand/export/reels/review.gif" width="100%" alt="A task as a graph: lanes for Opus 5, Codex and Althar across Implement, Review 1 with two findings, Settle, Review 2 passing, and Draft #1214, opening each step's report in place." />
       </picture>
     </td>
   </tr>
@@ -152,13 +152,13 @@ Add a skill once, and Claude Code, Codex and OpenCode all get it, in the roles a
 
 ### Canvases
 
-Leads draw pages, mockups and diagrams side by side. Comment on a version, and the next one answers it.
+Ask for pages, design boards or diagrams, and agents draw them side by side across the project. Point at any element to leave a pinned comment, step through versions, and save finished designs straight to your repository.
 
 </td>
     <td width="64%" valign="middle">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/canvas-dark.gif" />
-        <img src="brand/export/reels/canvas.gif" width="100%" alt="A diagram a lead drew on the canvas, with a comment typed on it and added to the message." />
+        <img src="brand/export/reels/canvas.gif" width="100%" alt="A canvas of boards for Gift a class: four design directions side by side with numbered comment pins, stepped through one board at a time, and saved to the kiln repository in a pull request of its own." />
       </picture>
     </td>
   </tr>
@@ -199,7 +199,6 @@ Round the notch or in the menu bar on a Mac, in the tray on Windows and Linux: a
 - **Ten at once.** Each task gets a worktree of its own, so no two agents work in the same files. Each lead settles its own conflicts; only the odd one needs you.
 - **Bring in existing work.** Moving from Orca, T3 Code, Paradev or Conductor brings over your worktrees, setup files (`orca.yaml`, `t3.json`, `.paradev/config.toml`, `conductor.json`) and Claude Code or Codex threads, read-only, without touching those tools' stores.
 - **See it running.** Run the project from the window, with no agent. The page a task builds opens beside it, in a browser session of its own, and the lead tries its work there.
-- **A task as a graph.** A lane for each agent and a card for each step, round after round until the review passes.
 - **Review pull requests.** Paste a pull request's link and ask: a lead reads a copy of it, runs nothing of it, and drafts a review you post in one press.
 - **Presets.** Start work as a chat, a prototype, a small change, a full change or a pull request review, and change any part of it later, such as its reviewer or how it ends, by saying so.
 - **Your tracker.** Issues come in from Linear, Jira, Trello, ClickUp or GitHub; pull requests go out to GitHub, GitLab or Bitbucket.
