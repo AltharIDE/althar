@@ -1,0 +1,66 @@
+/* PROTOTYPE (heroLab): features, D: the changelog's flight log by day: its instruments, its rail, the planet's lit edge on the paper. */
+
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+
+.window {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 30px 48px 200px;
+  border-radius: 24px;
+  background: #f8f6f1;
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.06);
+}
+.sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.haze { position: absolute; inset: auto -10% -10% -10%; height: 60%; background: radial-gradient(ellipse 55% 60% at 50% 100%, rgba(43, 59, 255, 0.12), rgba(43, 59, 255, 0.04) 55%, transparent 75%); }
+/* The planet's edge as the dark draws it, by day: the paper a shade deeper under a cobalt line, its glow kept low. */
+.limb {
+  position: absolute;
+  left: -45%;
+  right: -45%;
+  top: calc(100% - 120px);
+  height: 1600px;
+  border-radius: 50%;
+  border-top: 1.5px solid rgba(43, 59, 255, 0.7);
+  background: linear-gradient(#efece4, #ebe7de 120px);
+  box-shadow: 0 -2px 8px -2px rgba(43, 59, 255, 0.35), 0 -30px 80px -20px rgba(43, 59, 255, 0.18);
+}
+
+/* The instruments along the top, as the flight log's are. */
+.deck { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 24px; margin: 0; padding-bottom: 22px; border-bottom: 1px solid rgba(20, 20, 23, 0.08); }
+.readout { display: grid; justify-items: start; gap: 8px; }
+.readout dt { font: 500 10.5px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--t-3); }
+.readout dd { margin: 0; font: 600 15px var(--mono); letter-spacing: 0.02em; color: var(--t-1); }
+.mid { justify-items: center; text-align: center; }
+.end { justify-items: end; text-align: right; }
+
+.body { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 72px; align-items: start; margin-top: 64px; }
+
+/* The rail: a hairline down the left, a dot at each release, the latest lit. */
+.rail { position: relative; display: grid; gap: 34px; margin: 0; padding: 0 0 0 28px; list-style: none; }
+.rail::before { content: ''; position: absolute; left: 3.5px; top: 6px; bottom: 6px; width: 1px; background: linear-gradient(rgba(43, 59, 255, 0.5), rgba(20, 20, 23, 0.12) 30%, rgba(20, 20, 23, 0.06)); }
+.entry { position: relative; display: grid; gap: 6px; }
+.entry::before { content: ''; position: absolute; left: -28px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: #f8f6f1; box-shadow: inset 0 0 0 1.5px rgba(20, 20, 23, 0.28); }
+.entry[data-latest]::before { background: var(--cobalt); box-shadow: 0 0 0 4px rgba(43, 59, 255, 0.14), 0 0 14px rgba(43, 59, 255, 0.6); }
+.stamp { display: flex; gap: 12px; font: 500 11px var(--mono); letter-spacing: 0.06em; color: var(--t-3); }
+.t { color: var(--t-2); }
+.entry[data-latest] .t { color: var(--cobalt); }
+.title { margin-top: 2px; font-family: var(--head); font-size: 21px; font-weight: 600; letter-spacing: -0.025em; color: var(--t-1); }
+.why { max-width: 560px; font-size: 15px; line-height: 1.55; color: var(--t-2); text-wrap: pretty; }
+
+.all { position: absolute; left: 50%; bottom: 44px; translate: -50% 0; font: 500 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--t-2); text-decoration: none; }
+.all:hover { color: var(--cobalt); }
+.all:focus-visible { border-radius: 4px; outline: 2px solid var(--cobalt); outline-offset: 4px; }
+
+@media (max-width: 1000px) {
+  .body { grid-template-columns: minmax(0, 1fr); gap: 44px; margin-top: 44px; }
+}
+@media (max-width: 699px) {
+  .section { padding: 72px 0 24px; }
+  .window { padding: 24px var(--gut) 150px; border-radius: 0; }
+  .limb { top: calc(100% - 90px); left: -90%; right: -90%; }
+  .deck { grid-template-columns: minmax(0, 1fr) auto; }
+  .mid { justify-items: end; text-align: right; }
+  .end { display: none; }
+  .all { bottom: 30px; white-space: nowrap; }
+}

@@ -1,0 +1,50 @@
+/* PROTOTYPE (heroLab): features, A: the questions down the left, the open one's drawing beside them. */
+
+.section { padding: 128px var(--gut) 48px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; }
+.body { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 72px; align-items: start; margin-top: 56px; }
+
+.asks { margin: 0; padding: 0; list-style: none; border-bottom: 1px solid rgba(20, 20, 23, 0.1); }
+.ask { border-top: 1px solid rgba(20, 20, 23, 0.1); }
+.q {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 17px 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  color: var(--t-3);
+  text-align: left;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+.q::after { content: '+'; flex: none; font: 400 18px var(--mono); color: var(--t-3); transition: rotate 200ms ease; }
+.q:hover { color: var(--t-1); }
+.ask[data-on] .q { color: var(--t-1); }
+.ask[data-on] .q::after { content: '–'; }
+.q:focus-visible { border-radius: 4px; outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.a { padding: 0 32px 20px 0; }
+.a p { font-size: 15.5px; line-height: 1.55; color: var(--t-2); text-wrap: pretty; }
+.inline { display: none; }
+
+/* The drawing on the paper, in a hairline, still beside the list as it's read. */
+.picture { position: sticky; top: 96px; overflow: hidden; border-radius: 18px; background: #f8f6f1; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.07), 0 30px 60px -40px rgba(64, 44, 20, 0.35); }
+.frame[hidden] { display: none; }
+
+@media (max-width: 899px) {
+  .body { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 40px; }
+  .picture { display: none; }
+  .inline { display: block; margin-top: 16px; overflow: hidden; border-radius: 14px; background: #f8f6f1; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.07); }
+  .a { padding-right: 0; }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .q { font-size: 16px; padding: 15px 0; }
+}

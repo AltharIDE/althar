@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react'
 
-import { DayAndNight } from './DayAndNight'
-import { Daylight } from './Daylight'
+import { Explained } from './Explained'
 import s from './FeaturesLab.module.css'
-import { NightShift } from './NightShift'
+import { FlightLog } from './FlightLog'
+import { Questions } from './Questions'
+import { Spreads } from './Spreads'
 
 /*
  * PROTOTYPE (heroLab): the section after the redesign's first screen, the
- * features, in three concepts a bar along the window's foot swaps in place:
- * press its letters, or A, B and C (or the arrows) on the keyboard. The
- * address keeps which (`?features=b`), so a reload or a shared link opens on
- * it. Each nods to the changelog's night in its own measure: a few dark tiles,
- * a whole band of night, or the night as the engineers' half.
+ * features, in four takes a bar along the window's foot swaps in place:
+ * press its letters, or A to D (or the arrows) on the keyboard. The address
+ * keeps which (`?features=b`), so a reload or a shared link opens on it. All
+ * four stay on the paper, the app and its drawings in their light theme; the
+ * last draws the changelog's night by day.
  */
 
 const CONCEPTS = [
-  { id: 'a', name: 'Bento', note: "The earlier page's twelve tiles, in daylight, a few of them at night" },
-  { id: 'b', name: 'Night shift', note: "A band of the changelog's night: the app live in its dark theme, four stops on a log" },
-  { id: 'c', name: 'Day and night', note: "Designers' features by day, engineers' by night, the app live on each side" },
+  { id: 'a', name: 'Questions', note: 'What people ask in their first hour, one open at a time, its drawing beside them' },
+  { id: 'b', name: 'Spreads', note: 'Four features given a row each, turning sides, then the rest in words' },
+  { id: 'c', name: 'Explained', note: 'The app as a drawing in a manual: five numbered parts and their key' },
+  { id: 'd', name: 'Flight log', note: "The changelog's night by day: the latest releases' highlights down its rail" },
 ] as const
 type Id = (typeof CONCEPTS)[number]['id']
 
@@ -61,9 +63,10 @@ export function FeaturesLab() {
 
   return (
     <>
-      {on === 'a' && <Daylight />}
-      {on === 'b' && <NightShift />}
-      {on === 'c' && <DayAndNight />}
+      {on === 'a' && <Questions />}
+      {on === 'b' && <Spreads />}
+      {on === 'c' && <Explained />}
+      {on === 'd' && <FlightLog />}
       <div className={s.bar} role="group" aria-label="Concepts for the features section (prototype)">
         <span className={s.name}>Features</span>
         {CONCEPTS.map((d) => (
@@ -72,7 +75,7 @@ export function FeaturesLab() {
             <span>{d.name}</span>
           </button>
         ))}
-        <span className={s.keys}>A · B · C or ← →</span>
+        <span className={s.keys}>A – D or ← →</span>
       </div>
     </>
   )
