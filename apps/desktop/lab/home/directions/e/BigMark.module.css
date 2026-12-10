@@ -1,0 +1,215 @@
+/* Althar's mark, large, six ways. On the mark's 24 grid; lines a pixel wide whatever the scale. */
+.point,
+.inkPoint {
+  fill: var(--live);
+}
+.ink {
+  fill: var(--t-1);
+}
+
+/* Drafted: the construction, the dimensions, then the ink */
+.drafted {
+  width: 330px;
+  height: auto;
+  overflow: visible;
+}
+.construction path,
+.construction circle {
+  fill: none;
+  stroke: var(--t-3);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+.dashed {
+  stroke-dasharray: 4 3;
+}
+.thin {
+  stroke: var(--t-4) !important;
+}
+.construction > * {
+  animation: draft 700ms var(--ease-out) both;
+}
+@keyframes draft {
+  from {
+    opacity: 0;
+  }
+}
+.dimension text,
+.angle {
+  font: 500 1.05px var(--mono);
+  fill: var(--t-3);
+  stroke: none !important;
+}
+.drafted .ink {
+  animation: inked 520ms 900ms var(--ease-out) both;
+  transform-box: fill-box;
+  transform-origin: 50% 64.9%;
+}
+@keyframes inked {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+.drafted .inkPoint {
+  animation: lit 360ms 1300ms var(--ease-out) both;
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+@keyframes lit {
+  from {
+    transform: scale(0);
+  }
+}
+
+/* Prism: the ruler, its face graduated */
+.prism {
+  width: 340px;
+  height: auto;
+}
+.prismFace {
+  fill: color-mix(in oklab, var(--t-1) 13%, var(--n-2));
+  stroke: color-mix(in oklab, var(--t-1) 30%, transparent);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+.prismTop,
+.prismTip {
+  fill: color-mix(in oklab, var(--t-1) 38%, var(--n-2));
+}
+.ticks {
+  fill: none;
+  stroke: var(--t-2);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+.scale {
+  font: 600 1.15px var(--mono);
+  fill: var(--t-2);
+}
+
+/* Contours: the outline going out from the bore */
+.contours {
+  width: 500px;
+  height: auto;
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 45%, transparent 100%);
+}
+.contour {
+  /* about the bore: the section's box, half across and 65% down */
+  transform-box: fill-box;
+  transform-origin: 50% 64.9%;
+  animation: contour 10s linear infinite;
+}
+.contour path {
+  fill: none;
+  stroke: var(--t-2);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+@keyframes contour {
+  from {
+    opacity: 0.75;
+    transform: scale(1.1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(3.6);
+  }
+}
+
+/* Pressed: into a card of paper, the point enamel */
+.card {
+  display: grid;
+  width: 172px;
+  height: 172px;
+  place-items: center;
+  border-radius: 40px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--paper) 100%, white 40%), var(--paper));
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 1px 0 rgb(255 255 255 / 0.6) inset,
+    var(--lift-2);
+}
+.pressed {
+  width: 116px;
+  height: 116px;
+}
+.pressedFace {
+  fill: color-mix(in oklab, var(--paper) 86%, var(--t-1) 14%);
+}
+.pressShade {
+  flood-color: rgb(0 0 0 / 0.55);
+}
+.pressLight {
+  flood-color: rgb(255 255 255 / 0.9);
+}
+:global(html[data-theme='dark']) .pressLight {
+  flood-color: rgb(255 255 255 / 0.12);
+}
+:global(html[data-theme='dark']) .card {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--paper) 100%, white 6%), var(--paper));
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 1px 0 rgb(255 255 255 / 0.06) inset,
+    var(--lift-2);
+}
+.enamelLit {
+  stop-color: color-mix(in oklab, var(--live) 70%, white);
+}
+.enamelDeep {
+  stop-color: color-mix(in oklab, var(--live) 85%, black);
+}
+.gleam {
+  fill: rgb(255 255 255 / 0.75);
+}
+
+/* Window: the section, Althar's light rising inside it */
+.window {
+  position: relative;
+  width: 196px;
+  height: 196px;
+}
+.defs {
+  position: absolute;
+}
+.pane {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ink-fill);
+  clip-path: url(#lab-window);
+}
+.windowPoint {
+  position: absolute;
+  top: 60%;
+  left: 50%;
+  width: 13px;
+  height: 13px;
+  margin: -6.5px 0 0 -6.5px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+/* Facets: a pyramid from above, the light going round */
+.facets {
+  width: 190px;
+  height: auto;
+}
+.facet {
+  animation: facet 12s linear infinite;
+}
+@keyframes facet {
+  0%,
+  100% {
+    fill: color-mix(in oklab, var(--ink-fill) 52%, var(--n-2));
+  }
+  33% {
+    fill: color-mix(in oklab, var(--ink-fill) 78%, var(--n-2));
+  }
+  66% {
+    fill: var(--ink-fill);
+  }
+}
+.bore {
+  fill: var(--n-2);
+}

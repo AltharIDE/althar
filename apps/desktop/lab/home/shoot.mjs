@@ -84,6 +84,13 @@ const SHOTS = [
   { name: 'r-ripple', query: 'd=r', dark: true },
   { name: 's-horizon', query: 'd=s', dark: true },
   { name: 's-quiet', query: 'd=s&quiet=1', dark: true },
+  { name: 'u-drafted', query: 'd=u', dark: true },
+  { name: 'v-prism', query: 'd=v', dark: true },
+  { name: 'w-contours', query: 'd=w', dark: true },
+  { name: 'x-pressed', query: 'd=x', dark: true },
+  { name: 'y-window', query: 'd=y', dark: true },
+  { name: 'y-quiet', query: 'd=y&quiet=1', dark: true },
+  { name: 'z-facets', query: 'd=z', dark: true },
   { name: 'b-home', query: 'd=b', dark: true },
   {
     name: 'b-chat',

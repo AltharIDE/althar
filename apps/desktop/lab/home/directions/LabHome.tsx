@@ -51,6 +51,18 @@ export function LabHome({
       return <Centred props={props} above="ripple" />
     case 's':
       return <Centred props={props} above="horizon" />
+    case 'u':
+      return <Centred props={props} above="drafted" />
+    case 'v':
+      return <Centred props={props} above="prism" />
+    case 'w':
+      return <Centred props={props} above="contours" />
+    case 'x':
+      return <Centred props={props} above="pressed" />
+    case 'y':
+      return <Centred props={props} above="window" />
+    case 'z':
+      return <Centred props={props} above="facets" />
     default:
       return <Real {...props} />
   }

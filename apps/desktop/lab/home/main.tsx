@@ -104,7 +104,7 @@ function Bar() {
         >
           <kbd>{one.key}</kbd>
           {/* E's variants are many: each says its name once picked, and on hover. */}
-          {which !== 'next' || one.id === 'e' || pick === one.id ? ` ${one.name}` : null}
+          {(which !== 'next' && which !== 'takes') || one.id === 'e' || pick === one.id ? ` ${one.name}` : null}
         </button>
       ))}
     </span>

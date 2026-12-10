@@ -15,8 +15,8 @@ In Althar it's kept as the run **Home lab**.
 
 ## The bar along the bottom
 
-- **0** is today's home, **A** the baseline, **E** the next step from it with **F–S** what could stand over its
-  composer (each shows its name once picked, and on hover), **B–D** the takes on A.
+- **0** is today's home, **A** the baseline, **E** the next step from it with **F–Z** what could stand over its
+  composer, **B–D** the takes on A. In E's group and the takes', each shows its name once picked, and on hover.
 - **Q** empties what needs you (the home at rest), **N** narrows the window to the app's narrowest, **T** turns it dark.
 - The address picks too, for a screenshot: `?d=c&quiet=1&dark=1`, `&to=/projects/p_althar` for any place in the window,
   `&shot=1` to stop motion.
@@ -50,6 +50,12 @@ task moves it into a project, and Clear throws it away now.
   greeting printed in dots as the launch prints the mark, coming up letter by letter, its full stop the cobalt point;
   **R** the mark sending out rings of dots, slowly; **S** Althar's light rising from behind the composer, as from a
   horizon, in place of the light at the foot. (Q, N and T stay the bar's switches.)
+- **U–Z**, the mark itself, large, taken from what it is (the section through an architect's triangular scale
+  ruler, bored, a cobalt point in the bore): **U** drafted, the construction under it (the triangle it's cut from,
+  its hollows' arcs, the medians, the bore's centre) and its dimensions, then inked; **V** the ruler as a prism, its
+  length going back from the section, its face graduated, 1:100; **W** contours of its outline going out from the
+  bore; **X** pressed into a card of paper, the point an enamel inlay; **Y** the section as a window onto Althar's
+  light, rising inside it; **Z** facets, the section as a pyramid seen from above, the light going round its faces.
 - **B · Noticed**: This Mac speaks first. Before you ask, Althar has looked around and says what it found, each with
   the one figure that matters: the disk 95% full and the 75 GB of it that can go (drawn as the disk), a lab still
   holding port 6196 and which task started it, Spotlight at 212% on the worktrees. Your replies wait under each as

@@ -6,6 +6,7 @@ import { LiveDot } from '@althar/ui/primitives'
 
 import { KEEP_DAYS } from '../chats/engine'
 import s from './Above.module.css'
+import { BigMark, type BigMarkKind } from './BigMark'
 import { PrintedWords } from './PrintedWords'
 
 /*
@@ -34,6 +35,7 @@ export type AboveKind =
   | 'words'
   | 'ripple'
   | 'horizon'
+  | BigMarkKind
 
 /** A project as the home has it now: how many of its tasks are at work. */
 export interface Place {
@@ -226,6 +228,13 @@ export function Above({
           </span>
         </p>
       )
+    case 'drafted':
+    case 'prism':
+    case 'contours':
+    case 'pressed':
+    case 'window':
+    case 'facets':
+      return <BigMark kind={kind} />
     default:
       return null
   }
