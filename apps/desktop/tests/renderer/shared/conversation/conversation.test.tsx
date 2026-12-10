@@ -122,7 +122,12 @@ describe('who leads a conversation', () => {
 
 describe('what a conversation’s composer gives back', () => {
   const DRAFT = 'thread:th-composer'
-  const composing = (said: (words: string) => Promise<boolean>, client: Client = fakeClient().client, session: SessionSummary = held) => {
+  const composing = (
+    said: (words: string) => Promise<boolean>,
+    client: Client = fakeClient().client,
+    session: SessionSummary | null = held,
+    agentId: string | null = session?.agentId ?? null,
+  ) => {
     const handOver = vi.fn(async () => true)
     const services = servicesFor(client)
     const view = renderHook(
@@ -134,7 +139,7 @@ describe('what a conversation’s composer gives back', () => {
           images,
           lead,
           { takeBack: () => true, sendQueuedNow: () => undefined, handOver },
-          { threadId: 'th-composer', session },
+          { threadId: 'th-composer', session, agentId },
         )
       },
       { wrapper: ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider> },
@@ -208,8 +213,11 @@ describe('what a conversation’s composer gives back', () => {
       said: false,
       commands: [{ name: 'review', said: '/review', skill: true }],
     }))
-    const { result } = composing(async () => true, fakeClient({ listAgentCommands }).client)
+    // No session on the thread: a new conversation, or one whose agent stopped. The picker's agent is asked for all the same.
+    const { result } = composing(async () => true, fakeClient({ listAgentCommands }).client, null, 'claude-code')
     await waitFor(() => expect(result.current.picks[0]?.note).toBe('Claude Code hasn’t started yet. These are the skills in your folders.'))
+    expect(listAgentCommands).toHaveBeenCalledWith({ threadId: 'th-composer', agentId: 'claude-code' })
+    expect(result.current.picks[0]?.picks.map((one) => one.name)).toEqual(['review'])
   })
 
   it('leaves the composer empty once Althar has it', async () => {

@@ -124,6 +124,8 @@ export interface Composer {
    * Each pick sent goes as that agent names it (`/name`, Codex's `$name`); given back, it is as it was written.
    */
   readonly picks: ReadonlyArray<PickSource>
+  /** The words with each pick in them as the agent names it, for what the screen sends itself (a new aside's first words). */
+  readonly saidAs: (words: string) => string
 }
 
 /**
@@ -139,12 +141,15 @@ export const useComposer = (
     readonly sendQueuedNow: (itemId: string, body: string, images?: Outgoing, unsent?: () => void) => void
     readonly handOver: (choice: Choice, body: string, images?: Outgoing) => Promise<boolean>
   },
-  about: { readonly threadId: string | null; readonly session: SessionSummary | null },
+  about: {
+    readonly threadId: string | null
+    readonly session: SessionSummary | null
+    /** The agent what is said next goes to, as the screen's picker says it: whether its session is on the thread or not. */
+    readonly agentId: string | null
+  },
 ): Composer => {
   const setDraft = useSetDraft(draft)
-  // The agent what is said next goes to: one picked to take over, else the lead, else the one it starts.
-  const to = lead.waiting ?? lead.leading ?? lead.picked
-  const picks = usePicks(about.threadId, to?.agentId ?? about.session?.agentId ?? null, about.session)
+  const picks = usePicks(about.threadId, about.agentId, about.session)
 
   const submit = (body: string, now: boolean, { receiver, deliver, taken, linesKept }: Sending) => {
     // Its picks as the agent names them; what goes back to the composer is as the person wrote it.
@@ -216,5 +221,5 @@ export const useComposer = (
     focusDraft(draft, put.start)
   }
 
-  return { submit, edit, sendQueuedNow, quote, picks: picks.sources }
+  return { submit, edit, sendQueuedNow, quote, picks: picks.sources, saidAs: picks.said }
 }

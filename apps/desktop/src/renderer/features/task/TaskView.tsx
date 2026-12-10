@@ -644,7 +644,22 @@ export function TaskView({
   const setsGoals = goalsSet(client)
   // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(model.snapshot?.session ?? null, model.choose)
-  const composing = useComposer(kept, images, who, model, { threadId, session: model.snapshot?.session ?? null })
+  // A stopped task picks up with its last lead, on its model, while that agent can lead (or before the agents are read); else the agent that last spoke; else the first; with every one signed out, none.
+  const lastLead = model.snapshot?.task.lead ?? null
+  const last = model.snapshot?.items.findLast((item) => item.agentId !== null)?.agentId
+  const resume = model.agents.find((agent) => agent.id === last) ?? model.agents[0]
+  const canLead = (agentId: string) => !model.agentsKnown || model.agents.some((agent) => agent.id === agentId)
+  const chosen: Choice | null =
+    who.picked ??
+    (lastLead !== null && canLead(lastLead.agentId)
+      ? { agentId: lastLead.agentId, model: lastLead.model, effort: null }
+      : resume === undefined
+        ? null
+        : { agentId: resume.id, model: null, effort: null })
+  // The agent what the person says goes to: one picked to take over, else the lead on it, else the one it would start.
+  const onThread = model.snapshot?.session ?? null
+  const receiving = who.waiting?.agentId ?? (onThread?.held ? onThread.agentId : undefined) ?? chosen?.agentId ?? null
+  const composing = useComposer(kept, images, who, model, { threadId, session: onThread, agentId: receiving })
   // Its thread, where words its lead said, selected, can be quoted into the composer.
   const said = useRef<HTMLElement>(null)
   // Where its code host is connected, opened beside its outputs once its branch is pushed.
@@ -1011,18 +1026,6 @@ export function TaskView({
   // The document open beside the thread, as the editor opens it: by its whole path inside the task's folder.
   const docSource = host.doc?.source ?? host.doc?.path
   const docInEditor = docSource === undefined ? null : editorPath(docSource, snapshot.task.worktree)
-  // A stopped task picks up with its last lead, on its model, while that agent can lead (or before the agents are read); else the agent that last spoke; else the first; with every one signed out, none.
-  const lastLead = snapshot.task.lead
-  const last = snapshot.items.findLast((item) => item.agentId !== null)?.agentId
-  const resume = model.agents.find((agent) => agent.id === last) ?? model.agents[0]
-  const canLead = (agentId: string) => !model.agentsKnown || model.agents.some((agent) => agent.id === agentId)
-  const chosen: Choice | null =
-    who.picked ??
-    (lastLead !== null && canLead(lastLead.agentId)
-      ? { agentId: lastLead.agentId, model: lastLead.model, effort: null }
-      : resume === undefined
-        ? null
-        : { agentId: resume.id, model: null, effort: null })
   // Its lead changed from its next turn, by the picker, the team dialog or a tool: the picker shows who leads it then, and so does the header.
   const pending: Choice | null = session === null || !session.held ? null : upcomingOn(session)
   // What the person just picked, shown until the runtime has it (or has refused it): at once, before anything is asked of the agent.
@@ -1030,8 +1033,7 @@ export function TaskView({
   const standIn = session?.held === true && waiting === null && moving === null && pending === null ? (session.standsIn ?? null) : null
   const choice = who.leading ?? chosen
 
-  // The agent what the person says goes to: one picked to take over, else the lead on it, else the one it would start; and whether it takes images.
-  const receiving = waiting?.agentId ?? (session?.held ? session.agentId : undefined) ?? chosen?.agentId ?? null
+  // The agent it goes to, and whether it takes images.
   const receiver = { name: agentName(receiving), takes: takesImages(models, receiving) }
   // With no lead working, what the person says starts the one picked, as its first turn; with another agent picked, that one takes over with it.
   const deliver = (body: string, now: boolean, outgoing?: Outgoing) => {
