@@ -27,9 +27,10 @@
   pointer-events: auto;
 }
 /* The open conversation's name: it opens the search. */
+/* as wide as its name, to a point, and narrower where the strip is: the strip may be only as wide as what it draws */
 .heading {
-  flex: none;
-  max-width: 70%;
+  flex: 0 1 auto;
+  max-width: 320px;
   display: inline-flex;
   align-items: center;
   gap: 8px;

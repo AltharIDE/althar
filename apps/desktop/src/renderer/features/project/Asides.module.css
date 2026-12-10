@@ -1,9 +1,12 @@
-/* The pill floats over the conversation's top edge, which scrolls under it (the talk column is its place). */
+/*
+ * The pill floats over the conversation's top edge, which scrolls under it (the talk column is its place). It is only as
+ * wide as what it draws, × and + beside it, so it never reaches over a page or document opened beside the thread.
+ */
 .bar {
   position: absolute;
   top: 0;
   left: 0;
-  right: 0;
+  max-width: 100%;
   z-index: 2;
 }
 
