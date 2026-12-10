@@ -57,6 +57,8 @@ export interface TrackStop {
   conflicts?: boolean
   /** Why its host refused to merge it, where it did. */
   refused?: string
+  /** Its branch parted from it, so no plain push goes up: what puts it right, pressed on its line. */
+  parted?: ReactNode
   /** Its files, by their paths in its repository. */
   files: readonly ChangedFile[]
   /** Its folder in the task's worktree, which a file's path there starts with; without it, a file's path is its path in it. */
@@ -96,6 +98,8 @@ export interface ChangeTrackText extends Pick<
   conflicts: (target: string) => string
   /** Its host refused it, and why, where it said. */
   refused: (why: string | undefined) => string
+  /** Its branch parted from it. */
+  parted: string
   /** Its files, all of them or one repository's: the choice, read out, and its first option. */
   filesOf: string
   all: string
@@ -126,6 +130,7 @@ export const changeTrackText: ChangeTrackText = {
   after: (name) => `Merges after ${name}`,
   conflicts: (target) => `Conflicts with ${target}`,
   refused: (why) => (why === undefined || why === '' ? 'Not merged' : `Not merged: ${why}`),
+  parted: 'Its branch has parted from it',
   filesOf: 'Files of',
   all: 'All',
 }
@@ -258,7 +263,8 @@ export function ChangeTrack({
 /** What stops it, where something does: its host refused it, it conflicts, or a check failed. */
 const stoppedOf = (stop: TrackStop) =>
   stop.standing === 'refused' ||
-  (stop.standing !== 'merged' && (stop.conflicts === true || (stop.checks ?? []).some((check) => check.state === CheckState.Failed)))
+  (stop.standing !== 'merged' &&
+    (stop.parted !== undefined || stop.conflicts === true || (stop.checks ?? []).some((check) => check.state === CheckState.Failed)))
 
 /** How its stop is drawn: filled once merged, red where it is stopped, dashed while a draft. */
 const nodeOf = (stop: TrackStop) =>
@@ -317,7 +323,7 @@ function Name({ stop, w }: { stop: TrackStop; w: ChangeTrackText }) {
 
 /** Its one line: what stops it first, else how its checks stand, opening to them; merged, how its checks went, where known. */
 function Line({ stop, before, target, w }: { stop: TrackStop; before: TrackStop | undefined; target: string; w: ChangeTrackText }) {
-  const said = (tone: string, mark: ReactNode, words: string, how?: string) => (
+  const said = (tone: string, mark: ReactNode, words: string, how?: ReactNode) => (
     <p className={cx(s.line, t.sentence, tone)}>
       <span className={s.mark}>{mark}</span>
       <span className={t.said}>
@@ -336,6 +342,7 @@ function Line({ stop, before, target, w }: { stop: TrackStop; before: TrackStop 
     case 'refused':
       return said(s.bad, <Icon name="close" size={12} />, w.refused(stop.refused))
     default:
+      if (stop.parted !== undefined) return said(s.bad, <Icon name="close" size={12} />, w.parted, stop.parted)
       if (stop.conflicts === true) return said(s.bad, <Icon name="close" size={12} />, w.conflicts(target))
       if (stop.checks === undefined) return null
       return <ChecksLine checks={stop.checks} went={stop.went} t={{ ...w, checks: w.checksOf(stop.name) }} />

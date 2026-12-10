@@ -7,14 +7,13 @@ import {
   ChangeSet,
   ChangeTrack,
   type ChangeReview,
-  Diverged,
   type PullRequest,
   type TrackStanding,
   type TrackStop,
   UsageCard,
   WhatItMade,
 } from '@althar/ui/outputs'
-import { Button, Menu, MenuItem, MergeButton, mergeButtonText, SplitButton } from '@althar/ui/primitives'
+import { Button, LinkButton, Menu, MenuItem, MergeButton, mergeButtonText, SplitButton } from '@althar/ui/primitives'
 import type { ReactNode } from 'react'
 
 import { type NameModel, useModelNames, useProviderNames } from '../../shared/models/modelNames'
@@ -132,11 +131,15 @@ export const text = {
   putOnLabel: 'Put it on a host',
   newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
   connectFor: (host: string) => `Connect ${host}…`,
-  /** A pull request in a sentence, and by name: in a task of several, whose. */
-  pullRequest: (change: ChangeSummary, several: boolean) =>
-    several ? `${nameOf(change.repository)}’s ${change.noun}` : `the ${change.noun}`,
-  named: (change: ChangeSummary) => `${change.short} ${change.prefix}${change.number}`,
+  /** A branch parted from its pull request: what puts it right, the lead merging what each has. */
+  askLead: 'Ask the lead to merge',
   diffKey: modKey('D'),
+}
+
+/** A pull request's needs with its branch parted from it: its push line crossed, as nothing on it goes up plainly. */
+const partedNeeds = (needs: NonNullable<ChangeSummary['needs']>): NonNullable<ChangeSummary['needs']> => {
+  const crossed = { kind: 'pushed', state: 'unmet', have: 0 } as const
+  return needs.some((need) => need.kind === 'pushed') ? needs.map((need) => (need.kind === 'pushed' ? crossed : need)) : [crossed, ...needs]
 }
 
 /**
@@ -217,7 +220,6 @@ export function Outputs({
   onPushBranch,
   onConnect,
   refused = null,
-  onReplace,
   onBringIn,
   putOnHost,
 }: {
@@ -288,8 +290,6 @@ export function Outputs({
   ship?: ShipModel
   /** The pull request a push was refused by for commits on it that aren't here, by its address. */
   refused?: string | null
-  /** Replaces a pull request's commits with the branch, up to the head shown, while it is still at `replaces`: confirmed on the card. */
-  onReplace: (head: string, replaces: string, url: string) => void
   /** Has the lead merge a pull request's commits into its branch, so a plain push works. */
   onBringIn: (url: string) => void
   onMarkReady: (url: string) => void
@@ -357,6 +357,13 @@ export function Outputs({
   const pushes = open.filter(
     (one) => one.state === 'open' && one.unpushed > 0 && one.localHead !== null && !parted.some((p) => p.change.url === one.url),
   )
+  // Parted, its one line on its card says so, with the one press that puts it right: the lead merging what each has.
+  const partedFrom = (one: ChangeSummary) =>
+    parted.some((p) => p.change.url === one.url) ? (
+      <LinkButton disabled={pending && acting !== doing.bringIn(one.url)} onClick={() => onBringIn(one.url)}>
+        {text.askLead}
+      </LinkButton>
+    ) : undefined
   const drafts = open.filter((one) => one.state === 'open' && one.draft)
   const openNew = !waitsForShip && shipping && (
     <Button key="new" variant="signal" {...pressed(doing.openChange)} onClick={onOpenChange}>
@@ -504,9 +511,15 @@ export function Outputs({
               prs={prs}
               {...(checked ? { checks: open.flatMap((one) => (one.checks?.list ?? []).map(checkOf)) } : {})}
               {...(first.checksWent === undefined ? {} : { went: first.checksWent })}
-              {...(first.state === 'open' && first.needs !== undefined && first.needs.length > 0
-                ? { needs: first.needs, ...(first.target === undefined || first.target === null ? {} : { target: first.target }) }
-                : {})}
+              {...(first.state !== 'open'
+                ? {}
+                : partedFrom(first) !== undefined
+                  ? { needs: partedNeeds(first.needs ?? []) }
+                  : first.needs !== undefined && first.needs.length > 0
+                    ? { needs: first.needs }
+                    : {})}
+              {...(first.state === 'open' && first.target != null ? { target: first.target } : {})}
+              {...(partedFrom(first) === undefined ? {} : { needActions: { pushed: partedFrom(first) } })}
               {...(review === undefined ? {} : { review })}
               {...(actions.length === 0 ? {} : { actions })}
               {...files}
@@ -563,6 +576,7 @@ export function Outputs({
         ...(one.checks == null ? {} : { checks: one.checks.list.map(checkOf) }),
         ...(one.checksWent === undefined ? {} : { went: one.checksWent }),
         ...(one.conflicts === true ? { conflicts: true } : {}),
+        ...(one.state !== 'open' || partedFrom(one) === undefined ? {} : { parted: partedFrom(one) }),
         ...(refusedAt === one.url && error !== null
           ? { refused: error }
           : backOf(one) !== null
@@ -874,24 +888,6 @@ export function Outputs({
   const side = (
     <>
       {change}
-      {parted.map(({ change: one, kind, local: ahead, onPullRequest }) => (
-        <Diverged
-          key={`parted-${one.url}`}
-          kind={kind}
-          local={ahead}
-          onPullRequest={onPullRequest}
-          pullRequest={text.pullRequest(one, several)}
-          named={text.named(one)}
-          // Only from the head the person saw it at: what anyone pushed since is never replaced.
-          {...(kind === 'rewritten' && one.head !== null && one.maintainerEdit !== true
-            ? { onReplace: () => onReplace(one.localHead ?? '', one.head ?? '', one.url) }
-            : {})}
-          onMerge={() => onBringIn(one.url)}
-          replacing={acting === doing.replace(one.url)}
-          merging={acting === doing.bringIn(one.url)}
-          locked={pending}
-        />
-      ))}
       {local}
       {done && <p className={s.quiet}>{text.mergedAll(task.merged, where)}</p>}
       {here}

@@ -6,7 +6,6 @@
 export * from './ChangeSet/ChangeSet'
 export * from './ChangeSet/ChangeTrack'
 export * from './ChangeSet/MergeNeeds'
-export * from './Diverged/Diverged'
 export * from './NoOutputs/NoOutputs'
 export * from './PostScreenshots/PostScreenshots'
 export * from './ShipButton/ShipButton'

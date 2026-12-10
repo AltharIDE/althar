@@ -107,7 +107,6 @@ export const WINDOW_ACTIONS = {
   routeShip: { tool: 'ship_task' },
   fixAfterMerge: { tool: 'answer_review_after_merge' },
   leaveAfterMerge: { tool: 'answer_review_after_merge' },
-  replace: { person: 'a force push, which can’t be undone: the person confirms what it replaces' },
   mergeNote: { tool: 'message_lead' },
   stopListening: { tool: 'stop_following' },
   // A review's draft and the issue cards.

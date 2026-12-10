@@ -538,8 +538,9 @@ describe('what a task changed, card by card', () => {
   it('names whose pull request parted from its branch, in a task of several', async () => {
     const changes = [pr('api', 1, { localHead: 'def456', diverged: { kind: 'moved', local: 0, onPullRequest: 2 } }), pr('web', 2)]
     const { onBringIn } = show(task({ changes }))
-    expect(await screen.findByText(/^Api’s pull request has 2 commits pushed from elsewhere/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in api’s pull request’s commits' }))
+    // On its own stop's line, the one press beside it: the other repository's says nothing of it.
+    expect(await screen.findAllByText('Its branch has parted from it')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     expect(onBringIn).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/1')
   })
 

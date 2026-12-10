@@ -2040,7 +2040,6 @@ export function TaskView({
                   ship={model}
                   onPush={(head, url) => void model.push(head, url)}
                   refused={model.refused}
-                  onReplace={(head, replaces, url) => void model.replace(head, replaces, url)}
                   // Bringing a pull request's commits in is the lead's: Althar fetches them, and the note says how to merge them.
                   // oxlint-disable-next-line althar/press-at-once -- What the note says is what the fetch found; the card is busy from the press.
                   onBringIn={(url) =>
