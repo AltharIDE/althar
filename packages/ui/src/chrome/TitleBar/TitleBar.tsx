@@ -29,8 +29,8 @@ export interface TitleBarProps {
   children: ReactNode
   /** At the right end. */
   end?: ReactNode
-  /** space: leave room for the system's lights. drawn: draw the window's own buttons. none: no room. */
-  lights?: 'space' | 'drawn' | 'none'
+  /** space: reserve the Mac's traffic lights. overlay: respect the system's overlay. drawn: draw the buttons. none: no buttons. */
+  lights?: 'space' | 'overlay' | 'drawn' | 'none'
   /** With lights="drawn": the window's own buttons, wired to the window; without it, inert placeholders. */
   window?: TitleBarWindow
   /** With lights="drawn": which buttons, whose manner, at which end. */
@@ -67,7 +67,10 @@ export function TitleBar({ children, end, lights = 'space', window, controls = d
   }
   const endButtons = buttons('end')
   return (
-    <header className={cx(s.bar, endButtons !== null && s[`end-${controls.look}`], className)} data-drag="">
+    <header
+      className={cx(s.bar, lights === 'overlay' && s.overlay, endButtons !== null && s[`end-${controls.look}`], className)}
+      data-drag=""
+    >
       {lights === 'space' || placeholder ? (
         <span className={cx(s.lights, placeholder && s.drawn)} aria-hidden="true">
           <i />

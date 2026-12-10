@@ -6,8 +6,8 @@ import { type Host, useServices } from '../../data/Services'
 
 /*
  * What a screen's bar needs of the window's own buttons, as the desktop the
- * window sits on has them (main/windows/desktop.ts, ADR-098): on macOS the system
- * draws its traffic lights and only their room is kept; where the window
+ * window sits on has them (main/windows/desktop.ts, ADR-098): on macOS and Windows
+ * the system draws its buttons and the bar keeps their room; where the window
  * manager draws the window's frame, or a tiling compositor has none, the bar
  * draws none; elsewhere it draws them in that desktop's manner, in its order
  * and at its end, wired to the host, and says maximize or restore by
@@ -15,7 +15,7 @@ import { type Host, useServices } from '../../data/Services'
  */
 
 export interface WindowChrome {
-  readonly lights: 'space' | 'drawn' | 'none'
+  readonly lights: 'space' | 'overlay' | 'drawn' | 'none'
   readonly window?: TitleBarWindow
   readonly controls?: WindowControls
 }
@@ -48,16 +48,14 @@ export const useDesktopChrome = (host: Pick<Host, 'chrome' | 'onChrome'>): Deskt
 }
 
 /**
- * The bar's buttons for what the desktop says. Where main said nothing (a page that wasn't handed it), Windows still has its
- * caption buttons and Linux the neutral ones, all three at the end.
+ * Reserve room for system buttons even when the desktop metadata is missing. On Linux, fall back to neutral drawn buttons.
  */
 export const controlsFor = (platform: string, chrome: DesktopChrome | undefined): Pick<WindowChrome, 'lights' | 'controls'> => {
   if (platform === 'darwin' || chrome?.kind === 'mac') return { lights: 'space' }
+  if (platform === 'win32' || chrome?.kind === 'overlay') return { lights: 'overlay' }
   if (chrome === undefined) {
     const end = ['minimize', 'maximize', 'close'] as const
-    return platform === 'win32'
-      ? { lights: 'drawn', controls: { look: 'windows', start: [], end } }
-      : { lights: 'drawn', controls: { look: 'gnome', tone: 'legacy', start: [], end } }
+    return { lights: 'drawn', controls: { look: 'gnome', tone: 'legacy', start: [], end } }
   }
   if (chrome.kind !== 'drawn' || chrome.look === undefined) return { lights: 'none' }
   return {

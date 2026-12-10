@@ -165,8 +165,12 @@ describe('the bar’s buttons, by what the desktop says', () => {
     expect(controlsFor('linux', chrome({ kind: 'bare', look: undefined }))).toEqual({ lights: 'none' })
   })
 
-  it('draws Windows’ or neutral ones where main said nothing', () => {
-    expect(controlsFor('win32', undefined)).toMatchObject({ lights: 'drawn', controls: { look: 'windows' } })
+  it('leaves room for Windows’ own caption buttons even without desktop metadata', () => {
+    expect(controlsFor('win32', chrome({ family: 'windows', kind: 'overlay', look: undefined }))).toEqual({ lights: 'overlay' })
+    expect(controlsFor('win32', undefined)).toEqual({ lights: 'overlay' })
+  })
+
+  it('draws neutral Linux buttons where main said nothing', () => {
     expect(controlsFor('linux', undefined)).toMatchObject({ lights: 'drawn', controls: { look: 'gnome', tone: 'legacy' } })
   })
 })

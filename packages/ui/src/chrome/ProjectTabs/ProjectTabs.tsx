@@ -176,8 +176,8 @@ export type ProjectTabsProps = RootProps<
     start?: ReactNode
     /** At the far end: what the screen under the tabs puts in the bar. */
     end?: ReactNode
-    /** space: leave room for the system's lights. drawn: draw the window's own buttons. none: no room. */
-    lights?: 'space' | 'drawn' | 'none'
+    /** space: reserve the Mac's traffic lights. overlay: respect the system's overlay. drawn: draw the buttons. none: no buttons. */
+    lights?: 'space' | 'overlay' | 'drawn' | 'none'
     /** The window's own buttons, where the system draws none (lights='drawn'). */
     onCloseWindow?: () => void
     onMinimize?: () => void
@@ -313,10 +313,14 @@ export function ProjectTabs({
     )
   const windowEnd = windowButtons('end')
   return (
-    <header className={cx(s.strip, windowEnd !== null && s[`end-${controls.look}`], className)} data-drag="" {...rest}>
+    <header
+      className={cx(s.strip, lights === 'overlay' && s.overlay, windowEnd !== null && s[`end-${controls.look}`], className)}
+      data-drag=""
+      {...rest}
+    >
       {lights === 'drawn'
         ? windowButtons('start')
-        : lights !== 'none' && (
+        : lights === 'space' && (
             <span className={s.lights} aria-hidden="true">
               <i />
               <i />
