@@ -65,7 +65,6 @@ describe('a task before its thread is read', () => {
       () => model().pushBranch(),
       () => model().accept([{ head: 'abc', url: change().url }]),
       () => model().push('abc'),
-      () => model().replace('abc', 'def', change().url),
       () => model().mergeNote(change().url),
       () => model().runProject(),
       () => model().abandon(),

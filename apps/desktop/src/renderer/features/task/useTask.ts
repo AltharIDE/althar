@@ -337,13 +337,6 @@ export interface TaskModel {
   ) => Promise<void>
   /** Pushes the task's branch to its pull request, up to the commit the person saw: the one at `url`, in a task of several. */
   readonly push: (head: string, url?: string) => Promise<void>
-  /**
-   * Replaces the commits on the task's pull request with its branch, up to
-   * the commit the person saw, once it was rewritten since it was pushed:
-   * a force push they confirmed, only while the pull request is still at
-   * `replaces`.
-   */
-  readonly replace: (head: string, replaces: string, url: string) => Promise<void>
   /** What to tell the lead so its branch takes the pull request's commits in by merging, fetched to it first; null where that failed, having said why. */
   readonly mergeNote: (url: string) => Promise<string | null>
   /** Stops listening to the task's pull request at this address. */
@@ -1082,12 +1075,6 @@ export const useTask = (threadId: string): TaskModel => {
           }
         },
         doing.push(url ?? ''),
-      ),
-    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    replace: (head, replaces, url) =>
-      act(
-        async () => (snapshot === null ? undefined : client.replacePullRequest({ taskId: snapshot.task.id, head, replaces, url })),
-        doing.replace(url),
       ),
     // oxlint-disable-next-line althar/press-at-once -- A read: what the note says is what the fetch finds; the card is busy from the press.
     mergeNote: async (url) => {

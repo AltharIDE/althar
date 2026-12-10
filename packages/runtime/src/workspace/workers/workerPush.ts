@@ -10,6 +10,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { GitFailed, NotHome } from '../../kit/errors/errors'
 import { committerIdentity } from '../../kit/git/commitIdentity'
 import { commitsOf, git, gitOutcome, gitSignInFor, gitWith, PUSHED, pushTo } from '../../kit/git/git'
+import { madeAgainOn, sameTree, sameWorkOn } from '../../kit/git/sameContent'
 import { RuntimeConfig } from '../../store/instance/config'
 import { touchCard } from '../../store/threads/cards'
 import { pushFailureOf } from '../../store/words/pushFailure'
@@ -145,39 +146,125 @@ const keptFiles = (worktree: string) =>
   })
 
 /**
+ * A task's branch made again as another, as the branch of its next pull request after one merged is (`rebranch`): what
+ * the home last took of its worker for the one is where the worker's later work goes on from on the other, as the home's
+ * new branch holds it, made again (`takenIn`). Nothing where it took nothing.
+ */
+export const carriedTo = (worktree: string, from: string, to: string) =>
+  Effect.gen(function* () {
+    const [took = null] = yield* commitsOf(worktree, [`${FROM_WORKER}${from}`])
+    if (took !== null && from !== to) yield* git(worktree, 'update-ref', `${FROM_WORKER}${to}`, took)
+  }).pipe(Effect.ignore)
+
+/**
+ * The worker's commits since what the home last took of it (`took`), made again on the home's branch, where that branch
+ * holds what it took on a history of its own, as a branch made again after a squash-merge (`carriedTo`) or credited does:
+ * the commit they make, `unchanged` where there are none, `refused` where one doesn't go on cleanly. Where nothing says
+ * what it took, only where the branch's files were the worker's at some commit, and its commits since make the worker's
+ * files exactly. Null where neither holds: the home's own work isn't the worker's.
+ */
+const madeAgainHere = (
+  worktree: string,
+  took: string | null,
+  at: string,
+  here: string,
+  tips: ReadonlyArray<string>,
+): Effect.Effect<string | null, GitFailed> =>
+  Effect.gen(function* () {
+    const on = (commit: string, tip: string) =>
+      Effect.map(gitOutcome(worktree, 'merge-base', '--is-ancestor', commit, tip), ({ code }) => code === 0)
+    if (took !== null && (yield* on(took, at)) && !(yield* on(took, here))) {
+      // Along its first parents: a merge it made there, of the default branch say, goes as what it brought.
+      const since = (yield* git(worktree, 'rev-list', '--reverse', '--first-parent', `${took}..${at}`))
+        .split('\n')
+        .filter((commit) => commit !== '')
+      const made = yield* madeAgainOn(worktree, here, since)
+      return made === null ? 'refused' : made === here ? 'unchanged' : made
+    }
+    const same = yield* sameWorkOn(worktree, here, at, tips)
+    if (same === null) return null
+    const made = yield* madeAgainOn(worktree, here, same.after)
+    if (made === null || !(yield* sameTree(worktree, made, at))) return null
+    return made === here ? 'unchanged' : made
+  })
+
+/**
  * The home's worktree moved to what its worker sent: its commits fetched from the bundle it sent (or there already), then
  * its branch and files set there. What the home's copy had of its own that the worker's didn't (commits only here, what is
  * staged here, and what its files have, tracked or not) is kept under `refs/althar/left/` first, never lost; where it can't
- * be kept, nothing moves. Nothing is published by it: the branch goes up from the home's copy, as a task's that works here
+ * be kept, nothing moves. Where the home's branch holds the worker's work already on a history of its own, as the branch
+ * for a pull request after a squash-merge holds it (`rebranch`), the branch stays on it and takes only the worker's commits
+ * since, made again there (`madeAgainHere`): never back onto the history it left. Where those don't go on cleanly, nothing
+ * moves, and it says so. Nothing is published by it: the branch goes up from the home's copy, as a task's that works here
  * does.
  */
 const takenIn = (folder: TaskFolder, sent: { readonly commit: string; readonly bundle: string | null }) =>
   Effect.gen(function* () {
     const into = `${FROM_WORKER}${folder.branch}`
+    // What the home last took of the worker for this branch, before this send moves it.
+    const [took = null] = yield* commitsOf(folder.worktree, [into])
     if (sent.bundle === null) yield* git(folder.worktree, 'update-ref', into, sent.commit)
     else
       yield* git(folder.worktree, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', sent.bundle, `+HEAD:${into}`).pipe(
         Effect.ensuring(cleanUp(dirname(sent.bundle), 'the bundle a worker sent')),
       )
-    const [at = null, here = null] = yield* commitsOf(folder.worktree, [into, 'HEAD'])
-    if (at !== sent.commit) return yield* new GitFailed({ args: ['fetch'], cwd: folder.worktree, stderr: 'what it sent wasn’t its head' })
-    if (here === at) return
-    const behind = here === null ? true : (yield* gitOutcome(folder.worktree, 'merge-base', '--is-ancestor', here, at)).code === 0
-    const kept = yield* keptFiles(folder.worktree).pipe(
-      Effect.mapError(
-        (failed) =>
-          new GitFailed({
-            args: failed.args,
-            cwd: failed.cwd,
-            stderr: failed.stderr,
-            reason: `what this computer’s copy has that isn’t committed couldn’t be kept, so it wasn’t moved (${failed.stderr.trim() || 'git failed'}).`,
-          }),
+    // What the home took counts as taken once its branch has moved to it: where anything after the fetch fails, the send is
+    // taken in again next time from where the home was, and what it sent is kept by its own ref meanwhile.
+    yield* Effect.gen(function* () {
+      const [at = null, here = null, ...tips] = yield* commitsOf(folder.worktree, [
+        into,
+        'HEAD',
+        `refs/heads/${folder.base}`,
+        `refs/remotes/origin/${folder.base}`,
+      ])
+      if (at !== sent.commit) return yield* new GitFailed({ args: ['fetch'], cwd: folder.worktree, stderr: 'what it sent wasn’t its head' })
+      if (here === at) return
+      let to = at
+      let behind = here === null ? true : (yield* gitOutcome(folder.worktree, 'merge-base', '--is-ancestor', here, at)).code === 0
+      if (!behind && here !== null) {
+        const made = yield* madeAgainHere(
+          folder.worktree,
+          took,
+          at,
+          here,
+          tips.filter((tip) => tip !== null),
+        )
+        if (made === 'unchanged') return
+        if (made === 'refused')
+          return yield* new GitFailed({
+            args: ['merge-tree'],
+            cwd: folder.worktree,
+            stderr: 'conflict',
+            reason: 'its newer commits don’t go cleanly onto the branch here, so the branch stayed where it was.',
+          })
+        if (made !== null) {
+          to = made
+          behind = true
+        }
+      }
+      const kept = yield* keptFiles(folder.worktree).pipe(
+        Effect.mapError(
+          (failed) =>
+            new GitFailed({
+              args: failed.args,
+              cwd: failed.cwd,
+              stderr: failed.stderr,
+              reason: `what this computer’s copy has that isn’t committed couldn’t be kept, so it wasn’t moved (${failed.stderr.trim() || 'git failed'}).`,
+            }),
+        ),
+      )
+      if (kept.staged !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/staged`, kept.staged)
+      if (kept.files !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/files`, kept.files)
+      if (!behind && here !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/commits`, here)
+      yield* git(folder.worktree, 'reset', '--hard', '--quiet', to)
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.gen(function* () {
+          yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/sent`, sent.commit)
+          yield* git(folder.worktree, 'update-ref', ...(took === null ? ['-d', into] : [into, took]))
+        }).pipe(Effect.ignore),
       ),
     )
-    if (kept.staged !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/staged`, kept.staged)
-    if (kept.files !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/files`, kept.files)
-    if (!behind && here !== null) yield* git(folder.worktree, 'update-ref', `${LEFT_HERE}${folder.branch}/commits`, here)
-    yield* git(folder.worktree, 'reset', '--hard', '--quiet', at)
   })
 
 /** One send of a task's work home at a time: two would fetch and move the same worktree at once. */
