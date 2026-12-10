@@ -20147,6 +20147,34 @@
       "required": ["id", "body", "createdAt", "keptBy"],
       "type": "object"
     },
+    "ProjectPulse": {
+      "additionalProperties": true,
+      "properties": {
+        "days": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "merged": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": ["day", "merged"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "required": ["since", "days"],
+      "type": "object"
+    },
     "ProjectRepository": {
       "additionalProperties": true,
       "properties": {
@@ -33728,6 +33756,28 @@
           "$ref": "#/$defs/ProjectNote"
         },
         "type": "array"
+      }
+    },
+    "GetProjectPulse": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": ["projectId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/ProjectPulse"
       }
     },
     "GetProjectRules": {
