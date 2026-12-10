@@ -1,4 +1,4 @@
-/* PROTOTYPE (heroLab): the shared first screen: the words on one row, the facts over a hairline, the live window standing in Aurora's light. */
+/* PROTOTYPE (heroLab): the shared first screen: the words on one row, the live window standing in Aurora's light, the facts at the foot over a hairline. */
 
 .hero {
   position: relative;
@@ -37,12 +37,20 @@
   font-weight: 400;
   letter-spacing: -0.01em;
 }
-.side { display: flex; flex-direction: column; gap: 22px; }
+.side { display: flex; flex-direction: column; gap: 26px; }
 .line { max-width: 430px; font-size: 17px; line-height: 1.55; letter-spacing: -0.01em; color: var(--t-2); }
 
-/* Where it runs and how to install it, under a hairline, as the plate's foot had them: a label column, the values lined up after it. */
-.facts { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid rgba(20, 20, 23, 0.1); }
-.fact { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; min-height: 28px; font-size: 14px; color: var(--t-2); }
+/* The hero's foot: where it runs and how to install it, on one row over a hairline, as the plate's foot had them; each a label, its value after it. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 40px;
+  margin-top: 48px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(20, 20, 23, 0.1);
+}
+.fact { display: flex; align-items: center; gap: 18px; min-height: 28px; font-size: 14px; color: var(--t-2); }
 .value { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .label { font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
 .system { display: flex; align-items: center; gap: 6px; }
@@ -96,7 +104,9 @@
   .kicker { margin-bottom: 12px; font-size: 14px; }
   .title { font-size: clamp(36px, 10.6vw, 46px); }
   .line { font-size: 16px; }
-  .fact { grid-template-columns: 72px minmax(0, 1fr); font-size: 13px; }
+  /* On a phone the facts stand one under another, their values lined up after a label column. */
+  .facts { flex-direction: column; gap: 8px; margin-top: 32px; padding-top: 16px; }
+  .fact { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 0; font-size: 13px; }
   .value { flex-wrap: wrap; gap: 6px 12px; }
   .fact code { font-size: min(12.5px, calc((100vw - 150px) / 25)); }
   .desk, .desk[data-on-light] { margin: 0 calc(-1 * var(--gut)); padding: 24px 14px 48px; border-radius: 0; }

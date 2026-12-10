@@ -12,9 +12,10 @@ import { Title } from './Title'
 /*
  * PROTOTYPE (heroLab): the first screen the three variants share, as picked
  * from the first round. C's layout: the headline on the left, the line and
- * the buttons on the right, their feet on one line. Then B's facts over a
- * hairline, where it runs and how to install it. Then A's live app, the
- * window standing in Aurora, the light the app opens in. Each variant gives
+ * the buttons on the right, their feet on one line, and nothing else there.
+ * Then A's live app, the window standing in Aurora, the light the app opens
+ * in. At the foot, B's facts over a hairline, where it runs and how to
+ * install it. Each variant gives
  * what differs: what is over the headline, the line, what shows in the
  * window, and how you choose it (under the window, or on its light).
  */
@@ -59,33 +60,6 @@ export function Stage({
           <div className={s.side}>
             <p className={s.line}>{line}</p>
             <Actions />
-            {/* B's facts, kept to this column so the window starts higher: where it runs, more where a variant has it, how to install. */}
-            <div className={s.facts}>
-              <p className={s.fact}>
-                <span className={s.label}>Runs on</span>
-                <span className={s.value}>
-                  {SYSTEMS.map((x) => (
-                    <span key={x.id} className={s.system}>
-                      <OsMark id={x.id} size={14} />
-                      {x.name}
-                    </span>
-                  ))}
-                </span>
-              </p>
-              {facts}
-              <div className={s.fact}>
-                <span className={s.label}>Install</span>
-                <span className={s.value}>
-                  <code>
-                    <span aria-hidden="true">$ </span>
-                    {INSTALL.brew}
-                  </code>
-                  <span className="ch-root">
-                    <CopyButton value={INSTALL.brew} ghost />
-                  </span>
-                </span>
-              </div>
-            </div>
           </div>
         </div>
         <div className={s.desk} style={{ backgroundImage: `url(${light})` }} data-on-light={onLight ? '' : undefined}>
@@ -95,6 +69,33 @@ export function Stage({
           {onLight}
         </div>
         {under}
+        {/* B's facts, at the hero's foot on one row, out of the way of the words and the buttons: where it runs, more where a variant has it, how to install. */}
+        <div className={s.facts}>
+          <p className={s.fact}>
+            <span className={s.label}>Runs on</span>
+            <span className={s.value}>
+              {SYSTEMS.map((x) => (
+                <span key={x.id} className={s.system}>
+                  <OsMark id={x.id} size={14} />
+                  {x.name}
+                </span>
+              ))}
+            </span>
+          </p>
+          {facts}
+          <div className={s.fact}>
+            <span className={s.label}>Install</span>
+            <span className={s.value}>
+              <code>
+                <span aria-hidden="true">$ </span>
+                {INSTALL.brew}
+              </code>
+              <span className="ch-root">
+                <CopyButton value={INSTALL.brew} ghost />
+              </span>
+            </span>
+          </div>
+        </div>
       </div>
     </header>
   )
