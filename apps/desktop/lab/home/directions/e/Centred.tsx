@@ -8,7 +8,7 @@ import type { HomeProps } from '@althar/ui/screens'
 import { MINUTE, useNow } from '../../../../src/renderer/shared/words/time'
 import { chatStore, KEEP_DAYS, useChats } from '../chats/engine'
 import { ChatComposer, ChatList, ChatMoves, ChatPane, Frame, movedWords, Needs } from '../Frame'
-import { Above, type AboveKind, NONE, useExample } from './Above'
+import { Above, type AboveKind } from './Above'
 import s from './Centred.module.css'
 
 /*
@@ -17,9 +17,11 @@ import s from './Centred.module.css'
  * week, or a project, where it starts there instead. The chats stay beside the projects, as A's.
  */
 
+/** No project: a chat on This Mac. */
+const NONE = 'none'
+
 export function Centred({ props, above = 'none' }: { props: HomeProps; above?: AboveKind }) {
   useChats()
-  const example = useExample(above === 'examples')
   const now = useNow(true, MINUTE)
   const [open, setOpen] = useState<string | null>(null)
   const [moved, setMoved] = useState<string | null>(null)
@@ -28,10 +30,6 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
   const chat = open === null ? undefined : chatStore.get(open)
   const projects = props.projects.map((one) => one.project)
   const picked = props.projects.find((one) => one.project.seed === where)
-  const places = projects.map((project) => ({
-    project,
-    working: props.running.filter((run) => run.project.seed === project.seed).length,
-  }))
 
   /** Asks: on This Mac, a chat that opens; in a project, a task there, said so at the side. */
   const ask = (text: string) => {
@@ -78,29 +76,20 @@ export function Centred({ props, above = 'none' }: { props: HomeProps; above?: A
   return (
     <Frame props={props} side={side}>
       <div className={s.fill}>
-        {above !== 'horizon' && (
+        {/* Glow's mark is the light: none at the foot. */}
+        {above !== 'glow' && (
           <div className={s.lights} aria-hidden="true">
             <Light height={0.7} />
           </div>
         )}
         <div className={s.page}>
           <div className={s.middle}>
-            <Above
-              kind={above}
-              example={example}
-              working={props.running.length}
-              places={places}
-              where={where}
-              onWhere={setWhere}
-              onAsk={ask}
-            />
+            <Above kind={above} />
             <div className={s.box}>
               <ChatComposer
                 className={s.composer}
                 placeholder={picked === undefined ? 'Ask anything' : `Ask anything in ${picked.project.name}`}
-                {...(picked === undefined
-                  ? { suggestion: above === 'examples' ? example.ask : 'Look around this Mac and see what space we can free up' }
-                  : {})}
+                {...(picked === undefined ? { suggestion: 'Look around this Mac and see what space we can free up' } : {})}
                 where={<WherePick projects={projects} value={where} onChange={setWhere} />}
                 onSend={ask}
               />

@@ -88,22 +88,6 @@ export function Needs({ needs, title = 'Needs you' }: { needs: readonly HomeNeed
   )
 }
 
-/** A section's heading, as the directions title what they add. */
-export function Section({ title, children, end, className }: { title: string; children: ReactNode; end?: ReactNode; className?: string }) {
-  const id = useId()
-  return (
-    <section aria-labelledby={id} className={className ?? s.block}>
-      <div className={s.sectionRow}>
-        <Heading level={2} id={id} className={s.section}>
-          {title}
-        </Heading>
-        {end}
-      </div>
-      {children}
-    </section>
-  )
-}
-
 const OPUS: ModelInfo = {
   id: 'claude-opus-5-5',
   name: 'Claude Opus 5.5',
@@ -266,69 +250,6 @@ export function ChatRow({ chat, current, onOpen, now }: { chat: Chat; current?: 
 
 /** Where a chat that became a task went, said once. */
 export const movedWords = (title: string, project: string) => `“${title}” is a task in ${project} now.`
-
-const DAY_MS = 86_400_000
-
-/** The day a chat clears itself: a week after its last word. */
-export const clearsOn = (chat: Chat) =>
-  new Date(new Date(chat.latestAt).getTime() + KEEP_DAYS * DAY_MS).toLocaleDateString('en-GB', { weekday: 'long' })
-
-/** What its agent last said, as one plain line: no marks, no table. */
-export const previewOf = (chat: Chat): string | undefined => {
-  for (let i = chat.items.length - 1; i >= 0; i -= 1) {
-    const item = chat.items[i]!
-    if (item.kind !== 'agent_message') continue
-    const lines = item.content.text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line !== '' && !line.startsWith('|'))
-    const line = lines.at(-1)
-    if (line !== undefined) return line.replace(/\*\*|`|\*/g, '')
-  }
-  return undefined
-}
-
-/** Over an open chat: the way back home, its title, and the day it clears. */
-export function ChatHead({ chat, onBack, end }: { chat: Chat; onBack: () => void; end?: ReactNode }) {
-  return (
-    <header className={s.head}>
-      <button type="button" className={s.back} onClick={onBack}>
-        <Icon name="chevronL" size={14} />
-        Home
-      </button>
-      <span className={s.headRule} aria-hidden="true" />
-      <Heading level={1} className={s.headTitle}>
-        {chat.title}
-      </Heading>
-      <span className={s.headClears}>Clears {clearsOn(chat)}</span>
-      {end !== undefined && <span className={s.headEnd}>{end}</span>}
-    </header>
-  )
-}
-
-/** A chat open over the whole middle: its head, the conversation, and over its composer Make it a task and Clear. */
-export function OpenChat({
-  chat,
-  projects,
-  onBack,
-  onMoved,
-  onClear,
-}: {
-  chat: Chat
-  projects: readonly ProjectRef[]
-  onBack: () => void
-  onMoved: (project: ProjectRef) => void
-  onClear: () => void
-}) {
-  return (
-    <div className={s.fill}>
-      <ChatHead chat={chat} onBack={onBack} />
-      <div className={s.fillPane}>
-        <ChatPane threadId={chat.threadId} onBack={onBack} bar={<ChatMoves projects={projects} onTask={onMoved} onClear={onClear} />} />
-      </div>
-    </div>
-  )
-}
 
 /** This Mac's chats, under the projects: the latest first, New chat, and where one made a task went. */
 export function ChatList({

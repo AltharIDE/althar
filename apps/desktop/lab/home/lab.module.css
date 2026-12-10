@@ -55,7 +55,7 @@
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 26px;
   padding: 0 10px;
   border-radius: 7px;
@@ -85,7 +85,7 @@
   flex: none;
   width: 1px;
   height: 16px;
-  margin: 0 6px;
+  margin: 0 4px;
   background: var(--line-2);
 }
 
@@ -100,11 +100,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 0 8px 0 6px;
+  padding: 0 4px;
   color: var(--t-3);
 }
 .choice button {
-  padding: 0 8px;
+  padding: 0 6px;
 }
 
 /* an item with a direction picked: a dot after its name */
@@ -115,7 +115,7 @@
   background: var(--signal);
 }
 .bar > .choice:first-child button {
-  padding: 0 8px;
+  padding: 0 6px;
 }
 
 /* macOS's lights, where the system draws them: 12px, 8px apart, from 16px in (trafficLightPosition) */

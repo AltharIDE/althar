@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * What the lab's bar picks, kept across reloads; the address picks it on load, for a screenshot
- * (`?d=b&quiet=1&dark=1`). 0 is today's home; A the baseline, a chat on no project; E the next step from A;
- * B–D three takes on A, each with an idea of its own.
+ * (`?d=u&quiet=1&dark=1`). 0 is today's home; A the baseline, a chat on no project; E the next step from A, F a
+ * greeting over it; U and G–I the mark drawn over it, Y and J–L the mark as a window onto the light.
  */
 
 export interface Direction {
@@ -12,7 +12,7 @@ export interface Direction {
   readonly key: string
   readonly name: string
   /** Which round it is in. */
-  readonly round: 'today' | 'base' | 'takes' | 'next'
+  readonly round: 'today' | 'base' | 'next' | 'drawn' | 'window'
 }
 
 export const DIRECTIONS = [
@@ -20,26 +20,14 @@ export const DIRECTIONS = [
   { id: 'a', key: 'A', name: 'Ask', round: 'base' },
   { id: 'e', key: 'E', name: 'Centred', round: 'next' },
   { id: 'f', key: 'F', name: 'Greeting', round: 'next' },
-  { id: 'g', key: 'G', name: 'Mark', round: 'next' },
-  { id: 'h', key: 'H', name: 'Printed', round: 'next' },
-  { id: 'i', key: 'I', name: 'Hello', round: 'next' },
-  { id: 'j', key: 'J', name: 'Ask to', round: 'next' },
-  { id: 'k', key: 'K', name: 'Pulse', round: 'next' },
-  { id: 'l', key: 'L', name: 'Where to', round: 'next' },
-  { id: 'm', key: 'M', name: 'Starters', round: 'next' },
-  { id: 'o', key: 'O', name: 'Sentence', round: 'next' },
-  { id: 'p', key: 'P', name: 'Printed words', round: 'next' },
-  { id: 'r', key: 'R', name: 'Ripple', round: 'next' },
-  { id: 's', key: 'S', name: 'Horizon', round: 'next' },
-  { id: 'u', key: 'U', name: 'Drafted', round: 'next' },
-  { id: 'v', key: 'V', name: 'Prism', round: 'next' },
-  { id: 'w', key: 'W', name: 'Contours', round: 'next' },
-  { id: 'x', key: 'X', name: 'Pressed', round: 'next' },
-  { id: 'y', key: 'Y', name: 'Window', round: 'next' },
-  { id: 'z', key: 'Z', name: 'Facets', round: 'next' },
-  { id: 'b', key: 'B', name: 'Noticed', round: 'takes' },
-  { id: 'c', key: 'C', name: 'Say it', round: 'takes' },
-  { id: 'd', key: 'D', name: 'Answers', round: 'takes' },
+  { id: 'u', key: 'U', name: 'Drafted', round: 'drawn' },
+  { id: 'g', key: 'G', name: 'Sheet', round: 'drawn' },
+  { id: 'h', key: 'H', name: 'Pencil', round: 'drawn' },
+  { id: 'i', key: 'I', name: 'Blueprint', round: 'drawn' },
+  { id: 'y', key: 'Y', name: 'Window', round: 'window' },
+  { id: 'j', key: 'J', name: 'Paper', round: 'window' },
+  { id: 'k', key: 'K', name: 'Screen', round: 'window' },
+  { id: 'l', key: 'L', name: 'Glow', round: 'window' },
 ] as const satisfies ReadonlyArray<Omit<Direction, 'id'> & { id: string }>
 
 export type DirectionId = (typeof DIRECTIONS)[number]['id']

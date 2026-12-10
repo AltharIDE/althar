@@ -3,19 +3,24 @@ import { Light, LOGO_BORE, LOGO_SECTION } from '@althar/ui/foundations'
 import s from './BigMark.module.css'
 
 /*
- * Althar's mark, large, taken six ways from what it is: the section through an architect's triangular scale ruler,
- * bored through, a point of cobalt in the bore.
+ * Althar's mark, large, taken two ways from what it is (the section through an architect's triangular scale
+ * ruler, bored through, a point of cobalt in the bore), each in four takes.
  *
- * - Drafted: drawn as an architect would, the construction under it (the triangle it's cut from, its hollows' arcs,
- *   the medians, the bore's centre) and its dimensions, then inked.
- * - Prism: the ruler itself, its length going back from the section, a scale graduated along its face.
- * - Contours: the section's outline going out from it, as contours do.
- * - Pressed: pressed into a card of paper, the point an enamel inlay.
- * - Window: the section as a window onto Althar's light, rising inside it.
- * - Facets: the section seen as a pyramid from above, its three faces lit from the upper left as the light goes round.
+ * Drawn, as an architect would: the construction under it (the triangle it's cut from, its hollows' arcs, the
+ * medians, the bore's centre) and its dimensions, then the ink.
+ * - Drafted: on the page, the construction dashed.
+ * - Sheet: on a drawing sheet, its zones round the edge and a title block in the corner, dated today.
+ * - Pencil: on squared paper, the construction in cobalt pencil, overshooting as a hand's does, then inked over.
+ * - Blueprint: white lines on a cobalt card.
+ *
+ * A window onto Althar's light, rising inside the section.
+ * - Window: the section in ink, the light at its foot.
+ * - Paper: the section in the page's own paper, a hairline round it.
+ * - Screen: the light seen through a screen of dots in the section's shape.
+ * - Glow: larger, its light spilling out round it and its point blooming, with no light at the page's foot.
  */
 
-export type BigMarkKind = 'drafted' | 'prism' | 'contours' | 'pressed' | 'window' | 'facets'
+export type BigMarkKind = 'drafted' | 'sheet' | 'pencil' | 'blueprint' | 'window' | 'paper' | 'screen' | 'glow'
 
 interface Point {
   readonly x: number
@@ -41,10 +46,7 @@ const APEX: ReadonlyArray<Point> = [
 ]
 
 const at = (p: Point) => `${p.x.toFixed(3)} ${p.y.toFixed(3)}`
-const plus = (p: Point, d: Point): Point => ({ x: p.x + d.x, y: p.y + d.y })
 const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
-/** A face, hollowed, as the mark draws it: the way round the section, or back against it. */
-const arc = (to: Point, back = false) => `A${R} ${R} 0 0 ${back ? 1 : 0} ${at(to)}`
 
 /** The middle of the circle that hollows the face from `from` to `to`: beyond it, away from the bore. */
 const hollowOf = (from: Point, to: Point): Point => {
@@ -58,62 +60,95 @@ const hollowOf = (from: Point, to: Point): Point => {
   return { x: middle.x + normal.x * off, y: middle.y + normal.y * off }
 }
 
-/** The point in the bore, as the mark draws it. */
-const Dot = ({ r = 0.8 }: { r?: number }) => <circle className={s.point} cx={BORE.x} cy={BORE.y} r={r} />
+const FACES: ReadonlyArray<readonly [Point, Point]> = [
+  [C[0]!, C[1]!],
+  [C[2]!, C[3]!],
+  [C[4]!, C[5]!],
+]
+
+/** A hollow's circle, from `from` to `to` on it, carried a little past both. */
+const reach = (from: Point, to: Point, spread: number) => {
+  const centre = hollowOf(from, to)
+  const a = Math.atan2(from.y - centre.y, from.x - centre.x)
+  const b = Math.atan2(to.y - centre.y, to.x - centre.x)
+  const out = b > a ? spread : -spread
+  const start = { x: centre.x + R * Math.cos(a - out), y: centre.y + R * Math.sin(a - out) }
+  const end = { x: centre.x + R * Math.cos(b + out), y: centre.y + R * Math.sin(b + out) }
+  return `M${at(start)}A${R} ${R} 0 0 ${b > a ? 1 : 0} ${at(end)}`
+}
+
+/** A straight line from `a` to `b`, carried `before` past `a` and `after` past `b`, as a hand overshoots. */
+const past = (a: Point, b: Point, before: number, after: number) => {
+  const length = Math.hypot(b.x - a.x, b.y - a.y)
+  const d = { x: (b.x - a.x) / length, y: (b.y - a.y) / length }
+  return `M${at({ x: a.x - d.x * before, y: a.y - d.y * before })}L${at({ x: b.x + d.x * after, y: b.y + d.y * after })}`
+}
 
 export function BigMark({ kind }: { kind: BigMarkKind }) {
   switch (kind) {
     case 'drafted':
-      return <Drafted />
-    case 'prism':
-      return <Prism />
-    case 'contours':
-      return <Contours />
-    case 'pressed':
-      return <Pressed />
-    case 'window':
-      return <Window />
-    case 'facets':
-      return <Facets />
+      return <Drawing look="drafted" />
+    case 'sheet':
+      return <Sheet />
+    case 'pencil':
+      return (
+        <div className={s.squared}>
+          <Drawing look="pencil" />
+        </div>
+      )
+    case 'blueprint':
+      return (
+        <div className={s.blueprintCard}>
+          <Drawing look="blueprint" />
+          <span className={s.blueprintNote}>Section A–A · 1:1</span>
+        </div>
+      )
+    default:
+      return <Window look={kind} />
   }
 }
 
+type Look = 'drafted' | 'pencil' | 'blueprint'
+const LOOK: Record<Look, string | undefined> = { drafted: s.drafted, pencil: s.pencil, blueprint: s.blueprint }
+
 /** Drawn as an architect would: the construction, the dimensions, then the ink. */
-function Drafted() {
-  const hollows = [
-    [C[0]!, C[1]!],
-    [C[2]!, C[3]!],
-    [C[4]!, C[5]!],
-  ].map(([from, to]) => hollowOf(from!, to!))
-  // Each hollow's circle, a little past the face on both sides.
-  const reach = (centre: Point, from: Point, to: Point) => {
-    const a = Math.atan2(from.y - centre.y, from.x - centre.x)
-    const b = Math.atan2(to.y - centre.y, to.x - centre.x)
-    const spread = 0.24
-    const start = { x: centre.x + R * Math.cos(a + (b > a ? -spread : spread)), y: centre.y + R * Math.sin(a + (b > a ? -spread : spread)) }
-    const end = { x: centre.x + R * Math.cos(b + (b > a ? spread : -spread)), y: centre.y + R * Math.sin(b + (b > a ? spread : -spread)) }
-    return `M${at(start)}A${R} ${R} 0 0 ${b > a ? 1 : 0} ${at(end)}`
-  }
-  const faces: ReadonlyArray<[Point, Point]> = [
-    [C[0]!, C[1]!],
-    [C[2]!, C[3]!],
-    [C[4]!, C[5]!],
-  ]
+function Drawing({ look, className }: { look: Look; className?: string }) {
+  const pencil = look === 'pencil'
+  // In pencil each line is drawn along its length; otherwise the construction is dashed, the medians and bore fine.
+  const line = pencil ? s.pencilLine : s.dashed
+  const fine = pencil ? s.pencilLine : s.thin
+  const drawn = pencil ? { pathLength: 1 } : {}
+  const triangle = pencil
+    ? APEX.map((from, i) => past(from, APEX[(i + 1) % 3]!, 1.1, 1.4)).join('')
+    : `M${at(APEX[0]!)}L${at(APEX[1]!)}L${at(APEX[2]!)}Z`
   return (
-    <svg className={s.drafted} viewBox="-7 0 38 24.5" aria-hidden="true">
+    <svg className={`${s.drawing} ${LOOK[look] ?? ''} ${className ?? ''}`} viewBox="-7 0 38 24.5" aria-hidden="true">
       <g className={s.construction}>
-        <path className={s.dashed} style={{ animationDelay: '0ms' }} d={`M${at(APEX[0]!)}L${at(APEX[1]!)}L${at(APEX[2]!)}Z`} />
-        {faces.map(([from, to], i) => (
-          <path key={i} className={s.dashed} style={{ animationDelay: `${120 + i * 90}ms` }} d={reach(hollows[i]!, from, to)} />
+        <path className={line} style={{ animationDelay: '0ms' }} d={triangle} {...drawn} />
+        {FACES.map(([from, to], i) => (
+          <path
+            key={i}
+            className={line}
+            style={{ animationDelay: `${120 + i * 90}ms` }}
+            d={reach(from, to, pencil ? 0.3 : 0.24)}
+            {...drawn}
+          />
         ))}
         {APEX.map((tip, i) => (
-          <path key={i} className={s.thin} style={{ animationDelay: `${380 + i * 60}ms` }} d={`M${at(BORE)}L${at(tip)}`} />
+          <path
+            key={i}
+            className={fine}
+            style={{ animationDelay: `${380 + i * 60}ms` }}
+            d={pencil ? past(BORE, tip, 0, 1.2) : `M${at(BORE)}L${at(tip)}`}
+            {...drawn}
+          />
         ))}
-        <circle className={s.thin} style={{ animationDelay: '560ms' }} cx={BORE.x} cy={BORE.y} r={1.8} />
+        <circle className={fine} style={{ animationDelay: '560ms' }} cx={BORE.x} cy={BORE.y} r={1.8} {...drawn} />
         <path
-          className={s.thin}
+          className={fine}
           style={{ animationDelay: '600ms' }}
           d={`M${BORE.x - 3} ${BORE.y}H${BORE.x + 3}M${BORE.x} ${BORE.y - 3}V${BORE.y + 3}`}
+          {...drawn}
         />
         {/* The width, under it */}
         <g className={s.dimension} style={{ animationDelay: '680ms' }}>
@@ -146,128 +181,91 @@ function Drafted() {
   )
 }
 
-/** The ruler itself: the section in front, its length going back, a scale along its face. */
-function Prism() {
-  const d: Point = { x: 15, y: -7.6 }
-  const back = C.map((corner) => plus(corner, d))
-  // The face that shows, hollowed: front edge, along, back edge, along again.
-  const face = `M${at(C[0]!)}${arc(C[1]!)}L${at(back[1]!)}${arc(back[0]!, true)}Z`
-  const top = `M${at(C[5]!)}L${at(C[0]!)}L${at(back[0]!)}L${at(back[5]!)}Z`
-  const tip = `M${at(C[1]!)}L${at(C[2]!)}L${at(back[2]!)}L${at(back[1]!)}Z`
-  // Graduations along the face's upper edge, toward its lower one: every tenth long, every fifth longer than the rest.
-  const across = { x: C[1]!.x - C[0]!.x, y: C[1]!.y - C[0]!.y }
-  const span = Math.hypot(across.x, across.y)
-  const unit = { x: across.x / span, y: across.y / span }
-  const ticks = Array.from({ length: 41 }, (_, i) => {
-    const from = plus(C[0]!, { x: (d.x * (i + 2)) / 44, y: (d.y * (i + 2)) / 44 })
-    const long = i % 10 === 0 ? 2.3 : i % 5 === 0 ? 1.5 : 0.9
-    return `M${at(from)}L${at(plus(from, { x: unit.x * long, y: unit.y * long }))}`
-  }).join('')
-  const angle = (Math.atan2(d.y, d.x) * 180) / Math.PI
-  const label = plus(C[1]!, { x: d.x * 0.08 - unit.x * 1.4, y: d.y * 0.08 - unit.y * 1.4 })
-  return (
-    <svg className={s.prism} viewBox="2.5 -4 34 25" aria-hidden="true">
-      <path className={s.prismTop} d={top} />
-      <path className={s.prismTip} d={tip} />
-      <path className={s.prismFace} d={face} />
-      <path className={s.ticks} d={ticks} />
-      <text className={s.scale} transform={`translate(${at(label)}) rotate(${angle.toFixed(2)})`}>
-        1:100
-      </text>
-      <path className={s.ink} d={LOGO_SECTION + LOGO_BORE} fillRule="evenodd" />
-      <Dot />
-    </svg>
-  )
-}
+const ZONES = { across: ['A', 'B', 'C', 'D'], down: ['1', '2'] } as const
 
-/** The section's outline going out from it, as contours do. */
-function Contours() {
-  const rings = 7
+/** Drafted on a drawing sheet: its zones round the edge, a title block in the corner, dated today. */
+function Sheet() {
+  const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
   return (
-    <svg className={s.contours} viewBox="-22 -4 68 34" aria-hidden="true">
-      {Array.from({ length: rings }, (_, i) => (
-        <g key={i} className={s.contour} style={{ animationDelay: `${(-i * 10) / rings}s` }}>
-          <path d={LOGO_SECTION} />
-        </g>
+    <div className={s.sheet} aria-hidden="true">
+      {(['top', 'bottom'] as const).map((edge) => (
+        <div key={edge} className={`${s.zonesAcross} ${s[edge] ?? ''}`}>
+          {ZONES.across.map((zone) => (
+            <span key={zone}>{zone}</span>
+          ))}
+        </div>
       ))}
-      <path className={s.ink} d={LOGO_SECTION + LOGO_BORE} fillRule="evenodd" />
-      <Dot />
-    </svg>
-  )
-}
-
-/** Pressed into a card of paper, the point an enamel inlay. */
-function Pressed() {
-  return (
-    <div className={s.card}>
-      <svg className={s.pressed} viewBox="0 0 24 24" aria-hidden="true">
-        <defs>
-          <filter id="lab-pressed" x="-20%" y="-20%" width="140%" height="140%">
-            {/* Shadow on the inside of the upper and left edges */}
-            <feFlood className={s.pressShade} />
-            <feComposite operator="out" in2="SourceAlpha" />
-            <feOffset dx="0.28" dy="0.42" />
-            <feGaussianBlur stdDeviation="0.32" result="shade" />
-            <feComposite in="shade" in2="SourceAlpha" operator="in" result="inner" />
-            {/* Light on the inside of the lower and right edges */}
-            <feFlood className={s.pressLight} />
-            <feComposite operator="out" in2="SourceAlpha" />
-            <feOffset dx="-0.22" dy="-0.3" />
-            <feGaussianBlur stdDeviation="0.22" result="lit" />
-            <feComposite in="lit" in2="SourceAlpha" operator="in" result="edge" />
-            <feMerge>
-              <feMergeNode in="SourceGraphic" />
-              <feMergeNode in="inner" />
-              <feMergeNode in="edge" />
-            </feMerge>
-          </filter>
-          <radialGradient id="lab-enamel" cx="0.35" cy="0.3" r="0.8">
-            <stop offset="0" className={s.enamelLit} />
-            <stop offset="1" className={s.enamelDeep} />
-          </radialGradient>
-        </defs>
-        <path className={s.pressedFace} d={LOGO_SECTION + LOGO_BORE} fillRule="evenodd" filter="url(#lab-pressed)" />
-        <circle cx={BORE.x} cy={BORE.y} r={1.05} fill="url(#lab-enamel)" />
-        <circle className={s.gleam} cx={BORE.x - 0.34} cy={BORE.y - 0.38} r={0.28} />
-      </svg>
+      {(['left', 'right'] as const).map((edge) => (
+        <div key={edge} className={`${s.zonesDown} ${s[edge] ?? ''}`}>
+          {ZONES.down.map((zone) => (
+            <span key={zone}>{zone}</span>
+          ))}
+        </div>
+      ))}
+      <div className={s.frame}>
+        <Drawing look="drafted" className={s.sheetDrawing} />
+        <div className={s.titleBlock}>
+          <div className={s.titleName}>Althar</div>
+          <div className={s.titleWide}>
+            <span>Drawing</span>Section through the scale
+          </div>
+          <div>
+            <span>Scale</span>1:1
+          </div>
+          <div>
+            <span>Sheet</span>1 of 1
+          </div>
+          <div className={s.titleWide}>
+            <span>Drawn</span>
+            {today}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
 
+type WindowLook = 'window' | 'paper' | 'screen' | 'glow'
+const WINDOW: Record<WindowLook, string | undefined> = { window: s.inInk, paper: s.onPaper, screen: s.screen, glow: s.glow }
+
 /** The section as a window onto Althar's light, rising inside it. */
-function Window() {
+function Window({ look }: { look: WindowLook }) {
+  const id = `lab-window-${look}`
+  const clip = { clipPath: `url(#${id})` }
   return (
-    <div className={s.window}>
+    <div className={`${s.window} ${WINDOW[look] ?? ''}`}>
       <svg width="0" height="0" aria-hidden="true" className={s.defs}>
-        <clipPath id="lab-window" clipPathUnits="objectBoundingBox">
+        <clipPath id={id} clipPathUnits="objectBoundingBox">
           <path d={LOGO_SECTION + LOGO_BORE} clipRule="evenodd" transform="scale(0.0416667)" />
         </clipPath>
       </svg>
-      <div className={s.pane}>
-        <Light height={1} />
+      {look === 'glow' && (
+        // The same light again, blurred behind, so it spills out round the section.
+        <div className={s.bloom}>
+          <div className={s.bloomPane} style={clip}>
+            <div className={s.raised}>
+              <Light height={1} />
+            </div>
+          </div>
+        </div>
+      )}
+      {look === 'screen' && <div className={s.panel} style={clip} />}
+      <div className={s.pane} style={clip}>
+        {/* Y stands the light at the window's foot; its takes raise it to the arms', where its cobalt shows. */}
+        {look === 'window' ? (
+          <Light height={1} />
+        ) : (
+          <div className={s.raised}>
+            <Light height={1} />
+          </div>
+        )}
       </div>
+      {look === 'paper' && (
+        <svg className={s.outline} viewBox="0 0 24 24" aria-hidden="true">
+          <path d={LOGO_SECTION + LOGO_BORE} fillRule="evenodd" />
+        </svg>
+      )}
       <span className={s.windowPoint} />
     </div>
-  )
-}
-
-/** Seen as a pyramid from above: three faces, lit from the upper left as the light goes round. */
-function Facets() {
-  const top = mid(C[5]!, C[0]!)
-  const right = mid(C[1]!, C[2]!)
-  const left = mid(C[3]!, C[4]!)
-  const faces = [
-    `M${at(BORE)}L${at(top)}L${at(C[0]!)}${arc(C[1]!)}L${at(right)}Z`,
-    `M${at(BORE)}L${at(right)}L${at(C[2]!)}${arc(C[3]!)}L${at(left)}Z`,
-    `M${at(BORE)}L${at(left)}L${at(C[4]!)}${arc(C[5]!)}L${at(top)}Z`,
-  ]
-  return (
-    <svg className={s.facets} viewBox="2 3 20 19" aria-hidden="true">
-      {faces.map((face, i) => (
-        <path key={i} className={s.facet} style={{ animationDelay: `${(-i * 12) / 3}s` }} d={face} />
-      ))}
-      <circle className={s.bore} cx={BORE.x} cy={BORE.y} r={1.8} />
-      <Dot />
-    </svg>
   )
 }

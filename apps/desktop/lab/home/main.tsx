@@ -96,15 +96,12 @@ function Bar() {
           key={one.id}
           type="button"
           aria-pressed={pick === one.id}
-          title={one.name}
           onClick={() => {
             lab.set({ pick: one.id })
             goHome()
           }}
         >
-          <kbd>{one.key}</kbd>
-          {/* E's variants are many: each says its name once picked, and on hover. */}
-          {(which !== 'next' && which !== 'takes') || one.id === 'e' || pick === one.id ? ` ${one.name}` : null}
+          <kbd>{one.key}</kbd> {one.name}
         </button>
       ))}
     </span>
@@ -118,7 +115,9 @@ function Bar() {
       <span className={s.rule} />
       {round('Next', 'next')}
       <span className={s.rule} />
-      {round('Takes', 'takes')}
+      {round('Drawn', 'drawn')}
+      <span className={s.rule} />
+      {round('Window', 'window')}
       <span className={s.gap} />
       <button type="button" aria-pressed={quiet} onClick={() => setQuiet(!quiet)}>
         <kbd>Q</kbd> Quiet

@@ -1,5 +1,4 @@
-/* Althar's mark, large, six ways. On the mark's 24 grid; lines a pixel wide whatever the scale. */
-.point,
+/* Althar's mark, large: drawn, four ways, and a window onto the light, four ways. On the mark's 24 grid. */
 .inkPoint {
   fill: var(--live);
 }
@@ -7,8 +6,8 @@
   fill: var(--t-1);
 }
 
-/* Drafted: the construction, the dimensions, then the ink */
-.drafted {
+/* Drawn: the construction, the dimensions, then the ink */
+.drawing {
   width: 330px;
   height: auto;
   overflow: visible;
@@ -40,7 +39,7 @@
   fill: var(--t-3);
   stroke: none !important;
 }
-.drafted .ink {
+.drawing .ink {
   animation: inked 520ms 900ms var(--ease-out) both;
   transform-box: fill-box;
   transform-origin: 50% 64.9%;
@@ -51,7 +50,7 @@
     transform: scale(0.97);
   }
 }
-.drafted .inkPoint {
+.drawing .inkPoint {
   animation: lit 360ms 1300ms var(--ease-out) both;
   transform-box: fill-box;
   transform-origin: 50% 50%;
@@ -62,105 +61,244 @@
   }
 }
 
-/* Prism: the ruler, its face graduated */
-.prism {
-  width: 340px;
-  height: auto;
+/* Sheet: a drawing sheet, zoned round its edge, a title block in its corner */
+.sheet {
+  position: relative;
+  width: 500px;
+  height: 236px;
+  padding: 14px;
+  border: 1px solid var(--line-2);
 }
-.prismFace {
-  fill: color-mix(in oklab, var(--t-1) 13%, var(--n-2));
-  stroke: color-mix(in oklab, var(--t-1) 30%, transparent);
-  stroke-width: 1px;
-  vector-effect: non-scaling-stroke;
+/* The sheet's own lettering; the drawing's is its own. */
+.zonesAcross,
+.zonesDown,
+.titleBlock {
+  font: 500 8px/1 var(--mono);
+  color: var(--t-3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
-.prismTop,
-.prismTip {
-  fill: color-mix(in oklab, var(--t-1) 38%, var(--n-2));
+.zonesAcross,
+.zonesDown {
+  position: absolute;
+  display: flex;
 }
-.ticks {
-  fill: none;
-  stroke: var(--t-2);
-  stroke-width: 1px;
-  vector-effect: non-scaling-stroke;
+.zonesAcross {
+  right: 14px;
+  left: 14px;
+  height: 14px;
 }
-.scale {
-  font: 600 1.15px var(--mono);
-  fill: var(--t-2);
+.zonesDown {
+  top: 14px;
+  bottom: 14px;
+  width: 14px;
+  flex-direction: column;
+}
+.top {
+  top: 0;
+}
+.bottom {
+  bottom: 0;
+}
+.left {
+  left: 0;
+}
+.right {
+  right: 0;
+}
+.zonesAcross > span,
+.zonesDown > span {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+/* The ticks between zones */
+.zonesAcross > span + span {
+  box-shadow: -1px 0 0 0 var(--line-2);
+}
+.zonesDown > span + span {
+  box-shadow: 0 -1px 0 0 var(--line-2);
+}
+.frame {
+  position: relative;
+  height: 100%;
+  border: 1px solid var(--t-3);
+}
+.sheetDrawing {
+  position: absolute;
+  top: 18px;
+  left: 30px;
+  width: 266px;
+}
+.titleBlock {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: grid;
+  width: 170px;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--t-3);
+  animation: draft 700ms 860ms var(--ease-out) both;
+}
+.titleBlock > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px 6px;
+  color: var(--t-2);
+}
+.titleBlock > div + div {
+  border-top: 1px solid var(--line-3);
+}
+.titleBlock > div:nth-child(4) {
+  border-left: 1px solid var(--line-3);
+}
+.titleBlock span {
+  font-size: 6.5px;
+  color: var(--t-4);
+}
+.titleWide {
+  grid-column: 1 / -1;
+}
+.titleName {
+  grid-column: 1 / -1;
+  font: 560 15px/1 var(--font-display) !important;
+  color: var(--t-1) !important;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  padding: 8px 7px 7px !important;
 }
 
-/* Contours: the outline going out from the bore */
-.contours {
-  width: 500px;
-  height: auto;
-  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 45%, transparent 100%);
+/* Pencil: squared paper, the construction in cobalt pencil, then inked over. 342px across: 9px to the grid's unit. */
+.squared {
+  position: relative;
 }
-.contour {
-  /* about the bore: the section's box, half across and 65% down */
-  transform-box: fill-box;
-  transform-origin: 50% 64.9%;
-  animation: contour 10s linear infinite;
+.squared::before {
+  position: absolute;
+  inset: -18px -36px;
+  content: '';
+  background-image:
+    linear-gradient(to right, var(--line-2) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line-2) 1px, transparent 1px),
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  /* Lined up with the mark's grid: its 0 is 99px in and 18px down, the heavier lines every 6. */
+  background-position:
+    45px 0,
+    0 18px,
+    0 0,
+    0 0;
+  background-size:
+    54px 54px,
+    54px 54px,
+    9px 9px,
+    9px 9px;
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 55%, #000 35%, transparent 100%);
+  animation: draft 500ms var(--ease-out) both;
 }
-.contour path {
-  fill: none;
-  stroke: var(--t-2);
-  stroke-width: 1px;
-  vector-effect: non-scaling-stroke;
+.pencil {
+  position: relative;
+  display: block;
+  width: 342px;
 }
-@keyframes contour {
+.pencil .construction path,
+.pencil .construction circle {
+  stroke: color-mix(in oklab, var(--live) 60%, transparent);
+  stroke-width: 0.12;
+  stroke-linecap: round;
+  vector-effect: none;
+}
+.pencil .dimension path {
+  stroke-width: 0.09;
+}
+.pencil .dimension text,
+.pencil .angle {
+  fill: color-mix(in oklab, var(--live) 78%, transparent);
+}
+.pencil .construction > .pencilLine {
+  stroke-dasharray: 1;
+  animation: pencil 640ms var(--ease-out) both;
+}
+@keyframes pencil {
   from {
-    opacity: 0.75;
-    transform: scale(1.1);
+    stroke-dashoffset: 1;
   }
   to {
-    opacity: 0;
-    transform: scale(3.6);
+    stroke-dashoffset: 0;
   }
 }
+.pencil .ink {
+  animation-delay: 1250ms;
+}
+.pencil .inkPoint {
+  animation-delay: 1650ms;
+}
 
-/* Pressed: into a card of paper, the point enamel */
-.card {
-  display: grid;
-  width: 172px;
-  height: 172px;
-  place-items: center;
-  border-radius: 40px;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--paper) 100%, white 40%), var(--paper));
+/* Blueprint: white lines on a cobalt card. 304px across: 8px to the grid's unit. */
+.blueprintCard {
+  position: relative;
+  padding: 16px 48px;
+  border-radius: 14px;
+  background-color: color-mix(in oklab, var(--live) 80%, black);
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.13) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.13) 1px, transparent 1px),
+    linear-gradient(to right, rgb(255 255 255 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.06) 1px, transparent 1px);
+  /* Lined up with the mark's grid: its 0 is 104px in and 16px down, the heavier lines every 6. */
+  background-position:
+    8px 0,
+    0 16px,
+    0 0,
+    0 0;
+  background-size:
+    48px 48px,
+    48px 48px,
+    8px 8px,
+    8px 8px;
   box-shadow:
-    0 0 0 1px var(--line-2),
-    0 1px 0 rgb(255 255 255 / 0.6) inset,
+    0 0 0 1px color-mix(in oklab, var(--live) 60%, black),
     var(--lift-2);
 }
-.pressed {
-  width: 116px;
-  height: 116px;
-}
-.pressedFace {
-  fill: color-mix(in oklab, var(--paper) 86%, var(--t-1) 14%);
-}
-.pressShade {
-  flood-color: rgb(0 0 0 / 0.55);
-}
-.pressLight {
-  flood-color: rgb(255 255 255 / 0.9);
-}
-:global(html[data-theme='dark']) .pressLight {
-  flood-color: rgb(255 255 255 / 0.12);
-}
-:global(html[data-theme='dark']) .card {
-  background: linear-gradient(180deg, color-mix(in oklab, var(--paper) 100%, white 6%), var(--paper));
+/* Dark's cobalt is lighter, for words on dark; a blueprint keeps its depth. */
+:global(html[data-theme='dark']) .blueprintCard {
+  background-color: #1c279e;
   box-shadow:
-    0 0 0 1px var(--line-2),
-    0 1px 0 rgb(255 255 255 / 0.06) inset,
+    0 0 0 1px rgb(255 255 255 / 0.08),
     var(--lift-2);
 }
-.enamelLit {
-  stop-color: color-mix(in oklab, var(--live) 70%, white);
+.blueprint {
+  display: block;
+  width: 304px;
 }
-.enamelDeep {
-  stop-color: color-mix(in oklab, var(--live) 85%, black);
+.blueprint .construction path,
+.blueprint .construction circle {
+  stroke: rgb(255 255 255 / 0.5);
 }
-.gleam {
-  fill: rgb(255 255 255 / 0.75);
+.blueprint .thin {
+  stroke: rgb(255 255 255 / 0.34) !important;
+}
+.blueprint .dimension text,
+.blueprint .angle {
+  fill: rgb(255 255 255 / 0.72);
+}
+.blueprint .ink {
+  fill: rgb(255 255 255 / 0.1);
+  stroke: #fff;
+  stroke-width: 1.25px;
+  vector-effect: non-scaling-stroke;
+}
+.blueprint .inkPoint {
+  fill: #fff;
+}
+.blueprintNote {
+  position: absolute;
+  right: 14px;
+  bottom: 11px;
+  font: 500 8px/1 var(--mono);
+  color: rgb(255 255 255 / 0.6);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 /* Window: the section, Althar's light rising inside it */
@@ -177,7 +315,11 @@
   inset: 0;
   overflow: hidden;
   background: var(--ink-fill);
-  clip-path: url(#lab-window);
+}
+/* The light's foot raised to the section's: its cobalt where the arms end, not below them */
+.raised {
+  position: absolute;
+  inset: 0 0 19% 0;
 }
 .windowPoint {
   position: absolute;
@@ -190,26 +332,76 @@
   background: var(--live);
 }
 
-/* Facets: a pyramid from above, the light going round */
-.facets {
-  width: 190px;
-  height: auto;
+/* Paper: the page's own paper inside, a hairline round it */
+.onPaper .pane {
+  background: var(--paper);
 }
-.facet {
-  animation: facet 12s linear infinite;
+.outline {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
 }
-@keyframes facet {
+.outline path {
+  fill: none;
+  stroke: var(--t-2);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Screen: the light through a screen of dots, on a faint panel so its unlit part still reads */
+.panel {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--ink-fill) 8%, transparent);
+}
+.screen {
+  width: 216px;
+  height: 216px;
+}
+.screen .pane {
+  background: color-mix(in oklab, var(--ink-fill) 78%, transparent);
+  mask-image: radial-gradient(circle at center, #000 1.5px, transparent 2px);
+  mask-size: 5px 5px;
+  mask-position: center;
+}
+.screen .windowPoint {
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+}
+
+/* Glow: larger, the light spilling out round it, the point blooming */
+.glow {
+  width: 252px;
+  height: 252px;
+}
+.bloom {
+  position: absolute;
+  inset: 0;
+  filter: blur(22px) saturate(1.2);
+  opacity: 0.75;
+}
+.bloomPane {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.glow .windowPoint {
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  animation: bloom 4.8s ease-in-out infinite;
+}
+@keyframes bloom {
   0%,
   100% {
-    fill: color-mix(in oklab, var(--ink-fill) 52%, var(--n-2));
+    box-shadow:
+      0 0 0 0 color-mix(in oklab, var(--live) 0%, transparent),
+      0 0 0 0 color-mix(in oklab, var(--live) 0%, transparent);
   }
-  33% {
-    fill: color-mix(in oklab, var(--ink-fill) 78%, var(--n-2));
+  50% {
+    box-shadow:
+      0 0 10px 3px color-mix(in oklab, var(--live) 55%, transparent),
+      0 0 30px 10px color-mix(in oklab, var(--live) 22%, transparent);
   }
-  66% {
-    fill: var(--ink-fill);
-  }
-}
-.bore {
-  fill: var(--n-2);
 }
