@@ -4,9 +4,9 @@ import type { HomeProps } from '@althar/ui/screens'
 
 import { usePick } from '../state'
 import { Ask } from './a/Ask'
-import { Foot } from './b/Foot'
-import { Recent } from './c/Recent'
-import { Sheet } from './d/Sheet'
+import { Noticed } from './b/Noticed'
+import { SayIt } from './c/SayIt'
+import { Answers } from './d/Answers'
 
 /** The home as the direction picked draws it, given everything the real home worked out (HomeView). */
 export function LabHome({
@@ -19,11 +19,11 @@ export function LabHome({
     case 'a':
       return <Ask props={props} />
     case 'b':
-      return <Foot props={props} />
+      return <Noticed props={props} />
     case 'c':
-      return <Recent props={props} />
+      return <SayIt props={props} />
     case 'd':
-      return <Sheet props={props} />
+      return <Answers props={props} />
     default:
       return <Real {...props} />
   }

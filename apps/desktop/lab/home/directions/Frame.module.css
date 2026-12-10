@@ -94,6 +94,18 @@
   min-height: 0;
 }
 
+/* A chat open over the whole middle, under its head */
+.fill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fillPane {
+  flex: 1;
+  min-height: 0;
+}
+
 /* Over an open chat's composer */
 .moves {
   display: flex;

@@ -30,6 +30,22 @@ export interface Chat {
   readonly agentId: string
   /** Made a task in a project: it left This Mac's chats. */
   readonly movedTo?: string
+  /** What it came to, once its agent last answered: the figure, what it is, and the step it offers next. */
+  readonly answer?: Answer
+  /** What on the home started it (B's notices), by its key. */
+  readonly from?: string
+}
+
+/** What a chat came to, as D shows it: one figure, a line saying what it is, and the next step offered. */
+export interface Answer {
+  /** The figure: "75". */
+  readonly figure: string
+  /** Its unit, smaller beside it: "GB". */
+  readonly unit?: string
+  /** What the figure is. */
+  readonly lead: string
+  /** The step it offers, said into the chat as the person's reply. */
+  readonly next?: { readonly label: string; readonly says: string }
 }
 
 /** How long a chat stays once nothing more is said in it. */
@@ -51,8 +67,8 @@ const shell = (command: string, output: string, status: 'completed' | 'in_progre
     exit: status === 'completed' ? 0 : null,
   })
 
-/** One step of a script: what it adds, after how long. A command shows running first, then done. */
-type Beat = { readonly wait: number; readonly item: () => ThreadItem; readonly running?: boolean }
+/** One step of a script: what it adds, after how long, and what the chat came to with it. A command shows running first, then done. */
+type Beat = { readonly wait: number; readonly item: () => ThreadItem; readonly running?: boolean; readonly answer?: Answer }
 
 const run = (command: string, output: string, wait = 900): ReadonlyArray<Beat> => [
   { wait: 350, item: () => shell(command, '', 'in_progress'), running: true },
@@ -91,6 +107,12 @@ const DISK: ReadonlyArray<Beat> = [
           'The first, second and fourth free **75 GB** and lose nothing. Clear those?',
         ].join('\n'),
       ),
+    answer: {
+      figure: '75',
+      unit: 'GB',
+      lead: 'can go without losing anything: Xcode’s builds, unused simulators, settled worktrees',
+      next: { label: 'Clear them', says: 'Yes, clear those' },
+    },
   },
 ]
 
@@ -99,7 +121,11 @@ const DISK_YES: ReadonlyArray<Beat> = [
   ...run('xcrun simctl delete unavailable', '', 1400),
   ...run('althar worktrees --settled --remove', 'Removed 31 worktrees (12G).', 1000),
   ...run('df -h /', 'Filesystem      Size   Used  Avail Capacity  Mounted on\n/dev/disk3s1s1  926Gi  796Gi  130Gi    86%    /', 700),
-  { wait: 700, item: () => items.says('Done: **130 GB free** now, up from 55. Docker and the old `node_modules` are as they were.') },
+  {
+    wait: 700,
+    item: () => items.says('Done: **130 GB free** now, up from 55. Docker and the old `node_modules` are as they were.'),
+    answer: { figure: '130', unit: 'GB', lead: 'free now, up from 55. Docker and old node_modules are as they were' },
+  },
 ]
 
 const PORT: ReadonlyArray<Beat> = [
@@ -114,6 +140,21 @@ const PORT: ReadonlyArray<Beat> = [
       items.says(
         'Port 6196 is the **Chrome and settings lab**, which althar’s task *Prototype: window chrome, coordinator bar, settings* started two hours ago. It’s still in use there. Stop it anyway?',
       ),
+    answer: {
+      figure: '6196',
+      lead: 'is althar’s Chrome and settings lab, started by a task two hours ago',
+      next: { label: 'Stop it', says: 'Stop it' },
+    },
+  },
+]
+
+const PORT_YES: ReadonlyArray<Beat> = [
+  ...run('kill 48121', '', 600),
+  ...run('lsof -nP -iTCP:6196 -sTCP:LISTEN', '', 600),
+  {
+    wait: 600,
+    item: () => items.says('Stopped. Port **6196** is free; the task can start its lab again when it needs it.'),
+    answer: { figure: '6196', lead: 'is free: the lab is stopped, and its task can start it again' },
   },
 ]
 
@@ -134,6 +175,12 @@ const SLOW: ReadonlyArray<Beat> = [
           'Leaving `~/Charrette` out of Spotlight would stop most of it, and nothing you search for lives there. Do that?',
         ].join('\n'),
       ),
+    answer: {
+      figure: '212',
+      unit: '%',
+      lead: 'CPU on Spotlight, indexing the 38 worktrees in ~/Charrette',
+      next: { label: 'Leave it out', says: 'Yes, leave it out of Spotlight' },
+    },
   },
 ]
 
@@ -151,6 +198,16 @@ const SLOW_YES: ReadonlyArray<Beat> = [
       items.says(
         'Spotlight leaves `~/Charrette` alone now, and `mds_stores` has stopped. What’s left is the dev server and Claude Code, as expected.',
       ),
+    answer: { figure: '0', unit: '%', lead: 'on Spotlight now: it leaves ~/Charrette alone' },
+  },
+]
+
+const BREW_YES: ReadonlyArray<Beat> = [
+  ...run('brew upgrade openssl@3 git', '==> Upgrading 2 outdated packages:\nopenssl@3 3.4.0 -> 3.4.1\ngit 2.47.0 -> 2.47.1', 1600),
+  {
+    wait: 600,
+    item: () => items.says('Upgraded **openssl@3** to 3.4.1 and **git** to 2.47.1. `ffmpeg` and `node` can wait.'),
+    answer: { figure: '2', lead: 'security fixes in: openssl@3 3.4.1 and git 2.47.1' },
   },
 ]
 
@@ -167,9 +224,13 @@ const ELSE: ReadonlyArray<Beat> = [
 /** The script for what the person said, given what was said before in the chat. */
 const scriptFor = (said: string, before: ReadonlyArray<ThreadItem>): ReadonlyArray<Beat> => {
   const words = said.toLowerCase()
-  const earlier = before.map((item) => (item.kind === 'user_message' ? item.content.text.toLowerCase() : '')).join(' ')
+  const earlier = before
+    .map((item) => (item.kind === 'user_message' || item.kind === 'agent_message' ? item.content.text.toLowerCase() : ''))
+    .join(' ')
   if (/^(yes|yeah|yep|go|do it|please|clear|ok|leave)/.test(words) && /space|disk|free/.test(earlier)) return DISK_YES
   if (/^(yes|yeah|yep|go|do it|please|ok|leave)/.test(words) && /slow|cpu|fan|hot/.test(earlier)) return SLOW_YES
+  if (/^(yes|yeah|yep|go|do it|please|ok|stop|kill)/.test(words) && /port/.test(earlier)) return PORT_YES
+  if (/^(yes|yeah|yep|go|do it|please|ok|upgrade)/.test(words) && /brew|outdated/.test(earlier)) return BREW_YES
   if (/space|disk|free up|storage|room/.test(words)) return DISK
   if (/port|localhost|listen/.test(words)) return PORT
   if (/slow|cpu|fan|hot|memory|sluggish/.test(words)) return SLOW
@@ -188,7 +249,14 @@ export const titleOf = (said: string) => {
 
 /** The chats already on This Mac: from yesterday and earlier this week. */
 const seeded = (): Chat[] => {
-  const made = (taskId: string, title: string, minutes: number, script: ReadonlyArray<ThreadItem>, agentId = 'claude-code'): Chat => ({
+  const made = (
+    taskId: string,
+    title: string,
+    minutes: number,
+    script: ReadonlyArray<ThreadItem>,
+    answer: Answer,
+    agentId = 'claude-code',
+  ): Chat => ({
     taskId,
     threadId: `th_${taskId}`,
     title,
@@ -196,12 +264,16 @@ const seeded = (): Chat[] => {
     running: false,
     latestAt: at(minutes),
     agentId,
+    answer,
   })
   return [
-    made('chat_port', 'What’s on port 6196', 26 * 60, [
-      items.you('what’s holding port 6196?'),
-      ...PORT.filter((b) => !b.running).map((b) => b.item()),
-    ]),
+    made(
+      'chat_port',
+      'What’s on port 6196',
+      26 * 60,
+      [items.you('what’s holding port 6196?'), ...PORT.filter((b) => !b.running).map((b) => b.item())],
+      PORT.at(-1)!.answer!,
+    ),
     made(
       'chat_shots',
       'Rename my screenshots by date',
@@ -217,15 +289,26 @@ const seeded = (): Chat[] => {
           'Moved 23 screenshots into `~/Desktop/Screenshots`, each named by when it was taken: `2026-12-07 14.02.11.png` and so on.',
         ),
       ],
+      { figure: '23', lead: 'screenshots in ~/Desktop/Screenshots, each named by when it was taken' },
       'codex',
     ),
-    made('chat_brew', 'Outdated brew packages', 4 * 1440 + 100, [
-      items.you('which brew packages are outdated, and is any of them a security fix?'),
-      shell('brew outdated --verbose', 'git (2.47.0) < 2.47.1\nopenssl@3 (3.4.0) < 3.4.1\nffmpeg (7.1) < 7.1.1\nnode (23.3.0) < 23.4.0'),
-      items.says(
-        'Four. **openssl@3 3.4.1** and **git 2.47.1** are security releases; `ffmpeg` and `node` are fixes. `brew upgrade openssl@3 git` takes the two that matter.',
-      ),
-    ]),
+    made(
+      'chat_brew',
+      'Outdated brew packages',
+      4 * 1440 + 100,
+      [
+        items.you('which brew packages are outdated, and is any of them a security fix?'),
+        shell('brew outdated --verbose', 'git (2.47.0) < 2.47.1\nopenssl@3 (3.4.0) < 3.4.1\nffmpeg (7.1) < 7.1.1\nnode (23.3.0) < 23.4.0'),
+        items.says(
+          'Four. **openssl@3 3.4.1** and **git 2.47.1** are security releases; `ffmpeg` and `node` are fixes. `brew upgrade openssl@3 git` takes the two that matter.',
+        ),
+      ],
+      {
+        figure: '4',
+        lead: 'brew packages are behind; openssl@3 and git are security fixes',
+        next: { label: 'Upgrade those two', says: 'Yes, upgrade openssl@3 and git' },
+      },
+    ),
   ]
 }
 
@@ -260,7 +343,13 @@ const play = (threadId: string, beats: ReadonlyArray<Beat>) => {
         const item = was === null ? fresh : ({ ...fresh, id: was.id, sequence: was.sequence, createdAt: was.createdAt } as ThreadItem)
         running = beat.running === true ? item : null
         const list = was === null ? [...chat.items, item] : chat.items.map((one) => (one.id === was.id ? item : one))
-        return { ...chat, items: list, running: index < beats.length - 1, latestAt: now }
+        return {
+          ...chat,
+          items: list,
+          running: index < beats.length - 1,
+          latestAt: now,
+          ...(beat.answer === undefined ? {} : { answer: beat.answer }),
+        }
       })
     }, wait)
   })
@@ -274,22 +363,28 @@ export const chatStore = {
   bind: (queries: QueryClient) => {
     cache = queries
   },
-  /** A new chat, with what the person first said, answered at once. */
-  start: (said: string, agentId = 'claude-code'): Chat => {
+  /**
+   * A new chat, with what the person first said, answered at once. Started from something the home said first (B's
+   * notices), that is its first word, its title is given, and its script is what that reply asks for.
+   */
+  start: (said: string, how: { agentId?: string; opening?: string; title?: string; from?: string } = {}): Chat => {
     made += 1
     const taskId = `chat_new${made}`
+    const when = new Date().toISOString()
+    const opening = how.opening === undefined ? [] : [stamp(items.says(how.opening), when)]
     const chat: Chat = {
       taskId,
       threadId: `th_${taskId}`,
-      title: titleOf(said),
-      items: [stamp(items.you(said), new Date().toISOString())],
+      title: how.title ?? titleOf(said),
+      items: [...opening, stamp(items.you(said), when)],
       running: true,
-      latestAt: new Date().toISOString(),
-      agentId,
+      latestAt: when,
+      agentId: how.agentId ?? 'claude-code',
+      ...(how.from === undefined ? {} : { from: how.from }),
     }
     chats = [chat, ...chats]
     changed(chat.threadId)
-    play(chat.threadId, scriptFor(said, []))
+    play(chat.threadId, scriptFor(said, opening))
     return chat
   },
   send: (threadId: string, said: string) => {

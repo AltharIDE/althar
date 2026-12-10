@@ -293,6 +293,30 @@ export function ChatHead({ chat, onBack, end }: { chat: Chat; onBack: () => void
   )
 }
 
+/** A chat open over the whole middle: its head, the conversation, and over its composer Make it a task and Clear. */
+export function OpenChat({
+  chat,
+  projects,
+  onBack,
+  onMoved,
+  onClear,
+}: {
+  chat: Chat
+  projects: readonly ProjectRef[]
+  onBack: () => void
+  onMoved: (project: ProjectRef) => void
+  onClear: () => void
+}) {
+  return (
+    <div className={s.fill}>
+      <ChatHead chat={chat} onBack={onBack} />
+      <div className={s.fillPane}>
+        <ChatPane threadId={chat.threadId} onBack={onBack} bar={<ChatMoves projects={projects} onTask={onMoved} onClear={onClear} />} />
+      </div>
+    </div>
+  )
+}
+
 /** This Mac's chats, under the projects: the latest first, New chat, and where one made a task went. */
 export function ChatList({
   chats,

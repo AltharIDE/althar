@@ -1,0 +1,217 @@
+/* D · Answers: each chat as what it came to, one figure large, the next step a press away. */
+.ask {
+  padding-top: 18px;
+}
+.composer {
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+}
+
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.title {
+  margin: 0;
+  padding: 0 4px;
+  font: 620 15px/1.3 var(--font-display);
+  letter-spacing: -0.01em;
+  color: var(--t-1);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.moved {
+  margin: 0 4px;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+
+/* A card: the whole of it opens the chat, its next step is its own press */
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 178px;
+  padding: 15px 18px 14px;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  transition: box-shadow var(--fast) var(--ease-out);
+  animation: arrive var(--enter) var(--ease-out);
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+.card:hover {
+  box-shadow:
+    0 0 0 1px var(--line-3),
+    var(--lift-2);
+}
+.card[data-wide='true'] {
+  grid-column: 1 / -1;
+  min-height: 0;
+}
+.cover {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.cover:focus-visible {
+  outline: 1.5px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 18px;
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-2);
+}
+.when {
+  flex: none;
+  font-size: 12px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* What it came to */
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+.card[data-wide='true'] .body {
+  flex-direction: row;
+  gap: 22px;
+  align-items: flex-end;
+}
+.figure {
+  flex: none;
+  margin: 0;
+  font: 600 50px/0.95 var(--font-display);
+  letter-spacing: -0.045em;
+  color: var(--t-1);
+  font-variant-numeric: tabular-nums;
+}
+.card[data-wide='true'] .figure {
+  font-size: 72px;
+}
+.unit {
+  margin-left: 5px;
+  font-size: 0.4em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--t-3);
+}
+.lead {
+  display: -webkit-box;
+  max-width: 420px;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-wrap: pretty;
+}
+.card[data-wide='true'] .lead {
+  padding-bottom: 6px;
+  font-size: 14.5px;
+}
+
+/* While its agent is at it: the commands, the one running last */
+.run {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  justify-content: flex-end;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.cmd {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font: 12px/1.45 var(--mono);
+  color: var(--t-3);
+}
+.cmd[data-running='true'] {
+  color: var(--t-1);
+}
+.caret {
+  flex: none;
+  width: 7px;
+  height: 14px;
+  margin: 2px 0 0 -4px;
+  background: var(--live);
+  animation: caret 1s steps(1) infinite;
+}
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+.prompt {
+  flex: none;
+  color: var(--t-4);
+}
+.cmdText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+.next {
+  position: relative;
+}
+.done {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--ok-ink);
+}
+.count {
+  font-size: 12px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+.clears {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--t-4);
+}

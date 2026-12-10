@@ -18,9 +18,9 @@ export interface Direction {
 export const DIRECTIONS = [
   { id: 'today', key: '0', name: 'Today', round: 'today' },
   { id: 'a', key: 'A', name: 'Ask', round: 'base' },
-  { id: 'b', key: 'B', name: 'At the foot', round: 'takes' },
-  { id: 'c', key: 'C', name: 'Chats in the middle', round: 'takes' },
-  { id: 'd', key: 'D', name: 'Sheet', round: 'takes' },
+  { id: 'b', key: 'B', name: 'Noticed', round: 'takes' },
+  { id: 'c', key: 'C', name: 'Say it', round: 'takes' },
+  { id: 'd', key: 'D', name: 'Answers', round: 'takes' },
 ] as const satisfies ReadonlyArray<Omit<Direction, 'id'> & { id: string }>
 
 export type DirectionId = (typeof DIRECTIONS)[number]['id']

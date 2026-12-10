@@ -27,14 +27,69 @@ const SHOTS = [
   { name: 'a-home', query: 'd=a', dark: true },
   { name: 'a-chat', query: 'd=a', steps: ask(DISK) },
   { name: 'b-home', query: 'd=b', dark: true },
-  { name: 'b-quiet', query: 'd=b&quiet=1' },
-  { name: 'b-chat', query: 'd=b', steps: ask(DISK), dark: true },
+  {
+    name: 'b-chat',
+    query: 'd=b',
+    steps: [
+      ['click', 'button:has-text("What’s taking it?")'],
+      ['wait', 9500],
+    ],
+  },
+  {
+    name: 'b-after',
+    query: 'd=b',
+    steps: [
+      ['click', 'button:has-text("Clear the 75 GB")'],
+      ['wait', 1500],
+      ['click', 'button[aria-label="New chat"]'],
+      ['wait', 300],
+    ],
+    dark: true,
+  },
+  {
+    name: 'b-cleared',
+    query: 'd=b',
+    steps: [
+      ['click', 'button:has-text("Clear the 75 GB")'],
+      ['wait', 7000],
+      ['click', 'button[aria-label="New chat"]'],
+      ['wait', 900],
+    ],
+  },
   { name: 'c-home', query: 'd=c', height: 900, dark: true },
-  { name: 'c-chat', query: 'd=c', steps: ask(DISK) },
+  {
+    name: 'c-listening',
+    query: 'd=c',
+    height: 900,
+    steps: [
+      ['click', 'button[aria-label="Say it"]'],
+      ['wait', 2650],
+    ],
+    dark: true,
+  },
+  {
+    name: 'c-chat',
+    query: 'd=c',
+    steps: [
+      ['click', 'button[aria-label="Say it"]'],
+      ['wait', 15000],
+    ],
+  },
   { name: 'c-narrow', query: 'd=c&narrow=1', height: 900 },
-  { name: 'd-home', query: 'd=d' },
-  { name: 'd-sheet', query: 'd=d', steps: ask(DISK), dark: true },
-  { name: 'd-narrow', query: 'd=d&narrow=1', steps: ask(DISK) },
+  { name: 'd-home', query: 'd=d', height: 860, dark: true },
+  {
+    name: 'd-working',
+    query: 'd=d',
+    height: 860,
+    steps: [
+      ['fill', 'textarea', DISK],
+      ['press', 'Enter'],
+      ['wait', 2700],
+    ],
+  },
+  { name: 'd-answer', query: 'd=d', height: 860, steps: ask(DISK), dark: true },
+  { name: 'd-chat', query: 'd=d', steps: [...ask(DISK), ['click', 'button[aria-label^="Open “Free up"]'], ['wait', 600]] },
+  { name: 'd-narrow', query: 'd=d&narrow=1', height: 860 },
 ]
 
 const browser = await chromium.launch()

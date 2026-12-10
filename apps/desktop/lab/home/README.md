@@ -1,7 +1,7 @@
 # The home lab
 
 A prototype: Althar's home with a chat bound to no project, side by side on one live page, against today's. A is the
-baseline; B–D are three takes on it, each changing one thing. It's the whole desktop app (its router, tabs and screens,
+baseline; B–D are three takes on it, each with its own idea of what the chat on the home is for. It's the whole desktop app (its router, tabs and screens,
 the real kit) on made-up data with no runtime, with two **seams** in the source as it is served (`vite.config.ts`): the
 home's `<Home>` is drawn through the lab, and a This Mac chat's agent signs as itself. A seam names the words it
 replaces and fails loudly once they're gone. Nothing outside `lab/home` changes.
@@ -25,26 +25,33 @@ In Althar it's kept as the run **Home lab**.
 Each chat is a task on Scratch, as an aside is, but on This Mac rather than in a project: its thread is drawn by the
 window's real conversation (TaskView in its aside form), its composer and model picker the real ones, and its agent
 signs as itself (Claude Opus 5.5), not as a coordinator. The lab answers what's asked with a few scripts, picked by the
-words: **what space can we free up** (then **yes**), **what's on port 6196**, **why is my Mac slow**. Each runs its
-commands, folded under "Worked for…", then answers. A chat clears itself after a week with nothing said in it; Make it a
+words: **what space can we free up** (then **yes**), **what's on port 6196** (then **stop it**), **why is my Mac slow**
+(then **yes**). Each runs its commands, folded under "Worked for…", then answers, and says what it came to (a figure,
+a line, the step it offers next) for D. A chat clears itself after a week with nothing said in it; Make it a
 task moves it into a project, and Clear throws it away now.
 
 - **A · Ask**, the baseline: today's home, with a composer opening its middle and what needs you under it. The chats
   sit under the projects at the side, the latest first. One open takes the middle, with Make it a task and Clear over
   its composer.
-- **B · At the foot**: the composer moves to the foot of the middle, exactly where an open chat's composer is, so
-  asking doesn't move it: the conversation grows above it. What needs you reads from the top; with nothing, the middle
-  says so. An open chat gets a head: back home, its title, the day it clears.
-- **C · Chats in the middle**: the chats come off the side into the page, under the composer and what needs you, each
-  with the last thing its agent said, so you know which one before opening it; Clear on hover. The side is the
-  projects alone, as today. An open chat gets the same head as B.
-- **D · Sheet**: a chat is an errand on top of the home rather than in its place. Ask, or open one from the side, and
-  it rises as a sheet from where you asked, the home still under it; Escape, × or a press outside puts it away, and
-  the home is as you left it. Its title, the day it clears, Make it a task and Clear sit in its head.
+- **B · Noticed**: This Mac speaks first. Before you ask, Althar has looked around and says what it found, each with
+  the one figure that matters: the disk 95% full and the 75 GB of it that can go (drawn as the disk), a lab still
+  holding port 6196 and which task started it, Spotlight at 212% on the worktrees. Your replies wait under each as
+  bubbles in your words; press one and it's sent, and the chat opens with what This Mac said first. Back home, the
+  notice carries on from its chat: your reply sent and the chat at it, a question asked back as another reply, or done
+  (the disk redrawn with what was freed). The composer under it is for anything else.
+- **C · Say it**: voice first. The home's one thing to do is a microphone in a ring: press it, or hold ⌘⇧D, and say
+  what you need. The ring moves with your voice and your words land large where you'd type, the newest faint until it
+  settles; stop, or fall quiet, and it's written down and sent, and the chat opens on it. Typing is a press away. The
+  chats are kept as you said them, quoted, each with what came of it. The lab hears the same sentence whatever is said.
+- **D · Answers**: a chat leaves its answer, not a transcript. Ask, and the home stays: a card takes the first place,
+  showing its commands as they run, then turns into what it came to, one figure large (75 GB, 6196, 23) and a line
+  saying what it is, with the next step a press away (Clear them, Stop it), taken there without opening the chat. The
+  conversation is under the card. Each card says the day it clears; the chats leave the side.
 
 ## What's the lab's own
 
 - The data is made up (`world.ts`): three projects, a call and a ready change waiting, tasks at work, three chats from
   earlier this week.
 - The chats' answers are scripts (`directions/chats/engine.ts`); anything else asked gets a line saying so.
+- What This Mac noticed (B) is written into the lab, and so is what C hears.
 - Answering a call and Make it a task change only the page.
