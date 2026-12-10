@@ -44,7 +44,8 @@ import { Connections, NotConnected } from '../../connections/connections'
 import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
 import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors'
-import { homeFirst } from '../../store/plans/workerExecution'
+import { awayTasks, fromWorker, homeFirst } from '../../workspace/workers/workerPush'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { taskShown } from '../../store/artifacts/evidence'
 import { contained } from '../../store/instance/failures'
 import { FastLane } from '../reviews/fastLane'
@@ -59,6 +60,7 @@ import type { LiveEvent } from '../../store/instance/live'
 import { conflictsOf } from './localMerge'
 import { Models } from '../../agents/models/models'
 import { BETWEEN_AGENTS_MS } from '../../workspace/tasks/needsYou'
+
 import { reconcileOutward } from '../../store/records/outward'
 import { Policies, resolvesConflictsFor } from '../../policy/policies'
 import { type SessionNamer, detailsOf, reviewRecordOf, reviewSeal, sealOf, unreviewedNote, unreviewedOf } from './pullRequestReview'
@@ -78,6 +80,9 @@ import { Sessions } from '../../sessions/sessions'
 import { afterOpen, startup } from '../../kit/background/startup'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { ToolServer } from '../../agents/tools/toolServer'
+
+/** How often a task's work on a worker that wasn't connected is looked for again: soon after the worker is back. */
+const COMES_HOME_EVERY = Duration.seconds(5)
 
 /*
  * A task's change on its code host (docs/architecture/06; docs/plans/
@@ -332,6 +337,8 @@ export class Changes extends Context.Service<
       taskId: string,
       stands?: Effect.Effect<unknown, unknown>,
     ): Effect.Effect<ReadonlyArray<{ readonly branch: string; readonly remote: string }>, unknown>
+    /** Has a task's worker push its branch, and takes it into the home's copy (workerPush.ts): refused with why where it can't. */
+    pushFromWorker(taskId: string): Effect.Effect<void, unknown>
     /**
      * Asks the remote of each of a task's branches with no pull request
      * where that branch is, as the person looks at it, in the background:
@@ -480,6 +487,12 @@ export class Changes extends Context.Service<
      * ended meanwhile left. Done apart: this returns before any is pushed.
      */
     pushNow(where: { readonly projectId?: string }): Effect.Effect<void>
+    /**
+     * What a task's lead left waiting goes up now, as its turn's end would send it, where the project's rules push it and
+     * nothing holds it: for what came home from its worker just before a merge. Run within the task's own lock, as a merge
+     * holds it; it fails for nothing, what couldn't go saying so on its card.
+     */
+    publishLeft(taskId: string): Effect.Effect<void>
     /** Does something with a task's pull request as one action: one at a time with replying, pushing, marking ready and merging. */
     exclusive<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -1113,6 +1126,7 @@ export class Changes extends Context.Service<
       })
       const {
         askable,
+        lookHomeAgain,
         beginRound,
         busyUpTo,
         checked,
@@ -1120,6 +1134,8 @@ export class Changes extends Context.Service<
         forgetUnsent,
         look,
         lookAt,
+        lookedAt,
+        lookingAt,
         notSent,
         reportsWithin,
         resumeRound,
@@ -1526,9 +1542,10 @@ export class Changes extends Context.Service<
         locked(task.taskId)(
           Effect.gen(function* () {
             const first = yield* askable(task.taskId, null, { force })
+            // Under way; one that waits for its lead's work to come home is looked at again.
+            if (first === 'resolving') return yield* lookHomeAgain(task.taskId)
             // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
-            if (first === 'off' || first === 'resolving' || first === 'checking' || (typeof first === 'object' && first.off === true))
-              return
+            if (first === 'off' || first === 'checking' || (typeof first === 'object' && first.off === true)) return
             const found: Array<Conflict> = []
             // Why a branch couldn't be looked at here: no conflict found isn't none there.
             let couldnt: string | null = null
@@ -1696,6 +1713,33 @@ export class Changes extends Context.Service<
               )
             }),
           ),
+        ),
+      )
+
+      /*
+       * A task's work on a worker that wasn't connected comes home by itself once it is, as Try again would bring it, under
+       * the task's lock; then a conflict round that waited for it is looked at, rather than at its pull request's next look.
+       * Its card then says nothing of it, with nothing the person had to do: an update's restart, a dropped connection.
+       */
+      const workers = (yield* RuntimeConfig).workers
+      yield* background.every(
+        'Changes.workComesHome',
+        COMES_HOME_EVERY,
+        provide(
+          Effect.gen(function* () {
+            const away = awayTasks()
+            if (away.length === 0) return
+            const connected = new Set((workers?.enrolled?.() ?? []).flatMap((one) => (one.connected ? [one.workerId] : [])))
+            for (const taskId of away) {
+              const workerId = yield* taskWorker(taskId)
+              if (workerId === null || !connected.has(workerId)) continue
+              yield* locked(taskId)(
+                Effect.gen(function* () {
+                  if ((yield* fromWorker(taskId)) === null) yield* lookHomeAgain(taskId)
+                }),
+              ).pipe(contained('Changes.workComesHome', () => undefined))
+            }
+          }),
         ),
       )
 
@@ -1878,8 +1922,11 @@ export class Changes extends Context.Service<
             locked(taskId)(
               Effect.gen(function* () {
                 const { link, snapshot } = yield* current(taskId, url)
-                // What its lead did on its worker comes home first: merged without it, the pull request would leave it out unseen.
+                // What its lead did on its worker comes home first, and goes up as its turn's end would send it, where the project's
+                // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
+                // pull request's head is past what the person saw, and they are told so.
                 yield* homeFirst(taskId)
+                yield* pushLeft(taskId)
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
                 if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
@@ -1918,6 +1965,7 @@ export class Changes extends Context.Service<
         openingNext: (taskId) => Effect.sync(() => nextOpening.has(taskId)),
         opensNext: (taskId, opening) => Effect.sync(() => void (opening ? nextOpening.add(taskId) : nextOpening.delete(taskId))),
         pushBranch: (taskId, heads) => provide(locked(taskId)(Effect.andThen(homeFirst(taskId), pushBranch(taskId, heads)))),
+        pushFromWorker: (taskId) => provide(locked(taskId)(homeFirst(taskId))),
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),
@@ -1963,7 +2011,16 @@ export class Changes extends Context.Service<
               )
             }),
           ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record the lead stopped', cause))),
-        resolveNow: (where, force) => Effect.asVoid(Effect.forkIn(provide(resolveNow(where, force)), scope)),
+        // Asked of a task, its card stops saying what kept the last look before this answers, so a read after it shows the
+        // press, not what it pressed; and says what this one found once it ends.
+        resolveNow: (where, force) =>
+          Effect.gen(function* () {
+            const taskId = 'taskId' in where ? where.taskId : null
+            if (taskId !== null) yield* provide(lookingAt(taskId)).pipe(Effect.orElseSucceed(() => undefined))
+            const looks =
+              taskId === null ? resolveNow(where, force) : resolveNow(where, force).pipe(Effect.ensuring(Effect.ignore(lookedAt(taskId))))
+            yield* Effect.forkIn(provide(looks), scope)
+          }),
         setResolveConflicts: (input) => provide(setResolveConflicts(input)),
         // The person looking at the task counts as something happening on it.
         refresh: (taskId) =>
@@ -1992,6 +2049,7 @@ export class Changes extends Context.Service<
         conflictStanding: (taskId) => provide(standingOfRound(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushing: (taskId) => provide(pushingOf(taskId)).pipe(Effect.orElseSucceed(() => null)),
         pushNow: (where) => Effect.asVoid(Effect.forkIn(provide(pushNow(where)), scope)),
+        publishLeft: (taskId) => provide(pushLeft(taskId)).pipe(Effect.ignore),
       })
     }),
   )

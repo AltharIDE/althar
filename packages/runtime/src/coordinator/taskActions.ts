@@ -1,4 +1,4 @@
-import { ApiError, codedError, shipsToOpen, workerName } from '@althar/contracts'
+import { codedError, shipsToOpen, workerName } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, Duration, Effect, Layer, Option, Schema } from 'effect'
@@ -30,6 +30,7 @@ import { Reviews } from '../workflow/reviews/reviews'
 import { Shelves } from '../workflow/tasks/shelves'
 import { taskShipRoute } from '../workflow/runs/shipRoute'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
+import { localRefusal, placementRefused } from '../workspace/workers/taskPlaces'
 import { Projects } from '../workspace/projects/projects'
 import { Plans } from '../workflow/plans/plans'
 import type { PlanUsage } from '../agents/accounts/planUsage'
@@ -48,7 +49,7 @@ import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
 import { cancelWaitingTurn, upNextMove } from '../workflow/busy/upNextMoves'
 import { blockersOf, stopWaiting, waitFor } from '../workspace/tasks/waits'
-import { expected, words } from '../store/words/words'
+import { toolRefusalWords, words } from '../store/words/words'
 import { refusalWords } from '../store/tools/toolRefusal'
 import { whereaboutsOf } from '../store/plans/workerLookup'
 
@@ -476,7 +477,7 @@ export class TaskActions extends Context.Service<
                 return nothing(`${task.slug}’s lead isn’t in a turn, nor waiting to take one: there is nothing to stop.`)
               }
               yield* changes.leadStopped({ threadId: task.threadId }, 'interrupted')
-              yield* sessions.interrupt(task.threadId)
+              yield* sessions.interrupt(task.threadId, 'task_stop')
               return did(`Stopped the lead’s turn on ${task.slug}: it waits for the next message.`)
             }
             case 'hold': {
@@ -1028,13 +1029,8 @@ export class TaskActions extends Context.Service<
             if (error instanceof ToolRefused) return Effect.fail(error)
             if (error instanceof PushRefused) return Effect.fail(new ToolRefused({ message: pushRefused(error) }))
             if (error instanceof CantMerge) return Effect.fail(new ToolRefused({ message: cantMerge(slug, error) }))
-            const said = words(error, (agentId) => agentId)
-            // What the runtime refused in the window's words (ApiError), as the window would say it.
-            return Effect.fail(
-              expected.has(said.reason) || error instanceof ApiError
-                ? new ToolRefused({ message: `Nothing changed for ${slug}: ${said.message}` })
-                : error,
-            )
+            const message = toolRefusalWords(error, slug)
+            return Effect.fail(message === undefined ? error : new ToolRefused({ message }))
           }),
         )
 
@@ -1422,6 +1418,11 @@ export class TaskActions extends Context.Service<
             })
           // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
           if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          // Nor a preset that works Local, for a task on a worker: it moves to the home first.
+          if (preset.parts.workspace === 'local' && plan.state === 'accepted' && plan.parameters.worksIn !== 'checkout') {
+            const onWorker = yield* localRefusal(task.id).pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
+            if (onWorker !== undefined) return yield* plainly(placementRefused(onWorker), task.slug)
+          }
           // Asked by a socket, nothing changes where any of its parts would take the person's word.
           const { end, follows } = yield* presetEnd(task, preset)
           if (!word && (yield* takesPersonsWord(task, preset, end))) return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })

@@ -323,6 +323,8 @@ export interface TaskModel {
   readonly mergeHere: () => Promise<void>
   /** Pushes what it merged here to the remotes its default branches follow. */
   readonly pushHere: () => Promise<void>
+  /** Try again, where its worker's last push failed: the worker pushes its branch, and the home takes it in. */
+  readonly pushFromWorker: () => Promise<void>
   /** Pushes its branch to its repositories' remotes, up to the heads shown, with the person's own git. */
   readonly pushBranch: () => Promise<void>
   /**
@@ -407,6 +409,9 @@ export const useTask = (threadId: string): TaskModel => {
   const read = reads(client)
   // What a code host or tracker said as it stopped taking Althar's sign-in, so the error offers signing in to it again.
   const [hostSaid, setHostSaid] = useState<string | null>(null)
+  // A press refused as its lead's work on its worker hasn't come home: its card says why from the read that follows, and
+  // stops saying it once the work is home, so the refusal isn't said again beside it, nor kept once it's past.
+  const [notHomeSaid, setNotHomeSaid] = useState<string | null>(null)
   // A push that failed, or git: why and all git said, kept with its sentence so it goes when the error does.
   const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
   const thread = useQuery(read.thread(threadId))
@@ -465,11 +470,13 @@ export const useTask = (threadId: string): TaskModel => {
     pickStarts: true,
     noted: (failure) => {
       if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
+      if (refusedAs(failure, 'NotHome')) setNotHomeSaid(messageOf(failure))
       if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
         setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })
-  const { snapshot, error } = conversation
+  const { snapshot } = conversation
+  const error = conversation.error !== null && conversation.error === notHomeSaid ? null : conversation.error
   const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
@@ -740,8 +747,19 @@ export const useTask = (threadId: string): TaskModel => {
         setting: 'resolveConflicts',
         show: (task) => ({ ...task, resolveConflicts: { ...task.resolveConflicts, task: on } }),
       }),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    resolveConflictsNow: () => onTask((taskId) => client.resolveConflictsNow({ taskId })),
+    // Resolve now and Look again: why it waits goes at once, as asking its lead or looking again leaves it; back, with why,
+    // where Althar still can't look or ask.
+    resolveConflictsNow: () =>
+      onTask(
+        (taskId) => client.resolveConflictsNow({ taskId }),
+        presses.act,
+        (task) => ({
+          ...task,
+          handedBack: null,
+          conflictUnsent: null,
+          conflictUnchecked: null,
+        }),
+      ),
     setAllowEverything: (on) =>
       onTask((taskId) => client.setTaskAllowEverything({ taskId, allowEverything: on }), presses.act, {
         setting: 'allowEverything',
@@ -976,6 +994,13 @@ export const useTask = (threadId: string): TaskModel => {
       }, doing.mergeHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere({ taskId: snapshot.task.id })), doing.pushHere),
+    // Shown gone at once, as the push it asks for would leave it; back, with the worker's reason, where that push fails too.
+    pushFromWorker: () =>
+      act(
+        async () => (snapshot === null ? undefined : client.pushFromWorker({ taskId: snapshot.task.id })),
+        doing.pushFromWorker,
+        (task) => ({ ...task, notHome: null }),
+      ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushBranch: () =>
       act(async () => {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
-import type { AgentWorkerPool, WorkerAgentProcess } from '@althar/worker-protocol/agent-runs'
+import type { AgentWorkerPool, WorkerAgentProcess, WorkerCheckout } from '@althar/worker-protocol/agent-runs'
 import { assert, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber } from 'effect'
 
@@ -49,8 +49,6 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       let managedAvailable = true
       let stoppedHelpers = 0
       let emitOutput: ((data: Uint8Array) => void) | undefined
-      let fenceAfterPatch = false
-      let fenceChecks = 0
       const stopped: AgentRunExit = {
         $typeName: 'althar.worker.v1.AgentRunExit',
         problem: '',
@@ -67,12 +65,16 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         connected: () => [],
         openTools: () => undefined,
         history: () => undefined,
+        keepFolders: async () => [],
+        checkRepository: () => Promise.reject(new Error('Not asked here.')),
         remove: () => false,
         update: () => false,
         cancelUpdate: () => false,
         updateOf: () => undefined,
         refusedFor: () => undefined,
         retryUpdate: () => undefined,
+        holdUpdatesWhile: () => undefined,
+        release: undefined,
         stopRun: () => false,
         keepRuns: () => undefined,
         list: () => [
@@ -123,7 +125,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
             exit: Promise.resolve(stopped),
             write: async () => undefined,
             stop: async () => stopped,
-            ownsRun: () => !fenceAfterPatch || ++fenceChecks === 1,
+            ownsRun: () => true,
             readPatch: async (tree, head, id) => {
               checkpoints.push(id)
               if (scratchId !== undefined && scratchId === id) {
@@ -189,8 +191,9 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         [input.workspaceId]: { code: 0, timedOut: false, output: 'API ready' },
         [webId]: { code: 124, timedOut: true, output: 'Web timed out' },
       })
+      // What a lead's tool reads first of the folder is its canvases: none of its repositories' work comes home.
       yield* running.checkpoint
-      assert.deepStrictEqual(checkpoints, [input.workspaceId, webId])
+      assert.deepStrictEqual(checkpoints, [])
       const readFile = service.readFile ?? assert.fail('The home can read worker files')
       const putFiles = service.putFiles ?? assert.fail('The home can mirror canvas files')
       const openTerminal = service.openTerminal ?? assert.fail('The home can open worker terminals')
@@ -260,11 +263,6 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         Buffer.from((yield* Effect.promise(() => helper.transport.stdout.getReader().read())).value ?? []).toString(),
         'helper ACP',
       )
-      const checkpoint = service.checkpointWorktree
-      if (checkpoint === undefined) return assert.fail('The worker service can checkpoint before making a helper copy')
-      // Nothing of the task open for another project there: nothing to bring home.
-      yield* checkpoint({ ...input, projectId: 'different' })
-      yield* checkpoint({ ...input, worktree: web })
       const copy = yield* openHelper({
         ...input,
         directory: '',
@@ -288,8 +286,6 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       emitOutput?.(Buffer.from('not read'))
       assert.strictEqual(stoppedHelpers, sent + 1)
       assert.deepStrictEqual(yield* copy.transport.exited, { code: null, signal: 'SIGTERM' })
-      fenceAfterPatch = true
-      assert.include((yield* Effect.flip(running.checkpoint)).message, 'no longer owns')
       yield* helper.transport.stop
       assert.deepStrictEqual(yield* helper.transport.exited, { code: null, signal: 'SIGTERM' })
     }),
@@ -310,7 +306,6 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     git('add', 'README.md')
     git('commit', '--quiet', '-m', 'Initial')
     const head = git('rev-parse', 'HEAD')
-    const tree = git('rev-parse', 'HEAD^{tree}')
     const input = request(worktree)
     const exit: AgentRunExit = {
       $typeName: 'althar.worker.v1.AgentRunExit',
@@ -321,8 +316,6 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     }
     let outcome: (exit: AgentRunExit) => void = () => undefined
     let stopping = 0
-    let reachable = true
-    let canCapture = true
     let toolsAvailable = true
     let losesConnection = false
     let launchError: Error | undefined
@@ -354,18 +347,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         return exit
       },
       ownsRun: () => true,
-      readPatch: async (baseline, parent, _workspaceId, capture) => {
-        if (!reachable) throw new Error('Worker disconnected.')
-        assert.strictEqual(baseline, tree)
-        assert.strictEqual(parent, head)
-        return {
-          tree,
-          head,
-          patch: Buffer.alloc(0),
-          commits: Buffer.alloc(0),
-          ...(capture && canCapture ? { index: { tree, patch: Buffer.alloc(0) } } : {}),
-        }
-      },
+      readPatch: async () => assert.fail('Nothing of a task’s work comes home as a patch.'),
     }
     const orphans: Array<string> = []
     const pool: AgentWorkerPool = {
@@ -378,12 +360,16 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
       connected: () => [],
       openTools: () => undefined,
       history: () => undefined,
+      keepFolders: async () => [],
+      checkRepository: () => Promise.reject(new Error('Not asked here.')),
       remove: () => false,
       update: () => false,
       cancelUpdate: () => false,
       updateOf: () => undefined,
       refusedFor: () => undefined,
       retryUpdate: () => undefined,
+      holdUpdatesWhile: () => undefined,
+      release: undefined,
       // What the worker is asked to stop that no lead here holds any more.
       stopRun: (id) => {
         orphans.push(id)
@@ -443,23 +429,16 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         assert.include((yield* Effect.flip(openHelper({ ...input, directory: '' }))).reason, 'Update this worker')
         yield* Effect.promise(() => running.transport.stdin.getWriter().write(Buffer.from('prompt')))
         assert.strictEqual(Buffer.from(written[0] ?? []).toString(), 'prompt')
+        // What a lead's tool reads first of the folder is its canvases, of which a task of one repository has none apart.
         yield* running.checkpoint
-        const checkpoint = service.checkpointWorktree
         const command = service.startCommand
-        if (checkpoint === undefined || command === undefined) return assert.fail('The worker should support commands and checkpoints')
-        // Nothing of the task open there: the home's copy is all of its work, and there is nothing to bring home.
-        yield* checkpoint({ ...input, workerId: 'another worker' })
-        yield* checkpoint({ ...input, worktree: 'missing' })
+        if (command === undefined) return assert.fail('The worker should support commands')
         yield* Effect.scoped(command({ ...input, command: 'build', directory: '', id: 'proc_' + 'a'.repeat(32), output: () => undefined }))
-        const capture = service.captureCheckouts
-        if (capture === undefined) return assert.fail('No worker checkout capture service')
+        // Nothing of the task open there for another worker, project or worktree: nothing there to push, the home's copy all of it.
+        const push = service.pushFrom
+        if (push === undefined) return assert.fail('The worker should push a task’s branch')
         for (const change of [{ workerId: 'another worker' }, { projectId: 'another project' }, { worktree: 'missing' }])
-          assert.include((yield* Effect.flip(capture({ ...input, ...change }))).message, 'the home’s copy is all of its work')
-        assert.deepStrictEqual(yield* capture(input), new Map([[worktree, { head, tree, index: tree }]]))
-        canCapture = false
-        assert.include((yield* Effect.flip(capture(input))).message, 'did not return its staged files')
-        reachable = false
-        assert.strictEqual((yield* Effect.flip(running.checkpoint)).message, 'Worker disconnected.')
+          assert.strictEqual(yield* push({ ...input, ...change, known: [] }), 'here')
         const problem = 'Could not start the configured agent: permission denied.'
         outcome({ ...exit, outcome: AgentRunOutcome.START_FAILED, problem })
         assert.deepStrictEqual(yield* running.transport.exited, { code: null, signal: null, reason: problem })
@@ -498,6 +477,88 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
   }),
 )
 
+it.live(
+  'has a worker that fetches from the code host fetch a task’s code there, and refuses it, saying how to sign it in, where it can’t',
+  () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const host = temporary()
+      execFileSync('git', ['clone', '--quiet', '--bare', '--', worktree, host])
+      execFileSync('git', ['remote', 'add', 'origin', `file://${host}`], { cwd: worktree })
+      execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: worktree })
+      const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree }).toString().trim()
+      const input = request(worktree)
+      let access: { fetches: true } | { fetches: false; problem: string } = {
+        fetches: false,
+        problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+      }
+      const checked: Array<[string, string | undefined]> = []
+      const started: Array<WorkerCheckout | undefined> = []
+      const pool: AgentWorkerPool = {
+        connect: () => assert.fail('No transport fixture needed'),
+        connectPreview: () => assert.fail('No transport fixture needed'),
+        wantAgents: () => {},
+        relayNames: () => {},
+        homeAddresses: () => {},
+        keepRuns: () => undefined,
+        connected: () => [],
+        openTools: () => undefined,
+        history: () => ({ keeps: true, commits: [], maxBytes: 64 * 1024 * 1024, fetches: true }),
+        keepFolders: async () => [],
+        checkRepository: async (_, url, header) => {
+          checked.push([url, header])
+          return access
+        },
+        remove: () => false,
+        update: () => false,
+        cancelUpdate: () => false,
+        updateOf: () => undefined,
+        refusedFor: () => undefined,
+        retryUpdate: () => undefined,
+        holdUpdatesWhile: () => undefined,
+        release: undefined,
+        stopRun: () => true,
+        list: () => [
+          { workerId: input.workerId, busy: false, capabilities: [{ projectId: input.projectId, providerId: input.providerId }] },
+        ],
+        start: async (_, __, options) => {
+          started.push(options?.checkout)
+          throw new Error('Asked no further here.')
+        },
+      }
+      const service = workerExecution(() => pool)
+      service.fetchesFrom?.(async (path) =>
+        path === worktree
+          ? {
+              url: `file://${host}`,
+              remote: 'origin',
+              repository: 'meridian/api',
+              host: 'GitHub',
+              signIn: ['gh auth login', 'gh auth setup-git'],
+              header: 'Authorization: Basic eDp5',
+            }
+          : null,
+      )
+      const refused = yield* Effect.scoped(Effect.flip(service.open(input)))
+      assert.strictEqual(
+        refused.reason,
+        'The worker can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+      )
+      // Refused before anything was sent.
+      assert.deepStrictEqual(started, [])
+      access = { fetches: true }
+      assert.strictEqual((yield* Effect.scoped(Effect.flip(service.open(input)))).reason, 'Asked no further here.')
+      // Each check with the sign-in the home lends.
+      const lent = 'Authorization: Basic eDp5'
+      assert.deepStrictEqual(checked, [
+        [`file://${host}`, lent],
+        [`file://${host}`, lent],
+      ])
+      // The host has all of it: nothing sent, only where to fetch it and what it is.
+      assert.deepInclude(started[0], { head, size: 0, remote: { url: `file://${host}`, have: [head], header: lent } })
+    }),
+)
+
 it.live('refuses a worker start when its network listener is unavailable', () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -530,6 +591,8 @@ it.live('lists the home’s enrolled workers, connected or not, and takes one ou
       updateOf: () => undefined,
       refusedFor: () => undefined,
       retryUpdate: () => undefined,
+      holdUpdatesWhile: () => undefined,
+      release: undefined,
     } as unknown as AgentWorkerPool
     let enrolled = [
       { workerId: online, projectIds: ['proj_a', 'proj_b'] },

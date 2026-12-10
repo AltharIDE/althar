@@ -66,7 +66,36 @@ export interface WorkerSendLimits {
   readonly keeps?: boolean
   /** Commits its copy holds, with all their history: the send leaves those out. */
   readonly known?: ReadonlyArray<string>
+  /**
+   * Where the worker fetches the repository from first, with its own sign-in (a worker of version 2): its code host's
+   * address, and the remote here whose branches say what the host has. The send then leaves out all the host has, and is
+   * nothing at all where it has the task's commit and nothing changed since.
+   */
+  readonly remote?: { readonly url: string; readonly name: string; readonly header?: string }
+  /** It fetches a repository from its code host itself, where the home names one (`remote`). */
+  readonly fetches?: boolean
 }
+
+/** The most commits a send names as what it builds on of the host's (`MAX_REMOTE_HAVE` in the worker protocol). */
+const MOST_HAVE = 64
+
+/**
+ * Of `head`'s history, the newest commits the code host has, as this repository last fetched its branches (`remote`'s):
+ * `head` itself where the host has it, else the published parents of the task's own commits. Those are what the worker
+ * fetches, and the send builds on.
+ */
+export const publishedOf = (worktree: string, head: string, remote: string) =>
+  gitExactly(worktree, 'rev-list', '--boundary', head, '--not', `--remotes=${remote}`, '--').pipe(
+    Effect.map((listed) => {
+      const lines = listed.split('\n').filter((line) => line !== '')
+      if (lines.length === 0) return [head]
+      return lines.flatMap((line) => (line.startsWith('-') ? [line.slice(1)] : [])).slice(0, MOST_HAVE)
+    }),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  )
+
+/** The SHA-256 of nothing: a send of nothing's, as its digest. */
+const NOTHING_SHA256 = createHash('sha256').digest()
 
 /** Of `commits`, those this repository has, so a bundle can leave them out: asked of git on its input, never as arguments. */
 const commitsHere = (worktree: string, commits: ReadonlyArray<string>) => {
@@ -168,10 +197,36 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
     if ((yield* git(worktree, 'rev-parse', '--verify', 'HEAD')) !== head) {
       return yield* failed('The task changed while making its worker checkout. Try again when it settles.')
     }
+    // What the code host has, which the worker fetches from there itself: nothing of it goes from here.
+    const have = limits.remote === undefined ? [] : yield* publishedOf(worktree, head, limits.remote.name)
+    const remote =
+      limits.remote === undefined
+        ? undefined
+        : { url: limits.remote.url, have, ...(limits.remote.header === undefined ? {} : { header: limits.remote.header }) }
+    if (remote !== undefined && have.length === 1 && have[0] === head) {
+      const headTree = yield* git(worktree, 'rev-parse', '--verify', 'HEAD^{tree}')
+      // The host has the task's commit, and nothing changed since, staged or not: nothing to send.
+      if (tree === headTree && (index === undefined || index === headTree))
+        return {
+          size: 0,
+          sha256: NOTHING_SHA256,
+          head,
+          tree,
+          index,
+          // The worker keeps its files' basis as it takes the commit in, as it does a send's: made alike here.
+          basis: yield* basisOf(worktree, tree),
+          thin: true,
+          remote,
+          contents: (_signal: AbortSignal): AsyncIterable<Uint8Array> => (async function* () {})(),
+          range: (_offset: number, _length: number) => Effect.succeed(Buffer.alloc(0)),
+        }
+    }
     // What the worker's copy holds goes no further: its commits and all before them, and the files it was sent before.
     // Git leaves out only what the commit sent reaches through its parents, so those it holds become its parents too,
     // after HEAD, which stays its first: the worker checks it is.
     const basis = yield* commitsHere(worktree, limits.known ?? [])
+    // The bundle builds on what the worker holds and what it fetches from the host: only the first become parents.
+    const prerequisites = [...new Set([...basis, ...have])]
     const snapshot = yield* gitWith(
       SNAPSHOT_IDENTITY,
       worktree,
@@ -213,7 +268,7 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
       bundle,
       SNAPSHOT_REF,
       ...(index === undefined ? [] : [INDEX_REF]),
-      ...basis.map((commit) => '^' + commit),
+      ...prerequisites.map((commit) => '^' + commit),
     )
     const { size } = yield* io(() => stat(bundle), 'The worker bundle was not written.')
     if (size === 0) return yield* failed('The worker bundle was not written.')
@@ -252,7 +307,8 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
       /** The commit of the files it carries, made alike on the worker, which keeps it: a later send leaves them out. */
       basis: sentFiles,
       /** It leaves out history the worker holds: it carries only what's new to it. */
-      thin: basis.length > 0,
+      thin: prerequisites.length > 0,
+      ...(remote === undefined ? {} : { remote }),
       contents: (signal: AbortSignal) => createReadStream(bundle, { signal }),
       range,
     }
@@ -501,9 +557,45 @@ export const acceptWorkerPatch = (
           )
       }
       if (patch !== undefined) {
-        // Git apply checks every file before updating any. Keep its checks
-        // against edits made since the base was read and against escaping paths.
-        yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'apply', '--whitespace=nowarn', '--', patch)
+        // Two of its names that differ only by case can't both be files on a disk that doesn't tell cases apart, as a Mac's:
+        // refused before anything is written, saying which, so the worker's work stays whole there until one is renamed.
+        const foldsCase = (yield* git(worktree, 'config', '--bool', 'core.ignorecase').pipe(Effect.orElseSucceed(() => 'false'))) === 'true'
+        if (foldsCase) {
+          const seen = new Map<string, string>()
+          for (const path of (yield* gitExactly(worktree, 'ls-tree', '-r', '--name-only', '-z', incoming.tree)).split('\0')) {
+            if (path === '') continue
+            const other = seen.get(path.toLowerCase())
+            if (other !== undefined)
+              return yield* refuse(
+                `The worker’s work has two files whose names differ only by case, ${other} and ${path}, and this computer’s disk can’t keep them apart. Rename one of them on the worker: its work comes home once it has.`,
+              )
+            seen.set(path.toLowerCase(), path)
+          }
+        }
+        // The worker's files, written as Git checks out a tree: from the base to the worker's tree, which the patch was proven
+        // to make above, in a private index, so the home's own staging stays as it was. Git checks every file first, against
+        // an edit made on the home since the base was read, and then writes: all of them or none. Never the patch on the
+        // files themselves: on a disk that doesn't tell cases apart, as a Mac's, it refuses a rename that changes only a
+        // name's case ("already exists"), and a checkout doesn't.
+        const wrote = yield* Effect.exit(
+          untouched(
+            worktree,
+            Effect.gen(function* () {
+              // Kept where it matches, the index's own record of each file spares reading them all again.
+              yield* git(worktree, 'read-tree', '-m', base.tree).pipe(Effect.catch(() => git(worktree, 'read-tree', base.tree)))
+              yield* Effect.ignore(git(worktree, 'update-index', '-q', '--refresh'))
+              yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'read-tree', '-m', '-u', base.tree, incoming.tree)
+            }),
+          ),
+        )
+        if (wrote._tag === 'Failure') {
+          const after = yield* treeOf(worktree)
+          if (after !== homeBase)
+            return yield* refuse(
+              `This task’s checkout changed on the home${yield* filesBetween(worktree, homeBase, after)}. The worker’s changes are still on the worker.`,
+            )
+          return yield* Effect.failCause(wrote.cause)
+        }
       }
       if (incoming.head !== base.head) {
         // Import the worker's original commits, with the worker's author and

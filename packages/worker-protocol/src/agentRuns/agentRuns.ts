@@ -22,7 +22,11 @@ import {
   AgentWorkerRemovedSchema,
   AgentWorkerUpdateOutcome,
   AgentWorkerUpdateSchema,
+  AgentBranchPushSchema,
+  AgentRepositoryCheckSchema,
+  AgentTaskFoldersKeepSchema,
   WorkerControlService,
+  type AgentHelperResumed,
   type AgentHomeFrame,
   type AgentRunExit,
   type AgentRunReady,
@@ -38,10 +42,16 @@ import {
   gitObjectId as objectId,
   sendLimitOf,
   sendSizeWords,
+  SET_ASIDE_MOST,
+  fetchMsOf,
   sourceOf,
   transferMsOf,
   validCheckout,
+  validBranchName,
+  validRemoteHeader,
+  validRemoteUrl,
   type WorkerCheckout,
+  type WorkerSetAside,
 } from './agentCheckout.ts'
 import { makeWorkerFiles, type WorkerFile, type WorkerListedFile, type WorkerRef, type WorkerRefsBundle } from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
@@ -83,7 +93,19 @@ export {
 export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } from './agentSkillFiles.ts'
 
 export const MAX_AGENT_CHUNK = 2_048
-export const AGENT_WORKER_LEASE_MS = 8_000
+/**
+ * How long a worker's connection may go without a heartbeat before its home ends every stream on it. Its runs go on
+ * there, and are taken up again as it connects again: the worker sends one each second, and gives the connection up
+ * after as long without an answer (apps/worker's CONNECTION_QUIET).
+ */
+export const CONNECTION_QUIET_MS = 15_000
+/**
+ * What the home tells a worker of version 1, whose each stream is a connection of its own, its run's lease renewed with
+ * each heartbeat answered: how long that stream lasts without one, here as there.
+ */
+const OLDER_WORKER_LEASE_MS = 8_000
+/** How long what a worker said of its capacity holds: its heartbeats say it again every four seconds. */
+const CAPACITY_FRESH_MS = 10_000
 /**
  * How a worker's update is timed on its home: how long one told to update has to come back on its new release before it
  * counts as failed; how long one that ended stays said (done or nothing newer for a short while, failed longer); and how
@@ -103,12 +125,22 @@ export const withWorkerUpdateTiming = (given: Partial<typeof workerUpdateTiming>
   return () => void Object.assign(workerUpdateTiming, was)
 }
 const MAX_UPDATE_MESSAGE = 512
+/** How long a worker whose last stream ended has to come back before it is said gone: time for it to connect again. */
+export const workerLeaving = { graceMs: 10_000 }
+/** For tests: how long a worker has to come back, for the rest of the test; puts it back when called. */
+export const withWorkerLeavingGrace = (graceMs: number) => {
+  const was = workerLeaving.graceMs
+  workerLeaving.graceMs = graceMs
+  return () => void (workerLeaving.graceMs = was)
+}
 
 /**
- * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
- * home holds it for no task, or connects); started (told to the worker: it can't be taken back then); waiting (the
- * worker said something of its own runs: asked again soon, on the same stream); or how it ended: on a new release,
- * with nothing newer, or failed, and why.
+ * Where a worker's update stands, by worker, on its home: the home's own release, named as the worker connects on another
+ * (or as the person asks again): asked (until the worker is between runs and the home holds it for no task, or connects;
+ * said as waiting while it is connected, as it then waits for what runs there); started (told to the worker: it can't be
+ * taken back then); waiting (the worker said something of its own runs: asked again soon, on the same stream); or how it
+ * ended: on a new release, on the one named already, or failed, and why. Asked or waiting, it takes no new task: it
+ * updates before its next, unless the person says to update anyway.
  */
 export type WorkerUpdate =
   | { readonly state: 'asked' }
@@ -118,13 +150,19 @@ export type WorkerUpdate =
   | { readonly state: 'current'; readonly version?: string }
   | { readonly state: 'failed'; readonly message: string }
 
-/** Asked of a worker that can't be asked: an older one, or one set up by hand, which updates on its own timer, if it has one. */
-export const WORKER_UPDATE_UNSUPPORTED =
-  'This worker can’t be asked to update: it updates on its own within the hour, or the way it was set up.'
+/** Asked of a worker that can't be asked: one set up by hand, or from before workers could be. */
+export const WORKER_UPDATE_UNSUPPORTED = 'This worker can’t be asked to update: update it the way it was set up.'
 export const WORKER_UPDATE_LOST = 'It began updating and hasn’t come back since.'
 const MAX_CAPABILITIES = 32
 const MAX_BUFFERED_BYTES = 64 * 1024
 const START_TIMEOUT_MS = 30_000
+/** The most helpers a frame of a resume names, as one frame holds them (`MAX_HELLO_BYTES`); the rest follow in more. */
+const RESUME_PAGE = 64
+/** How many of a stream's frames the home leaves with gRPC at once, unread by the worker yet; the rest wait their turn. */
+const WRITE_AHEAD = 16
+/** How many wait their turn at most: a worker that leaves more unread isn't reading them, and its stream ends. */
+const MOST_WAITING = 1_024
+const NOT_READING = 'The worker is not reading its messages.'
 /** How long a start waits for a worker that runs tasks side by side to open its next waiting stream. */
 const NEXT_STREAM_MS = 10_000
 const STOP_TIMEOUT_MS = 6_000
@@ -135,7 +173,21 @@ const OLDER_WORKER_PATCH_BYTES = 16 * 1024 * 1024
 const OLDER_WORKER_COMMIT_BYTES = 64 * 1024 * 1024
 const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
-export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
+export {
+  MAX_WORKER_BUNDLE_BYTES,
+  MAX_WORKER_HISTORY_BYTES,
+  KNOWN_MOST,
+  REMOTE_FETCH_MS,
+  sendLimitOf,
+  SET_ASIDE_MOST,
+  setAsideRef,
+  sendSizeWords,
+  validRemoteHeader,
+  validRemoteUrl,
+  type WorkerCheckout,
+  type WorkerRemote,
+  type WorkerSetAside,
+} from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
 /** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
 const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -189,10 +241,42 @@ interface AgentRunOptions {
   readonly skills?: ReadonlyArray<WorkerSkillFile>
   /**
    * Kept going on the worker, with its folder, through its home's stream ending (a restart, a connection that drops), for
-   * the home to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own.
+   * the home to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own. A worker of version 2
+   * keeps every run so, its commands and terminals with it, and runs no other.
    */
   readonly keep?: boolean
+  /**
+   * Opened as its task's own folder, on a worker that keeps one (`keepsTaskFolders`): the one it has of the task, brought
+   * to the send in place, what Git ignores there kept, and its setup not run again; made only where it has none.
+   */
+  readonly taskFolder?: boolean
 }
+
+/** A commit of a task's folder pushed to its code host from the worker, as the task's branch (`WorkerAgentProcess.pushBranch`). */
+export interface WorkerBranchPush {
+  /** The repository of a set it is pushed from; none for a task of one repository. */
+  readonly workspaceId?: string
+  /** The code host's address, HTTPS or as the person's git reaches it, never with a credential in it. */
+  readonly url: string
+  /** The sign-in the home lends for the push alone: one header git sends. None, the worker's own. */
+  readonly header?: string
+  readonly commit: string
+  readonly branch: string
+  /** The commit the branch must still be on there for this to replace it (empty: it mustn't be there yet); none, never forced. */
+  readonly lease?: string
+}
+
+/** How long the home waits for a worker's push of a task's branch: a minute more than the worker gives it (agent_remote.rs). */
+export const BRANCH_PUSH_MS = 11 * 60_000
+/** The most a worker's words for a push that didn't go may be. */
+const MAX_PUSH_PROBLEM = 512
+/** A task folder a worker keeps, by its project and the task's workspace (its first repository's). */
+export interface WorkerTaskFolder {
+  readonly projectId: string
+  readonly workspaceId: string
+}
+/** How long the home waits for a worker to say which task folders it let go. */
+export const FOLDERS_KEEP_MS = 5 * 60_000
 
 /**
  * Runs a worker kept going after the home's stream for them ended, as a new stream's hello names them: the home says
@@ -366,12 +450,30 @@ export interface WorkerAgentProcess {
    * worker takes them: settles once each is set there at its commit, or fails with why not, in words to show.
    */
   readonly bringRefs?: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId?: string) => Promise<void>
+  /** Opened as its task's folder kept there from an earlier run (`AgentRunOptions.taskFolder`): its setup wasn't run again. */
+  readonly kept?: boolean
+  /**
+   * What its task's folder kept there has set aside that the home hasn't taken yet (`WorkerCheckout.known`): this run's,
+   * and any earlier run's that never came home. The home takes each home, then deletes its ref there.
+   */
+  readonly setAside?: ReadonlyArray<WorkerSetAside>
+  /**
+   * Pushes a commit of its task's folder to the code host as the task's branch, where it is the task's own folder on a
+   * worker that keeps them: settles once the host has it, or fails with git's words, to show.
+   */
+  readonly pushBranch?: (push: WorkerBranchPush) => Promise<void>
   readonly readPatch: (baseTree: string, baseHead: string, workspaceId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
   /**
    * Its worker keeps it through a connection that drops, its helpers at work in it too, and no stream has it now: the
    * home takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
    */
   readonly away?: () => boolean
+  /**
+   * Lets its stream go without stopping it: a folder its worker keeps, as through a connection that drops, taken up again as
+   * its next stream says it kept it. For a folder with nothing running in it whose worker is to update: its checkout, the
+   * task's own copy of its work, stays there through it.
+   */
+  readonly release?: () => void
 }
 
 export interface WorkerCapacity {
@@ -382,11 +484,13 @@ export interface WorkerCapacity {
   readonly freeDiskMib: number
   /** All the memory its runs may use, free or not; none from an older worker, which doesn't say. */
   readonly totalMemoryMib?: number
+  /** How busy its CPUs were since its last report, 0 to 100; none from an older worker, or before it has a reading. */
+  readonly cpuPercent?: number
 }
 
 const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity | undefined => {
   if (reported === undefined) return undefined
-  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, totalMemoryMib } = reported
+  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, totalMemoryMib, cpuPercent } = reported
   if (
     (platform !== 'linux' && platform !== 'macos' && platform !== 'windows') ||
     (architecture !== 'x64' && architecture !== 'arm64') ||
@@ -394,7 +498,15 @@ const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity |
     cpuCores > 65_535
   )
     return undefined
-  return { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, ...(totalMemoryMib > 0 ? { totalMemoryMib } : {}) }
+  return {
+    platform,
+    architecture,
+    cpuCores,
+    freeMemoryMib,
+    freeDiskMib,
+    ...(totalMemoryMib > 0 ? { totalMemoryMib } : {}),
+    ...(cpuPercent === undefined ? {} : { cpuPercent: Math.min(100, cpuPercent) }),
+  }
 }
 
 export interface AvailableAgentWorker {
@@ -406,6 +518,8 @@ export interface AvailableAgentWorker {
   readonly release?: string
   /** It updates when its home asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** Its updater takes the release its home names, and moves anyway where asked; one of 0.3.4 or before doesn't. */
+  readonly takesNamedRelease?: boolean
   /** It speaks the protocol a version behind its home's, which serves it all the same: it's the one to update. */
   readonly behind?: boolean
   /** What its own check found, where it has checked. */
@@ -437,6 +551,8 @@ export interface AvailableAgentWorker {
   readonly sideBySide?: boolean
   /** How many runs of this home it serves now. */
   readonly running?: number
+  /** It keeps each task's folder for the task, not a run, until its home says to let it go, and pushes its branch from there. */
+  readonly keepsTaskFolders?: boolean
 }
 
 /**
@@ -447,16 +563,38 @@ export interface WorkerHistory {
   readonly keeps: boolean
   readonly commits: ReadonlyArray<string>
   readonly maxBytes: number
+  /**
+   * It fetches a repository from its code host itself, with its own sign-in (version 2): a send to it names where
+   * (`WorkerCheckout.remote`) and carries only what the host hasn't.
+   */
+  readonly fetches?: boolean
 }
+
+/** Whether a worker can fetch a repository from its code host, as its check found: where not, git's own words. */
+export type RepositoryAccess = { readonly fetches: true } | { readonly fetches: false; readonly problem: string }
+
+/** How long a worker's check of a repository may take: git's own wait for a host that doesn't answer is longer. */
+export const REPOSITORY_CHECK_MS = 45_000
+/** The most a worker's words for a repository it can't fetch may be. */
+const MAX_CHECK_PROBLEM = 512
 
 interface Slot {
   readonly workerId: string
+  /** The protocol version it speaks with its home: from 2, its runs are all its worker's, kept through any stream ending. */
+  readonly version: number
+  /**
+   * It fetches a task's repository from its code host itself and answers repository checks, as its hello says: a worker
+   * that doesn't say so, of any version, takes all of a task's code from its home.
+   */
+  readonly fetches: boolean
+  /** It keeps each task's folder for the task, as its hello says (`keeps_task_folders`). */
+  readonly keepsFolders: boolean
   /** Its worker runs tasks side by side, a stream each. */
   readonly sideBySide: boolean
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
   readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
-  /** What it said of itself; who is signed in, again with its heartbeats. */
-  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'behind'>
+  /** What its connection said of its worker; who is signed in, again with its heartbeats. */
+  readonly said: Said
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
@@ -477,15 +615,49 @@ interface Slot {
   /** Takes up again a run the home kept through its last stream ending, its helpers with it. Only while it waits for work. */
   readonly reattach: (run: KeptRun) => void
   /**
-   * Tells it to update now, where it is idle, says it can, and its home holds it for no task: busy until it says how that
-   * went, or restarts. The update counts as started from then: it can't be taken back.
+   * Tells it to update to its home's release now, where it is idle, says it can, and its home holds it for no task, or
+   * whatever runs there where `now` (the person said to update anyway): busy until it says how that went, or restarts.
+   * The update counts as started from then: it can't be taken back.
    */
-  readonly update: () => boolean
+  readonly update: (now?: boolean) => boolean
   /**
    * Stops the run it holds, where the home holds it no longer: confirmed stopped, the slot frees; unconfirmed, the stream
    * ends and the run stays outstanding, for the worker to reconcile when it reconnects. False where it holds none now.
    */
   readonly stopRun: () => boolean
+  /** Asks its worker whether it can fetch a repository from its code host (version 2): it answers on this stream. */
+  readonly checkRepository: (url: string, header?: string) => Promise<RepositoryAccess>
+  /** Tells its worker which task folders of `projectIds` to keep, the rest let go: those it let go, as it answers on this stream. */
+  readonly keepFolders: (
+    projectIds: ReadonlyArray<string>,
+    folders: ReadonlyArray<WorkerTaskFolder>,
+  ) => Promise<ReadonlyArray<WorkerTaskFolder>>
+}
+
+/** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
+type Said = Pick<
+  AvailableAgentWorker,
+  'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'takesNamedRelease' | 'behind'
+>
+
+/**
+ * A worker's connection to its home, as its streams name it: one heartbeat, on whichever of them waits for work, keeps
+ * all of them, and once it goes quiet they all end. Its runs don't: they are its worker's, taken up again as it connects
+ * again. A worker of version 1 has one a stream.
+ */
+interface Connection {
+  readonly workerId: string
+  readonly id: string
+  /** How long it goes without a heartbeat before its streams end. */
+  readonly quietMs: number
+  /** How each of its streams ends. */
+  readonly streams: Set<(error: Error) => void>
+  quiet?: NodeJS.Timeout
+  said: Said
+  capacity: WorkerCapacity | undefined
+  /** An older worker's account is held by a run of its own. */
+  accountReserved: boolean
+  sampledAt: number
 }
 
 interface PendingSnapshot {
@@ -520,8 +692,14 @@ interface Run {
   readonly folderFiles: boolean
   /** It takes refs the home brings into its checkout. */
   readonly refPuts: boolean
+  /** Opened as its task's own folder on a worker that keeps them: it may say it was kept, and pushes the task's branch. */
+  readonly taskFolder: boolean
+  /** Its pushes of the task's branch under way, by id, until the worker says how each went. */
+  readonly pushes: Map<string, Deferred<void>>
   /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
   readonly resumed: boolean
+  /** The helpers a worker of version 2 said it took up so far, a frame at a time, before the last of its answer. */
+  tookUp?: Array<AgentHelperResumed>
   /** A task's folder its worker keeps through a dropped connection, helpers and all, as the home holds it across streams. */
   readonly kept?: KeptRun
   /** What its send carried into the worker's copy of the project's history, once it is ready there. */
@@ -626,6 +804,11 @@ export const makeAgentWorkerPool = (
     readonly takesKeptRuns?: boolean
     /** The protocol version it speaks: its own, but in a test of a home a version ahead of its workers. */
     readonly version?: number
+    /**
+     * The release it brings its workers to, its own (0.3.5): named to each that connects on another, which updates to it
+     * before its next task. None names none, as a home before this did.
+     */
+    readonly release?: string
   } = {},
 ) => {
   const protocol = options.version ?? WORKER_PROTOCOL_VERSION
@@ -717,11 +900,16 @@ export const makeAgentWorkerPool = (
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
       if (waiting === undefined) return
+      // From version 2 a worker's runs are its own, and its hello names those it kept as it said it: one its stream let go
+      // of just after isn't named, and may be kept all the same. Each is asked for as one named is, and the worker says
+      // whether it has it, taking it up or saying how it ended (apps/worker's resume_run); only an older worker's hello is
+      // the last word on what it kept.
+      const asked = keptThere.has(owed.runId) || waiting.version >= 2
       // One the home kept through its last stream ending, its helpers with it: taken up again as it was, where the worker
       // still keeps it; lost where it came back without it.
       const held = keptRuns.get(owed.runId)
       if (held !== undefined && held.workerId === workerId && held.process === undefined) {
-        if (keptThere.has(owed.runId)) {
+        if (asked) {
           waiting.reattach(held)
           theirs.add(owed.runId)
           continue
@@ -733,7 +921,8 @@ export const makeAgentWorkerPool = (
         theirs.add(owed.runId)
         continue
       }
-      if (keptThere.has(owed.runId)) {
+      // With nothing here to take it up, one not named is reconciled.
+      if (keptThere.has(owed.runId) || (asked && kept !== undefined)) {
         if (kept === undefined) continue
         const wanted = kept.wants(workerId, owed)
         if (wanted === 'wait') continue
@@ -771,10 +960,32 @@ export const makeAgentWorkerPool = (
   }
   /** Whether the home holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
   let held: (workerId: string) => boolean = () => false
-  /** Tells a worker asked to update, where it can be told now; else it's told on its next stream, its home's hold lifted, or on retry. */
+  /** Updates the person said to make anyway, by worker: told at once, whatever runs there. */
+  const anyway = new Set<string>()
+  /**
+   * An update asked of a worker connected now, not yet told, or one it said it waits for: it updates before its next task,
+   * so nothing new starts there (no run, no task's folder) until it has updated, failed, or the person took it back.
+   */
+  const awaitsUpdate = (workerId: string): boolean => {
+    const state = updates.get(workerId)?.update.state
+    return (state === 'asked' || state === 'waiting') && latest(workerId)?.said.updatesOnRequest === true
+  }
+  /**
+   * Tells a worker asked to update, where it can be told now; else it's told as soon as it can be: its next stream, a
+   * stream of it freed, its home's hold lifted, or on retry.
+   */
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
-    if ((state === 'asked' || state === 'waiting') && !holdingAny(workerId))
+    if (state !== 'asked' && state !== 'waiting') return
+    // Anyway: on the stream of it that waits for work, whatever runs on its others. A run's stream serves only its run:
+    // where none waits, the next that does is told (a worker side by side keeps one waiting).
+    if (anyway.has(workerId)) {
+      void streamsOf(workerId)
+        .find((one) => one.idle())
+        ?.update(true)
+      return
+    }
+    if (!holdingAny(workerId))
       streamsOf(workerId)
         .find((one) => one.idle())
         ?.update()
@@ -787,12 +998,86 @@ export const makeAgentWorkerPool = (
       // Reporting must never interrupt worker execution or cleanup.
     }
   }
+  /**
+   * Workers whose last stream ended, each until it is said gone: one whose next stream says hello within the grace
+   * (`workerLeaving`) never was, as when its connection dropped and it connected again at once. Only a worker with no
+   * stream for longer than that left.
+   */
+  const leaving = new Map<string, NodeJS.Timeout>()
+  const lastStreamEnded = (workerId: string): void => {
+    clearTimeout(leaving.get(workerId))
+    const timer = setTimeout(() => {
+      leaving.delete(workerId)
+      if (!slots.has(workerId)) reportConnection('disconnected', workerId)
+    }, workerLeaving.graceMs)
+    timer.unref()
+    leaving.set(workerId, timer)
+  }
+  /** A worker's first stream said hello: connected, unless it never left, its last stream having ended only a moment ago. */
+  /** Its first stream since it was said gone, or ever: whether it connected now, rather than came back within its lease. */
+  const firstStreamSaidHello = (workerId: string): boolean => {
+    const pending = leaving.get(workerId)
+    if (pending === undefined) {
+      reportConnection('connected', workerId)
+      return true
+    }
+    clearTimeout(pending)
+    leaving.delete(workerId)
+    return false
+  }
+  /** Each worker's latest connection of version 2, by worker: one older than it is over. */
+  const connections = new Map<string, Connection>()
+  /** A heartbeat on one of its streams, or a hello: the connection is there, for as long again. */
+  const heard = (connection: Connection): void => {
+    clearTimeout(connection.quiet)
+    if (connection.streams.size === 0) return
+    connection.quiet = setTimeout(() => {
+      for (const end of connection.streams) end(new Error('The worker’s connection went quiet.'))
+    }, connection.quietMs)
+    connection.quiet.unref()
+  }
+  /**
+   * The connection a stream that said hello is on, its end among its streams': the worker's latest, where the hello names
+   * it; a new one, which ends the streams of any older, where it doesn't. A worker of version 1 has one a stream.
+   */
+  const joinConnection = (workerId: string, id: string, end: (error: Error) => void, said: Said): Connection => {
+    const latestOne = id === '' ? undefined : connections.get(workerId)
+    const connection: Connection =
+      latestOne?.id === id
+        ? latestOne
+        : {
+            workerId,
+            id,
+            quietMs: id === '' ? OLDER_WORKER_LEASE_MS : CONNECTION_QUIET_MS,
+            streams: new Set(),
+            said,
+            capacity: undefined,
+            accountReserved: false,
+            sampledAt: 0,
+          }
+    if (id !== '' && latestOne !== connection) {
+      connections.set(workerId, connection)
+      // Its worker gave the older up, and its runs there are kept, for this one's hello to name.
+      for (const older of latestOne?.streams ?? []) older(new Error('The worker connected again.'))
+    }
+    connection.said = said
+    connection.streams.add(end)
+    heard(connection)
+    return connection
+  }
+  const leaveConnection = (connection: Connection, end: (error: Error) => void): void => {
+    connection.streams.delete(end)
+    if (connection.streams.size > 0) return
+    clearTimeout(connection.quiet)
+    if (connections.get(connection.workerId) === connection) connections.delete(connection.workerId)
+  }
 
   const connect = (call: ServerDuplexStream<Buffer, Buffer>, homeId: string, enrolledWorker: () => string | undefined): void => {
     let slot: Slot | undefined
-    let capacity: WorkerCapacity | undefined
-    let sampledAt = 0
-    let accountReserved = false
+    /** The connection it is on, once it said hello. */
+    let connection: Connection | undefined
+    /** The protocol version it speaks, once it said hello: from 2, its runs are its worker's, and outlast it. */
+    let speaks = 0
     let reserveBeforeTransfer = false
     let run: Run | undefined
     let recovering: AgentRunAssignment | undefined
@@ -800,10 +1085,18 @@ export const makeAgentWorkerPool = (
     let resuming: AgentRunAssignment | undefined
     // Asked to update on this stream, and not yet said how it went: no run starts on its worker meanwhile.
     let updatingHere = false
+    /** Its worker's checks of repositories asked on this stream, by id, until it answers. */
+    const checks = new Map<string, Deferred<RepositoryAccess>>()
+    /** Its worker's answers to the task folders it was told to keep on this stream, by id, until it answers. */
+    const keeps = new Map<string, Deferred<ReadonlyArray<WorkerTaskFolder>>>()
     let sideBySide = false
     let closed = false
     let sequence = 0
-    let timer: NodeJS.Timeout
+    /**
+     * Its frames to send, in order, beyond what gRPC holds for the worker to read (`WRITE_AHEAD`): a burst of the home's
+     * own, as a folder taken up with all its commands and terminals, waits its turn rather than ends the stream.
+     */
+    const waiting: Array<{ readonly bytes: Buffer; readonly done: (error?: Error | null) => void }> = []
 
     const ownsRun = (current: Run): boolean =>
       !closed &&
@@ -833,7 +1126,19 @@ export const makeAgentWorkerPool = (
     const release = (error: Error): void => {
       if (closed) return
       closed = true
-      clearTimeout(timer)
+      // What waits its turn goes to gRPC now, to go before the stream ends, as all went straight there before: where the
+      // stream can still be written.
+      for (const frame of waiting.splice(0)) {
+        if (call.writable === false) frame.done(error)
+        else call.write(frame.bytes, frame.done)
+      }
+      clearTimeout(unheard)
+      for (const check of checks.values()) check.reject(new Error('The worker’s connection ended before its check answered.'))
+      checks.clear()
+      for (const keep of keeps.values())
+        keep.reject(new Error('The worker’s connection ended before it said which task folders it let go.'))
+      keeps.clear()
+      if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
       if (slot !== undefined && slots.get(slot.workerId)?.has(slot) === true) {
         const streams = slots.get(slot.workerId)
@@ -841,8 +1146,12 @@ export const makeAgentWorkerPool = (
         if (updatingHere) updating.delete(slot.workerId)
         if (streams?.size === 0) {
           slots.delete(slot.workerId)
-          reportConnection('disconnected', slot.workerId)
+          lastStreamEnded(slot.workerId)
         }
+        // What it held is over: an update asked meanwhile is told on a stream of it waiting for work, where one is, now
+        // rather than at its next stream or retry, which may never come.
+        const freed = slot.workerId
+        queueMicrotask(() => dispatch(freed))
       }
       const keptRun = run?.kept
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting' && keptRun?.given === undefined)
@@ -880,20 +1189,31 @@ export const makeAgentWorkerPool = (
       call.emit('error', Object.assign(new Error(message), { code }))
     }
     const lost = (): void => release(new Error('The worker connection closed before it confirmed the agent had stopped.'))
-    const expired = (): void => fail(status.DEADLINE_EXCEEDED, 'The agent worker lease expired.')
-    const renew = (milliseconds: number): void => {
-      clearTimeout(timer)
-      timer = setTimeout(expired, milliseconds)
-      timer.unref()
+    /** Ends this stream as its connection does: gone quiet, or given up for a newer one. */
+    const end = (error: Error): void => fail(status.UNAVAILABLE, error.message)
+    /** Its hello, which comes first, in time. */
+    const unheard = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not say hello in time.'), 5_000)
+    unheard.unref()
+    /** Hands gRPC the frames waiting, in order, while it holds fewer than `WRITE_AHEAD` the worker hasn't read. */
+    const flush = (): void => {
+      while (!closed && waiting.length > 0 && call.writableLength < WRITE_AHEAD) {
+        const next = waiting.shift()!
+        call.write(next.bytes, (error?: Error | null) => {
+          next.done(error)
+          flush()
+        })
+      }
     }
+    /** Sends a frame after those before it, once the worker has read enough of them; settled once gRPC has it. */
     const send = (payload: AgentHomeFrame['payload']): Promise<void> =>
       new Promise((resolve, reject) => {
         if (closed) return reject(new Error('The worker connection is closed.'))
-        if (call.writableLength > 32) {
-          fail(status.RESOURCE_EXHAUSTED, 'The worker is not reading its messages.')
-          return reject(new Error('The worker is not reading its messages.'))
+        if (waiting.length >= MOST_WAITING) {
+          fail(status.RESOURCE_EXHAUSTED, NOT_READING)
+          return reject(new Error(NOT_READING))
         }
-        call.write(encode(payload), (error?: Error | null) => (error ? reject(error) : resolve()))
+        waiting.push({ bytes: encode(payload), done: (error) => (error ? reject(error) : resolve()) })
+        flush()
       })
     const sendControl = (payload: AgentHomeFrame['payload']): void => {
       void send(payload).catch(() => fail(status.UNAVAILABLE, 'Could not send an agent frame to the worker.'))
@@ -964,12 +1284,15 @@ export const makeAgentWorkerPool = (
         },
       )
     }
-    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep }) => {
+    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep, taskFolder }) => {
       if (closed || run !== undefined || recovering !== undefined || resuming !== undefined)
         return Promise.reject(workerBusyError('The worker is already running an agent.'))
       // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
       if (slot !== undefined && updating.has(slot.workerId))
         return Promise.reject(workerBusyError('The worker is updating. Its task starts once that’s done.'))
+      // Asked to update, it updates before its next task: nothing new opens there meanwhile, or its update would wait on it.
+      if (slot !== undefined && awaitsUpdate(slot.workerId))
+        return Promise.reject(workerBusyError('The worker updates before its next task. Its task starts once that’s done.'))
       if (signal?.aborted === true) return Promise.reject(new Error('The agent start was cancelled.'))
       const group = setup !== undefined && 'repositories' in setup ? setup.repositories : undefined
       if (
@@ -998,8 +1321,17 @@ export const makeAgentWorkerPool = (
         return Promise.reject(new Error('The project setup is too large for the worker.'))
       const assets = skills === undefined ? undefined : workerSkillBundle(skills)
       const id = `war_${randomUUID().replaceAll('-', '')}`
-      if (slot === undefined || !ledger.begin(slot.workerId, { ...placement, runId: id }))
-        return Promise.reject(new Error('A previous run still owns this worker or workspace.'))
+      if (slot === undefined) return Promise.reject(new Error('The worker connection is closed.'))
+      if (!ledger.begin(slot.workerId, { ...placement, runId: id })) {
+        // Its folder's earlier run there not ended yet, as the worker last said, or a command the worker runs alone: the start
+        // waits for it as for a busy worker, and goes once it is over, rather than failing on its own predecessor and being
+        // tried again into it. Neither, the worker isn't the project's.
+        const earlier = ledger.outstanding(slot.workerId).some((one) => one.workspaceId === placement.workspaceId)
+        if (earlier) return Promise.reject(workerBusyError('An earlier run of this task there hasn’t ended yet. It starts once that has.'))
+        if (ledger.permits(slot.workerId, placement.projectId))
+          return Promise.reject(workerBusyError('The worker is running a command of its own. Its task starts once that’s done.'))
+        return Promise.reject(new Error('This worker isn’t set up for this project now.'))
+      }
       const output = new PassThrough({ highWaterMark: MAX_BUFFERED_BYTES })
       // A disconnect can arrive before a consumer has attached to either result.
       output.on('error', () => undefined)
@@ -1011,7 +1343,8 @@ export const makeAgentWorkerPool = (
         () => fail(status.DEADLINE_EXCEEDED, 'The worker did not start the agent in time.'),
         (checkout === undefined && repositories === undefined && assets === undefined
           ? START_TIMEOUT_MS
-          : CHECKOUT_TIMEOUT_MS + transferMsOf(sending)) + (plan === undefined ? 0 : SETUP_TIMEOUT_MS),
+          : CHECKOUT_TIMEOUT_MS + transferMsOf(sending) + fetchMsOf([checkout, ...(repositories ?? []).map((one) => one.checkout)])) +
+          (plan === undefined ? 0 : SETUP_TIMEOUT_MS),
       )
       starting.unref()
       const transfer = new AbortController()
@@ -1027,9 +1360,10 @@ export const makeAgentWorkerPool = (
         accept?.resolve(false)
       }
       const capability = capabilitiesFor(slot, placement.projectId, placement.providerId)[0]
-      // A folder kept through a dropped connection, helpers and all, where its worker keeps them.
+      // A folder kept through a dropped connection, helpers and all, where its worker keeps them: every run of a worker of
+      // version 2, its commands and terminals too.
       const keptRun =
-        keep === true && capability?.keptHelpers === true
+        speaks >= 2 || (keep === true && capability?.keptHelpers === true)
           ? makeKeptRun(
               slot.workerId,
               { ...placement, runId: id },
@@ -1037,12 +1371,15 @@ export const makeAgentWorkerPool = (
               (repositories ?? []).map((one) => one.workspaceId),
             )
           : undefined
+      // Its task's own folder where the worker keeps them: an older one makes a folder for the run, as before.
+      const asFolder = taskFolder === true && slot.keepsFolders
       const current = newRun(id, capability, {
         starting,
         output,
         exit,
         cleanup,
         toolPort,
+        taskFolder: asFolder,
         ...(keptRun === undefined ? {} : { kept: keptRun }),
         requiresSetup: plan !== undefined,
         requiresSkills: assets !== undefined,
@@ -1072,6 +1409,7 @@ export const makeAgentWorkerPool = (
           runId: id,
           tools: toolPort !== undefined,
           ...(keep === true ? { keep: true } : {}),
+          ...(asFolder ? { taskFolder: true } : {}),
           ...(source === undefined ? {} : { source }),
           ...(entries === undefined ? {} : { repositories: entries }),
           ...(plan === undefined ? {} : { setup: { size: plan.byteLength, sha256: createHash('sha256').update(plan).digest() } }),
@@ -1118,6 +1456,7 @@ export const makeAgentWorkerPool = (
         | 'accept'
         | 'sent'
         | 'kept'
+        | 'taskFolder'
       >,
     ): Run => {
       if (slot === undefined) throw new Error('The worker stream has no hello yet.')
@@ -1156,9 +1495,13 @@ export const makeAgentWorkerPool = (
             }
           : undefined,
         sendLimitOf(slot.history.keeps),
-        capability?.manyCommands === true
-          ? { terminals: capability.terminals }
-          : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS },
+        {
+          ...(capability?.manyCommands === true
+            ? { terminals: capability.terminals }
+            : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS }),
+          // From version 2 its commands and terminals are kept through a dropped connection too, as its helpers are.
+          ...(speaks >= 2 ? { keepsAll: true } : {}),
+        },
         busy,
         given.kept?.helpers,
       )
@@ -1180,6 +1523,7 @@ export const makeAgentWorkerPool = (
         fileWrites: capability?.fileWrites === true,
         folderFiles: capability?.folderFiles === true,
         refPuts: capability?.refPuts === true,
+        pushes: new Map(),
         tunnels: new Set(),
         phase: 'starting',
       }
@@ -1202,7 +1546,9 @@ export const makeAgentWorkerPool = (
       const capability = capabilitiesFor(slot, assignment.projectId, assignment.providerId)[0]
       // Held from here on through a dropped connection, helpers and all, where its worker keeps them.
       const keptRun =
-        capability?.keptHelpers === true ? makeKeptRun(slot.workerId, assignment, wanted.toolPort, wanted.repositories ?? []) : undefined
+        speaks >= 2 || capability?.keptHelpers === true
+          ? makeKeptRun(slot.workerId, assignment, wanted.toolPort, wanted.repositories ?? [])
+          : undefined
       const current = newRun(assignment.runId, capability, {
         starting,
         output,
@@ -1214,6 +1560,8 @@ export const makeAgentWorkerPool = (
         setupRepositories: new Set(),
         repositories: new Set(wanted.repositories ?? []),
         resumed: true,
+        // Taken up again, it may be its task's own folder: the worker says so where it isn't, as a push there asks.
+        taskFolder: slot.keepsFolders,
         ...(keptRun === undefined ? {} : { kept: keptRun }),
       })
       run = current
@@ -1260,6 +1608,7 @@ export const makeAgentWorkerPool = (
         setupRepositories: new Set(),
         repositories: new Set(keptRun.repositories),
         resumed: true,
+        taskFolder: slot.keepsFolders,
         kept: keptRun,
       })
       void current.ready.promise.catch(() => undefined)
@@ -1268,7 +1617,14 @@ export const makeAgentWorkerPool = (
       const helpers = [...keptRun.helpers.values()]
         .filter((helper) => !helper.settled())
         .map((helper) => create(AgentHelperResumeSchema, { commandId: helper.id, outputReceived: BigInt(helper.received()) }))
-      sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId, helpers }) })
+      // As many as a frame holds each, the last saying no more follow: a worker of version 2 runs as many as it has room for.
+      for (let at = 0; at === 0 || at < helpers.length; at += RESUME_PAGE) {
+        const more = at + RESUME_PAGE < helpers.length
+        sendControl({
+          case: 'resume',
+          value: create(AgentRunResumeSchema, { runId: assignment.runId, helpers: helpers.slice(at, at + RESUME_PAGE), more }),
+        })
+      }
     }
     /** What a run ready on this stream does, as a start or a take-up gives it. */
     const processOf = (current: Run, ready: AgentRunReady): WorkerAgentProcess => {
@@ -1285,8 +1641,19 @@ export const makeAgentWorkerPool = (
         workspacePath,
         ...(hasPort ? { toolPort: ready.toolsPort } : {}),
         ...(setup === undefined ? {} : { setup }),
+        ...(ready.kept ? { kept: true } : {}),
+        ...(ready.setAside.length === 0
+          ? {}
+          : {
+              setAside: ready.setAside.map(({ workspaceId, commit, runId }) => ({
+                ...(workspaceId === '' ? {} : { workspaceId }),
+                runId,
+                commit,
+              })),
+            }),
         ...(skillsPath === '' ? {} : { skillsPath }),
         ...(mcpCommands.length === 0 ? {} : { localMcp: mcpCommands.map(({ name, executable }) => ({ name, executable })) }),
+        ...(current.taskFolder ? { pushBranch: (push: WorkerBranchPush) => pushBranch(current, push) } : {}),
         startCommand: current.managed.start,
         startHelper: async (requested) => {
           const process = await current.managed.start(requested)
@@ -1304,6 +1671,15 @@ export const makeAgentWorkerPool = (
         write: (chunk) => write(current, chunk),
         stop: () => stop(current),
         ownsRun: () => ownsRun(current),
+        ...(current.kept === undefined
+          ? {}
+          : {
+              release: () => {
+                if (run !== current || current.phase !== 'running' || closed) return
+                lost()
+                call.end()
+              },
+            }),
         ...(current.fileWrites
           ? {
               writeFile: (path: string, bytes: Uint8Array, workspaceId = '') => {
@@ -1343,6 +1719,49 @@ export const makeAgentWorkerPool = (
         },
       }
     }
+    /** Pushes the task's branch from the run's folder, as its worker answers on this stream. */
+    const pushBranch = (current: Run, push: WorkerBranchPush): Promise<void> => {
+      const workspaceId = push.workspaceId ?? ''
+      if (!ownsRun(current) || current.phase !== 'running') return Promise.reject(new Error('The worker agent no longer owns this run.'))
+      if (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId))
+        return Promise.reject(new Error('This run does not own that repository.'))
+      if (!validRemoteUrl(push.url)) return Promise.reject(new Error('That isn’t an address a worker pushes to.'))
+      if (push.header !== undefined && !validRemoteHeader(push.header))
+        return Promise.reject(new Error('That isn’t a sign-in a worker’s git sends.'))
+      if (!objectId.test(push.commit) || (push.lease !== undefined && push.lease !== '' && !objectId.test(push.lease)))
+        return Promise.reject(new Error('That isn’t a commit a worker pushes.'))
+      if (!validBranchName(push.branch)) return Promise.reject(new Error('That isn’t a branch a worker pushes to.'))
+      const pushId = `wbp_${randomUUID().replaceAll('-', '')}`
+      const answer = deferred<void>()
+      const timer = setTimeout(() => {
+        current.pushes.delete(pushId)
+        answer.reject(new Error('The worker didn’t say whether it pushed the task’s branch in time.'))
+      }, BRANCH_PUSH_MS)
+      timer.unref()
+      void answer.promise.then(
+        () => clearTimeout(timer),
+        () => clearTimeout(timer),
+      )
+      current.pushes.set(pushId, answer)
+      void send({
+        case: 'branchPush',
+        value: create(AgentBranchPushSchema, {
+          runId: current.id,
+          pushId,
+          workspaceId,
+          url: push.url,
+          header: push.header ?? '',
+          commit: push.commit,
+          branch: push.branch,
+          leased: push.lease !== undefined,
+          lease: push.lease ?? '',
+        }),
+      }).catch((error: unknown) => {
+        current.pushes.delete(pushId)
+        answer.reject(error instanceof Error ? error : new Error('The worker’s connection ended before it pushed.'))
+      })
+      return answer.promise
+    }
     const write = async (current: Run, bytes: Uint8Array): Promise<void> => {
       for (let offset = 0; offset < bytes.byteLength; offset += MAX_AGENT_CHUNK) {
         if (!ownsRun(current)) throw new Error('The worker agent no longer owns this run.')
@@ -1356,6 +1775,8 @@ export const makeAgentWorkerPool = (
         closeTools(current)
         current.files.close(new Error('The worker workspace is stopping.'))
         current.managed.close(new Error('The worker workspace is stopping.'))
+        for (const push of current.pushes.values()) push.reject(new Error('The worker workspace is stopping.'))
+        current.pushes.clear()
         current.cleanup()
         clearTimeout(current.starting)
         current.stopping = setTimeout(
@@ -1371,7 +1792,6 @@ export const makeAgentWorkerPool = (
       return current.exit.promise
     }
 
-    renew(5_000)
     call.once('cancelled', lost)
     call.once('close', lost)
     call.once('error', lost)
@@ -1386,13 +1806,14 @@ export const makeAgentWorkerPool = (
           if (payload.case !== 'hello' || payload.value.workerId !== workerId)
             return fail(status.PERMISSION_DENIED, 'The worker identity did not match.')
           // Its own version, or one behind, which it serves all the same; further apart, refused, saying which to update.
-          const speaks = workerVersionOf(payload.value.version, payload.value.version, protocol)
-          if (speaks === undefined) {
+          const version = workerVersionOf(payload.value.version, payload.value.version, protocol)
+          if (version === undefined) {
             const older = olderOf(payload.value.version, protocol)
             refused.set(workerId, older)
             return fail(status.PERMISSION_DENIED, WORKER_VERSION_REFUSED[older])
           }
           refused.delete(workerId)
+          speaks = version
           const { capabilities } = payload.value
           const distinct = new Set(capabilities.map(({ projectId, providerId }) => `${projectId}/${providerId}`))
           if (
@@ -1417,7 +1838,9 @@ export const makeAgentWorkerPool = (
                 commits.some((commit) => !objectId.test(commit)),
             ) ||
             payload.value.detachedRuns.length > MAX_KEPT_NAMED ||
-            payload.value.detachedRuns.some((runId) => !validWorkerProtocolId(runId, 'war_'))
+            payload.value.detachedRuns.some((runId) => !validWorkerProtocolId(runId, 'war_')) ||
+            // From version 2, the connection it is on, which all its streams there name; none before.
+            (speaks >= 2 ? !validWorkerProtocolId(payload.value.connectionId, 'wcn_') : payload.value.connectionId !== '')
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent capabilities.')
           sideBySide = payload.value.sideBySide
@@ -1428,24 +1851,34 @@ export const makeAgentWorkerPool = (
           const { journalId } = payload.value
           if (!validWorkerProtocolId(journalId, 'wjn_') || !frames.before(() => ledger.bind(workerId, journalId)))
             return fail(status.PERMISSION_DENIED, 'The worker does not have its enrolled execution journal.')
-          keptBy.set(workerId, new Set(payload.value.detachedRuns))
-          if (payload.value.moreDetached) keepsMore.add(workerId)
-          else keepsMore.delete(workerId)
-          capacity = capacityOf(payload.value.capacity)
-          accountReserved = payload.value.capacity?.accountReserved ?? false
-          reserveBeforeTransfer = payload.value.reserveBeforeTransfer
-          sampledAt = performance.now()
           const hello = payload.value
+          // Its connection's streams end where it is a newer one: their runs are kept there, for this hello to name.
+          const on = joinConnection(workerId, hello.connectionId, end, {
+            ...(hello.reportsSignIn ? { signedIn: [...new Set(hello.signedIn)] } : {}),
+            ...(hello.release === '' ? {} : { release: hello.release }),
+            ...(hello.anyProject ? { anyProject: true } : {}),
+            ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
+            ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+            ...(hello.takesNamedRelease ? { takesNamedRelease: true } : {}),
+            ...(speaks < protocol ? { behind: true } : {}),
+          })
+          connection = on
+          clearTimeout(unheard)
+          keptBy.set(workerId, new Set(hello.detachedRuns))
+          if (hello.moreDetached) keepsMore.add(workerId)
+          else keepsMore.delete(workerId)
+          on.capacity = capacityOf(hello.capacity)
+          on.accountReserved = hello.capacity?.accountReserved ?? false
+          on.sampledAt = performance.now()
+          reserveBeforeTransfer = hello.reserveBeforeTransfer
           slot = {
             workerId,
+            version: speaks,
+            fetches: hello.fetchesFromCodeHost,
+            keepsFolders: hello.keepsTaskFolders,
             sideBySide,
-            said: {
-              ...(hello.reportsSignIn ? { signedIn: [...new Set(hello.signedIn)] } : {}),
-              ...(hello.release === '' ? {} : { release: hello.release }),
-              ...(hello.anyProject ? { anyProject: true } : {}),
-              ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
-              ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
-              ...(speaks < protocol ? { behind: true } : {}),
+            get said() {
+              return on.said
             },
             capabilities,
             history: {
@@ -1459,10 +1892,10 @@ export const makeAgentWorkerPool = (
               recovering !== undefined ||
               resuming !== undefined ||
               updating.has(workerId) ||
-              (!sideBySide && accountReserved && performance.now() - sampledAt <= AGENT_WORKER_LEASE_MS),
+              (!sideBySide && on.accountReserved && performance.now() - on.sampledAt <= CAPACITY_FRESH_MS),
             idle: () => !closed && run === undefined && recovering === undefined && resuming === undefined && !updating.has(workerId),
             holding: () => run?.id ?? recovering?.runId ?? resuming?.runId,
-            capacity: () => (performance.now() - sampledAt > AGENT_WORKER_LEASE_MS ? undefined : capacity),
+            capacity: () => (performance.now() - on.sampledAt > CAPACITY_FRESH_MS ? undefined : on.capacity),
             stopRun: () => {
               if (closed || run === undefined) return false
               void stop(run).catch(() => undefined)
@@ -1493,33 +1926,86 @@ export const makeAgentWorkerPool = (
               resume(owed, wanted)
             },
             reattach,
-            update: () => {
+            update: (asked = false) => {
+              if (closed || slot === undefined || updating.has(slot.workerId) || slot.said.updatesOnRequest !== true) return false
+              // Between runs, unless the person said to update anyway, to a worker whose updater can: then whatever runs
+              // there stops. An older one's waits for its runs all the same.
+              const now = asked && slot.said.takesNamedRelease === true
               if (
-                closed ||
-                slot === undefined ||
-                run !== undefined ||
-                recovering !== undefined ||
-                resuming !== undefined ||
-                updating.has(slot.workerId) ||
-                holdingAny(slot.workerId) ||
-                slot.said.updatesOnRequest !== true ||
-                held(slot.workerId)
+                !now &&
+                (run !== undefined ||
+                  recovering !== undefined ||
+                  resuming !== undefined ||
+                  holdingAny(slot.workerId) ||
+                  held(slot.workerId))
               )
                 return false
               updating.add(slot.workerId)
               updatingHere = true
+              anyway.delete(slot.workerId)
               stopRetry(slot.workerId)
               // Told now: started, from the home's side, and no longer the person's to take back.
               setUpdate(slot.workerId, { state: 'started' })
-              sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema) })
+              sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema, { release: options.release ?? '', anyway: now }) })
               return true
+            },
+            checkRepository: (url, header) => {
+              if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
+              if (!hello.fetchesFromCodeHost)
+                return Promise.reject(new Error('Update this worker: it fetches from code hosts from its next release.'))
+              if (!validRemoteUrl(url)) return Promise.reject(new Error('That isn’t an address a worker fetches from.'))
+              if (header !== undefined && !validRemoteHeader(header))
+                return Promise.reject(new Error('That isn’t a sign-in a worker’s git sends.'))
+              const checkId = `wrc_${randomUUID().replaceAll('-', '')}`
+              const answer = deferred<RepositoryAccess>()
+              const timer = setTimeout(() => {
+                checks.delete(checkId)
+                answer.reject(new Error('The worker didn’t say whether it can fetch the repository in time.'))
+              }, REPOSITORY_CHECK_MS)
+              timer.unref()
+              void answer.promise.then(
+                () => clearTimeout(timer),
+                () => clearTimeout(timer),
+              )
+              checks.set(checkId, answer)
+              sendControl({ case: 'repositoryCheck', value: create(AgentRepositoryCheckSchema, { checkId, url, header: header ?? '' }) })
+              return answer.promise
+            },
+            keepFolders: (projectIds, folders) => {
+              if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
+              if (!hello.keepsTaskFolders) return Promise.resolve([])
+              if (
+                projectIds.some((one) => !validWorkerProtocolId(one, 'proj_')) ||
+                folders.some((one) => !validWorkerProtocolId(one.projectId, 'proj_') || !validWorkerProtocolId(one.workspaceId, 'ws_'))
+              )
+                return Promise.reject(new Error('Those aren’t task folders a worker keeps.'))
+              const keepId = `wfk_${randomUUID().replaceAll('-', '')}`
+              const answer = deferred<ReadonlyArray<WorkerTaskFolder>>()
+              const timer = setTimeout(() => {
+                keeps.delete(keepId)
+                answer.reject(new Error('The worker didn’t say which task folders it let go in time.'))
+              }, FOLDERS_KEEP_MS)
+              timer.unref()
+              void answer.promise.then(
+                () => clearTimeout(timer),
+                () => clearTimeout(timer),
+              )
+              keeps.set(keepId, answer)
+              sendControl({
+                case: 'foldersKeep',
+                value: create(AgentTaskFoldersKeepSchema, {
+                  keepId,
+                  projectIds: [...projectIds],
+                  folders: folders.map(({ projectId, workspaceId }) => ({ projectId, workspaceId })),
+                }),
+              })
+              return answer.promise
             },
           }
           const streams = slots.get(workerId) ?? new Set<Slot>()
           streams.add(slot)
           slots.set(workerId, streams)
-          renew(AGENT_WORKER_LEASE_MS)
-          if (streams.size === 1) reportConnection('connected', workerId)
+          const connected = streams.size === 1 && firstStreamSaidHello(workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {
@@ -1527,13 +2013,15 @@ export const makeAgentWorkerPool = (
               workerId,
               // The version they speak: a worker a version behind hears its own, and talks on.
               version: speaks,
-              leaseMs: AGENT_WORKER_LEASE_MS,
+              // A worker of version 1 renews its run's lease with each heartbeat answered on its stream; one of version 2
+              // has none, and its runs outlast their streams.
+              ...(speaks < 2 ? { leaseMs: OLDER_WORKER_LEASE_MS } : {}),
               reserveBeforeTransfer,
               // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
               takesLargeCheckpoints: true,
               // A kept run's helpers are taken up again with it (reattach): its worker keeps them through the stream ending.
               keepsHelpers: true,
-              // Its own, where it serves a worker a version behind: the worker's updater takes no release past it.
+              // Its own, where it serves a worker a version behind: an older worker's updater took no release past it.
               homeVersion: protocol,
             }),
           })
@@ -1547,11 +2035,52 @@ export const makeAgentWorkerPool = (
             asked !== undefined &&
             (asked.update.state === 'asked' || asked.update.state === 'started' || asked.update.state === 'waiting')
           ) {
-            if (hello.release !== '' && asked.from !== undefined && hello.release !== asked.from)
+            if (hello.release !== '' && (hello.release === options.release || (asked.from !== undefined && hello.release !== asked.from)))
               setUpdate(workerId, { state: 'done', version: hello.release })
             else if (!hello.updatesOnRequest) setUpdate(workerId, { state: 'failed', message: WORKER_UPDATE_UNSUPPORTED })
-            else if (recovering === undefined && resuming === undefined) slot.update()
+            else if (recovering === undefined && resuming === undefined) {
+              // Told before and back on the same release: told again here, its updater going on where it was.
+              if (asked.update.state === 'started') slot.update()
+              else dispatch(workerId)
+            }
           }
+          // Its home's own release, named as it connects on another, or comes back from an update on another: it updates
+          // to it before its next task. Each new connection names it again. A worker whose updater takes none of its
+          // home's (0.3.4 and before) is asked all the same, and takes no new task meanwhile, so its updater finds no
+          // run holding it: it moves to the newest release, which takes its home's, named as it comes back.
+          const was = updates.get(workerId)?.update.state
+          if (
+            options.release !== undefined &&
+            hello.updatesOnRequest &&
+            hello.release !== '' &&
+            hello.release !== options.release &&
+            (connected || was === 'done') &&
+            was !== 'asked' &&
+            was !== 'started' &&
+            was !== 'waiting'
+          ) {
+            updates.set(workerId, { update: { state: 'asked' }, from: hello.release, at: performance.now(), waits: 0 })
+            if (recovering === undefined && resuming === undefined) dispatch(workerId)
+          }
+          return
+        }
+        if (payload.case === 'foldersKept') {
+          // Only as an answer to a keep told on this stream, which may run beside a run.
+          const { keepId, dropped } = payload.value
+          const asked = keeps.get(keepId)
+          if (asked === undefined) return fail(status.FAILED_PRECONDITION, 'The worker said which task folders it let go unasked.')
+          keeps.delete(keepId)
+          asked.resolve(dropped.map(({ projectId, workspaceId }) => ({ projectId, workspaceId })))
+          return
+        }
+        if (payload.case === 'repositoryChecked') {
+          // Only as an answer to a check asked on this stream, which may run beside a run.
+          const { checkId, fetches, problem } = payload.value
+          const asked = checks.get(checkId)
+          if (asked === undefined) return fail(status.FAILED_PRECONDITION, 'The worker answered a repository check that wasn’t asked.')
+          checks.delete(checkId)
+          const said = problem.trim().slice(0, MAX_CHECK_PROBLEM)
+          asked.resolve(fetches ? { fetches: true } : { fetches: false, problem: said === '' ? 'Git didn’t say why.' : said })
           return
         }
         if (payload.case === 'updateState') {
@@ -1598,15 +2127,18 @@ export const makeAgentWorkerPool = (
         if (payload.case === 'heartbeat') {
           if (payload.value.sequence !== sequence + 1) return fail(status.INVALID_ARGUMENT, 'The worker heartbeat was out of order.')
           sequence = payload.value.sequence
+          // Said once for its connection, every stream of it at work or not.
+          const on = connection
+          if (on === undefined) return fail(status.FAILED_PRECONDITION, 'The worker stream has no hello yet.')
           if (payload.value.reportsSignIn && payload.value.signedIn.every((providerId) => PROVIDER_ID.test(providerId)))
-            slot.said = { ...slot.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
-          if (payload.value.readiness !== undefined) slot.said = { ...slot.said, readiness: readinessOf(payload.value.readiness) }
+            on.said = { ...on.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
+          if (payload.value.readiness !== undefined) on.said = { ...on.said, readiness: readinessOf(payload.value.readiness) }
           if (payload.value.capacity !== undefined) {
-            capacity = capacityOf(payload.value.capacity)
-            accountReserved = payload.value.capacity.accountReserved
-            sampledAt = performance.now()
+            on.capacity = capacityOf(payload.value.capacity)
+            on.accountReserved = payload.value.capacity.accountReserved
+            on.sampledAt = performance.now()
           }
-          renew(AGENT_WORKER_LEASE_MS)
+          heard(on)
           sendControl({
             case: 'heartbeat',
             value: create(AgentWorkerHeartbeatSchema, {
@@ -1640,6 +2172,17 @@ export const makeAgentWorkerPool = (
             return fail(status.FAILED_PRECONDITION, 'The worker answered a file the home didn’t put.')
           // Each answer asks the ledger whether the run still owns its files before it does anything.
           if (current.phase !== 'stopping') frames.before(() => current.files.written(payload))
+          return
+        }
+        if (payload.case === 'branchPushed') {
+          const { runId, pushId, pushed, problem } = payload.value
+          const asked = current?.id === runId ? current.pushes.get(pushId) : undefined
+          if (current === undefined || asked === undefined)
+            return fail(status.FAILED_PRECONDITION, 'The worker said how a push went that wasn’t asked for.')
+          current.pushes.delete(pushId)
+          const said = problem.trim().slice(0, MAX_PUSH_PROBLEM)
+          if (pushed) asked.resolve()
+          else asked.reject(new Error(said === '' ? 'Git didn’t say why.' : said))
           return
         }
         if (payload.case === 'refsResult') {
@@ -1694,11 +2237,23 @@ export const makeAgentWorkerPool = (
           return
         }
         if (payload.case === 'ready' || payload.case === 'resumed') {
-          if (current.phase === 'stopping' && validPath(payload.value.workspacePath)) return
           if ((payload.case === 'resumed') !== current.resumed)
             return fail(status.INVALID_ARGUMENT, 'The worker said it resumed a run it wasn’t asked to take up.')
+          // From a worker of version 2, the helpers it took up a frame at a time, the last with the rest of what it says.
+          if (payload.value.moreHelpers) {
+            const tookUp = (current.tookUp ??= [])
+            if (
+              payload.case !== 'resumed' ||
+              current.kept === undefined ||
+              tookUp.length + payload.value.helpers.length > current.kept.helpers.size
+            )
+              return fail(status.INVALID_ARGUMENT, 'The worker took up helpers it wasn’t asked to.')
+            if (current.phase === 'starting') tookUp.push(...payload.value.helpers)
+            return
+          }
+          if (current.phase === 'stopping' && validPath(payload.value.workspacePath)) return
           const hasPort = payload.value.toolsPort > 0 && payload.value.toolsPort <= 65_535
-          const { setup, skillsPath, workspacePath, mcpCommands } = payload.value
+          const { setup, skillsPath, workspacePath, mcpCommands, kept, setAside } = payload.value
           const names = new Set(mcpCommands.map(({ name }) => name))
           const invalidMcp = mcpCommands.some(
             ({ name, executable }) =>
@@ -1713,7 +2268,25 @@ export const makeAgentWorkerPool = (
             current.phase !== 'starting' ||
             current.accept !== undefined ||
             !validPath(workspacePath) ||
-            (current.resumed ? setup !== undefined : !validSetupResult(current, setup)) ||
+            // Its task's folder kept there ran no setup again; only a start that opened it as one may say it was kept.
+            (current.resumed
+              ? setup !== undefined || kept
+              : kept
+                ? !current.taskFolder || setup !== undefined
+                : !validSetupResult(current, setup)) ||
+            // Only a task's own folder, opened as it starts, says what it set aside: by the run that did, each once, at
+            // most as many for each of its repositories as the worker says.
+            (setAside.length > 0 &&
+              (current.resumed ||
+                !current.taskFolder ||
+                setAside.length > SET_ASIDE_MOST * Math.max(1, current.repositories.size) ||
+                new Set(setAside.map(({ workspaceId, runId }) => `${workspaceId} ${runId}`)).size !== setAside.length ||
+                setAside.some(
+                  ({ workspaceId, commit, runId }) =>
+                    !objectId.test(commit) ||
+                    !validWorkerProtocolId(runId, 'war_') ||
+                    (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId)),
+                ))) ||
             invalidMcp ||
             names.size > MAX_MCP_COMMANDS ||
             names.size !== mcpCommands.length ||
@@ -1722,7 +2295,8 @@ export const makeAgentWorkerPool = (
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent readiness.')
           const keptRun = current.kept
-          const named = payload.value.helpers
+          const named = [...(current.tookUp ?? []), ...payload.value.helpers]
+          delete current.tookUp
           if (
             named.length > 0 &&
             (keptRun === undefined ||
@@ -1848,10 +2422,16 @@ export const makeAgentWorkerPool = (
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
         const exit = payload.value
         // A folder kept through its stream ending, the home's process of it given: an end its worker can't confirm is
-        // that stream lost, not the run's end. An older worker says one where its lease ran out while the home slept, and
+        // that stream lost, not the run's end. A worker of version 1 says one where its lease ran out while the home slept, and
         // keeps the run going all the same: it is held here as for any stream lost, for the worker's next stream to name
-        // kept, or come back without.
-        if (exit.outcome === AgentRunOutcome.UNCONFIRMED && current.kept?.given !== undefined && current.phase !== 'stopping') {
+        // kept, or come back without. One of version 2 never ends a run for its stream: what it says is the run's end, as
+        // when it is asked for one it no longer has.
+        if (
+          speaks < 2 &&
+          exit.outcome === AgentRunOutcome.UNCONFIRMED &&
+          current.kept?.given !== undefined &&
+          current.phase !== 'stopping'
+        ) {
           lost()
           call.end()
           return
@@ -1907,8 +2487,9 @@ export const makeAgentWorkerPool = (
     return {
       last,
       sideBySide,
-      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free.
-      busy: sideBySide ? updating.has(workerId) : streams.some((one) => one.busy()),
+      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free. Asked to update,
+      // it takes none until it has.
+      busy: awaitsUpdate(workerId) || (sideBySide ? updating.has(workerId) : streams.some((one) => one.busy())),
       running: streams.filter((one) => one.holding() !== undefined).length,
     }
   }
@@ -1987,6 +2568,7 @@ export const makeAgentWorkerPool = (
               ...(worker.sideBySide ? { sideBySide: true } : {}),
               running: worker.running,
               ...(reported === undefined ? {} : { capacity: reported }),
+              ...(worker.last.keepsFolders ? { keepsTaskFolders: true } : {}),
             },
           ]
         })
@@ -2007,6 +2589,7 @@ export const makeAgentWorkerPool = (
             ...(worker.sideBySide ? { sideBySide: true } : {}),
             running: worker.running,
             ...(reported === undefined ? {} : { capacity: reported }),
+            ...(worker.last.keepsFolders ? { keepsTaskFolders: true } : {}),
           },
         ]
       }),
@@ -2031,12 +2614,38 @@ export const makeAgentWorkerPool = (
         keeps: slot.history.keeps,
         commits: [...new Set([...said, ...sent])],
         maxBytes: sendLimitOf(slot.history.keeps),
+        ...(slot.fetches ? { fetches: true } : {}),
       }
     },
     /**
      * Stops the run a connected worker of an older release holds that the home has no use for any more (`Slot.stopRun`).
      * One that runs tasks side by side holds nothing a start waits for.
      */
+    /**
+     * Whether a connected worker can fetch a repository from its code host with its own sign-in, as it finds now: asked on
+     * its stream that waits for work, or any other of it. Rejected where it isn't connected, is of version 1, or doesn't
+     * answer in time.
+     */
+    checkRepository: (workerId: string, url: string, header?: string): Promise<RepositoryAccess> => {
+      const streams = streamsOf(workerId)
+      const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
+      if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))
+      return slot.checkRepository(url, header)
+    },
+    /**
+     * Tells a connected worker that keeps task folders which of `projectIds`' to keep: each other it lets go, save one a run
+     * has open there. Those it let go; none from a worker that doesn't keep them. Rejected where it isn't connected.
+     */
+    keepFolders: (
+      workerId: string,
+      projectIds: ReadonlyArray<string>,
+      folders: ReadonlyArray<WorkerTaskFolder>,
+    ): Promise<ReadonlyArray<WorkerTaskFolder>> => {
+      const streams = streamsOf(workerId)
+      const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
+      if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))
+      return slot.keepFolders(projectIds, folders)
+    },
     stopRun: (workerId: string): boolean => {
       const worker = workerOf(workerId)
       if (worker === undefined || worker.sideBySide) return false
@@ -2056,18 +2665,26 @@ export const makeAgentWorkerPool = (
      * its run or once it connects). Refused for one connected that can't be asked. What it ran when asked tells its new
      * release by; `release` is what the home last knew of one that isn't connected.
      */
-    update: (workerId: string, release?: string, isHeld?: (workerId: string) => boolean): boolean => {
+    update: (workerId: string, release?: string, isHeld?: (workerId: string) => boolean, now = false): boolean => {
       if (isHeld !== undefined) held = isHeld
       const slot = latest(workerId)
       if (slot !== undefined && slot.said.updatesOnRequest !== true) return false
       const was = updates.get(workerId)?.update.state
       if (was !== 'asked' && was !== 'started' && was !== 'waiting')
         updates.set(workerId, { update: { state: 'asked' }, from: slot?.said.release ?? release, at: performance.now(), waits: 0 })
+      // Anyway: told on its next stream, or now where it's connected, whatever runs there.
+      if (now && was !== 'started') anyway.add(workerId)
       // Asked again while it waits: now, not at its retry.
       stopRetry(workerId)
       dispatch(workerId)
       return true
     },
+    /** What holds a worker's update back: a task its home readies there. Told an update once that's let go (`retryUpdate`). */
+    holdUpdatesWhile: (isHeld: (workerId: string) => boolean): void => {
+      held = isHeld
+    },
+    /** The release it brings its workers to, where it names one. */
+    release: options.release,
     /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
     retryUpdate: (workerId: string): void => dispatch(workerId),
     /** Of a worker it refused for the protocol it speaks and its home, the one to update; none for one it serves. */
@@ -2077,6 +2694,7 @@ export const makeAgentWorkerPool = (
       const state = updates.get(workerId)?.update.state
       if (state !== 'asked' && state !== 'waiting') return false
       stopRetry(workerId)
+      anyway.delete(workerId)
       updates.delete(workerId)
       return true
     },
@@ -2098,6 +2716,9 @@ export const makeAgentWorkerPool = (
         updates.delete(workerId)
         return undefined
       }
+      // Asked of one connected now and not told: something runs there, or its home readies a task there, and it is told
+      // once that's over. It waits; nothing is being got yet.
+      if (update.state === 'asked' && slots.has(workerId)) return { state: 'waiting' }
       return update
     },
     start: async (workerId: string, placement: AgentPlacement, options: AgentRunOptions = {}): Promise<WorkerAgentProcess> => {
@@ -2119,6 +2740,9 @@ export const makeAgentWorkerPool = (
         )
       if (!validWorkerProtocolId(placement.workspaceId, 'ws_')) return Promise.reject(new Error('The worker needs a valid workspace ID.'))
       if (options.keep === true && placement.providerId !== '') throw new Error('Only a task’s folder is kept through the home’s absence.')
+      // From version 2 a run is a task's folder, and its agents run beside it, as helpers.
+      if (known.version >= 2 && placement.providerId !== '')
+        throw new Error('This worker runs a task’s agents only as helpers in its folder.')
       if (options.requireReady === true && placement.providerId !== '') {
         const unready = unreadyOf(known.said.readiness, placement.providerId)
         if (unready !== undefined) return Promise.reject(new Error(unready))
@@ -2126,6 +2750,9 @@ export const makeAgentWorkerPool = (
       const offered = capabilitiesFor(known, placement.projectId, placement.providerId)
       const limit = sendLimitOf(known.history.keeps)
       if (checkout !== undefined && !validCheckout(checkout, limit)) throw new Error('The worker needs a valid, bounded Git bundle.')
+      // Only a worker that says it fetches from the code host does: any other takes the whole send.
+      if (!known.fetches && [checkout, ...(repositories ?? []).map((one) => one.checkout)].some((one) => one?.remote !== undefined))
+        throw new Error('Update this worker: it fetches a task’s code from its code host from its next release.')
       if (repositories !== undefined) {
         const together = repositories.reduce((sum, one) => sum + one.checkout.size, 0)
         // Each fits, but not all at once: an older worker takes a set only up to its own limit.

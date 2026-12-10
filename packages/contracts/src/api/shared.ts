@@ -1874,6 +1874,12 @@ export const TaskCard = Schema.Struct({
    */
   notHome: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Its worker isn't connected, which is why: its work comes home by itself once it is, with nothing for the person to try,
+   * so its task says so with no Try again, since when it has been away: what the person put aside of one outage stays
+   * aside for it alone. Absent from a home of the release before, which offered Try again for each.
+   */
+  notHomeAwaySince: Schema.optional(Schema.String),
+  /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
    */

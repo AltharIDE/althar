@@ -16,6 +16,7 @@ export const doing = {
   accept: 'accept',
   mergeHere: 'merge-here',
   pushHere: 'push-here',
+  pushFromWorker: 'push-from-worker',
   pushBranch: 'push-branch',
   markDone: 'mark-done',
   keep: 'keep',

@@ -11,8 +11,9 @@ service WorkerControlService {
   rpc AgentPreview(stream AgentPreviewRequest) returns (stream AgentPreviewResponse);
 }
 
-// Separate from the diagnostic exchange. One stream advertises one agent
-// execution slot. A started slot is never reattached or reassigned.
+// Separate from the diagnostic exchange. A worker's streams share one connection to its home (AgentWorkerHello
+// connection_id): one waits for work and carries the connection's one heartbeat, each other serves a run. A run is the
+// worker's: a stream that ends doesn't end it, and the worker's next hello names it for the home to take up again.
 message AgentWorkerFrame {
   oneof payload {
     AgentWorkerHello hello = 1;
@@ -45,6 +46,12 @@ message AgentWorkerFrame {
     AgentFileListing file_listing = 20;
     // Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
     AgentRefsResult refs_result = 21;
+    // Its answer to a repository_check, on the same stream.
+    AgentRepositoryChecked repository_checked = 22;
+    // Its answer to a folders_keep, on the same stream.
+    AgentTaskFoldersKept folders_kept = 23;
+    // Its answer to a branch_push, on the run's stream.
+    AgentBranchPushed branch_pushed = 24;
   }
 }
 
@@ -72,9 +79,10 @@ message AgentHomeFrame {
     // computer. Sent between runs, or instead of a hello to a worker the home
     // removed while it was away.
     AgentWorkerRemoved removed = 19;
-    // The person asked the worker to update now: it runs its own updater, as
-    // its hourly timer would. Sent between runs, and only to a worker whose
-    // hello says it updates on request.
+    // The home brings the worker to its own release: as it connects on another,
+    // or the person asks again. It runs its own updater for that release. Sent
+    // between runs, or beside them where the person said to update anyway, and
+    // only to a worker whose hello says it updates on request.
     AgentWorkerUpdate update = 20;
     // A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
     // frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
@@ -98,6 +106,22 @@ message AgentHomeFrame {
     // at a time, and sent only to a worker whose capability says ref_puts.
     AgentRefsPut refs_put = 28;
     AgentFileChunk refs_chunk = 29;
+    // To a worker of version 2: the home has a command's, helper's or terminal's end (managed_exit), and all it said
+    // before it. The worker keeps both until then, to say again on the stream that takes the run up where this one drops
+    // first.
+    AgentManagedRef managed_ended = 30;
+    // Asks a worker of version 2 whether it can fetch a repository from its code host (repository_checked): its check of
+    // a project. Sent on the stream that waits for work.
+    AgentRepositoryCheck repository_check = 31;
+    // Which task folders a worker that keeps them (keeps_task_folders) is to keep: each other it keeps of the projects
+    // named it lets go. Sent on the stream that waits for work, as the worker connects and once a task settles or moves;
+    // the worker says which it let go (folders_kept).
+    AgentTaskFoldersKeep folders_keep = 32;
+    // Pushes a commit of a repository of the run's task folder to its code host, as the task's branch, with the sign-in
+    // the home lends: the task's Ship, from the computer that owns its work. The commit is there already, the run's own
+    // or one the home brought (refs_put). The worker says how it went (branch_pushed). Sent only to one that keeps task
+    // folders.
+    AgentBranchPush branch_push = 33;
   }
 }
 
@@ -136,6 +160,70 @@ message AgentWorkerHello {
   repeated string detached_runs = 16;
   // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
   bool more_detached = 17;
+  // Version 2: the connection this stream is on, as the worker names it (`wcn_` and 32 hexadecimal digits), the same on
+  // each of its streams there. The connection's one heartbeat goes on the stream that waits for work: the home ends all
+  // of its streams once it goes quiet, and those of a worker's older connection once a newer one says hello. None from
+  // a worker of version 1, whose each stream is a connection of its own, with its own heartbeat and lease.
+  string connection_id = 18;
+  // Its updater takes the release its home names (AgentWorkerUpdate.release), older ones too, and moves anyway where
+  // asked: the home names its own as the worker connects. One of 0.3.4 or before updates to the newest release it
+  // finds, whatever its home names, and only between runs.
+  bool takes_named_release = 19;
+  // It fetches a task's repository from its code host itself, with the sign-in
+  // its home lends (AgentRepositoryRemote), and answers repository checks
+  // (AgentRepositoryCheck). One that doesn't say so takes the whole of a task's
+  // code from its home, whatever version it speaks.
+  bool fetches_from_code_host = 20;
+  // It keeps a task's folder for the task, not a run: a start that names it (AgentRunStart.task_folder) opens the one it
+  // keeps where it has it, brought to what the start sends, and makes it only where it hasn't; it stays through the
+  // run's end, the home's restart and the worker's own, until the home no longer names it to keep (folders_keep). It
+  // pushes the task's branch from there (branch_push).
+  bool keeps_task_folders = 21;
+}
+
+// A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
+message AgentTaskFolder {
+  string project_id = 1;
+  string workspace_id = 2;
+}
+
+// The task folders of `project_ids` the worker keeps: `folders`. Any other it keeps of those projects it lets go, save
+// one a run has open, which goes once a later keep leaves it out. Folders of a project not named stay as they are:
+// another home's, beside this one on the same computer, are never this one's to name.
+message AgentTaskFoldersKeep {
+  string keep_id = 1;
+  repeated string project_ids = 2;
+  repeated AgentTaskFolder folders = 3;
+}
+
+message AgentTaskFoldersKept {
+  string keep_id = 1;
+  // Those it let go.
+  repeated AgentTaskFolder dropped = 2;
+}
+
+// A commit pushed to a branch of a code host from a repository of the run's task folder (the task's own, by an empty
+// workspace_id, or one of its set's), never forced unless `leased`: then it replaces what the branch has there only where
+// that is still `lease` (git's --force-with-lease; empty for a branch that must not be there yet). The sign-in the home
+// lends goes as `header`, as a fetch's does (AgentRepositoryRemote).
+message AgentBranchPush {
+  string run_id = 1;
+  string push_id = 2;
+  string workspace_id = 3;
+  string url = 4;
+  string header = 5;
+  string commit = 6;
+  string branch = 7;
+  bool leased = 8;
+  string lease = 9;
+}
+
+message AgentBranchPushed {
+  string run_id = 1;
+  string push_id = 2;
+  bool pushed = 3;
+  // Where it wasn't: git's words, for the task's card.
+  string problem = 4;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -193,6 +281,9 @@ message AgentWorkerCapacity {
   // All the memory its runs may use, free or not: the machine's, or its cgroup's budget where smaller. What its home's
   // default for how many tasks it runs at once is worked out from. Zero from an older worker.
   uint32 total_memory_mib = 7;
+  // How busy its CPUs were since its last report, 0 to 100, across all its cores. None from an older worker, or on its
+  // first report, before it has a reading to measure from.
+  optional uint32 cpu_percent = 8;
 }
 
 // A worker can only start a provider that its operator enabled for the project.
@@ -220,13 +311,15 @@ message AgentWorkerCapability {
   // repositories, by an empty workspace_id.
   bool folder_files = 16;
   // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
-  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
+  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep). A worker of version 2 runs
+  // only these, and keeps each.
   bool folder_runs = 17;
   // It takes refs the home brings into a run's checkout (refs_put): a branch, a tag or a pull request fetched for the task.
   bool ref_puts = 18;
   // It keeps a kept run's helper agents (its lead among them) going through a connection that drops, holding what they
   // say for the home, where the home's hello says it takes them up again (keeps_helpers): taken up with their run
-  // (AgentRunResume.helpers), each carries on from what the home last had of it.
+  // (AgentRunResume.helpers), each carries on from what the home last had of it. A worker of version 2 keeps its
+  // commands and terminals so too.
   bool kept_helpers = 19;
 }
 
@@ -234,6 +327,8 @@ message AgentHomeHello {
   string home_id = 1;
   string worker_id = 2;
   uint32 version = 3;
+  // To a worker of version 1 only: how long each of its streams lasts without a heartbeat answered, its runs with it.
+  // None to one of version 2, whose runs have no lease and outlast their streams.
   uint32 lease_ms = 4;
   bool reserve_before_transfer = 5;
   // It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
@@ -242,9 +337,9 @@ message AgentHomeHello {
   // It takes up a kept run's helper agents again after its stream for them ends (AgentRunResume.helpers), so a worker
   // that keeps them (kept_helpers) keeps them going meanwhile. An older home doesn't: theirs stop with the stream.
   bool keeps_helpers = 7;
-  // The protocol version it speaks itself, which `version` is where it serves a worker a version behind. A worker's
-  // updater takes no release speaking a newer one, so it never gets ahead of its home. None from an older home: the
-  // worker takes it to speak its own.
+  // The protocol version it speaks itself, which `version` is where it serves a worker a version behind. An older
+  // worker's updater took no release speaking a newer one; a worker now takes the release its home names
+  // (AgentWorkerUpdate.release). None from an older home: the worker takes it to speak its own.
   uint32 home_version = 8;
 }
 
@@ -262,17 +357,26 @@ message AgentRunStart {
   // repository's ID is workspace_id. A single source and a set are exclusive.
   repeated AgentWorkspaceRepository repositories = 8;
   AgentWorkspaceSetupSource skills = 9;
-  // Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
-  // (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say they keep them
-  // (kept_helpers, keeps_helpers). Only for a run with no agent of its own.
+  // To a worker of version 1: kept going, with its folder, for a while after its home's last stream for it ends, for the
+  // home to take up again (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say
+  // they keep them (kept_helpers, keeps_helpers). Only for a run with no agent of its own. A worker of version 2 keeps
+  // every run so, its commands and terminals too, and has none with an agent of its own.
   bool keep = 10;
+  // To a worker that keeps task folders: opens the task's own folder, the one it keeps where it has it, brought to the
+  // source in place (what Git ignores there, as what its setup made, kept as it is, and no setup run again), and made
+  // from the source only where it hasn't. A run of the task alone has it open at a time.
+  bool task_folder = 11;
 }
 
 message AgentRunResume {
   string run_id = 1;
   // The helpers of the run the home takes up with it, each with how much of what it said the home has: the worker says
-  // again what comes after that, and stops any other it kept.
+  // again what comes after that, and stops any other it kept. To a worker of version 2, its commands and terminals too:
+  // at most 64 a frame.
   repeated AgentHelperResume helpers = 2;
+  // To a worker of version 2: more of its helpers follow, in another AgentRunResume of the same run, as a frame holds at
+  // most 64. The worker takes the run up once one says no more follow.
+  bool more = 3;
 }
 
 message AgentHelperResume {
@@ -328,6 +432,11 @@ message AgentRepositorySetup {
 
 // A single Git bundle with one scoped snapshot ref, staged before launch. To a
 // worker that keeps history, its prerequisites are commits it said it holds.
+// With a remote (version 2), the worker fetches the repository from its code
+// host first, with its own sign-in, and the bundle carries only what the host
+// hasn't: the task's commits not pushed yet and its files not committed. Where
+// the host has all of it, `size` is 0, no bundle follows, and the checkout is
+// `head` as fetched.
 message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
@@ -335,6 +444,43 @@ message AgentWorkspaceSource {
   // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
   // is made that, so what was staged stays staged. Empty where the home sends none.
   string index = 4;
+  AgentRepositoryRemote remote = 5;
+  // For a task's folder kept on the worker: the commits the home has of what it may be at, the last it took from there.
+  // A kept folder at one of them, or at a commit the send builds on, with nothing changed in it, is brought to the send in
+  // place; one with anything else is set aside first (AgentRunReady.set_aside), never overwritten.
+  repeated string known = 6;
+}
+
+// Where a worker fetches a repository from: its code host's address, as the
+// home's connection to it says it (HTTPS, never a credential in it), and the
+// commits of it the home's send builds on, each one the host has. The worker
+// fetches its branches as `origin`'s, and any of `have` they don't bring by
+// itself.
+message AgentRepositoryRemote {
+  string url = 1;
+  repeated string have = 2;
+  // The sign-in the home lends for this fetch alone, as git sends it: one HTTP
+  // header (`http.extraHeader`, `Authorization: …`), its code host connection's
+  // or its own git's. Empty where it has none to lend, and the worker fetches
+  // with its own. The worker never writes it down.
+  string header = 3;
+}
+
+// Whether the worker can fetch a repository from its code host, with the
+// sign-in its home lends or else its own, without writing anything: its project check. Sent on the stream
+// that waits for work, only to a worker of version 2.
+message AgentRepositoryCheck {
+  string check_id = 1;
+  string url = 2;
+  // The sign-in the home lends for the check, as `AgentRepositoryRemote.header`.
+  string header = 3;
+}
+
+message AgentRepositoryChecked {
+  string check_id = 1;
+  bool fetches = 2;
+  // Where it can't: git's own words, at most 512 characters.
+  string problem = 3;
 }
 
 message AgentRunAccepted {
@@ -343,7 +489,7 @@ message AgentRunAccepted {
 
 message AgentRunReady {
   string run_id = 1;
-  // The canonical absolute path of the leased workspace on the worker.
+  // The canonical absolute path of the run's workspace on the worker.
   string workspace_path = 2;
   uint32 tools_port = 3;
   AgentWorkspaceSetupResult setup = 4;
@@ -351,6 +497,27 @@ message AgentRunReady {
   repeated AgentWorkerMcpCommand mcp_commands = 6;
   // In a resume's answer: each helper it named that the worker took up again. One it named and left out is gone.
   repeated AgentHelperResumed helpers = 7;
+  // In a resume's answer from a worker of version 2: more of the helpers it took up follow, in another of these for the
+  // same run, as a frame holds only so many. This one carries only them; the last, which says no more follow, says the
+  // rest, and the run is taken up with it.
+  bool more_helpers = 8;
+  // Its task's folder was kept here already (AgentRunStart.task_folder), set up by this same setup, brought to the source
+  // in place, and no setup run.
+  bool kept = 9;
+  // What a kept folder has set aside that its home hasn't taken yet: what it had that its home didn't as this run opened
+  // it, and what an earlier run set aside that never came home (the worker stopped before that run was ready, or the home
+  // couldn't take it). Each is a commit the shape of git's stash (its tree all the folder had, untracked files included;
+  // its parents the commit it was at and what was staged) under refs/althar/set-aside/<run_id>. It stays there until the
+  // home has it and deletes that ref in the folder; at most 16 for each repository, the latest first.
+  repeated AgentSetAside set_aside = 10;
+}
+
+message AgentSetAside {
+  // The repository of a set it was in; empty for a folder of one.
+  string workspace_id = 1;
+  string commit = 2;
+  // The run that set it aside, whose name its ref has.
+  string run_id = 3;
 }
 
 // A tool registered by name on the execution worker for this project.
@@ -376,7 +543,7 @@ message AgentRepositorySetupResult {
 }
 
 // Managed commands share the assigned task checkout. They have their own
-// process group and output stream and end when its workspace lease ends.
+// process group and output stream, and end with its run.
 message AgentManagedRef {
   string run_id = 1;
   string command_id = 2;
@@ -485,6 +652,8 @@ enum AgentRunOutcome {
   AGENT_RUN_OUTCOME_UNCONFIRMED = 4;
 }
 
+// A connection's heartbeat, each second, on the stream that waits for work, and its home's answer; from a worker of
+// version 1, on each of its streams.
 message AgentWorkerHeartbeat {
   uint32 sequence = 1;
   AgentWorkerCapacity capacity = 2;
@@ -736,12 +905,19 @@ message DiagnosticLog {
 
 message AgentWorkerRemoved {}
 
-message AgentWorkerUpdate {}
+// The release the home brings the worker to: its own. An older home names none, and the worker then has none to take.
+message AgentWorkerUpdate {
+  // The release, as its version (0.3.5): the worker's updater gets that one exactly, signed by the key it was installed
+  // with, into a folder of its own, and moves to it.
+  string release = 1;
+  // The person said to update anyway: the worker stops what runs there and moves now, rather than once it's free.
+  bool anyway = 2;
+}
 
 // Where an update the home asked for got to, as the worker's updater said.
 message AgentWorkerUpdateState {
   AgentWorkerUpdateOutcome outcome = 1;
-  // The newest release its updater found, where it says.
+  // The release its updater found, where it says.
   string version = 2;
   // Why it failed, in the updater's own words; at most 512 characters.
   string message = 3;
@@ -751,7 +927,7 @@ enum AgentWorkerUpdateOutcome {
   AGENT_WORKER_UPDATE_OUTCOME_UNSPECIFIED = 0;
   // Its updater started: it restarts into the new release once it has it.
   AGENT_WORKER_UPDATE_OUTCOME_STARTED = 1;
-  // No newer release it trusts.
+  // It runs the release named already, or was named none.
   AGENT_WORKER_UPDATE_OUTCOME_CURRENT = 2;
   // Something of its own runs: it updates later, between runs.
   AGENT_WORKER_UPDATE_OUTCOME_WAITING = 3;
