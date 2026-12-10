@@ -9,14 +9,14 @@
 
 <p align="center">
   <b>The IDE for people with taste.</b><br />
-  A calm, fast place to build with coding agents. Tell the coordinator what you want; it plans the work, hands it to agents, has another lab's model review each change, and comes back only when your judgment is needed.
+  Say what you want built. Althar's coordinator splits it into tasks, pairs each agent with a reviewer from another lab, and comes back when the work is ready for your call.
 </p>
 
 <p align="center">
   <a href="https://github.com/AltharIDE/althar/releases/latest"><b>Download</b></a> ·
   <a href="https://althar.ai"><b>Website</b></a> ·
+  <a href="#how-it-compares"><b>Compare</b></a> ·
   <a href="#get-started"><b>Get started</b></a> ·
-  <a href="#where-it-stands"><b>Where it stands</b></a> ·
   <a href="CONTRIBUTING.md"><b>Contributing</b></a>
 </p>
 
@@ -30,14 +30,14 @@
 
 ## Why Althar
 
-You live in your tools all day, so how they look and feel matters. Most agent software gets louder as you do more: terminal grids, thread sidebars, constant prompts, and you in the middle ferrying context from one chat to the next.
+Running one coding agent is straightforward. Running five turns you into the go-between: keeping tabs on separate chats, pasting one model's review into another's window, and answering permission prompts all afternoon.
 
-Althar is built to stay quiet as the work grows ([`DESIGN.md`](DESIGN.md)).
+Althar turns that back into software engineering.
 
-- **Crafted to stay calm.** Warm palette, clear typography, instant transitions and no sidebars. Every press shows at once, and moving between conversations, diffs, canvases and previews keeps your place and your draft.
-- **Coordinate, don't relay.** The coordinator knows your repositories, rules and past decisions. It breaks an ask into tasks, pairs each lead with a reviewer, and carries context forward without you copying notes between threads.
-- **Guarded attention.** Routine commands run unasked. Only genuine decisions or irreversible actions reach **Needs you**.
-- **Meet your setup where it is.** Start from a Claude Code plan or a company Copilot seat, or bring existing worktrees, setup configs and threads straight in from Orca, T3 Code, Paradev and Conductor.
+- **Come back to finished work, not prompts.** Tell the coordinator what needs to happen across your repositories. One agent builds in its own worktree, a model from another lab reviews the diff, and the lead fixes what comes up before you read a line.
+- **Every conversation on one calm board.** Up next, running, needs you, settled. Move across active tasks, quick side chats, canvases and live previews in a keystroke, without losing your place or your draft.
+- **Quiet until it matters.** Routine commands, test runs and review rounds happen on their own. Althar interrupts only for a decision that belongs to you or an action that can't be undone.
+- **Models come and go; your project stays.** Run Claude Code, Codex, Copilot and open models on the plans you already pay for. When an account hits its limit, another picks up on the same branch. If you already use Orca, T3 Code, Paradev or Conductor, your worktrees and threads come straight in.
 
 ## Features
 
@@ -77,7 +77,7 @@ A model from another lab checks each task's work: Claude's by GPT, or GPT's by C
 
 ### One board
 
-Up next, running, needs you, settled: every task and aside in the project, whichever lab's agent has it. Move across conversations in one keystroke, and inspect finished work in **Needs you** with its diff, checks and screenshots of it working.
+Up next, running, needs you, settled: every task and aside in the project, whichever lab's agent has it. Finished work waits in **Needs you** with its diff, its checks and screenshots of it working.
 
 </td>
     <td width="64%" valign="middle">
@@ -182,7 +182,7 @@ Dictate to the coordinator or any task, transcribed on your computer.
 
 ### Always in reach
 
-Round the notch or in the menu bar on a Mac, in the tray on Windows and Linux: answer a permission or open a pull request when something needs you, without leaving what you're in.
+Round the notch or in the menu bar on a Mac, in the tray on Windows and Linux: answer a permission or open a pull request without leaving what you're in.
 
 </td>
     <td width="64%" valign="middle">
@@ -196,7 +196,7 @@ Round the notch or in the menu bar on a Mac, in the tray on Windows and Linux: a
 
 **Also in the box:**
 
-- **Isolated worktrees.** Each task gets a worktree of its own, so no two agents work in the same files. Each lead settles its own conflicts; only the odd one needs you.
+- **Ten at once.** Each task gets a worktree of its own, so no two agents work in the same files. Each lead settles its own conflicts; only the odd one needs you.
 - **Bring in existing work.** Moving from Orca, T3 Code, Paradev or Conductor brings over your worktrees, setup files (`orca.yaml`, `t3.json`, `.paradev/config.toml`, `conductor.json`) and Claude Code or Codex threads, read-only, without touching those tools' stores.
 - **See it running.** Run the project from the window, with no agent. The page a task builds opens beside it, in a browser session of its own, and the lead tries its work there.
 - **A task as a graph.** A lane for each agent and a card for each step, round after round until the review passes.
@@ -205,17 +205,6 @@ Round the notch or in the menu bar on a Mac, in the tray on Windows and Linux: a
 - **Your tracker.** Issues come in from Linear, Jira, Trello, ClickUp or GitHub; pull requests go out to GitHub, GitLab or Bitbucket.
 - **Merge line.** Pull requests merge one at a time, in the order you asked, or through the host's own merge queue.
 - **Asks only before what can't be undone.** Agents work without asking about each command; a force push, a release or a push to the default branch waits for you. Your project's rules can ask about more.
-
-## Where it stands
-
-More agents running in parallel means more context switching. Keeping a clear head across a dozen moving tasks is an unsolved problem across the whole space, not only in Althar.
-
-What is solid today, and where we are still building:
-
-- **Scaling concurrency.** One laptop comfortably runs around ten isolated tasks before builds and dev servers contend for memory. Linux workers (in early access) and pooled remote hosts ([ADR-103](docs/decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)) are in progress to push that ceiling much higher.
-- **Mobile.** An iOS and Android companion for checking progress, reviewing outputs and answering blocked tasks away from your desk is in beta, not in the stores yet.
-- **Verification.** Tasks return with cross-lab review findings, diffs, checks and persistent screenshot or GIF galleries. The foundation works well; making proof faster to scan and harder for subtle regressions to slip past is ongoing work.
-- **Triage.** Althar pulls issues in from your tracker once you know what to build, but sorting, deduplicating and shaping an incoming backlog before work starts is still thin.
 
 ## Bring the agents you already pay for.
 
@@ -324,65 +313,63 @@ The agents below are built in. Soon, other agents that speak the [Agent Client P
 
 ## How it compares
 
+Most tools give you a faster way to talk to one agent at a time. Althar coordinates the work across them so you review finished changes instead of managing threads.
+
 <table>
   <tr>
-    <th align="left" width="26%">If you use</th>
-    <th align="left" width="30%">Such as</th>
-    <th align="left" width="44%">Althar is</th>
+    <th align="left" width="24%">Tool</th>
+    <th align="left" width="34%">How you work there</th>
+    <th align="left" width="42%">What changes in Althar</th>
   </tr>
   <tr>
-    <td valign="top">A terminal agent or manager</td>
     <td valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/claude-dark.svg" /><img src=".github/readme/compare/claude.svg" width="20" height="20" alt="" /></picture> Claude Code<br />
-      <img src=".github/readme/compare/cmux.png" width="20" height="20" alt="" /> cmux<br />
-      <img src=".github/readme/compare/claude-squad.png" width="20" height="20" alt="" /> Claude Squad
+      <b>Parallel agent apps</b><br />
+      <sub><img src=".github/readme/compare/t3code.png" width="14" height="14" alt="" /> T3 Code · Orca · Paradev · <img src=".github/readme/compare/conductor.png" width="14" height="14" alt="" /> Conductor</sub>
     </td>
-    <td valign="top">A project you talk to and a calm board to read from, not a grid of terminals to watch.</td>
+    <td valign="top">You open a thread per worktree, pick an agent for each, and check or relay results between them yourself.</td>
+    <td valign="top">You describe the goal once. The coordinator plans the tasks, a second lab reviews each diff, and existing worktrees and threads import in one click.</td>
   </tr>
   <tr>
-    <td valign="top">An agent workspace or chat app</td>
     <td valign="top">
-      <img src=".github/readme/compare/t3code.png" width="20" height="20" alt="" /> T3 Code<br />
-      Orca<br />
-      Paradev<br />
-      <img src=".github/readme/compare/conductor.png" width="20" height="20" alt="" /> Conductor
+      <b>Terminal agents &amp; multiplexers</b><br />
+      <sub><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/claude-dark.svg" /><img src=".github/readme/compare/claude.svg" width="14" height="14" alt="" /></picture> Claude Code · <img src=".github/readme/compare/cmux.png" width="14" height="14" alt="" /> cmux · <img src=".github/readme/compare/claude-squad.png" width="14" height="14" alt="" /> Claude Squad</sub>
     </td>
-    <td valign="top">A coordinator that splits the work into reviewed tasks and hands them out, not threads you steer and ferry context between yourself. Existing worktrees and threads come over in one click.</td>
+    <td valign="top">Fast in one repo, then a grid of panes to watch once three or four tasks run at once.</td>
+    <td valign="top">One calm board for every task, with diffs, checks, live browser previews and canvases inline.</td>
   </tr>
   <tr>
-    <td valign="top">An agent harness or workflow engine</td>
     <td valign="top">
-      <img src=".github/readme/compare/archon.png" width="20" height="20" alt="" /> Archon<br />
-      Ruflo
+      <b>AI editors</b><br />
+      <sub><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/cursor-dark.svg" /><img src=".github/readme/compare/cursor.svg" width="14" height="14" alt="" /></picture> Cursor · <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/zed-dark.svg" /><img src=".github/readme/compare/zed.svg" width="14" height="14" alt="" /></picture> Zed · <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/copilot-dark.svg" /><img src=".github/readme/compare/copilot.svg" width="14" height="14" alt="" /></picture> VS Code</sub>
     </td>
-    <td valign="top">An app you tell what you want, not workflows or swarms to set up and run yourself.</td>
+    <td valign="top">Built around editing files by hand, with an agent panel beside the code.</td>
+    <td valign="top">Built around directing parallel tasks and reviewing what comes back; open any worktree in your editor when you want your hands on the code.</td>
   </tr>
   <tr>
-    <td valign="top">An agent platform in its maker's cloud</td>
     <td valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/amp-dark.svg" /><img src=".github/readme/compare/amp.svg" width="20" height="20" alt="" /></picture> Amp<br />
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/devin-dark.svg" /><img src=".github/readme/compare/devin.svg" width="20" height="20" alt="" /></picture> Devin
+      <b>Single-lab apps</b><br />
+      <sub><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/claude-dark.svg" /><img src=".github/readme/compare/claude.svg" width="14" height="14" alt="" /></picture> Claude app · <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/openai-dark.svg" /><img src=".github/readme/compare/openai.svg" width="14" height="14" alt="" /></picture> Codex app</sub>
     </td>
-    <td valign="top">On your computer: your projects and their history stay there, and there's no Althar account.</td>
+    <td valign="top">Tied to one provider's models and quota; switching labs means leaving your history behind.</td>
+    <td valign="top">Every lab's agents in one project, one reviewing another, with automatic failover when a plan runs out.</td>
   </tr>
   <tr>
-    <td valign="top">A lab's own app, or one a lab owns</td>
     <td valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/claude-dark.svg" /><img src=".github/readme/compare/claude.svg" width="20" height="20" alt="" /></picture> Claude app<br />
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/openai-dark.svg" /><img src=".github/readme/compare/openai.svg" width="20" height="20" alt="" /></picture> ChatGPT app (Codex)<br />
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/cursor-dark.svg" /><img src=".github/readme/compare/cursor.svg" width="20" height="20" alt="" /></picture> Cursor (SpaceX)
+      <b>Cloud agents &amp; DIY harnesses</b><br />
+      <sub><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/devin-dark.svg" /><img src=".github/readme/compare/devin.svg" width="14" height="14" alt="" /></picture> Devin · <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/amp-dark.svg" /><img src=".github/readme/compare/amp.svg" width="14" height="14" alt="" /></picture> Amp · <img src=".github/readme/compare/archon.png" width="14" height="14" alt="" /> Archon · Ruflo</sub>
     </td>
-    <td valign="top">Every lab's agents, on the plans you already pay for, one able to review another's work.</td>
-  </tr>
-  <tr>
-    <td valign="top">An AI editor</td>
-    <td valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/zed-dark.svg" /><img src=".github/readme/compare/zed.svg" width="20" height="20" alt="" /></picture> Zed<br />
-      <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/compare/copilot-dark.svg" /><img src=".github/readme/compare/copilot.svg" width="20" height="20" alt="" /></picture> VS Code with Copilot
-    </td>
-    <td valign="top">Where you direct and review the work, not an editor with an agent beside your code.</td>
+    <td valign="top">Code runs in a vendor's cloud on a new bill, or you wire up orchestration pipelines yourself.</td>
+    <td valign="top">Runs locally on your machine, with no Althar account and no pipelines to script.</td>
   </tr>
 </table>
+
+See the full side-by-side breakdown on [althar.ai/compare/t3-code](https://althar.ai/compare/t3-code).
+
+## Today and next
+
+**Ready for daily work.** The desktop app runs on macOS, Windows and Linux: project coordination, ten built-in agents with automatic account failover, cross-lab code review, isolated worktrees, side-by-side canvases, built-in browser verification, scheduled automations, tracker and Git host integrations, and one-click import from Orca, T3 Code, Paradev and Conductor.
+
+**Where we're building next.** Running many agents at once multiplies context switching across every tool in this space. Our current work is aimed there: scaling past a single laptop's ~10 concurrent tasks with remote Linux workers (in early access) and pooled hosts ([ADR-103](docs/decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)), shipping the iOS and Android companion app (in beta), making visual and test verification sharper to scan, and building real incoming issue triage, still our clearest gap today.
 
 ## Get started
 
@@ -407,7 +394,7 @@ Want a hand getting set up? Book 20 minutes with me: [althar.ai/office-hours](ht
 
 | | |
 | --- | --- |
-| [Design](DESIGN.md) | The visual, motion, copy and interaction standards Althar holds to |
+| [Design](DESIGN.md) | Visual, motion, copy and interaction standards |
 | [Development](DEVELOPMENT.md) | Set up, run, test and change the code |
 | [Engineering standards](ARCHITECTURE.md) | What every app and package in the repository holds to |
 | [Architecture](docs/architecture/README.md) | How Althar is built: a local-first desktop app, with seams for workers, mobile and a later cloud |
