@@ -1,0 +1,25 @@
+/* PROTOTYPE (heroLab): features, B: one drawing large, eight smaller four to a row, the last few in words. */
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+.lead { display: grid; grid-template-columns: minmax(0, 0.55fr) minmax(0, 1fr); gap: 56px; align-items: center; margin-top: 64px; }
+.words { display: grid; gap: 10px; }
+.big { font-family: var(--head); font-size: clamp(26px, 2.6vw, 36px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; color: var(--t-1); }
+.bigLine { font-size: 17px; color: var(--t-3); }
+.small { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 22px; margin: 64px 0 0; padding: 0; list-style: none; }
+.small li { display: grid; align-content: start; gap: 4px; }
+.name { margin-top: 12px; font-size: 15.5px; font-weight: 600; letter-spacing: -0.015em; color: var(--t-1); }
+.line { font-size: 14px; color: var(--t-3); }
+.rest { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 40px; margin: 48px 0 0; padding: 24px 0 0; border-top: 1px solid rgba(20, 20, 23, 0.1); list-style: none; font-size: 14.5px; color: var(--t-3); }
+.rest b { font-weight: 600; color: var(--t-1); }
+@media (max-width: 1000px) {
+  .lead { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .small { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 699px) {
+  .section { padding: 80px var(--gut) 32px; }
+  .lead { margin-top: 40px; }
+  .small { display: flex; gap: 14px; margin: 40px calc(-1 * var(--gut)) 0; padding: 0 var(--gut) 4px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--gut); scrollbar-width: none; }
+  .small li { flex: none; width: 74vw; scroll-snap-align: start; }
+  .name { font-size: 14.5px; }
+  .line { font-size: 13px; }
+  .rest { flex-direction: column; gap: 10px; }
+}

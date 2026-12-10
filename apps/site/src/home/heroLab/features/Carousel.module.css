@@ -1,0 +1,23 @@
+/* PROTOTYPE (heroLab): features, E: one row of the twelve, scrolled natively, snapping, off the right edge. */
+.section { padding: 128px 0 48px; }
+.top { display: flex; align-items: end; justify-content: space-between; gap: 24px; max-width: var(--wrap); margin: 0 auto; padding: 0 var(--gut); box-sizing: content-box; }
+.arrows { display: flex; gap: 8px; flex: none; }
+.arrow { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: #fff; color: var(--t-1); cursor: pointer; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1), 0 2px 6px -2px rgba(20, 20, 23, 0.12); transition: box-shadow 160ms ease, transform 120ms ease; }
+.arrow:hover { box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.18), 0 4px 10px -4px rgba(20, 20, 23, 0.2); }
+.arrow:active { transform: scale(0.96); }
+.arrow:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.row {
+  --edge: max(var(--gut), calc((100vw - var(--wrap)) / 2));
+  display: grid; grid-auto-flow: column; grid-auto-columns: min(calc((var(--wrap) - 3 * 20px) / 3.3), 78vw); gap: 20px;
+  margin: 48px 0 0; padding: 0 var(--edge) 12px; list-style: none;
+  overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--edge); scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.row::-webkit-scrollbar { display: none; }
+.card { display: grid; align-content: start; gap: 4px; scroll-snap-align: start; }
+.name { margin-top: 14px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--t-1); }
+.line { font-size: 14.5px; color: var(--t-3); }
+@media (max-width: 699px) {
+  .section { padding: 80px 0 32px; }
+  .top { align-items: start; flex-direction: column; }
+  .row { margin-top: 32px; gap: 14px; }
+}

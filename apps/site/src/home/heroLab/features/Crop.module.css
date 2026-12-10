@@ -1,3 +1,0 @@
-/* PROTOTYPE (heroLab): a part of a real screen, cut to its box. */
-.crop { position: relative; overflow: hidden; background: #fbfaf7; }
-.crop img { position: absolute; max-width: none; height: auto; }

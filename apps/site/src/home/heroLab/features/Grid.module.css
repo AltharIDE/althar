@@ -1,17 +1,11 @@
-/* PROTOTYPE (heroLab): features, A: twelve features, four to a row, an icon, a name, a line. */
-
+/* PROTOTYPE (heroLab): features, A: twelve drawings, three to a row, a name and a line under each. */
 .section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
-.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 40px; margin: 64px 0 0; padding: 0; list-style: none; }
-.cell { display: grid; align-content: start; gap: 6px; padding: 28px 0 36px; border-top: 1px solid rgba(20, 20, 23, 0.1); }
-.icon { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 12px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08), 0 6px 14px -10px rgba(64, 44, 20, 0.4); color: var(--t-1); }
-.name { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--t-1); }
-.line { font-size: 14.5px; line-height: 1.45; color: var(--t-3); }
-
-@media (max-width: 1000px) {
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px 28px; margin: 64px 0 0; padding: 0; list-style: none; }
+.item { display: grid; align-content: start; gap: 4px; }
+.name { margin-top: 14px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--t-1); }
+.line { font-size: 14.5px; color: var(--t-3); }
+@media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 699px) {
   .section { padding: 80px var(--gut) 32px; }
-  .grid { gap: 0 20px; margin-top: 40px; }
-  .cell { padding: 22px 0 26px; }
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 32px; margin-top: 40px; }
 }

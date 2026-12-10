@@ -1,33 +1,28 @@
-import { Icon } from '@althar/ui/foundations'
-
-import { FEATURES, GROUPS } from './features'
+import { Anim } from './Anim'
+import { ANIMS, AREAS } from './anims'
 import { Head } from './Head'
 import x from './Rows.module.css'
 
-/*
- * PROTOTYPE (heroLab), features, E, "Rows": the features as a spec sheet
- * lists them, as the hero's foot was once: a row for each area between
- * hairlines, its name at the left, its features across it.
- */
+/* PROTOTYPE (heroLab), features, F, "Rows": an area to a row, its name at the left, its drawings across, a name and a line under each. */
 
 export function Rows() {
   return (
     <section className={x.section} aria-labelledby="rows-h">
-      <Head id="rows-h" start over="Features" title="Everything around the work," beat="looked after." />
-      <div className={x.rows}>
-        {GROUPS.map((g) => (
-          <div key={g.name} className={x.row}>
-            <h3 className={x.area}>{g.name}</h3>
+      <Head id="rows-h" over="Features" title="Everything around the work," beat="looked after." />
+      <div className={x.areas}>
+        {AREAS.map((a) => (
+          <section key={a.name} className={x.area} aria-label={a.name}>
+            <h3 className={x.areaName}>{a.name}</h3>
             <ul className={x.items}>
-              {g.items.map((id) => (
+              {a.items.map((id) => (
                 <li key={id}>
-                  <Icon name={FEATURES[id].icon} size={18} className={x.icon} />
-                  <b>{FEATURES[id].name}</b>
-                  <span>{FEATURES[id].line}</span>
+                  <Anim id={id} />
+                  <h4 className={x.name}>{ANIMS[id].name}</h4>
+                  <p className={x.line}>{ANIMS[id].line}</p>
                 </li>
               ))}
             </ul>
-          </div>
+          </section>
         ))}
       </div>
     </section>

@@ -4,7 +4,7 @@ import s from './LabBar.module.css'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the hero's foot (1 to 4) and the features after it (A to H), by its
+ * the hero's foot (1 to 4) and the features after it (A to F), by its
  * buttons or those keys. The address keeps both (`?foot=2&features=b`), so a
  * reload or a shared link opens on them.
  */
@@ -18,14 +18,12 @@ export const FEET = [
 export type FootId = (typeof FEET)[number]['id']
 
 export const TAKES = [
-  { id: 'a', name: 'Grid', note: 'Twelve features, four to a row: an icon, a name, a short line' },
-  { id: 'b', name: 'Cards', note: 'Six cards, each a part of a real screen, then the rest in chips' },
-  { id: 'c', name: 'Checklist', note: 'Every feature by name, ticked, in four groups' },
-  { id: 'd', name: 'Tabs', note: 'An area at a time: its features down the left, a real screen of it on the right' },
-  { id: 'e', name: 'Rows', note: 'A row for each area between hairlines, its features across it, as a spec sheet' },
-  { id: 'f', name: 'Tiers', note: 'Three features large, then the rest small, an icon and a name each' },
-  { id: 'g', name: 'Swaps', note: 'What you did before, and what Althar does instead, a line each' },
-  { id: 'h', name: 'Thumbnails', note: 'Eight features, two to a row, each beside a small cut of its real screen' },
+  { id: 'a', name: 'Grid', note: 'All twelve drawings, three to a row, a name and a line under each' },
+  { id: 'b', name: 'Lead', note: 'One drawing large, eight smaller four to a row, the last few in words' },
+  { id: 'c', name: 'Tabs', note: 'An area at a time, its drawings side by side' },
+  { id: 'd', name: 'Index', note: 'The names as a list at the left, the one pressed drawn large at the right' },
+  { id: 'e', name: 'Carousel', note: 'One row of the twelve off the right edge, scrolled as the page is' },
+  { id: 'f', name: 'Rows', note: 'An area to a row, its name at the left, its drawings across' },
 ] as const
 export type TakeId = (typeof TAKES)[number]['id']
 

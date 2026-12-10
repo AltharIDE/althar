@@ -6,14 +6,12 @@ import { Footer } from '../../shared/footer/Footer'
 import { Nav, NavSpace } from '../../shared/Nav'
 import s from '../Home.module.css'
 import { Story } from '../story/Story'
-import { Cards } from './features/Cards'
-import { Checklist } from './features/Checklist'
+import { Carousel } from './features/Carousel'
 import { Grid } from './features/Grid'
+import { Index } from './features/Index'
+import { Lead } from './features/Lead'
 import { Rows } from './features/Rows'
-import { Swaps } from './features/Swaps'
 import { Tabs } from './features/Tabs'
-import { Thumbs } from './features/Thumbs'
-import { Tiers } from './features/Tiers'
 import { HeroB } from './HeroB'
 import { LabBar, useLab } from './LabBar'
 
@@ -25,7 +23,7 @@ import { LabBar, useLab } from './LabBar'
  * the story as it was, and the footer.
  */
 
-const TAKE = { a: Grid, b: Cards, c: Checklist, d: Tabs, e: Rows, f: Tiers, g: Swaps, h: Thumbs } as const
+const TAKE = { a: Grid, b: Lead, c: Tabs, d: Index, e: Carousel, f: Rows } as const
 
 export function NewHome() {
   const lab = useLab()

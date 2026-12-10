@@ -1,0 +1,4 @@
+/* PROTOTYPE (heroLab): a drawn feature's frame, and the ground a drawn fragment is measured from. */
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; container-type: inline-size; }
+.frame { --z: 1; overflow: hidden; border-radius: 16px; background: #f8f6f1; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.07), 0 24px 48px -36px rgba(64, 44, 20, 0.45); }
+.fit { zoom: var(--z); }
