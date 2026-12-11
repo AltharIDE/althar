@@ -135,6 +135,10 @@
 .wide { grid-column: 1 / -1; border-radius: 17px 17px 0 0; }
 .cell:nth-child(2) { border-bottom-left-radius: 17px; }
 .cell:last-child { border-bottom-right-radius: 17px; }
+/* On the page's paper (Connect's `paper`, the redesign): no white band, each group on a flat tint, room between them, no lines. Placed over the narrower screens' corners too. */
+.connect.paper { margin-top: 0; padding-top: 128px; background: none; }
+.connect.paper .groups { gap: 12px; padding: 0; border-radius: 0; background: none; }
+.connect.paper .cell { border-radius: 18px; background: rgba(48, 36, 18, 0.045); }
 .plate { margin: 0; font: 500 12px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
 .plate b { margin-right: 8px; font-weight: 500; color: var(--cobalt); }
 .marks { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0; padding: 0; list-style: none; }

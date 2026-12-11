@@ -34,7 +34,7 @@
   text-wrap: balance;
 }
 /* A size down (Footer's `small`). */
-.small { font-size: clamp(28px, min(3.3vw, 5.2svh), 50px); }
+.small { font-size: clamp(32px, min(3.9vw, 6svh), 58px); }
 /* Who it is for, on its own lines. */
 .statement b {
   display: block;

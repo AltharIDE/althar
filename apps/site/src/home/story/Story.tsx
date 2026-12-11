@@ -143,7 +143,8 @@ export function ReviewScene() {
   )
 }
 
-export function Connect() {
+/** `paper`: on the page's paper, no white band, each group on a flat tint with room between them and no lines (the redesign, heroLab/). */
+export function Connect({ paper = false }: { paper?: boolean } = {}) {
   const box = useRef<HTMLElement>(null)
   const [lit, setLit] = useState(Infinity)
   const names = GROUPS.reduce((n, g) => n + g.items.length, 0)
@@ -152,7 +153,13 @@ export function Connect() {
   // Where each group's names start in the count.
   const starts = GROUPS.map((_, i) => GROUPS.slice(0, i).reduce((n, g) => n + g.items.length, 0))
   return (
-    <section ref={box} id="connections" className={cx(s.scene, s.connect)} aria-labelledby="connections-h" data-km={KM.connections}>
+    <section
+      ref={box}
+      id="connections"
+      className={cx(s.scene, s.connect, paper && s.paper)}
+      aria-labelledby="connections-h"
+      data-km={KM.connections}
+    >
       <div className={s.wrap}>
         <Head id="connections" quiet />
         {/* As the old home page had it: a console seamed by one hairline, the agents across its top, then code, issues and everything else, each name with its mark. */}

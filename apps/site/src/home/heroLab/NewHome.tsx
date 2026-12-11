@@ -13,17 +13,19 @@ import { HeroB } from './HeroB'
 import { LabBar, useLab } from './LabBar'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
+import { Pocket } from './sections/Pocket'
 import { COPY } from './Title'
 
 /*
  * PROTOTYPE (heroLab): the redesigned home page, at the root while the home
  * page as it was stands at /next (app/App.tsx). Its first screen as picked
  * (HeroB), its foot in the direction the lab's bar has on; then the
- * features (features/Grid), the community in the take the bar has on
- * (sections/Discord), and of the story as it was, the scenes kept: the
- * review, the connections, the notch, the app's screens (sections/Gallery,
- * with nothing tied to the scroll) and the download; then the footer, saying
- * the slogan, a size down.
+ * features (features/Grid), the phone app coming soon, as loud as the hero
+ * (sections/Pocket), the community (sections/Discord), each in the take the
+ * bar has on, and of the story as it was, the scenes kept: the review, the
+ * connections on the page's paper, the notch, the app's screens
+ * (sections/Gallery, with nothing tied to the scroll) and the download; then
+ * the footer, saying the slogan.
  */
 
 const SLOGAN = [COPY.title, COPY.beat] as const
@@ -46,9 +48,10 @@ export function NewHome() {
       />
       <main id="main" tabIndex={-1} className={st.story}>
         <Grid />
+        <Pocket take={lab.phone} />
         <Discord take={lab.discord} />
         <ReviewScene />
-        <Connect />
+        <Connect paper />
         <Notch />
         <Gallery />
         <End />

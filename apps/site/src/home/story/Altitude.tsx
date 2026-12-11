@@ -14,6 +14,8 @@ import s from './Story.module.css'
 export const KM = {
   hero: 52,
   race: 45,
+  /** PROTOTYPE (heroLab): the phone app, coming soon (heroLab/sections/Pocket.tsx). */
+  pocket: 41,
   independent: 38,
   community: 31,
   review: 24,
