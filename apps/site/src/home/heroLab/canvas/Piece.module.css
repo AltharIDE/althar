@@ -1,6 +1,6 @@
 /* PROTOTYPE (heroLab): the work on the wall (Piece.tsx). Its type is sized by the board it's on (cqi: the board's sheet is its container). */
 
-.poster img, .record img, .book img, .shop img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.poster img, .record img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 /* The poster: the wave over a band of foam, its title in Prussian, or in persimmon for its other way. */
 .poster { --ink: #1f3a5f; display: grid; grid-template-rows: minmax(0, 1fr) auto; aspect-ratio: 4 / 5; background: #efe6d2; }
@@ -19,21 +19,6 @@
 .record[data-side='b']::after { content: ''; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, rgba(8, 22, 44, 0.6)); }
 .record[data-side='b'] .sleeve { z-index: 1; top: auto; bottom: 8cqi; }
 .side { position: absolute; top: 7cqi; right: 7cqi; padding: 1.5cqi 3.5cqi; border-radius: 99px; font-size: 4.6cqi; font-style: normal; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #1f3a5f; background: rgba(255, 255, 255, 0.85); }
-
-/* The book: the print, a spine's shadow down its left, its title on a plate. */
-.book { position: relative; aspect-ratio: 420 / 624; }
-.book::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0, 0, 0, 0.22), rgba(255, 255, 255, 0.12) 3%, transparent 7%); }
-.plate { position: absolute; right: 9cqi; bottom: 8cqi; left: 9cqi; display: grid; gap: 2cqi; padding: 6cqi 6cqi 5cqi; text-align: center; color: #3a2416; background: #f4ecdc; box-shadow: 0 2px 8px rgba(40, 20, 10, 0.18); }
-.plate b { font-family: var(--beat); font-size: 10.5cqi; font-style: italic; font-weight: 400; line-height: 1; text-wrap: balance; }
-.plate span { font-size: 4.6cqi; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.75; }
-
-/* The shop: the vase on its own, its name and price under it. */
-.shop img { height: auto; aspect-ratio: 4 / 5; }
-.buy { display: flex; align-items: center; justify-content: space-between; gap: 4cqi; padding: 5cqi 6cqi 6cqi; }
-.buy span { display: grid; gap: 0.6cqi; }
-.buy b { font-size: 7cqi; font-weight: 600; letter-spacing: -0.01em; color: var(--t-1); }
-.buy i { font-size: 5.6cqi; font-style: normal; color: var(--t-3); }
-.buy em { padding: 2cqi 4cqi; border-radius: 99px; font-size: 6cqi; font-style: normal; font-weight: 600; color: #fff; background: #141417; }
 
 /* The mark: a loaf scored three times over the bakery's name, ochre and cobalt on butter; its other way, butter on cobalt. */
 .mark { --ground: #f6e8bd; --loaf: #e0862b; --ink: #2337c6; display: grid; place-items: center; align-content: center; gap: 3cqi; aspect-ratio: 1; padding: 12cqi; background: var(--ground); }

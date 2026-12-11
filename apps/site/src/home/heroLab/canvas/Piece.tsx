@@ -1,7 +1,5 @@
-import cat from './art/cat.webp'
 import earth from './art/earth.webp'
 import fuji from './art/fuji.webp'
-import vase from './art/vase.webp'
 import wave from './art/wave.webp'
 import wavePersimmon from './art/wavePersimmon.webp'
 import { AppScreen } from './AppScreen'
@@ -10,17 +8,16 @@ import p from './Piece.module.css'
 
 /*
  * PROTOTYPE (heroLab): the work on the design section's wall (Wall.tsx), as
- * people who make things would have it on a canvas: a poster, a record's
- * sleeve, a book's cover, a shop's page, each drawn over a public-domain
- * picture (the Met's Open Access and NASA's images, cropped and coloured
- * here: Hokusai's wave, the Earth over the Moon from Orion, Hokusai's red
- * Fuji, Hiroshige's cat at the window, a Safavid tulip vase); a bakery's
+ * people who make things would have it on a canvas: a poster and a
+ * record's sleeve, each drawn over a public-domain picture (the Met's Open
+ * Access and NASA's images, cropped and coloured here: Hokusai's wave, the
+ * Earth over the Moon from Orion, Hokusai's red Fuji); a bakery's
  * mark, drawn here; an app's screen, laid out whole and shown small
  * (AppScreen). Pointed at, the poster shows its other way, in persimmon, the
  * record its side B, the mark its colours turned round and the app its night.
  */
 
-export type PieceKind = 'poster' | 'record' | 'book' | 'shop' | 'mark' | 'app'
+export type PieceKind = 'poster' | 'record' | 'mark' | 'app'
 
 export function Piece({ kind, ...board }: { kind: PieceKind } & Omit<BoardProps, 'children' | 'then'>) {
   switch (kind) {
@@ -36,18 +33,6 @@ export function Piece({ kind, ...board }: { kind: PieceKind } & Omit<BoardProps,
           <Record side="a" />
         </Board>
       )
-    case 'book':
-      return (
-        <Board {...board}>
-          <div className={p.book}>
-            <img src={cat} alt="" loading="lazy" />
-            <div className={p.plate}>
-              <b>The Cat at the Window</b>
-              <span>Mei Arata</span>
-            </div>
-          </div>
-        </Board>
-      )
     case 'mark':
       return (
         <Board {...board} then={<Mark tone="night" />}>
@@ -58,21 +43,6 @@ export function Piece({ kind, ...board }: { kind: PieceKind } & Omit<BoardProps,
       return (
         <Board {...board} then={<AppScreen tone="night" />}>
           <AppScreen tone="day" />
-        </Board>
-      )
-    case 'shop':
-      return (
-        <Board {...board}>
-          <div className={p.shop}>
-            <img src={vase} alt="" loading="lazy" />
-            <div className={p.buy}>
-              <span>
-                <b>Tulip vase</b>
-                <i>Blue and white</i>
-              </span>
-              <em>€240</em>
-            </div>
-          </div>
         </Board>
       )
   }

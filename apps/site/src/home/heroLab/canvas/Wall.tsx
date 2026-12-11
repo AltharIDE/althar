@@ -1,9 +1,11 @@
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
 
 import { useSeen } from '../../bodies/kit/seen'
-import klimt from './art/klimt.webp'
-import redon from './art/redon.webp'
-import wheat from './art/wheat.webp'
+import cafe from './art/cafe.webp'
+import card from './art/card.webp'
+import chair from './art/chair.webp'
+import dream from './art/dream.webp'
+import heron from './art/heron.webp'
 import { Board, Chip, Cursor, Floor, Note, Picture, Scrawl, Swatches } from './Board'
 import { Piece } from './Piece'
 import w from './Wall.module.css'
@@ -11,8 +13,10 @@ import w from './Wall.module.css'
 /*
  * PROTOTYPE (heroLab): the design section, as picked (round twenty-four's
  * Wall), right after the hero: a wall of work round the section's heading
- * (a poster, a record, a book, a bakery's mark, an app's screen, a shop's
- * page and the colours they keep; Piece.tsx), with what people said of it on it: chips
+ * (a poster, a record, a bakery's mark, an app's screen and the colours
+ * they keep, drawn here, Piece.tsx; a dreamscape in felt, a heron watering
+ * the office's plants, lunch beside a parked car, a glass card, a chair and
+ * a lamp, made with ChatGPT and sent by the person), with what people said of it on it: chips
  * in their colours, a note, arrows drawn by hand from what was said to what
  * it's about. Those nearest the foot stand out of focus. The arrows draw
  * themselves, and the chips come, once it's in view; the boards drift. A
@@ -32,7 +36,9 @@ export function Wall({ head }: { head: ReactNode }) {
       <div className={w.head}>{head}</div>
 
       {/* Over the heading. */}
-      <Piece kind="book" at={{ x: '0%', y: '7%', w: '12%', turn: -5, late: 1 }} className={w.edge} />
+      <Board at={{ x: '0%', y: '6%', w: '12.5%', turn: -5, late: 1 }} className={w.edge}>
+        <Picture src={dream} ratio="3 / 4" />
+      </Board>
       <Piece
         kind="poster"
         name="Surf Club poster · v2"
@@ -49,17 +55,19 @@ export function Wall({ head }: { head: ReactNode }) {
 
       {/* Beside it. */}
       <Piece kind="app" at={{ x: '0.5%', y: '42%', w: '19%', turn: 3, late: 5 }} className={w.side} />
-      <Piece kind="shop" at={{ x: '85%', y: '41%', w: '13%', turn: -4, late: 8 }} className={w.side} />
+      <Board at={{ x: '85%', y: '39%', w: '13%', turn: -4, late: 8 }} className={w.side}>
+        <Picture src={heron} ratio="2 / 3" />
+      </Board>
 
       {/* Under it, nearer, out of focus. */}
       <Board at={{ x: '7%', y: '76%', w: '17%', turn: -3, blur: 2, late: 2.5 }} className={w.n1}>
-        <Picture src={wheat} ratio="540 / 400" />
+        <Picture src={cafe} ratio="540 / 400" />
       </Board>
-      <Board at={{ x: '40%', y: '82%', w: '14%', turn: 3, blur: 5, late: 6.5 }} className={w.n2}>
-        <Picture src={redon} ratio="4 / 3" />
+      <Board at={{ x: '40%', y: '80%', w: '13%', turn: 3, blur: 4, late: 6.5 }} className={w.n2}>
+        <Picture src={card} ratio="1 / 1" />
       </Board>
-      <Board at={{ x: '68%', y: '77%', w: '13%', turn: 5, blur: 3, late: 4.5 }} className={w.n3}>
-        <Picture src={klimt} ratio="1 / 1" />
+      <Board at={{ x: '66%', y: '77%', w: '15%', turn: 4, blur: 2.5, late: 4.5 }} className={w.n3}>
+        <Picture src={chair} ratio="4 / 3" />
       </Board>
 
       {/* What was said, and to what. */}
