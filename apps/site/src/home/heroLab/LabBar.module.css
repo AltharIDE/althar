@@ -57,7 +57,8 @@
   .option:not([aria-pressed='true']) span { display: none; }
 }
 @media (max-width: 699px) {
-  .bar { bottom: 10px; padding-left: 6px; }
+  /* Wider than a phone: it scrolls across. */
+  .bar { bottom: 10px; max-width: calc(100vw - 16px); padding-left: 6px; overflow-x: auto; scrollbar-width: none; }
   .name { display: none; }
   .rule { margin: 0 4px; }
 }

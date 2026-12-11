@@ -1,28 +1,19 @@
 import { useEffect, useState } from 'react'
 
 import s from './LabBar.module.css'
-import type { PocketHead } from './sections/Pocket'
 import type { ReviewTake } from './sections/Reviewed'
+import type { StepsLook } from './sections/Steps'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the phone app's heading (1 to 5), where the review's graph might take the
- * page dark (6 to 9) and the nav (A to E), by its buttons or those keys. The
- * address keeps all three (`?pocket=2&review=8&nav=d`), so a reload or a
- * shared link opens on them.
+ * where the review's graph might take the page dark (6 to 9), the review's
+ * three steps under it (1 to 4), a texture under the page (F to I) and the
+ * nav (A to E), by its buttons or those keys. The address keeps all four
+ * (`?review=7&steps=2&texture=g&nav=a`), so a reload or a shared link opens
+ * on them.
  */
 
 const GROUPS = {
-  pocket: {
-    name: 'Pocket',
-    options: [
-      { id: '1', name: 'Centred', note: 'As it was: the pill, the hero’s size of words, the line and the button over the picture' },
-      { id: '2', name: 'Split', note: 'The pill and the words at the left, the line and the button at the right' },
-      { id: '3', name: 'Beside', note: 'The words in a column beside the picture' },
-      { id: '4', name: 'Inside', note: 'The words in the picture, over the light, the phone at its right' },
-      { id: '5', name: 'Quiet', note: 'As the features’ heading is: a small line over it, its size, the button a link' },
-    ],
-  },
   review: {
     name: 'Review',
     options: [
@@ -30,6 +21,24 @@ const GROUPS = {
       { id: '7', name: 'Band', note: 'The section a band of the night, edge to edge' },
       { id: '8', name: 'Night', note: 'The whole page goes dark while the section has the window’s middle, then comes back' },
       { id: '9', name: 'Island', note: 'The night as a panel in the paper' },
+    ],
+  },
+  steps: {
+    name: 'Steps',
+    options: [
+      { id: '1', name: 'Words', note: 'As it was: three columns of a name and two lines' },
+      { id: '2', name: 'Drawn', note: 'Each step an isometric drawing in print, framed as the features are, a name and a line under it' },
+      { id: '3', name: 'In step', note: 'The names on a rail under the graph, each lit while the graph is at it' },
+      { id: '4', name: 'Beside', note: 'The drawings stacked down beside the heading, nothing under the graph' },
+    ],
+  },
+  texture: {
+    name: 'Texture',
+    options: [
+      { id: 'f', name: 'Plain', note: 'As it is' },
+      { id: 'g', name: 'Grain', note: 'The paper’s tooth: a fine grain over the whole page' },
+      { id: 'h', name: 'Rules', note: 'The page as a sheet: hairlines down the measure, a ruled cross at each section’s head, its number' },
+      { id: 'i', name: 'Hatch', note: 'The footer’s engraving lent to the frames: their tint ruled in fine diagonals' },
     ],
   },
   nav: {
@@ -47,12 +56,15 @@ const GROUPS = {
 type Key = keyof typeof GROUPS
 /** The nav: the bar as it is, or the lens at every width in one of its looks. */
 export type NavPick = 'a' | 'b' | 'c' | 'd' | 'e'
+/** The texture under the page: plain, grain, rules or hatch. */
+export type TexturePick = 'f' | 'g' | 'h' | 'i'
 interface Picked {
-  pocket: PocketHead
   review: ReviewTake
+  steps: StepsLook
+  texture: TexturePick
   nav: NavPick
 }
-const FIRST: Picked = { pocket: '1', review: '6', nav: 'a' }
+const FIRST: Picked = { review: '7', steps: '2', texture: 'f', nav: 'a' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -74,7 +86,7 @@ export function useLab() {
   useEffect(() => {
     const url = new URL(window.location.href)
     for (const k of KEYS) url.searchParams.set(k, picked[k])
-    for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord']) url.searchParams.delete(old)
+    for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord', 'pocket']) url.searchParams.delete(old)
     window.history.replaceState(null, '', url)
   }, [picked])
 
@@ -98,7 +110,7 @@ export function useLab() {
 
 export function LabBar(lab: ReturnType<typeof useLab>) {
   return (
-    <div className={s.bar} role="group" aria-label="Directions for the phone app’s heading, the review and the nav (prototype)">
+    <div className={s.bar} role="group" aria-label="Directions for the review, its steps, the page’s texture and the nav (prototype)">
       {KEYS.map((k, i) => (
         <span key={k} className={s.group}>
           {i > 0 && <span className={s.rule} aria-hidden="true" />}

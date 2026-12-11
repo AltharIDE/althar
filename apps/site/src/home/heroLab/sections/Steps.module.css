@@ -1,0 +1,50 @@
+/* PROTOTYPE (heroLab): the review's three steps four ways (Steps.tsx), in the review's own colours (Reviewed.module.css). */
+
+/* 1, Words: as it was. */
+.words { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin: 36px 0 0; padding: 0 8px; list-style: none; }
+.words li { display: grid; gap: 6px; }
+.words b { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--r-ink); }
+.words span { font-size: 15px; line-height: 1.5; color: var(--r-ink2); text-wrap: pretty; }
+
+/* 2, Drawn: framed as the features' drawings are, a name and a line under each. */
+.drawn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin: 28px 0 0; padding: 0; list-style: none; }
+.drawn li { display: grid; align-content: start; gap: 4px; }
+.frame { box-sizing: border-box; display: grid; place-items: center; width: 100%; overflow: hidden; aspect-ratio: 16 / 10; padding: 3% 8%; border-radius: 18px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 500ms ease; }
+.frame[data-on] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-beat) 35%, transparent); }
+.iso { width: 100%; height: 100%; min-height: 0; }
+.drawn b { margin-top: 14px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--r-ink); }
+.drawn li > span { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; }
+
+/* 3, In step: the names on a rail, each part filling while the graph is at its step. */
+.rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin: 32px 0 0; padding: 0 2px; list-style: none; }
+.rail li { display: grid; align-content: start; gap: 5px; }
+.track { display: block; height: 2px; overflow: hidden; border-radius: 2px; background: var(--r-track); }
+.track i { display: block; height: 100%; background: var(--r-beat); transform: scaleX(0); transform-origin: left; }
+.rail li[data-state='now'] .track i { transform: none; transition: transform var(--d) linear; }
+.rail li[data-state='done'] .track i { transform: none; }
+.no { margin-top: 14px; font: 500 11.5px var(--mono); letter-spacing: 0.04em; color: var(--r-ink2); transition: color 400ms ease; }
+.rail li[data-state='now'] .no { color: var(--r-beat); }
+.rail b { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--r-ink); transition: opacity 400ms ease; }
+.line { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; transition: opacity 400ms ease; }
+.rail li[data-state='next'] b, .rail li[data-state='next'] .line { opacity: 0.5; }
+
+/* 4, Beside: the drawings stacked down beside the heading, a name and a line by each. */
+.beside { position: relative; display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.beside li { display: grid; grid-template-columns: 176px minmax(0, 1fr); align-items: center; gap: 26px; }
+.small { width: 176px; }
+.words2 { display: grid; gap: 3px; }
+.words2 b { font-size: 16px; font-weight: 600; letter-spacing: -0.012em; color: var(--r-ink); }
+.words2 span { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; }
+
+@media (max-width: 1000px) {
+  .words { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+}
+@media (max-width: 699px) {
+  .drawn, .rail { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .frame { aspect-ratio: 2 / 1; padding: 5% 22%; }
+  .beside li { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
+  .small { width: 120px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail li[data-state='now'] .track i { transition: none; }
+}

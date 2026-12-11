@@ -1,6 +1,7 @@
 /* PROTOTYPE (heroLab): a drawn feature's frame, and the ground a drawn fragment is measured from. */
 .stage { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; container-type: inline-size; }
-.frame { --z: 1; overflow: hidden; border-radius: 18px; background: rgba(48, 36, 18, 0.045); }
+/* Its tint ruled in fine diagonals where the lab's texture is Hatch (--hatch, sections/Texture.module.css). */
+.frame { --z: 1; overflow: hidden; border-radius: 18px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, #3a2c16 var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), rgba(48, 36, 18, 0.045); }
 .fit { zoom: var(--z); }
 
 /* The drawing's own ground, its vignette and its grain, darker toward its corners, go: the frame alone says where it ends, a flat tint a shade under the page, with no line and no shadow. */

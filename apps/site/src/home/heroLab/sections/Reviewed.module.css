@@ -7,27 +7,34 @@
 @property --r-ink2 { syntax: '<color>'; inherits: true; initial-value: #45454c; }
 @property --r-beat { syntax: '<color>'; inherits: true; initial-value: #2b3bff; }
 @property --r-frame { syntax: '<color>'; inherits: true; initial-value: rgba(48, 36, 18, 0.045); }
+@property --r-paper { syntax: '<color>'; inherits: true; initial-value: #fffdf9; }
+@property --r-track { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 28, 0.1); }
 
 .review {
-  --r-ink: #141417; --r-ink2: #45454c; --r-beat: #2b3bff; --r-frame: rgba(48, 36, 18, 0.045);
+  --r-ink: #141417; --r-ink2: #45454c; --r-beat: #2b3bff; --r-frame: rgba(48, 36, 18, 0.045); --r-paper: #fffdf9; --r-track: rgba(20, 20, 28, 0.1);
+  --r-amber: #b8791c; --r-green: #2e8c46; --r-violet: #7a3ff0;
   --night:
     radial-gradient(ellipse 70% 55% at 50% 18%, rgba(255, 226, 196, 0.045), transparent 70%),
     radial-gradient(ellipse 95% 80% at 50% 32%, #1a1815 0%, #12110f 48%, #0b0a08 100%);
   padding: 136px 0 56px; color: var(--r-ink);
-  transition: --r-ink 700ms ease, --r-ink2 700ms ease, --r-beat 700ms ease, --r-frame 700ms ease;
+  transition: --r-ink 700ms ease, --r-ink2 700ms ease, --r-beat 700ms ease, --r-frame 700ms ease, --r-paper 700ms ease, --r-track 700ms ease;
 }
-.review[data-dark] { --r-ink: #efebe4; --r-ink2: #a39d93; --r-beat: #8a93ff; --r-frame: rgba(255, 244, 232, 0.035); }
+.review[data-dark] {
+  --r-ink: #efebe4; --r-ink2: #a39d93; --r-beat: #8a93ff; --r-frame: rgba(255, 244, 232, 0.035); --r-paper: #1d1a16; --r-track: rgba(255, 244, 232, 0.12);
+  --r-amber: #e0a050; --r-green: #6fca88; --r-violet: #a685f7;
+}
 
 .words { display: grid; justify-items: center; gap: 20px; max-width: 820px; margin: 0 auto; text-align: center; }
 .review .title { color: var(--r-ink); }
-.review .title b { color: var(--r-beat); }
+.review .title b { color: var(--r-beat); white-space: nowrap; }
 .lead { max-width: 34em; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: var(--r-ink2); text-wrap: pretty; }
 /* The graph on a flat tint, as the features' drawings are framed. */
-.frame { margin-top: 52px; padding: 26px 30px 30px; border-radius: 22px; background: var(--r-frame); }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin: 36px 0 0; padding: 0 8px; list-style: none; }
-.facts li { display: grid; gap: 6px; }
-.facts b { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--r-ink); }
-.facts span { font-size: 15px; line-height: 1.5; color: var(--r-ink2); text-wrap: pretty; }
+.frame { margin-top: 52px; padding: 26px 30px 30px; border-radius: 22px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); }
+/* Beside (Steps' 4): the words at the left, the steps drawn down beside them. */
+.beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 56px; }
+.beside .words { justify-items: start; max-width: none; margin: 0; text-align: left; }
+/* Its beat on a line of its own, as the column is half the measure. */
+.beside .title b { display: block; }
 
 /* 7, Band: the section a band of the night, edge to edge. */
 .band { margin-top: 96px; padding: 120px 0 104px; background: var(--night); }
@@ -49,7 +56,7 @@
 .panel .frame { margin-top: 56px; padding: 0; background: transparent; }
 
 @media (max-width: 1000px) {
-  .facts { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .beside { grid-template-columns: minmax(0, 1fr); gap: 36px; }
 }
 @media (max-width: 699px) {
   .review { padding: 96px 0 32px; }

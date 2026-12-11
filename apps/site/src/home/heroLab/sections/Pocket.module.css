@@ -1,4 +1,4 @@
-/* PROTOTYPE (heroLab): the phone app, coming soon (Pocket.tsx): its heading five ways, the phone standing in its light. */
+/* PROTOTYPE (heroLab): the phone app, coming soon (Pocket.tsx): its heading centred over the phone standing in its light. */
 
 .pocket { position: relative; padding-top: 136px; }
 .wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
@@ -11,11 +11,6 @@
 
 .soon { display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0 15px 0 13px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: var(--t-1); background: rgba(48, 36, 18, 0.06); }
 .soon i { width: 7px; height: 7px; border-radius: 50%; background: var(--cobalt); box-shadow: 0 0 0 4px rgba(43, 59, 255, 0.14); }
-
-.hear { display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 22px; border-radius: 999px; font: 600 15px/1 var(--font); letter-spacing: -0.01em; color: #fff; background: var(--cobalt); text-decoration: none; transition: background 160ms ease, transform 120ms ease; }
-.hear:hover { background: #1f35c8; }
-.hear:active { transform: scale(0.98); }
-.hear:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
 
 /* A notification, as a phone shows one: glass, the app's mark, two lines. */
 .note { position: absolute; z-index: 3; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 12px; width: 330px; padding: 12px 16px 12px 12px; border-radius: 22px; font-size: 14px; line-height: 1.35; text-align: left; color: var(--t-1); background: rgba(255, 255, 255, 0.8); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); box-shadow: 0 0 0 0.5px rgba(20, 20, 28, 0.08), 0 24px 44px -22px rgba(20, 24, 80, 0.4); animation: float 8s ease-in-out infinite; }
@@ -34,59 +29,12 @@
 .n2 { right: 6%; top: 262px; animation-delay: -2.7s; }
 .n3 { left: 9%; top: 396px; animation-delay: -5.3s; }
 
-/* 2, Split: the pill and the words at the left, the line and the button at the right, on their foot. */
-.split { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); align-items: end; gap: 64px; }
-.splitStart, .splitEnd { display: grid; justify-items: start; gap: 22px; }
-.split .title { font-size: clamp(44px, 5vw, 72px); text-align: left; }
-.splitEnd { padding-bottom: 8px; }
-.split .line { font-size: 17px; }
-
-/* 3, Beside: the words in a column beside the picture. */
-.start { justify-items: start; max-width: none; margin: 0; text-align: left; }
-.beside { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: center; gap: 56px; }
-.beside .title { font-size: clamp(40px, 4.4vw, 64px); }
-.beside .line { font-size: 17px; }
-.beside .desk { margin-top: 0; height: 640px; }
-/* Beside the words there is no room beside the phone: what it tells you lands on it, as a phone shows it. */
-.beside .n1 { left: 50%; top: 112px; width: 306px; translate: -50% 0; }
-.beside .n2, .beside .n3 { display: none; }
-
-/* 4, Inside: the words in the picture, over the light at its top left, the phone at its right. */
-.inside { position: relative; }
-.inside .desk { margin-top: 0; height: 720px; }
-/* The phone stays over the light's middle, where it stands in every take; the words take the left, what it tells you the right. */
-.inside .head { position: absolute; left: 56px; top: 64px; max-width: 380px; }
-.inside .title { font-size: clamp(40px, 4.2vw, 60px); }
-.inside .line { font-size: 16.5px; color: var(--t-1); }
-.inside .n1 { left: auto; right: 5%; top: 150px; }
-.inside .n2 { right: 8%; top: 300px; }
-.inside .n3 { display: none; }
-
-/* 5, Quiet: as the features' heading is set. */
-.quiet { gap: 14px; }
-.over { font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
-.quiet .title { font-size: clamp(34px, 4vw, 54px); line-height: 1.04; letter-spacing: -0.04em; }
-.quiet .title em { font-size: 1.08em; }
-.quiet .line { font-size: 17px; line-height: 1.55; }
-.link { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 15px; font-weight: 600; color: #1f35c8; text-decoration: none; }
-.link svg { transition: transform 160ms var(--ease); }
-.link:hover svg { transform: translateX(2px); }
-.link:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; border-radius: 6px; }
-.head5 .desk { margin-top: 48px; }
-
 @media (max-width: 1180px) {
   .n3 { display: none; }
   .n1 { left: 4%; }
   .n2 { right: 3%; }
-  /* Narrower, the words no longer clear the phone: they go back above the picture. */
-  .inside { display: flex; flex-direction: column; }
-  .inside .head { position: static; order: -1; max-width: none; margin-bottom: 36px; }
-  .inside .n1 { left: 50%; right: auto; top: 112px; width: 306px; translate: -50% 0; }
-  .inside .n2 { display: none; }
 }
 @media (max-width: 1000px) {
-  .split, .beside { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .beside .desk { height: 620px; }
   .desk { height: 620px; }
   .n2 { display: none; }
   /* Narrower, what it tells you lands on the phone itself, as it would. */
@@ -97,11 +45,7 @@
   .head { gap: 18px; }
   .title { font-size: clamp(38px, 10.6vw, 46px); }
   .line { font-size: 16px; }
-  .hear { height: 48px; }
   .desk { height: 540px; margin: 40px calc(-1 * var(--gut)) 0; border-radius: 0; }
-  .beside .desk, .inside .desk { height: 540px; margin-top: 0; }
-  .inside .head { margin-bottom: 32px; }
-  .inside .n1, .beside .n1 { top: 86px; width: 264px; }
   .desk .deskPhone { top: 44px; width: min(290px, 76%); }
   /* Where a phone drops its banner: under the island, the screen's width less its edges. */
   .n1 { top: 86px; width: 264px; }

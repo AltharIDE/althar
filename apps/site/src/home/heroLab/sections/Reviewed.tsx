@@ -5,7 +5,8 @@ import { cx } from '../../../lib/cx'
 import { LightUnder } from '../../../shared/LightUnder'
 import { KM } from '../../story/Altitude'
 import st from '../../story/Story.module.css'
-import { type GraphTone, ReviewGraph } from './ReviewGraph'
+import { type GraphTone, ReviewGraph, useBeat } from './ReviewGraph'
+import { Steps, type StepsLook } from './Steps'
 import r from './Reviewed.module.css'
 
 /*
@@ -18,16 +19,12 @@ import r from './Reviewed.module.css'
  * night, edge to edge. 8, Night: the whole page goes dark while the section
  * is in the middle of the window, and comes back to the paper as you go on:
  * a fade on a clock, not on the scroll. 9, Island: the night as a panel in
- * the paper, the size of the page's measure.
+ * the paper, the size of the page's measure. What the graph shows is said
+ * again in three steps (Steps), four ways, on the section's clock, the
+ * graph's: under it, or, Beside, stacked by the heading.
  */
 
 export type ReviewTake = '6' | '7' | '8' | '9'
-
-const FACTS = [
-  { title: 'Another lab reviews it', body: 'Claude’s work is read by GPT or Gemini, theirs by Claude, or any of it by an open model.' },
-  { title: 'Fixed until it’s clean', body: 'The lead settles every finding, then the review goes round again, your criteria in hand.' },
-  { title: 'Then it reaches you', body: 'A pull request with its checks passed, each finding kept at its line with what was done.' },
-]
 
 /** Whether the middle of the window is inside `box`, while `on`: the night falls while it is. */
 function useMiddle(box: React.RefObject<Element | null>, on: boolean) {
@@ -52,34 +49,39 @@ function useMounted() {
   return mounted
 }
 
-function Body({ tone }: { tone: GraphTone }) {
+function Body({ tone, look }: { tone: GraphTone; look: StepsLook }) {
+  const clock = useRef<HTMLDivElement>(null)
+  const at = useBeat(clock)
+  const words = (
+    <div className={r.words}>
+      <h2 id="review-h" className={cx(st.title, r.title)}>
+        Copy and pasting. <b>No more.</b>
+      </h2>
+      <p className={r.lead}>
+        Every change is reviewed by a model from another lab and fixed until it’s clean, the two agents handing it back and forth
+        themselves.
+      </p>
+    </div>
+  )
   return (
     <>
-      <div className={r.words}>
-        <h2 id="review-h" className={cx(st.title, r.title)}>
-          Copy and pasting. <b>No more.</b>
-        </h2>
-        <p className={r.lead}>
-          Every change is reviewed by a model from another lab and fixed until it’s clean, the two agents handing it back and forth
-          themselves.
-        </p>
+      {look === '4' ? (
+        <div className={r.beside}>
+          {words}
+          <Steps look={look} at={at} />
+        </div>
+      ) : (
+        words
+      )}
+      <div ref={clock} className={r.frame}>
+        <ReviewGraph tone={tone} at={at} />
       </div>
-      <div className={r.frame}>
-        <ReviewGraph tone={tone} />
-      </div>
-      <ul className={r.facts}>
-        {FACTS.map((f) => (
-          <li key={f.title}>
-            <b>{f.title}</b>
-            <span>{f.body}</span>
-          </li>
-        ))}
-      </ul>
+      {look !== '4' && <Steps look={look} at={at} />}
     </>
   )
 }
 
-export function Reviewed({ take }: { take: ReviewTake }) {
+export function Reviewed({ take, look }: { take: ReviewTake; look: StepsLook }) {
   const box = useRef<HTMLElement>(null)
   const night = useMiddle(box, take === '8')
   const mounted = useMounted()
@@ -107,10 +109,10 @@ export function Reviewed({ take }: { take: ReviewTake }) {
         {take === '9' ? (
           <div className={r.panel}>
             <LightUnder tone="ink" />
-            <Body tone="dark" />
+            <Body tone="dark" look={look} />
           </div>
         ) : (
-          <Body tone={dark ? 'dark' : 'light'} />
+          <Body tone={dark ? 'dark' : 'light'} look={look} />
         )}
       </div>
     </section>

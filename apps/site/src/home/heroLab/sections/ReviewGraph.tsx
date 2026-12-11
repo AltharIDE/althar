@@ -1,6 +1,6 @@
-import { BrandMark, Logo } from '@althar/ui/foundations'
+import { BrandMark, Icon, Logo } from '@althar/ui/foundations'
 import type { ModelInfo } from '@althar/ui/primitives'
-import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useState } from 'react'
 
 import { useMedia } from '../../../lib/browser'
 import { cx } from '../../../lib/cx'
@@ -15,9 +15,12 @@ import g from './ReviewGraph.module.css'
  * lines drawing themselves as each step hands on. It plays on its own clock
  * while it is in view and goes round again, as the features' drawings do:
  * the lead implements, the reviewer finds two things, the lead settles them,
- * the review passes and a draft pull request is yours. Two tones: the
- * paper's, and the night's; its colours move from one to the other. On a
- * phone it stands upright, a step a row.
+ * the review passes and a draft pull request is yours. It starts where the
+ * task does, with what you asked, in a lane of yours at the top, wired into
+ * the first step. Its clock is the section's (useBeat), so what stands
+ * beside it can keep time with it. Two tones: the paper's, and the night's;
+ * its colours move from one to the other. On a phone it stands upright, a
+ * step a row.
  */
 
 export type GraphTone = 'light' | 'dark'
@@ -45,30 +48,39 @@ const FINDINGS = [
 ] as const
 
 /** The last beat anything moves on, and how many beats a round takes before it goes round again. */
-const END = 13
+export const END = 13
 const ROUND = 21
 const BEAT = 780
 
 type State = 'next' | 'now' | 'done'
 const stateAt = (step: (typeof STEPS)[number], at: number): State => (at >= step.end ? 'done' : at >= step.start ? 'now' : 'next')
 
-/** Where things go, in the drawing's ems: wide, the lanes across and the steps along; upright, a step a row, each lane a step in. */
+/** Where things go, in the drawing's ems: wide, the lanes across and the steps along, yours over them; upright, a step a row, each lane a step in. */
 function layoutOf(upright: boolean) {
   if (upright) {
     const W = 30
     const card = { w: 19.5, h: 5.6 }
-    const top = 6.2
+    const top = 8.4
     const place = (i: number) => ({ x: 1 + STEPS[i]!.lane * 4.75, y: top + i * 7.4 })
-    return { W, H: top + STEPS.length * 7.4 - 0.6, card, place, gutter: 0, lanes: [] as number[] }
+    return {
+      W,
+      H: top + STEPS.length * 7.4 - 0.6,
+      card,
+      place,
+      gutter: 0,
+      lanes: [] as number[],
+      strip: top,
+      ask: { x: 1, y: 0.4, h: 5.6 },
+    }
   }
   const W = 86
   const card = { w: 12.4, h: 5.8 }
   const gutter = 14
-  const strip = 3.8
+  const strip = 5.6
   const lane = 8.4
   const lanes = LANES.map((_, i) => strip + lane * i + lane / 2)
   const place = (i: number) => ({ x: gutter + 1.6 + i * 14, y: lanes[STEPS[i]!.lane]! - card.h / 2 })
-  return { W, H: strip + lane * 3, card, place, gutter, lanes, strip, lane }
+  return { W, H: strip + lane * 3, card, place, gutter, lanes, strip, lane, ask: { x: gutter + 1.6, y: 1.1, h: 3.2 } }
 }
 
 /** The line from one card to the next: out of its side and into the next's, wide; out of its foot and into the next's head, upright. */
@@ -94,8 +106,8 @@ function lineOf(a: { x: number; y: number }, b: { x: number; y: number }, card: 
   return `M${x1} ${y1} H${xm - r} Q${xm} ${y1} ${xm} ${y1 + s * r} V${y2 - s * r} Q${xm} ${y2} ${xm + r} ${y2} H${x2}`
 }
 
-/** The beat it's on: counting while `box` is in view, round and round; the end at once where motion is reduced. */
-function useBeat(box: React.RefObject<Element | null>) {
+/** The beat it's on: counting while `box` is in view, round and round; the end at once where motion is reduced. The section's clock, the graph's and what keeps time with it. */
+export function useBeat(box: React.RefObject<Element | null>) {
   const [t, setT] = useState(0)
   const [on, setOn] = useState(false)
   const [still, setStill] = useState(false)
@@ -108,7 +120,7 @@ function useBeat(box: React.RefObject<Element | null>) {
         setStill(media.matches)
         setOn(Boolean(e?.isIntersecting))
       },
-      { threshold: 0.3 },
+      { threshold: 0.25 },
     )
     io.observe(el)
     return () => io.disconnect()
@@ -133,10 +145,9 @@ function Who({ model, short }: { model: ModelInfo | null; short?: boolean }) {
   )
 }
 
-export function ReviewGraph({ tone, className }: { tone: GraphTone; className?: string }) {
-  const box = useRef<HTMLDivElement>(null)
+/** `at`: the beat it's on, from the section's clock (useBeat). */
+export function ReviewGraph({ tone, at, className }: { tone: GraphTone; at: number; className?: string }) {
   const upright = useMedia('(max-width: 699px)')
-  const at = useBeat(box)
   const L = layoutOf(upright)
   const places = STEPS.map((_, i) => L.place(i))
   const states = STEPS.map((step) => stateAt(step, at))
@@ -145,9 +156,9 @@ export function ReviewGraph({ tone, className }: { tone: GraphTone; className?: 
   const found = states[1] === 'done'
   const settled = states[2] === 'done'
   const yours = states[4] === 'done'
+  const askLine = `M${places[0]!.x + 2.2} ${L.ask.y + L.ask.h} V${places[0]!.y}`
   return (
     <div
-      ref={box}
       className={cx(g.box, className)}
       data-tone={tone}
       data-upright={upright || undefined}
@@ -156,14 +167,28 @@ export function ReviewGraph({ tone, className }: { tone: GraphTone; className?: 
       aria-label="A task’s step graph in Althar: Claude Opus 5.5 implements a fix for the wrong VAT rate, GPT-6.1 Sol reviews it and finds two things, Opus settles both, the second review passes, and Althar opens a draft pull request for you."
     >
       <div className={g.stage} aria-hidden="true">
-        {/* Where the graph starts: what you asked, held along its top. */}
-        <p className={g.strip} style={{ left: em(L.gutter + (upright ? 1 : 1.6)), height: em(upright ? 5 : 3.8) }}>
-          <i />
-          <b>You asked</b>
-          <span>{ASKED}</span>
+        {/* Where the graph starts: what you asked, in your lane over the agents', wired into the first step. */}
+        <p className={g.ask} style={{ left: em(L.ask.x), top: em(L.ask.y), minHeight: em(L.ask.h), maxWidth: em(L.W - L.ask.x - 1) }}>
+          {upright && (
+            <span className={g.askWho}>
+              <i className={g.you}>
+                <Icon name="person" size={12} />
+              </i>
+              You
+            </span>
+          )}
+          <span className={g.askText}>{ASKED}</span>
         </p>
         {!upright && (
           <div className={g.gutter} style={{ width: em(L.gutter) }}>
+            <div className={g.lane} style={{ top: em(L.ask.y + L.ask.h / 2 - 0.75) }}>
+              <span className={g.who}>
+                <i className={g.you}>
+                  <Icon name="person" size={12} />
+                </i>
+                You
+              </span>
+            </div>
             {LANES.map((lane, i) => (
               <div key={lane.id} className={g.lane} style={{ top: em(L.lanes[i]! - 1.4) }}>
                 <Who model={lane.model} />
@@ -172,13 +197,16 @@ export function ReviewGraph({ tone, className }: { tone: GraphTone; className?: 
             ))}
           </div>
         )}
-        {!upright && <span className={g.bands} style={{ left: em(L.gutter), top: em(3.8), '--lane': em(8.4) } as CSSProperties} />}
+        {!upright && <span className={g.bands} style={{ left: em(L.gutter), top: em(L.strip), '--lane': em(8.4) } as CSSProperties} />}
         <span
           className={g.glow}
           data-on={working !== -1 || yours || undefined}
           style={{ left: em(glowAt.x + L.card.w / 2), top: em(glowAt.y + L.card.h / 2) }}
         />
         <svg className={g.lines} viewBox={`0 0 ${L.W} ${L.H}`} preserveAspectRatio="none">
+          {/* From what you asked down into the first step. */}
+          <path className={g.track} d={askLine} />
+          <path className={g.drawn} d={askLine} pathLength={1} data-on={states[0] !== 'next' || undefined} />
           {places.slice(1).map((b, i) => {
             const d = lineOf(places[i]!, b, L.card, upright)
             const drawn = states[i] === 'done'

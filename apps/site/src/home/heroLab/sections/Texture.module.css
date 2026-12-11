@@ -1,0 +1,36 @@
+/* PROTOTYPE (heroLab): a texture under the page's sections (Texture.tsx), four ways. */
+
+.body { position: relative; }
+
+/* G, Grain: the paper's tooth over the whole window, under the nav; overlaid, its middle grey leaves the page's tone as it is. */
+.grain {
+  position: fixed; inset: 0; z-index: 39; pointer-events: none; opacity: 0.3; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='3' intercept='-1'/%3E%3CfeFuncG type='linear' slope='3' intercept='-1'/%3E%3CfeFuncB type='linear' slope='3' intercept='-1'/%3E%3CfeFuncA type='linear' slope='0' intercept='1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 260px 260px;
+}
+
+/* H, Rules: the measure's sides, hairlines down the page, a little outside the words. */
+.body { --side: max(12px, calc(50% - var(--wrap) / 2 - 28px)); --hair: rgba(20, 20, 28, 0.09); }
+.sides { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.sides::before, .sides::after { content: ''; position: absolute; top: 0; bottom: 0; width: 1px; background: var(--hair); }
+.sides::before { left: var(--side); }
+.sides::after { right: var(--side); }
+/* Each section's head: a rule across between the sides, a cross where they meet, the section's number and name by it. */
+.join { position: relative; z-index: 3; height: 0; pointer-events: none; }
+.across { position: absolute; left: var(--side); right: var(--side); top: 0; height: 1px; background: var(--hair); }
+.across::before, .across::after {
+  content: ''; position: absolute; top: -5px; width: 11px; height: 11px;
+  background: linear-gradient(rgba(20, 20, 28, 0.42), rgba(20, 20, 28, 0.42)) center / 1px 100% no-repeat, linear-gradient(rgba(20, 20, 28, 0.42), rgba(20, 20, 28, 0.42)) center / 100% 1px no-repeat;
+}
+.across::before { left: -5px; }
+.across::after { right: -5px; }
+.label { position: absolute; left: calc(var(--side) + 16px); top: 12px; display: flex; gap: 10px; font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
+.label b { font-weight: 500; color: var(--cobalt); }
+
+/* I, Hatch: the frames' flat tint ruled, as an engraving shades a ground. */
+.body[data-texture='hatch'] { --hatch: 7%; }
+
+@media (max-width: 699px) {
+  .body { --side: 10px; }
+  .label { left: calc(var(--side) + 12px); }
+}
