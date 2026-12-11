@@ -6,8 +6,8 @@ import { OPUS } from '../../bodies/kit/world'
 import b from './Board.module.css'
 
 /*
- * PROTOTYPE (heroLab): the pieces of a canvas, as the design section's three
- * directions lay them out (Canvas.tsx): a board (a picture or a page an agent
+ * PROTOTYPE (heroLab): the pieces of a canvas, as the design section's wall
+ * lays them out (Wall.tsx): a board (a picture or a page an agent
  * drew, tilted a little as if laid down by hand, its name over it once
  * selected), a named cursor (you, a teammate, the agent), a sticky note, a
  * comment's chip, an arrow drawn by hand and the floor of rounded diamonds

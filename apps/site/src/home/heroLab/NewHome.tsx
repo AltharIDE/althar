@@ -13,8 +13,8 @@ import st from '../story/Story.module.css'
 import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
-import { Canvas, type CanvasLook } from './canvas/Canvas'
-import { type CanvasPick, LabBar, type LinkPick, type NavPick, type TexturePick, useLab } from './LabBar'
+import { Canvas } from './canvas/Canvas'
+import { LabBar, type LinkPick, type NavPick, type TexturePick, useLab } from './LabBar'
 import { type LabLook, LabNav } from './nav/LabNav'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
@@ -54,8 +54,6 @@ const LINKS: Record<LinkPick, StepsLink> = {
   q: 'track',
   r: 'stepper',
 }
-/** The design section, by its key. */
-const CANVASES: Record<CanvasPick, CanvasLook> = { s: 'float', t: 'point', u: 'wall' }
 /** The lab's texture, by its key. */
 const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
 
@@ -77,14 +75,14 @@ export function NewHome() {
       <HeroB nav={<NavSpace />} />
       <main id="main" tabIndex={-1} className={st.story}>
         <Texture kind={texture}>
-          <Join kind={texture} n={1} name="Features" />
+          <Join kind={texture} n={1} name="Design" />
+          <Canvas />
+          <Join kind={texture} n={2} name="Features" />
           <Grid />
-          <Join kind={texture} n={2} name="Phone" />
+          <Join kind={texture} n={3} name="Phone" />
           <Pocket tilt={lab.tilt === 'k' ? 'scene' : 'cards'} />
-          <Join kind={texture} n={3} name="Review" />
+          <Join kind={texture} n={4} name="Review" />
           <Reviewed look={lab.steps} link={LINKS[lab.link]} />
-          <Join kind={texture} n={4} name="Design" />
-          <Canvas look={CANVASES[lab.canvas]} />
           <Join kind={texture} n={5} name="Community" />
           <Discord />
           <Join kind={texture} n={6} name="Connections" />

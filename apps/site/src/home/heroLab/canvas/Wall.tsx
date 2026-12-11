@@ -9,7 +9,8 @@ import signin from './signin.webp'
 import w from './Wall.module.css'
 
 /*
- * PROTOTYPE (heroLab): the design section, C, Wall: what a project's
+ * PROTOTYPE (heroLab): the design section, as picked (round twenty-four's
+ * Wall), right after the hero: what a project's
  * canvases hold, laid out round the section's heading as a wall of boards
  * (the pages its agents drew, the type, the colours, the light, the review's
  * drawings), with what people said of them on it: chips in their colours, a
