@@ -929,7 +929,7 @@ describe('a project’s settings', () => {
 
   it('has no part for agent settings where no repository brings any', async () => {
     windowAt('/projects/p1?room=settings&section=rules')
-    expect(await screen.findByRole('heading', { level: 3, name: 'Always' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 3, name: 'Agents may' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Repositories’ agent settings' })).toBeNull()
   })
 
