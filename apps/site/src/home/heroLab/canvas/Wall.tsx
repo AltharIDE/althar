@@ -48,7 +48,7 @@ export function Wall({ head }: { head: ReactNode }) {
       </Note>
 
       {/* Beside it. */}
-      <Piece kind="app" at={{ x: '0.5%', y: '41%', w: '16%', turn: 4, late: 5 }} className={w.side} />
+      <Piece kind="app" at={{ x: '0.5%', y: '42%', w: '19%', turn: 3, late: 5 }} className={w.side} />
       <Piece kind="shop" at={{ x: '85%', y: '41%', w: '13%', turn: -4, late: 8 }} className={w.side} />
 
       {/* Under it, nearer, out of focus. */}

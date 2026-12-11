@@ -4,6 +4,7 @@ import fuji from './art/fuji.webp'
 import vase from './art/vase.webp'
 import wave from './art/wave.webp'
 import wavePersimmon from './art/wavePersimmon.webp'
+import { AppScreen } from './AppScreen'
 import { Board, type BoardProps } from './Board'
 import p from './Piece.module.css'
 
@@ -14,9 +15,9 @@ import p from './Piece.module.css'
  * picture (the Met's Open Access and NASA's images, cropped and coloured
  * here: Hokusai's wave, the Earth over the Moon from Orion, Hokusai's red
  * Fuji, Hiroshige's cat at the window, a Safavid tulip vase); a bakery's
- * mark, drawn here; an app's first screen, drawn here. Pointed at, the
- * poster shows its other way, in persimmon, the record its side B and the
- * mark its colours turned round.
+ * mark, drawn here; an app's screen, laid out whole and shown small
+ * (AppScreen). Pointed at, the poster shows its other way, in persimmon, the
+ * record its side B, the mark its colours turned round and the app its night.
  */
 
 export type PieceKind = 'poster' | 'record' | 'book' | 'shop' | 'mark' | 'app'
@@ -55,8 +56,8 @@ export function Piece({ kind, ...board }: { kind: PieceKind } & Omit<BoardProps,
       )
     case 'app':
       return (
-        <Board {...board}>
-          <App />
+        <Board {...board} then={<AppScreen tone="night" />}>
+          <AppScreen tone="day" />
         </Board>
       )
     case 'shop':
@@ -111,41 +112,6 @@ function Mark({ tone }: { tone: 'day' | 'night' }) {
         <path className={p.score} d="M33 26l8 14M47 22l8 14M61 26l8 14" />
       </svg>
       <b>crumb</b>
-    </div>
-  )
-}
-
-/** An app's first screen, a wellness app's on the web: good morning, a dawn to start the day with, what there is to do. */
-function App() {
-  return (
-    <div className={p.app}>
-      <div className={p.appBar}>
-        <i className={p.appLogo} />
-        <span data-on="">Today</span>
-        <span>Library</span>
-        <span>Sleep</span>
-        <i className={p.avatar} />
-      </div>
-      <div className={p.dawn}>
-        <i className={p.sun} />
-        <i className={p.hills} />
-        <b>Good morning, Mara</b>
-        <span>Four minutes to begin the day</span>
-        <em>Begin</em>
-      </div>
-      <div className={p.cards}>
-        {[
-          ['Breathe', '4 min'],
-          ['Walk', '12 min'],
-          ['Sleep', '20 min'],
-        ].map(([name, long]) => (
-          <span key={name}>
-            <i />
-            <b>{name}</b>
-            <small>{long}</small>
-          </span>
-        ))}
-      </div>
     </div>
   )
 }

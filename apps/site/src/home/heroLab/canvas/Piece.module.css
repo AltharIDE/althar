@@ -42,24 +42,3 @@
 .loaf { fill: var(--loaf); }
 .score { fill: none; stroke: var(--ground); stroke-width: 6; stroke-linecap: round; }
 .mark b { font-family: var(--heading); font-size: 17cqi; font-weight: 700; line-height: 1; letter-spacing: -0.06em; color: var(--ink); }
-
-/* The app: its bar, a dawn with good morning over it, and what there is to do, in cards. */
-.app { display: grid; gap: 3cqi; padding: 3.5cqi; aspect-ratio: 16 / 11; background: #fbf8f4; font-size: 3.6cqi; color: #3b2a4a; }
-.appBar { display: flex; align-items: center; gap: 4cqi; padding: 0 1cqi; }
-.appBar span { opacity: 0.55; }
-.appBar span[data-on] { font-weight: 600; opacity: 1; }
-.appLogo { width: 5cqi; height: 5cqi; border-radius: 50%; background: conic-gradient(from 200deg, #f4a07a, #b996e8, #f4a07a); }
-.avatar { width: 5.5cqi; height: 5.5cqi; margin-left: auto; border-radius: 50%; background: linear-gradient(135deg, #f3c9a8, #c98a6b); }
-.dawn { position: relative; display: grid; align-content: end; justify-items: start; gap: 1.6cqi; min-height: 0; padding: 5cqi; overflow: hidden; border-radius: 3cqi; background: linear-gradient(180deg, #c9c4f2 0%, #e9c6e6 46%, #f9d7c3 100%); }
-.sun { position: absolute; top: 12%; right: 9%; width: 10cqi; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, #fff3e3 0 40%, #ffc79e 41% 100%); box-shadow: 0 0 10cqi 4cqi rgba(255, 200, 160, 0.6); }
-.hills { position: absolute; inset: auto -10% -30% -10%; height: 55%; border-radius: 50% 50% 0 0; background: radial-gradient(60% 90% at 30% 100%, rgba(185, 150, 232, 0.55), transparent 70%), radial-gradient(70% 90% at 80% 100%, rgba(244, 160, 122, 0.45), transparent 70%); }
-.dawn b { position: relative; font-family: var(--beat); font-size: 8.4cqi; font-style: italic; font-weight: 400; line-height: 1; }
-.dawn span { position: relative; opacity: 0.75; }
-.dawn em { position: relative; margin-top: 1cqi; padding: 1.4cqi 3.6cqi; border-radius: 99px; font-style: normal; font-weight: 600; color: #fff; background: #3b2a4a; }
-.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.4cqi; }
-.cards span { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 2cqi; padding: 2cqi; border-radius: 2.4cqi; background: #fff; box-shadow: 0 0 0 1px rgba(59, 42, 74, 0.06); }
-.cards i { grid-row: span 2; width: 6.5cqi; aspect-ratio: 1; border-radius: 1.8cqi; background: linear-gradient(135deg, #b8e0d2, #7fb8a4); }
-.cards span:nth-child(2) i { background: linear-gradient(135deg, #f9d7a3, #f0a36b); }
-.cards span:nth-child(3) i { background: linear-gradient(135deg, #c9c4f2, #8f86d9); }
-.cards b { font-weight: 600; }
-.cards small { font-size: 3cqi; opacity: 0.6; }
