@@ -8,6 +8,7 @@ import dream from './art/dream.webp'
 import heron from './art/heron.webp'
 import { Board, Chip, Cursor, Floor, Note, Picture, Scrawl, Swatches } from './Board'
 import { Piece } from './Piece'
+import { usePush } from './push'
 import w from './Wall.module.css'
 
 /*
@@ -21,9 +22,10 @@ import w from './Wall.module.css'
  * in their colours, a note, arrows drawn by hand from what was said to what
  * it's about. Those nearest the foot stand out of focus. The arrows draw
  * themselves, and the chips come, once it's in view; the boards drift. A
- * board pointed at straightens and comes forward, and the poster and the
- * record show their other way; your cursor follows the pointer over the
- * wall, where a mouse has one, and goes back to rest once it leaves.
+ * board pointed at comes into focus and shows its other way, and the
+ * pointer sliding over it pushes it as a card on a desk (push.ts); your
+ * cursor follows the pointer over the wall, where a mouse has one, and goes
+ * back to rest once it leaves, the boards back to their places with it.
  */
 
 export function Wall({ head }: { head: ReactNode }) {
@@ -31,6 +33,7 @@ export function Wall({ head }: { head: ReactNode }) {
   const you = useRef<HTMLSpanElement>(null)
   const seen = useSeen(box, 0.25)
   useFollow(box, you)
+  usePush(box)
   return (
     <div ref={box} className={w.stage} data-seen={seen || undefined}>
       <Floor className={w.floor} />

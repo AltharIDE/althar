@@ -8,9 +8,9 @@ import b from './Board.module.css'
 /*
  * PROTOTYPE (heroLab): the pieces of a canvas, as the design section's wall
  * lays them out (Wall.tsx): a board (a piece of work, tilted a little as if
- * laid down by hand, its name over it once selected; pointed at, it
- * straightens, comes forward into focus and, where it has one, shows its
- * other way), a named cursor (you, a teammate, the agent), a sticky note, a
+ * laid down by hand, its name over it once selected; pointed at, it comes
+ * into focus and, where it has one, shows its other way, and the pointer
+ * sliding over it pushes it as a card on a desk, push.ts), a named cursor (you, a teammate, the agent), a sticky note, a
  * comment's chip, an arrow drawn by hand and the floor of rounded diamonds
  * it all stands on, fading at its edges.
  */
@@ -56,7 +56,7 @@ export interface BoardProps {
 
 export function Board({ children, then, name, selected = false, at, className, style }: BoardProps) {
   return (
-    <figure className={cx(b.board, className)} data-selected={selected || undefined} style={placed(at, style)}>
+    <figure className={cx(b.board, className)} data-selected={selected || undefined} data-push style={placed(at, style)}>
       {name && <figcaption className={b.label}>{name}</figcaption>}
       <div className={b.sheet}>
         {children}
@@ -112,7 +112,7 @@ export function Cursor({
 /** A sticky note: what a teammate thought, signed. */
 export function Note({ children, by, at, className }: { children: ReactNode; by: string; at?: Place; className?: string }) {
   return (
-    <figure className={cx(b.note, className)} style={placed(at)} aria-hidden="true">
+    <figure className={cx(b.note, className)} style={placed(at)} data-push aria-hidden="true">
       <p>{children}</p>
       <figcaption>{by}</figcaption>
     </figure>
