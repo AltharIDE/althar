@@ -36,7 +36,7 @@ import { useDictation } from '../../shared/dictation/useDictation'
 import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { pillOf, runIdOf } from '../../shared/tasks/running'
-import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items/items'
+import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items/items'
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
 import { PartPending, pendingText } from '../../shared/window/Pending'
@@ -619,10 +619,17 @@ export function ProjectView({
   // Its prompts (a computer-use permission) show here while the conversation does, so the window need not go to the thread.
   const asideThread = aside.kind === 'coordinator' ? null : aside.threadId
   useEffect(() => (asideThread !== null && talkShown ? showingAside(asideThread) : undefined), [asideThread, talkShown])
-  // Words put in the coordinator's composer from elsewhere (Run's Ask): its own conversation shows, over any aside.
-  useCoordinatorWanted(about, () => {
+  // Words put in the coordinator's composer from elsewhere (Run's Ask): its own conversation shows, over any aside. Words said
+  // to it from elsewhere (the home's ask, a chat made a task) go as its composer's do, shown at once; where they didn't go,
+  // they wait in its composer, under the line saying why.
+  useCoordinatorWanted(about, (words) => {
     asides.back()
     setRoom(Room.Talk)
+    if (words === null) return
+    const giveBack = () => setDraft((current) => withQueued(current, words))
+    void model.say(words, chosen).then((accepted) => {
+      if (!accepted) giveBack()
+    }, giveBack)
   })
   // A new aside's thread: what the coordinator's composer quotes into it, with no turn of its own yet.
   const asideItems = asides.items

@@ -18,3 +18,23 @@
   /* Some say what git said, line by line. */
   white-space: pre-line;
 }
+
+/* An open chat's moves over its composer: a pill, as an aside's move to the board is drawn. */
+.moves {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+
+/* Why a move on a chat didn't go through, under the chats at the side. */
+.chatsFailure {
+  margin: 0 12px;
+}

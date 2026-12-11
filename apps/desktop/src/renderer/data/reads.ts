@@ -24,6 +24,10 @@ export const keys = {
   /** The home's workers, as they stand (`useWorkers`). */
   workers: ['workers'] as const,
   board: (projectId: string) => ['board', projectId] as const,
+  /** This computer as its home says it: what it runs on, and where the person's chats with no project go. */
+  machine: ['machine'] as const,
+  /** The chats of a place the person pinned, by task, the latest pinned first. */
+  pins: (projectId: string) => ['pins', projectId] as const,
   coordinator: (projectId: string) => ['coordinator', projectId] as const,
   thread: (threadId: string) => ['thread', threadId] as const,
   /** A task's head alone, as the board stood at `version` (`headVersion`): what the dock shows of a ready task. */
@@ -159,6 +163,11 @@ export const reads = (client: Client) => ({
     }),
   board: (projectId: string) =>
     queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
+  // Its disk and git change slowly, and where its chats go never: read once a minute at most, and kept for the window's life.
+  machine: () =>
+    queryOptions({ queryKey: keys.machine, queryFn: () => client.getMachine(), staleTime: 60_000, gcTime: Number.POSITIVE_INFINITY }),
+  // Nothing on the feed says another window pinned one: read as the home opens, and again after a pin of this window's.
+  pins: (projectId: string) => queryOptions({ queryKey: keys.pins(projectId), queryFn: () => client.getPins({ projectId }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),

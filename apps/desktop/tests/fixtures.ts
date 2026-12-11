@@ -1220,6 +1220,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
+    getPins: vi.fn(async (): Promise<ReadonlyArray<string>> => []),
     getOlderSettled: vi.fn(async () => []),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),

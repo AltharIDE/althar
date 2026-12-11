@@ -1,6 +1,6 @@
 import { createRoute, redirect } from '@tanstack/react-router'
 
-import type { ProjectList } from '@althar/contracts'
+import type { BoardSnapshot, Machine, ProjectList, ThreadSnapshot } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import type { QueryClient } from '@tanstack/react-query'
@@ -43,6 +43,20 @@ const opening = (client: Client, cache: QueryClient, threadId: string, options: 
   ]).finally(() => clearTimeout(waited))
 }
 
+/**
+ * The task of a chat with no project on this thread, which the home opens, or null for any other thread. Only where the home
+ * is the person's own computer, which has a place for such chats, and only from what the window holds: its chats as the
+ * place's board has them, or the thread read before. Nothing is waited on: a task opens at once.
+ */
+const chatOf = (cache: QueryClient, threadId: string): string | null => {
+  const place = cache.getQueryData<Machine>(keys.machine)?.chats?.projectId
+  if (place === undefined) return null
+  const listed = cache.getQueryData<BoardSnapshot>(keys.board(place))?.tasks.find((task) => task.threadId === threadId)
+  if (listed !== undefined) return listed.taskId
+  const thread = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
+  return thread?.project.id === place ? thread.task.id : null
+}
+
 /** A task, by its thread. */
 export const taskRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -52,7 +66,10 @@ export const taskRoute = createRoute({
   // A coordinator's thread, as a question it asks opens from the home, a notification or the edge, is its project's conversation.
   // One the window holds as a task's is none, and goes on at once. Which project's it is, is read from the projects held: a
   // project's coordinator keeps its thread for good. Only with none held yet does the window wait for them first.
+  // A chat of the person's with no project, however it is reached, opens on the home, at the side of their other chats.
   beforeLoad: async ({ context: { client, cache }, params: { threadId } }) => {
+    const chat = chatOf(cache, threadId)
+    if (chat !== null) throw redirect({ to: '/', search: { chat } })
     if (cache.getQueryData(keys.thread(threadId)) !== undefined) return
     const listed = cache.getQueryData<ProjectList>(keys.projects) ?? (await cache.fetchQuery(reads(client).projects()).catch(() => null))
     const project = listed?.projects.find((one) => one.coordinatorThreadId === threadId)

@@ -1,0 +1,258 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { ApiError, type BoardSnapshot, type BoardTask, type Machine, type ProjectSummary } from '@althar/contracts'
+
+import type { Client } from '../../../../src/renderer/data/client'
+import { HomeView } from '../../../../src/renderer/features/home/HomeView'
+import { useHome } from '../../../../src/renderer/features/home/useHome'
+import { useStart } from '../../../../src/renderer/features/start/useStart'
+import { useCoordinatorWanted } from '../../../../src/renderer/shared/composer/openCoordinator'
+import { card, fakeClient, home, items, project, snapshot } from '../../../fixtures'
+import { withServices } from '../../../render'
+
+/*
+ * The person's chats on this computer, at the home's side: those pinned
+ * first, in the order pinned, then the latest; those archived folded apart.
+ * Pin and Archive show at once and come back, with why, where the runtime
+ * refuses. A chat opens in the middle, under the way back, which Escape
+ * takes too, with its moves over its composer: Pin, Make it a task in a
+ * project, which hands it to that project's coordinator, and Archive.
+ */
+
+const HERE = 'proj_here'
+const halyard: ProjectSummary = { ...project, id: 'p2', name: 'halyard', slug: 'halyard', ink: 'rose' }
+const machine: Machine = {
+  system: 'macOS 26.1',
+  cores: 8,
+  memory: 32 * 1024 ** 3,
+  disk: null,
+  git: '2.43.0',
+  chats: { projectId: HERE, computer: 'This Mac' },
+}
+
+const chat = (one: Partial<BoardTask> & Pick<BoardTask, 'taskId' | 'title'>): BoardTask =>
+  ({
+    ...card(),
+    state: 'open',
+    createdAt: '2026-12-01T09:00:00.000Z',
+    settledAt: null,
+    changed: null,
+    here: [],
+    scratch: true,
+    phase: 'ready',
+    threadId: `th_${one.taskId}`,
+    ...one,
+  }) as BoardTask
+
+const said = (at: string) => ({ at, by: 'lead' as const, said: 'An answer.' })
+
+const chats: ReadonlyArray<BoardTask> = [
+  chat({ taskId: 'c1', title: 'Why is my Mac slow?', latest: said('2026-12-05T10:00:00.000Z') }),
+  chat({ taskId: 'c2', title: 'Rename the photos', latest: said('2026-12-01T10:00:00.000Z') }),
+  chat({ taskId: 'c3', title: 'What does this error mean?', phase: 'running', latest: said('2026-12-08T10:00:00.000Z') }),
+  chat({ taskId: 'c4', title: 'Sort my downloads', phase: 'waiting', latest: said('2026-12-03T10:00:00.000Z') }),
+  chat({ taskId: 'c5', title: 'An old question', phase: 'settled', state: 'done', settledAt: '2026-11-20T10:00:00.000Z' }),
+  // Opened, and nothing said in it yet: not listed.
+  chat({ taskId: 'c6', title: '', phase: 'running', unsaid: true }),
+]
+
+const board = (tasks: ReadonlyArray<BoardTask>): BoardSnapshot => ({ cursor: 1, tasks, calls: [], settledTotal: 0 })
+
+/** A client of a home on the person's own computer, with chats in its place, and kestrel and halyard. */
+const ours = (overrides: Partial<Client> = {}) =>
+  fakeClient({
+    getMachine: vi.fn(async () => machine),
+    getHome: vi.fn(async () => home({ projects: [project, halyard] })),
+    getBoard: vi.fn(async ({ projectId }: { projectId: string }) => board(projectId === HERE ? chats : [])),
+    getPins: vi.fn(async () => ['c2']),
+    getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
+      snapshot({
+        threadId,
+        project: { id: HERE, name: 'This Mac' },
+        task: { ...snapshot().task, id: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready' },
+        items: [items.you('Why is my Mac slow?'), items.says('Spotlight is indexing a large folder.')],
+      }),
+    ),
+    ...overrides,
+  })
+
+/** What a project's view hears said to its coordinator from elsewhere. */
+function Coordinator({ projectId, onWords }: { projectId: string; onWords: (words: string | null) => void }) {
+  useCoordinatorWanted(projectId, onWords)
+  return null
+}
+
+function Home({ onTalk = vi.fn(), onLeaveChat = vi.fn() }: { onTalk?: (projectId: string) => void; onLeaveChat?: () => void }) {
+  const [open, setOpen] = useState<string | undefined>(undefined)
+  return (
+    <HomeView
+      model={useHome()}
+      start={useStart()}
+      chat={open}
+      onOpenChat={setOpen}
+      onBack={() => setOpen(undefined)}
+      onLeaveChat={() => {
+        onLeaveChat()
+        setOpen(undefined)
+      }}
+      onProject={vi.fn()}
+      onTalk={onTalk}
+      onTask={vi.fn()}
+    />
+  )
+}
+
+const list = () => within(screen.getByRole('region', { name: 'Chats' }))
+/** The chats listed, each as it is read out, without when. */
+const rows = () =>
+  list()
+    .getAllByRole('button')
+    .flatMap((button) => {
+      const label = button.getAttribute('aria-label') ?? ''
+      return chats.some((one) => one.title !== '' && label.startsWith(one.title)) ? [label.replace(/, [^,]*\d[^,]*$|, just now$/, '')] : []
+    })
+const row = (title: string) => {
+  const item = list()
+    .getAllByRole('button')
+    .find((button) => (button.getAttribute('aria-label') ?? '').startsWith(title))
+    ?.closest('li')
+  if (item == null) throw new Error(`No chat ${title}`)
+  return within(item)
+}
+
+describe('the chats at the home’s side', () => {
+  it('lists the pinned first, then the latest, says which work or wait on the person, and folds the archived apart', async () => {
+    withServices(<Home />, ours().client)
+    await screen.findByRole('region', { name: 'Chats' })
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        'Rename the photos, pinned',
+        'What does this error mean?, at work',
+        'Why is my Mac slow?',
+        'Sort my downloads, needs you',
+      ]),
+    )
+    expect(list().getByRole('button', { name: 'Archived 1' })).toBeTruthy()
+  })
+
+  it('pins and unpins at once, and takes a pin back, with why, where the runtime refuses it', async () => {
+    // The first answered when the test says, refused; the rest kept, as the pins read after say.
+    let refuse: (failure: unknown) => void = () => undefined
+    let pins: ReadonlyArray<string> = ['c2']
+    const pinTask = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+      .mockImplementation(async ({ taskId, pinned }: { taskId: string; pinned: boolean }) => {
+        pins = pinned ? [taskId, ...pins.filter((one) => one !== taskId)] : pins.filter((one) => one !== taskId)
+      })
+    const getPins = vi.fn(async () => pins)
+    withServices(<Home />, ours({ pinTask, getPins }).client)
+    await waitFor(() => expect(rows()[0]).toBe('Rename the photos, pinned'))
+
+    await userEvent.click(row('Why is my Mac slow?').getByRole('button', { name: 'Pin' }))
+    expect(rows().slice(0, 2)).toEqual(['Why is my Mac slow?, pinned', 'Rename the photos, pinned'])
+    expect(pinTask).toHaveBeenCalledWith({ taskId: 'c1', pinned: true })
+    await act(async () => refuse(new ApiError({ reason: 'Invalid', message: 'The chat is gone.' })))
+    expect(await screen.findByText('Couldn’t pin “Why is my Mac slow?”. The chat is gone.')).toBeTruthy()
+    expect(rows()[0]).toBe('Rename the photos, pinned')
+
+    // Again, kept: it stays, as the pins read after say.
+    await userEvent.click(row('Why is my Mac slow?').getByRole('button', { name: 'Pin' }))
+    expect(rows()[0]).toBe('Why is my Mac slow?, pinned')
+    await waitFor(() => expect(getPins).toHaveBeenCalledTimes(2))
+    expect(rows().slice(0, 2)).toEqual(['Why is my Mac slow?, pinned', 'Rename the photos, pinned'])
+
+    // Unpinned, it goes back among the rest at once.
+    await userEvent.click(row('Rename the photos').getByRole('button', { name: 'Unpin' }))
+    expect(pinTask).toHaveBeenLastCalledWith({ taskId: 'c2', pinned: false })
+    expect(rows().at(-1)).toBe('Rename the photos')
+    await waitFor(() => expect(getPins).toHaveBeenCalledTimes(3))
+    expect(rows().at(-1)).toBe('Rename the photos')
+  })
+
+  it('archives at once, and brings it back, with why, where the runtime refuses it', async () => {
+    let refuse: (failure: unknown) => void = () => undefined
+    const markTaskDone = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+      .mockResolvedValue(undefined)
+    withServices(<Home />, ours({ markTaskDone }).client)
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+
+    await userEvent.click(row('Why is my Mac slow?').getByRole('button', { name: 'Archive' }))
+    expect(markTaskDone).toHaveBeenCalledWith({ taskId: 'c1' })
+    expect(rows()).not.toContain('Why is my Mac slow?')
+    expect(list().getByRole('button', { name: 'Archived 2' })).toBeTruthy()
+    await act(async () => refuse(new ApiError({ reason: 'Invalid', message: 'It is still at work.' })))
+    expect(await screen.findByText('Couldn’t archive “Why is my Mac slow?”. It is still at work.')).toBeTruthy()
+    expect(rows()).toContain('Why is my Mac slow?')
+    expect(list().getByRole('button', { name: 'Archived 1' })).toBeTruthy()
+
+    await userEvent.click(row('Why is my Mac slow?').getByRole('button', { name: 'Archive' }))
+    expect(rows()).not.toContain('Why is my Mac slow?')
+    expect(list().getByRole('button', { name: 'Archived 2' })).toBeTruthy()
+  })
+
+  it('opens a chat in the middle under the way back, which Escape takes too, with its moves over the composer', async () => {
+    const pinTask = vi.fn(async () => undefined)
+    const getPins = vi.fn(async (): Promise<ReadonlyArray<string>> => (pinTask.mock.calls.length > 0 ? ['c1', 'c2'] : ['c2']))
+    withServices(<Home />, ours({ pinTask, getPins }).client)
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    const back = await screen.findByRole('button', { name: /^Back to Home/ })
+    expect(await screen.findByText('Spotlight is indexing a large folder.')).toBeTruthy()
+    expect(
+      list()
+        .getByRole('button', { name: /^Why is my Mac slow\?/ })
+        .getAttribute('aria-current'),
+    ).toBe('true')
+    // Not the home's ask: the chat's own composer, and its moves over it; what its lead says is signed as itself, not Coordinator.
+    const middle = within(screen.getByRole('main'))
+    expect(middle.queryByRole('article', { name: 'Coordinator' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: /^Ask anything/ })).toBeNull()
+    await userEvent.click(await middle.findByRole('button', { name: 'Pin' }))
+    expect(pinTask).toHaveBeenCalledWith({ taskId: 'c1', pinned: true })
+    expect(await middle.findByRole('button', { name: 'Unpin' })).toBeTruthy()
+    expect(middle.getByRole('button', { name: 'Make it a task' })).toBeTruthy()
+    expect(middle.getByRole('button', { name: 'Archive' })).toBeTruthy()
+
+    await userEvent.click(back)
+    expect(await screen.findByRole('textbox', { name: 'Ask anything' })).toBeTruthy()
+
+    // Escape, from in the chat, goes back too.
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    await screen.findByRole('button', { name: /^Back to Home/ })
+    await userEvent.click(within(screen.getByRole('main')).getByRole('textbox'))
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByRole('textbox', { name: 'Ask anything' })).toBeTruthy()
+  })
+
+  it('makes a chat a task: hands it to the project’s coordinator with what the person said, archives it, and goes there', async () => {
+    const onTalk = vi.fn()
+    const onLeaveChat = vi.fn()
+    const heard = vi.fn()
+    const { client } = ours()
+    withServices(
+      <>
+        <Home onTalk={onTalk} onLeaveChat={onLeaveChat} />
+        <Coordinator projectId="p2" onWords={heard} />
+      </>,
+      client,
+    )
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    await screen.findByText('Spotlight is indexing a large folder.')
+
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Make it a task' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'halyard' }))
+    expect(heard).toHaveBeenCalledWith('Make a task of my chat “Why is my Mac slow?”. What I said in it:\n\n> Why is my Mac slow?')
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'c1' })
+    expect(onLeaveChat).toHaveBeenCalled()
+    expect(onTalk).toHaveBeenCalledWith('p2')
+    expect(rows()).not.toContain('Why is my Mac slow?')
+  })
+})

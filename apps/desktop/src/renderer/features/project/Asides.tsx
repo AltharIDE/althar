@@ -12,10 +12,10 @@ import { usePress } from '../../data/press'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
+import { asideTitle } from '../../shared/tasks/asideTitle'
 import { coordinatorSigned } from '../../shared/thread/signed'
 import { ago } from '../../shared/words/time'
-import { TaskView } from '../task/TaskView'
-import { useTask } from '../task/useTask'
+import { TaskAside } from '../task/TaskAside'
 import s from './Asides.module.css'
 
 /*
@@ -243,17 +243,6 @@ export const asidesOf = (
           },
         ]
   return { recent: [...ahead, ...recent.filter((one) => one.id !== first)], older: shown.filter(old).map(asideOf) }
-}
-
-/** The longest a task's title may be (the runtime's TITLE_LENGTH). */
-const TITLE = 60
-
-/** A title for an aside from the person's words: their first line, cut at a word to fit a task's title. */
-export const asideTitle = (words: string) => {
-  const line = words.trim().split('\n')[0]?.trim() ?? ''
-  if (line.length <= TITLE) return line
-  const cut = line.slice(0, TITLE - 1)
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), TITLE / 2)).trimEnd()}…`
 }
 
 /** The person's words to start an aside with, under what they quoted of the coordinator, quoted as a composer quotes it. */
@@ -672,28 +661,26 @@ export function AsideConversation({
   /** Why the person's last move on an aside failed, over the composer; null for none. */
   failed: ReactNode
 }) {
-  const model = useTask(threadId)
-  const task = model.snapshot?.task
-  // What the person first asked, as its request or, started with +, its first message: when, and whether it quotes the coordinator.
-  const first = model.snapshot?.items.find((item) => item.kind === 'user_message')
-  const asked = task?.request ?? (first?.kind === 'user_message' ? first.content.text : null)
-  const quoted = asked?.startsWith('> ') === true
-  const askedAt = first?.createdAt ?? task?.startedAt ?? null
   return (
-    <TaskView
-      model={model}
+    <TaskAside
+      threadId={threadId}
       onBack={onBack}
       onOpenTask={onOpenTask}
-      aside={{
-        bar:
-          task === undefined || task.scratch !== true || task.phase === 'settled' || !movable ? null : (
-            <AsideMoves
-              onMakeTask={() => onMakeTask(task.id)}
-              {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
-            />
-          ),
-        notice: failed,
+      bar={(snapshot) => {
+        const { task } = snapshot
+        // What the person first asked, as its request or, started with +, its first message: when, and whether it quotes the coordinator.
+        const first = snapshot.items.find((item) => item.kind === 'user_message')
+        const asked = task.request ?? (first?.kind === 'user_message' ? first.content.text : null)
+        const quoted = asked?.startsWith('> ') === true
+        const askedAt = first?.createdAt ?? task.startedAt ?? null
+        return task.scratch !== true || task.phase === 'settled' || !movable ? null : (
+          <AsideMoves
+            onMakeTask={() => onMakeTask(task.id)}
+            {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
+          />
+        )
       }}
+      notice={failed}
     />
   )
 }
