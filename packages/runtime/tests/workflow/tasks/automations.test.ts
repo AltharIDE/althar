@@ -29,7 +29,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, repository, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, repository, runtime, tick, until } from '../../support/support'
 
 /*
  * Automations (docs/plans/automations.md): work that starts by itself on a
@@ -294,7 +294,7 @@ describe('automations', () => {
       const sql = yield* SqlClient.SqlClient
       const projectId = yield* opened
       const automationId = yield* automations.make({ projectId, definition: once, on: true, actorId })
-      yield* Effect.sleep('300 millis')
+      yield* tick('Automations.clock')
       assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
       assert.strictEqual((yield* automations.read(automationId)).nextAt, '2026-10-21T08:00:00.000Z')
 
@@ -312,7 +312,7 @@ describe('automations', () => {
 
       // Days on, nothing more of it; pausing it, or turning it on for a time gone, does nothing.
       clock.set('2026-10-28T09:00:00Z')
-      yield* Effect.sleep('400 millis')
+      yield* tick('Automations.clock')
       yield* automations.pause(automationId, actorId)
       assert.deepInclude(yield* Effect.flip(automations.turnOn(automationId, actorId)), { _tag: 'SchedulePassed' })
       assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
